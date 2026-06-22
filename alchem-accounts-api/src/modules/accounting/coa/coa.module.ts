@@ -1,0 +1,17 @@
+// src/modules/accounting/coa/coa.module.ts
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { CoaController } from './controllers/coa.controller';
+import { CoaService } from './services/coa.service';
+import { CoaRepository } from './repositories/coa.repository';
+import { ChartOfAccount } from './entities/coa.entity';
+
+@Module({
+  imports: [
+    TypeOrmModule.forFeature([ChartOfAccount]),
+  ],
+  controllers: [CoaController],
+  providers: [CoaService, CoaRepository],
+  exports: [CoaService],
+})
+export class CoaModule {}
