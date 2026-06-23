@@ -1,0 +1,76 @@
+-- Reset accounting_posted flag in Sales Invoices
+use salesdb;
+UPDATE salesdb.sales_head 
+SET accounting_posted = NULL
+WHERE sales_inv_id > 0;
+
+-- Reset accounting fields in Commercial Invoices
+use alchem_user_inventory;
+UPDATE alchem_user_inventory.commercial_invoice 
+SET accounting_posted = NULL,
+    accounting_posted_at = NULL,
+    journal_entry_id = NULL
+WHERE commercial_invoice_key > 0;
+
+-- Changing all invoice from payment_waiting_list for READY_FOR_PAYMENT
+UPDATE alchem_user_inventory.payment_waiting_list
+SET
+    payment_status = 'READY_FOR_PAYMENT',
+    updated_at = NOW()
+WHERE status = 'APPROVED'
+  AND payment_status IN ('PENDING', 'PAYMENT_CREATED');
+
+USE alchem_accounts_dev;
+
+SET FOREIGN_KEY_CHECKS = 0;
+
+TRUNCATE TABLE accounting_sync_log;
+TRUNCATE TABLE ap_aging;
+TRUNCATE TABLE ap_invoice_state;
+TRUNCATE TABLE ap_ledger;
+TRUNCATE TABLE ap_note_adjustments;
+TRUNCATE TABLE ap_note_items;
+TRUNCATE TABLE ap_notes;
+TRUNCATE TABLE ap_payment_audit;
+TRUNCATE TABLE ap_payments;
+TRUNCATE TABLE ap_receipt_allocation;
+TRUNCATE TABLE ap_supplier_account;
+TRUNCATE TABLE ap_supplier_summary;
+TRUNCATE TABLE ar_audit_logs;
+TRUNCATE TABLE ar_debtor_account;
+TRUNCATE TABLE ar_invoice_state;
+TRUNCATE TABLE ar_ledger;
+TRUNCATE TABLE ar_manual_adjustments;
+TRUNCATE TABLE ar_receipt_allocation;
+TRUNCATE TABLE ar_receipt_payment_details;
+TRUNCATE TABLE ar_receipts;
+TRUNCATE TABLE ar_unallocated_balance;
+TRUNCATE TABLE audit_logs;
+TRUNCATE TABLE general_ledger_entries;
+TRUNCATE TABLE journal_entries;
+TRUNCATE TABLE journal_lines;
+TRUNCATE TABLE agent_payments;
+TRUNCATE TABLE expense_claims;
+TRUNCATE TABLE expense_vouchers;
+TRUNCATE TABLE payment_waiting_list;
+
+-- FX Related
+TRUNCATE TABLE fx_revaluation_lines;
+TRUNCATE TABLE fx_revaluation_run;
+
+-- Reset leaf accounts under 1200 Sundry Debtors & 2100 Sundry Creditors
+DELETE coa 
+FROM chart_of_accounts coa
+WHERE coa.parent_id IN (
+    SELECT id 
+    FROM (SELECT id FROM chart_of_accounts WHERE code IN ('1200', '2100')) AS temp
+)
+AND coa.is_group = 0;
+
+SET FOREIGN_KEY_CHECKS = 1;
+
+SELECT '✅ ACCOUNTING DATA RESET COMPLETED' AS status;
+
+SELECT
+    (SELECT COUNT(*) FROM journal_entries) AS remaining_journals,
+    (SELECT COUNT(*) FROM chart_of_accounts) AS coa_count;

@@ -1,3 +1,4 @@
+# backend/app/api/deps.py
 from app.core.security import get_current_user
 from app.db.session import get_db as get_db_session
 from app.db.user_db_session import UserSessionLocal

@@ -12,3 +12,4 @@ def login(payload: LoginRequest):
         payload.password,
         payload.otp
     )
+

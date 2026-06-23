@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, AlertCircle, CheckCircle, Download, Upload } from 'lucide-react';
 import api from '@/lib/api'; // assume this is axios instance
+import { getApiBaseUrl } from '@/lib/apiConfig';
 
 interface Payment {
   id: number;
@@ -86,7 +87,7 @@ export const CompletePaymentModal: React.FC<CompletePaymentModalProps> = ({
 
       const xhr = new XMLHttpRequest();
       // Fixed: Use correct API endpoint with v1 prefix and payment_id in path
-      xhr.open('POST', `/api/v1/ap/payments/${payment.id}/upload-proof`);
+      xhr.open('POST', `${getApiBaseUrl()}/ap/payments/${payment.id}/upload-proof`);
 
       xhr.upload.onprogress = (event) => {
         if (event.lengthComputable) {
@@ -135,7 +136,6 @@ export const CompletePaymentModal: React.FC<CompletePaymentModalProps> = ({
       // Step 2: Submit payment completion
       await api.post(`/ap/payments/${payment.id}/complete`, {
         reference_no: formData.reference_no.trim(),
-        payment_date: formData.payment_date,
         proof_file_path: proofPath,
         remarks: formData.remarks.trim() || null,
       });

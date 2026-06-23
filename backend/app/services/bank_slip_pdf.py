@@ -1,9 +1,10 @@
+# backend/app/services/bank_slip_pdf.py
 """
 Bank Slip PDF generation service using ReportLab
 Generates DEMANDE DE TRANSFERT (Bank Transfer Request) PDFs
 Matches official BCB Burundi bank slip format
 """
-
+import os
 from io import BytesIO
 from datetime import datetime
 from decimal import Decimal
@@ -128,15 +129,63 @@ class BankSlipPDFGenerator:
         """Build document header with BCB logo and title"""
         elements = []
         styles = getSampleStyleSheet()
-        
-        # Add BCB Bank logo
-        try:
-            logo_path = 'backend/images/bank_logos/bcb_bank_logo.png'
-            logo = Image(logo_path, width=1.5*inch, height=1.5*inch)
-            elements.append(logo)
-            elements.append(Spacer(1, 0.1 * inch))
-        except Exception as e:
-            print(f"Warning: Could not load BCB logo from {logo_path}: {str(e)}")
+
+        # Logo temporarily disabled
+        # Uncomment and fix path later if required
+
+        # Title: DEMANDE DE TRANSFERT
+        title_style = ParagraphStyle(
+            'TitleStyle',
+            parent=styles['Normal'],
+            fontSize=14,
+            fontName='Helvetica-Bold',
+            alignment=TA_CENTER,
+        )
+
+        elements.append(
+            Paragraph(
+                'DEMANDE DE TRANSFERT',
+                title_style
+            )
+        )
+
+        elements.append(
+            Spacer(
+                1,
+                0.15 * inch
+            )
+        )
+
+        # Subtitle
+        subtitle_style = ParagraphStyle(
+            'SubtitleStyle',
+            parent=styles['Normal'],
+            fontSize=9,
+            fontName='Helvetica',
+            alignment=TA_LEFT,
+            textColor=colors.HexColor('#000000'),
+        )
+
+        subtitle_text = (
+            "Je prie la Banque de Crédit de Bujumbura "
+            "d'effectuer le transfert suivant :"
+        )
+
+        elements.append(
+            Paragraph(
+                subtitle_text,
+                subtitle_style
+            )
+        )
+
+        elements.append(
+            Spacer(
+                1,
+                0.1 * inch
+            )
+        )
+
+        return elements
         
         # Title: DEMANDE DE TRANSFERT
         title_style = ParagraphStyle(

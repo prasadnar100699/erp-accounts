@@ -16,6 +16,9 @@ class JournalLine(Base):
         index=True
     )
     
+    # Fiscal Period Reference
+    fiscal_period_id = Column(Integer, nullable=True, index=True, comment="FK to fiscal_periods.id")
+    
     account_id = Column(
         Integer,
         ForeignKey("chart_of_accounts.id", ondelete="RESTRICT"),

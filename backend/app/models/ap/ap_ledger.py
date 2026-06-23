@@ -60,6 +60,9 @@ class APLedger(Base):
     source_type = Column(Enum(APLedgerSourceType), nullable=False, index=True)
     source_id = Column(BigInteger, nullable=True)  # References ap_payments.id or payment_waiting_list.id
 
+    # Fiscal Period Reference
+    fiscal_period_id = Column(Integer, nullable=True, index=True, comment="FK to fiscal_periods.id")
+
     # Audit Trail
     created_at = Column(
         DateTime,

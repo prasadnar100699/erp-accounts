@@ -4,28 +4,11 @@ from typing import Optional
 from datetime import date, datetime
 
 class CommercialInvoiceResponse(BaseModel):
-    """
-    Commercial Invoice Response Schema
-    
-    Represents an invoice in the AP system with its payment status.
-    
-    CRITICAL: The payment_status field is sourced directly from the database
-    and represents the single source of truth for invoice readiness.
-    
-    Frontend MUST check payment_status to determine which actions are available:
-    - 'FETCHED', 'READY_FOR_PAYMENT': Can create payment
-    - 'PAYMENT_CREATED', 'BANK_SLIP_GENERATED', 'AWAITING_SWIFT': Payment in progress
-    - 'PAYMENT_SUCCESS': Payment completed
-    - 'PAYMENT_FAILED': Needs retry
-    - 'ON_HOLD': Action blocked
-    
-    No other field should be used to infer readiness.
-    """
     id: str = Field(..., description="Commercial invoice key")
     invoice_number: str
     invoice_date: Optional[date] = None
     supplier_key: str
-    status: Optional[int] = None
+    status: Optional[str] = None
     total_amount: float = 0.0
     tax_amount: float = 0.0
     other_charges: Optional[float] = 0.0
@@ -36,14 +19,31 @@ class CommercialInvoiceResponse(BaseModel):
     payment_approval_status: Optional[str] = None
     rejection_timestamp: Optional[datetime] = None
     rejection_reason: Optional[str] = None
+
     payment_status: Optional[str] = Field(
         default='READY_FOR_PAYMENT',
-        description="""Payment status: FETCHED, READY_FOR_PAYMENT, PAYMENT_CREATED, 
-        BANK_SLIP_GENERATED, AWAITING_SWIFT, PAYMENT_SUCCESS, PAYMENT_FAILED, ON_HOLD.
-        Backend owns this field. Frontend acts based ONLY on this value."""
+        description="""
+        Payment status: FETCHED, READY_FOR_PAYMENT,
+        PAYMENT_CREATED, BANK_SLIP_GENERATED,
+        AWAITING_SWIFT, PAYMENT_SUCCESS,
+        PAYMENT_FAILED, ON_HOLD
+        """
     )
-    bank_name: Optional[str] = None  # <-- Add this line to include bank_name in API response
-    
+
+    # Existing
+    bank_name: Optional[str] = None
+    bank_key: Optional[int] = None
+
+    ledger_account_id: Optional[int] = None
+    ledger_name: Optional[str] = None
+    ledger_code: Optional[str] = None
+
+    bank_mapping_exists: bool = False
+    slip_template_exists: bool = False
+
+    ap_ready: bool = False
+    configuration_errors: list[str] = []
+
     class Config:
         from_attributes = True
 
@@ -57,6 +57,7 @@ class SupplierDetailResponse(BaseModel):
     tax_number: Optional[str] = None
     credit_days: int = 0
     credit_limit: float = 0.0
+    supplier_category: Optional[str] = None
     
     class Config:
         from_attributes = True

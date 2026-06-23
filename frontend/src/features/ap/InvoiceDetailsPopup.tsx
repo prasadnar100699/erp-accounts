@@ -28,6 +28,14 @@ export default function InvoiceDetailsPopup({
   const [documentsLoading, setDocumentsLoading] = useState(false);
   const [documentsError, setDocumentsError] = useState<string | null>(null);
 
+  // Format date to DD/MM/YYYY
+  const formatDate = (dateString: string | null | undefined): string => {
+    if (!dateString) return "N/A";
+    const date = new Date(dateString);
+    if (isNaN(date.getTime())) return "N/A";
+    return date.toLocaleDateString('en-GB'); // en-GB gives DD/MM/YYYY
+  };
+
   // Fetch documents for this invoice
   useEffect(() => {
     if (!popupData?.invoice?.id) {
@@ -83,15 +91,15 @@ export default function InvoiceDetailsPopup({
           <div className="sticky top-0 bg-white z-20 border-b border-slate-200 px-6 py-4 flex justify-between items-start">
             <div>
               <div className="text-2xl font-bold text-slate-800">
-                Invoice #{popupData.invoice.invoice_number}
+                Invoice {popupData.invoice.invoice_number || "N/A"}
               </div>
               <div className="text-xs text-slate-500 mt-1">
-                Date: {new Date(popupData.invoice.invoice_date).toLocaleDateString()}
+                Date: {formatDate(popupData.invoice.invoice_date)}
                 {slipDownloadDateTime && (
                   <>
                     <br />
                     <span className="text-green-700">
-                      Slip Downloaded: {new Date(slipDownloadDateTime).toLocaleString()}
+                      Slip Downloaded: {new Date(slipDownloadDateTime).toLocaleString('en-GB')}
                     </span>
                   </>
                 )}
@@ -101,29 +109,29 @@ export default function InvoiceDetailsPopup({
                 <div className="flex flex-wrap gap-x-8 gap-y-1 items-center">
                   <span className="text-slate-500">Against Type:</span>
                   <span className="font-bold text-slate-800 mr-6">
-                    {popupData.invoice.against_type || <span className="text-slate-400">—</span>}
+                    {popupData.invoice.against_type || "N/A"}
                   </span>
                   <span className="text-slate-500">Order For:</span>
                   <span className="font-bold text-slate-800 mr-6">
-                    {popupData.invoice.order_for || <span className="text-slate-400">—</span>}
+                    {popupData.invoice.order_for || "N/A"}
                   </span>
                   <span className="text-slate-500">License Number:</span>
                   <span className="font-bold text-slate-800 mr-6">
-                    {popupData.invoice.license_number || <span className="text-slate-400">—</span>}
+                    {popupData.invoice.license_number || "N/A"}
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-x-8 gap-y-1 items-center">
                   <span className="text-slate-500">Payment Terms:</span>
                   <span className="font-bold text-slate-800 mr-6">
-                    {popupData.invoice.payment_terms || <span className="text-slate-400">—</span>}
+                    {popupData.invoice.payment_terms || "N/A"}
                   </span>
                   <span className="text-slate-500">Payment Status:</span>
                   <span className="font-bold text-slate-800 mr-6">
-                    {popupData.invoice.payment_status || <span className="text-slate-400">—</span>}
+                    {popupData.invoice.payment_status || "N/A"}
                   </span>
                   <span className="text-slate-500">Remark:</span>
                   <span className="font-bold text-slate-800">
-                    {popupData.invoice.remark || <span className="text-slate-400">—</span>}
+                    {popupData.invoice.remark || "N/A"}
                   </span>
                 </div>
               </div>
@@ -192,13 +200,13 @@ export default function InvoiceDetailsPopup({
                         {documents.map((doc, idx) => (
                           <tr key={doc.document_key || idx}>
                             <td className="px-3 py-2 font-semibold text-slate-900">
-                              {doc.document_name}
+                              {doc.document_name || "N/A"}
                             </td>
                             <td className="px-3 py-2">
-                              {doc.category_desc || doc.doc_category_key || "-"}
+                              {doc.category_desc || doc.doc_category_key || "N/A"}
                             </td>
                             <td className="px-3 py-2">
-                              {doc.doc_desc || doc.doc_type_key || "-"}
+                              {doc.doc_desc || doc.doc_type_key || "N/A"}
                             </td>
                             <td className="px-3 py-2">
                               {doc.download_url ? (
@@ -235,39 +243,39 @@ export default function InvoiceDetailsPopup({
                     <div className="space-y-2 text-xs">
                       <div>
                         <div className="font-semibold text-slate-900 truncate">
-                          {popupData.supplier.name}
+                          {popupData.supplier.name || "N/A"}
                         </div>
                       </div>
                       <div>
                         <span className="text-slate-500">Code:</span>
                         <div className="font-mono text-slate-900 text-xs">
-                          {popupData.supplier.code || "—"}
+                          {popupData.supplier.code || "N/A"}
                         </div>
                       </div>
                       <div>
                         <span className="text-slate-500">Tax #:</span>
                         <div className="font-semibold text-slate-900">
-                          {popupData.supplier.tax_number || "—"}
+                          {popupData.supplier.tax_number || "N/A"}
                         </div>
                       </div>
                       <div>
                         <span className="text-slate-500">Credit Days:</span>
                         <div className="font-semibold text-slate-900">
-                          {popupData.supplier.credit_days || "—"}
+                          {popupData.supplier.credit_days || "N/A"}
                         </div>
                       </div>
                     </div>
                   </div>
                 )}
 
-                {/* Amount Summary Card (HIGHLIGHTED) */}
+                {/* Amount Summary Card */}
                 <div className="bg-white rounded-lg border border-slate-200 p-4 ring-1 ring-blue-200">
                   <div className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-3">
                     Amount Summary
                   </div>
                   <div className="space-y-2">
                     <div>
-                      <div className="text-xs text-slate-500">Gross Amount</div>
+                      <div className="text-xs text-slate-500">Current Payable Amount</div>
                       <div className="text-xl font-bold text-slate-900 font-mono">
                         {Number(popupData.amounts?.gross_amount ?? 0).toFixed(2)}
                       </div>
@@ -288,7 +296,7 @@ export default function InvoiceDetailsPopup({
                     </div>
                     <div className="border-t border-slate-200 pt-2 bg-blue-50 -mx-4 px-4 py-2 rounded">
                       <div className="flex justify-between text-xs">
-                        <span className="font-bold text-slate-700">Net Payable:</span>
+                        <span className="font-bold text-slate-700">Total Amount:</span>
                         <span className="font-bold text-slate-900 text-lg">
                           {Number(popupData.amounts?.total_amount ?? 0).toFixed(2)}
                         </span>
@@ -370,7 +378,7 @@ export default function InvoiceDetailsPopup({
                             <span>N/A</span>
                           </div>
                           <div>
-                            <span className="text-slate-500">SWIFT:-</span>{" "}
+                            <span className="text-slate-500">SWIFT:</span>{" "}
                             <span>N/A</span>
                           </div>
                         </>
@@ -385,24 +393,23 @@ export default function InvoiceDetailsPopup({
                 <div className="flex gap-2 items-center">
                   <span className="text-slate-600">Gross:</span>
                   <span className="font-mono text-slate-900">
-                    {popupData.amounts.gross_amount.toFixed(2)}
+                    {Number(popupData.amounts?.gross_amount ?? 0).toFixed(2)}
                   </span>
                 </div>
                 <div className="flex gap-2 items-center">
                   <span className="text-slate-600">Tax:</span>
                   <span className="font-mono text-slate-900">
-                    {popupData.amounts.tax_amount.toFixed(2)}
+                    {Number(popupData.amounts?.tax_amount ?? 0).toFixed(2)}
                   </span>
                 </div>
                 <div className="flex gap-2 items-center border-l border-slate-300 pl-8">
-                  <span className="text-slate-700">Net Payable:</span>
+                  <span className="text-slate-700">Total Amount:</span>
                   <span className="font-mono text-lg text-blue-600 font-bold">
-                    {popupData.amounts.total_amount.toFixed(2)}
+                    {Number(popupData.amounts?.total_amount ?? 0).toFixed(2)}
                   </span>
                 </div>
               </div>
 
-              {/* Bottom padding for scroll */}
               <div className="h-4"></div>
             </div>
           ) : null}

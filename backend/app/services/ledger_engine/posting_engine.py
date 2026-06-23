@@ -1,3 +1,4 @@
+# backend/app/services/ledger_engine/posting_engine.py
 from sqlalchemy.orm import Session
 
 from app.services.ledger_engine.validators import validate_debit_credit, validate_account_type

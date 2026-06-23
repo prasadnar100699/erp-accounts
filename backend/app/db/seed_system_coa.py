@@ -1,201 +1,297 @@
 # backend/app/db/seed_system_coa.py
-from sqlalchemy import text, func
+
+import json
+from pathlib import Path
+
 from sqlalchemy.orm import Session
+from sqlalchemy import func
+
 from app.models.accounting.chart_of_accounts import ChartOfAccount
 from app.db.session import SessionLocal
 
 
-def create_or_get(
+JSON_FILE = (
+    Path(__file__).parent
+    / "config"
+    / "coa"
+    / "seed_master_coa.json"
+)
+
+
+def load_coa_json():
+    if not JSON_FILE.exists():
+        raise FileNotFoundError(
+            f"COA file not found: {JSON_FILE}"
+        )
+
+    with open(JSON_FILE, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def validate_account(account: dict):
+    required = [
+        "code",
+        "name",
+        "account_type"
+    ]
+
+    for field in required:
+        if field not in account:
+            raise ValueError(
+                f"Missing required field '{field}' "
+                f"for account: {account}"
+            )
+
+
+def create_or_update_account(
     db: Session,
-    code: str,
-    name: str,
-    acc_type: str,
-    normal_balance: str | None = None,
-    allow_posting: bool = False,
-    is_group: bool = False,
-    is_locked: bool = True,
-    system_account: bool = True,
-    currency: str | None = "INR",
-    parent_id: int | None = None,
-    is_default_control: bool = False,
+    account_data: dict
 ) -> ChartOfAccount:
-    """
-    Idempotent: Get existing account by code or create new one.
-    Updates allow_posting/is_default_control if changed.
-    """
-    existing = db.query(ChartOfAccount).filter_by(code=code).first()
+
+    existing = (
+        db.query(ChartOfAccount)
+        .filter(
+            ChartOfAccount.code == account_data["code"]
+        )
+        .first()
+    )
+
     if existing:
-        # Safety: enforce correct postable flag
-        if existing.allow_posting != allow_posting:
-            existing.allow_posting = allow_posting
-            db.flush()
-        if existing.is_default_control != is_default_control:
-            existing.is_default_control = is_default_control
-            db.flush()
+
+        existing.name = account_data["name"]
+        existing.description = account_data.get("description")
+        existing.account_type = account_data["account_type"]
+        existing.normal_balance = account_data.get(
+            "normal_balance"
+        )
+
+        existing.allow_posting = account_data.get(
+            "allow_posting",
+            False
+        )
+
+        existing.is_group = account_data.get(
+            "is_group",
+            False
+        )
+
+        existing.is_locked = account_data.get(
+            "is_locked",
+            True
+        )
+
+        existing.system_account = account_data.get(
+            "system_account",
+            True
+        )
+
+        existing.is_active = account_data.get(
+            "is_active",
+            True
+        )
+
+        existing.currency = account_data.get(
+            "currency",
+            "INR"
+        )
+
+        existing.is_default_control = account_data.get(
+            "is_default_control",
+            False
+        )
+
+        db.flush()
         return existing
 
     account = ChartOfAccount(
-        code=code,
-        name=name,
-        account_type=acc_type,
-        normal_balance=normal_balance,
-        allow_posting=allow_posting,
-        is_group=is_group,
-        is_locked=is_locked,
-        system_account=system_account,
-        is_active=True,
-        currency=currency,
-        parent_id=parent_id,
-        is_default_control=is_default_control,
+        code=account_data["code"],
+        name=account_data["name"],
+        description=account_data.get("description"),
+        account_type=account_data["account_type"],
+        normal_balance=account_data.get("normal_balance"),
+        allow_posting=account_data.get(
+            "allow_posting",
+            False
+        ),
+        is_group=account_data.get(
+            "is_group",
+            False
+        ),
+        is_locked=account_data.get(
+            "is_locked",
+            True
+        ),
+        system_account=account_data.get(
+            "system_account",
+            True
+        ),
+        is_active=account_data.get(
+            "is_active",
+            True
+        ),
+        currency=account_data.get(
+            "currency",
+            "INR"
+        ),
+        is_default_control=account_data.get(
+            "is_default_control",
+            False
+        )
     )
+
     db.add(account)
     db.flush()
+
     return account
 
 
-def seed_minimal_pharma_coa(db: Session):
-    """
-    Seeds essential pharma-ready Chart of Accounts structure.
-    - Groups are non-postable
-    - Posting accounts (leaf/control) are postable
-    - Default control accounts marked properly
-    - Idempotent — safe to run multiple times
-    """
-    print("→ Checking / seeding pharma-ready minimal COA...")
+def seed_master_coa(db: Session):
 
-    # Check if core structure already exists (look for 5 root + key posting accounts)
-    root_count = db.query(func.count(ChartOfAccount.id)).filter(
-        ChartOfAccount.parent_id.is_(None)
-    ).scalar()
+    print("\n" + "=" * 80)
+    print("Loading Master COA Template")
+    print("=" * 80)
 
-    key_posting_codes = ['1110', '1200', '2100', '4100', '5100']
-    posting_exists = db.query(func.count(ChartOfAccount.id)).filter(
-        ChartOfAccount.code.in_(key_posting_codes)
-    ).scalar()
+    coa_json = load_coa_json()
 
-    if root_count >= 5 and posting_exists == len(key_posting_codes):
-        # Extra safety: check if 1200 is postable
-        ar_postable = db.query(ChartOfAccount.allow_posting).filter_by(code="1200").scalar()
-        if ar_postable:
-            print("→ Minimal pharma COA already seeded and correctly configured. Skipping.")
-            return
+    accounts = coa_json.get("accounts", [])
 
-    print("→ (Re)Seeding / fixing pharma-ready minimal COA...")
+    if not accounts:
+        raise ValueError(
+            "No accounts found in seed_master_coa.json"
+        )
 
-    # ── 1. ASSETS ───────────────────────────────────────────────────────────────
-    assets = create_or_get(
-        db, "1000", "Assets", "ASSET", "DEBIT",
-        allow_posting=False, is_group=True, is_locked=True
+    print(
+        f"Template: {coa_json.get('template_name')}"
+    )
+    print(
+        f"Version : {coa_json.get('version')}"
+    )
+    print(
+        f"Accounts: {len(accounts)}"
     )
 
-    cash_bank = create_or_get(
-        db, "1100", "Cash & Bank", "ASSET", "DEBIT",
-        allow_posting=False, is_group=True, parent_id=assets.id
-    )
-    create_or_get(
-        db, "1110", "Cash in Hand", "ASSET", "DEBIT",
-        allow_posting=True, parent_id=cash_bank.id, is_default_control=True
-    )
-    create_or_get(
-        db, "1120", "Bank Accounts", "ASSET", "DEBIT",
-        allow_posting=False, is_group=True, parent_id=cash_bank.id
-    )
+    #
+    # PASS 1
+    # Create / Update all accounts
+    #
 
-    # AR control account — group + postable (common in many ERPs)
-    create_or_get(
-        db, "1200", "Accounts Receivable (Debtors)", "ASSET", "DEBIT",
-        allow_posting=True, is_group=True, parent_id=assets.id, is_default_control=True
-    )
+    code_map = {}
 
-    create_or_get(
-        db, "1300", "Inventory - Medicines", "ASSET", "DEBIT",
-        allow_posting=True, parent_id=assets.id
-    )
+    for acc in accounts:
 
-    # ── 2. LIABILITIES ──────────────────────────────────────────────────────────
-    liabilities = create_or_get(
-        db, "2000", "Liabilities", "LIABILITY", "CREDIT",
-        allow_posting=False, is_group=True, is_locked=True
-    )
-    create_or_get(
-        db, "2100", "Accounts Payable (Creditors)", "LIABILITY", "CREDIT",
-        allow_posting=True, is_group=True, parent_id=liabilities.id, is_default_control=True
-    )
-    create_or_get(
-        db, "2200", "Taxes Payable (VAT/GST/Withholding)", "LIABILITY", "CREDIT",
-        allow_posting=True, parent_id=liabilities.id
-    )
+        validate_account(acc)
 
-    # ── 3. EQUITY ───────────────────────────────────────────────────────────────
-    equity = create_or_get(
-        db, "3000", "Equity", "EQUITY", "CREDIT",
-        allow_posting=False, is_group=True, is_locked=True
-    )
-    create_or_get(
-        db, "3100", "Retained Earnings", "EQUITY", "CREDIT",
-        allow_posting=True, parent_id=equity.id
-    )
+        account = create_or_update_account(
+            db,
+            acc
+        )
 
-    # ── 4. INCOME ───────────────────────────────────────────────────────────────
-    income = create_or_get(
-        db, "4000", "Income", "INCOME", "CREDIT",
-        allow_posting=False, is_group=True, is_locked=True
-    )
-    create_or_get(
-        db, "4100", "Sales - Medicines", "INCOME", "CREDIT",
-        allow_posting=True, parent_id=income.id
-    )
+        code_map[acc["code"]] = account
 
-    # ── 5. EXPENSES ─────────────────────────────────────────────────────────────
-    expenses = create_or_get(
-        db, "5000", "Expenses", "EXPENSE", "DEBIT",
-        allow_posting=False, is_group=True, is_locked=True
-    )
-    create_or_get(
-        db, "5100", "Purchase Cost - Medicines", "EXPENSE", "DEBIT",
-        allow_posting=True, parent_id=expenses.id
-    )
-    create_or_get(
-        db, "5200", "Freight & Clearing Charges", "EXPENSE", "DEBIT",
-        allow_posting=True, parent_id=expenses.id
-    )
+    db.flush()
 
-    # ── Force-fix: Ensure key posting accounts are postable ─────────────────────
-    postable_codes = ['1110', '1200', '2100', '4100', '5100', '2200', '1300', '3100']
-    db.execute(
-        text("""
-            UPDATE chart_of_accounts 
-            SET allow_posting = 1 
-            WHERE code IN :codes
-        """),
-        {"codes": tuple(postable_codes)}
-    )
+    #
+    # PASS 2
+    # Set parent hierarchy
+    #
 
-    # ── Set default control flags (used by event posting) ──────────────────────
-    db.execute(
-        text("""
-            UPDATE chart_of_accounts 
-            SET is_default_control = 1 
-            WHERE code IN ('1200', '2100', '1110')
-        """)
+    for acc in accounts:
+
+        parent_code = acc.get("parent_code")
+
+        if not parent_code:
+            continue
+
+        child = code_map[acc["code"]]
+
+        parent = code_map.get(parent_code)
+
+        if not parent:
+            raise ValueError(
+                f"Parent code '{parent_code}' "
+                f"not found for '{acc['code']}'"
+            )
+
+        child.parent_id = parent.id
+
+    db.flush()
+
+    #
+    # PASS 3
+    # Force control accounts
+    #
+
+    control_codes = [
+        "1110",
+        "1200",
+        "2100"
+    ]
+
+    (
+        db.query(ChartOfAccount).filter(
+            ChartOfAccount.code.in_(control_codes)
+        ).update(
+            {
+                ChartOfAccount.is_default_control: True
+            },
+            synchronize_session=False
+        )
     )
 
     db.commit()
 
-    # ── Final stats ─────────────────────────────────────────────────────────────
-    total_accounts = db.query(func.count(ChartOfAccount.id)).scalar()
-    postable_count = db.query(func.count(ChartOfAccount.id)).filter(
-        ChartOfAccount.allow_posting == True
-    ).scalar()
+    total_accounts = (
+        db.query(
+            func.count(
+                ChartOfAccount.id
+            )
+        )
+        .scalar()
+    )
 
-    print(f"→ Pharma COA seeded/verified: {total_accounts} total accounts")
-    print(f"  → {postable_count} postable accounts ready for GL posting")
+    total_groups = (
+        db.query(
+            func.count(
+                ChartOfAccount.id
+            )
+        )
+        .filter(
+            ChartOfAccount.is_group == True
+        )
+        .scalar()
+    )
+
+    total_postable = (
+        db.query(
+            func.count(
+                ChartOfAccount.id
+            )
+        )
+        .filter(
+            ChartOfAccount.allow_posting == True
+        )
+        .scalar()
+    )
+
+    print("\n" + "=" * 80)
+    print("Master COA Loaded Successfully")
+    print("=" * 80)
+    print(f"Total Accounts : {total_accounts}")
+    print(f"Group Accounts : {total_groups}")
+    print(f"Postable       : {total_postable}")
+    print("=" * 80 + "\n")
 
 
 def run_seed():
     db = SessionLocal()
+
     try:
-        seed_minimal_pharma_coa(db)
+        seed_master_coa(db)
+
+    except Exception:
+        db.rollback()
+        raise
+
     finally:
         db.close()
 

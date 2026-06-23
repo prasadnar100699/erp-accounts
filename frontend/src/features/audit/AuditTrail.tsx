@@ -1,7 +1,6 @@
 
 import React from 'react';
 import { ShieldCheck, Search, Filter, Download, User } from 'lucide-react';
-import { MOCK_AUDIT_TRAIL } from '@/constants';
 
 export const AuditTrail: React.FC = () => {
   return (
@@ -49,7 +48,7 @@ export const AuditTrail: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {MOCK_AUDIT_TRAIL.map((entry) => (
+              {/* {MOCK_AUDIT_TRAIL.map((entry) => (
                 <tr key={entry.id} className="hover:bg-slate-50/50">
                   <td className="px-6 py-4 text-slate-500 font-mono text-xs">{entry.timestamp}</td>
                   <td className="px-6 py-4 font-medium text-slate-800 flex items-center gap-2">
@@ -65,7 +64,7 @@ export const AuditTrail: React.FC = () => {
                   <td className="px-6 py-4 text-slate-500 text-xs italic">{entry.details}</td>
                   <td className="px-6 py-4 text-slate-400 font-mono text-xs">{entry.ipAddress}</td>
                 </tr>
-              ))}
+              ))} */}
             </tbody>
           </table>
         </div>

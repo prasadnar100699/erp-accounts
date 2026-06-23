@@ -10,10 +10,12 @@ from decimal import Decimal
 from pydantic import BaseModel, Field
 import json
 
-from app.api.deps import get_db
+from app.api.deps import get_db, get_current_user
 from app.models.expenses.expense_claim import ExpenseClaim, ExpenseClaimStatus
 from app.integrations.hrms_service import hrms_service, HRMSExpenseClaimSyncError
 from app.core.logging import logger
+from app.services.expense_service import ExpenseService
+from app.schemas.expenses.expense_voucher import ExpenseVoucherCreate
 
 
 # ── Pydantic Schemas ────────────────────────────────────────────────────────
@@ -364,3 +366,14 @@ async def get_expense_claims_statistics(db: Session = Depends(get_db)) -> ClaimS
         logger.error(f"Error generating statistics: {str(e)}")
         raise HTTPException(status_code=500, detail="Failed to generate statistics")
 
+# --- Additional endpoints for manual expense voucher creation (if needed) ---
+
+@router.post("/manual")
+async def create_manual_expense(
+    payload: ExpenseVoucherCreate,
+    db: Session = Depends(get_db),
+    current_user = Depends(get_current_user)
+):
+    service = ExpenseService(db)
+    voucher = await service.create_and_post_manual_expense(payload, current_user.id)
+    return {"success": True, "voucher": voucher}

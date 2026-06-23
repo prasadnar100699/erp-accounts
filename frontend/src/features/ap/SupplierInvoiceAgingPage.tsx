@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import api from '@/lib/api';
 import { Search, Calendar, FileSpreadsheet } from 'lucide-react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useFiscalPeriod } from '../../context/FiscalPeriodContext';
 
 interface InvoiceRecord {
   invoice_number: string;
@@ -27,6 +28,7 @@ interface SupplierInfo {
 const SupplierInvoiceAgingPage: React.FC = () => {
   const { supplier_key } = useParams<{ supplier_key: string }>();
   const navigate = useNavigate();
+  const { currentFiscalPeriod } = useFiscalPeriod();
   const [searchQuery, setSearchQuery] = useState('');
   const [invoiceData, setInvoiceData] = useState<InvoiceRecord[]>([]);
   const [supplierInfo, setSupplierInfo] = useState<SupplierInfo | null>(null);
@@ -45,7 +47,7 @@ const SupplierInvoiceAgingPage: React.FC = () => {
         setLoading(false);
       })
       .catch(() => setLoading(false));
-  }, [supplier_key, selectedDate]);
+  }, [supplier_key, selectedDate, currentFiscalPeriod]);
 
   let filteredData = invoiceData.filter(r =>
     !searchQuery.trim() || r.invoice_number.toLowerCase().includes(searchQuery.trim().toLowerCase())

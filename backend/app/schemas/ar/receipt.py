@@ -14,6 +14,8 @@ from enum import Enum
 class ReceiptModeEnum(str, Enum):
     CASH = "CASH"
     BANK = "BANK"
+    BANK_TRANSFER = "BANK_TRANSFER"
+    UPI = "UPI"
     RTGS = "RTGS"
     NEFT = "NEFT"
     SWIFT = "SWIFT"
@@ -192,6 +194,7 @@ class ReceiptResponse(BaseModel):
     
     # Payment details
     receipt_mode: ReceiptModeEnum
+    payment_type: str = Field(default="AGAINST_INVOICE", description="Payment type: AGAINST_INVOICE, ON_ACCOUNT, or ADVANCE")
     bank_reference: Optional[str]
     
     # Documentation

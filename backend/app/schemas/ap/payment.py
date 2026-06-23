@@ -1,6 +1,7 @@
 # app/schemas/ap/payment.py
 from pydantic import BaseModel, Field
 from typing import Optional
+from decimal import Decimal
 from datetime import datetime
 
 
@@ -31,6 +32,11 @@ class CompletePaymentRequest(BaseModel):
         max_length=500,
         description="Optional remarks about the payment"
     )
+    payment_rate: Optional[Decimal] = Field(
+        default=None,
+        ge=0,
+        description="Exchange rate at the time of payment (for Realized FX calculation)"
+    )
 
     class Config:
         json_schema_extra = {
@@ -38,7 +44,8 @@ class CompletePaymentRequest(BaseModel):
                 "reference_no": "UTR20240215ABC123456",
                 "payment_date": "2024-02-15",
                 "proof_file_path": "/uploads/proofs/payment_slip_2024_001.pdf",
-                "remarks": "Payment executed successfully at bank"
+                "remarks": "Payment executed successfully at bank",
+                "payment_rate": 2985.50
             }
         }
 
@@ -73,6 +80,6 @@ class CompletePaymentResponse(BaseModel):
                 "payment_id": 42,
                 "status": "PAYMENT_SUCCESS",
                 "confirmed_at": "2024-02-15T14:30:00Z",
-                "message": "Payment completed successfully"
+                "message": "Payment completed successfully with invoice state & FX update"
             }
         }

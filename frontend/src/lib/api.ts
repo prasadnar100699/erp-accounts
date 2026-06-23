@@ -1,5 +1,90 @@
+// ──────────────────────────────────────────────────────────────
+// Manual Receipts API functions
+import dayjs from 'dayjs';
+
+export const fetchManualReceipts = async (filters: any) => {
+  try {
+    const params = {};
+    if (filters.dateFrom) params['from'] = dayjs(filters.dateFrom).format('YYYY-MM-DD');
+    if (filters.dateTo)   params['to']   = dayjs(filters.dateTo).format('YYYY-MM-DD');
+    if (filters.search)   params['search'] = filters.search;
+    if (filters.modes?.length)    params['modes'] = filters.modes.join(',');
+    if (filters.ledgerGroups?.length) params['ledger_groups'] = filters.ledgerGroups.join(',');
+    if (filters.status)   params['status'] = filters.status;
+    const response = await api.get('/accounting/manual-receipts', { params });
+    return response.data.receipts || [];
+  } catch (error) {
+    console.error('Failed to fetch manual receipts:', error);
+    throw error;
+  }
+};
+
+export const fetchSummaryCards = async (filters: any) => {
+  try {
+    const params = {};
+    if (filters.dateFrom) params['from'] = dayjs(filters.dateFrom).format('YYYY-MM-DD');
+    if (filters.dateTo)   params['to']   = dayjs(filters.dateTo).format('YYYY-MM-DD');
+    const response = await api.get('/accounting/manual-receipts/summary', { params });
+    return response.data;
+  } catch (error) {
+    console.error('Failed to fetch summary:', error);
+    return {
+      totalMonth: 0,
+      totalToday: 0,
+      byMode: {}
+    };
+  }
+};
+
+export const recordManualReceipt = async (data: any) => {
+  try {
+    const response = await api.post('/accounting/manual-receipts', data);
+    return response.data;
+  } catch (error) {
+    console.error('Failed to record manual receipt:', error);
+    throw error;
+  }
+};
+
+export const reverseReceipt = async (receiptId: string, reason: string) => {
+  try {
+    const response = await api.post(`/accounting/manual-receipts/${receiptId}/reverse`, { reason });
+    return response.data;
+  } catch (error) {
+    console.error('Reverse failed:', error);
+    throw error;
+  }
+};
+
+export const printVoucher = (receiptId: string) => {
+  window.open(`/api/accounting/manual-receipts/${receiptId}/print`, '_blank');
+};
+
+export const downloadPDF = async (receiptId: string) => {
+  try {
+    const response = await api.get(`/accounting/manual-receipts/${receiptId}/pdf`, {
+      responseType: 'blob',
+    });
+    const url = window.URL.createObjectURL(new Blob([response.data]));
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `manual-receipt-${receiptId}.pdf`);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } catch (error) {
+    console.error('PDF download failed:', error);
+    alert('Failed to download PDF');
+  }
+};
+// AR Aging (dynamic)
+export const getARAgingCustomers = (params: any = {}) =>
+  api.get('/ar/aging/customers', { params }).then(res => res.data);
+
+export const getARAgingCustomerInvoices = (clientId: string | number) =>
+  api.get(`/ar/customers/${clientId}`).then(res => res.data.invoices);
 // Fetch AP ledger entries for a supplier (for SupplierLedger)
-export const getSupplierLedger = (supplierId: string | number, params: { company_key?: string, from_date?: string, to_date?: string } = {}) =>
+export const getSupplierLedger = (supplierId: string | number, params: {from_date?: string, to_date?: string } = {}) =>
   api.get(`/ap/suppliers/${supplierId}/ledger`, { params });
 // Fetch banks for a specific invoice (from correct bank_master)
 export const getBanksForInvoice = (invoiceId: string | number) => api.get(`/ap/invoices/${invoiceId}/banks`);
@@ -19,21 +104,63 @@ const getBaseURL = (): string => {
 };
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:8282/api/v1',
+  baseURL: getBaseURL(),
   headers: {
     'Content-Type': 'application/json',
   },
   withCredentials: false,
 });
 
-// Request interceptor - add auth token
+// Request interceptor - add auth token and fiscal_period_id
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('jwt') || localStorage.getItem('token');
+    const token =
+      localStorage.getItem('jwt') ||
+      localStorage.getItem('token') ||
+      localStorage.getItem('access_token');
+
     if (token) {
       config.headers = config.headers ?? {};
       config.headers.Authorization = `Bearer ${token}`;
     }
+
+    // EXISTING fiscal_period_id LOGIC
+    const skipFiscalPeriodEndpoints = [
+      '/fiscal-period/create',
+      '/fiscal-period/switch',
+      '/fiscal-period/list',
+      '/fiscal-period/current',
+      '/fiscal-period/settings',
+      '/fiscal-period/close',
+      '/fiscal-period/reopen',
+    ];
+
+    const isManagementEndpoint =
+      skipFiscalPeriodEndpoints.some((ep) =>
+        config.url?.includes(ep)
+      );
+
+    if (!isManagementEndpoint) {
+      const fiscalPeriodId =
+        localStorage.getItem('current_fiscal_period_id');
+
+      if (fiscalPeriodId && config.url) {
+        const url = new URL(
+          config.url,
+          window.location.origin
+        );
+
+        if (!url.searchParams.has('fiscal_period_id')) {
+          url.searchParams.append(
+            'fiscal_period_id',
+            fiscalPeriodId
+          );
+        }
+
+        config.url = url.pathname + url.search;
+      }
+    }
+
     return config;
   },
   (error) => Promise.reject(error)

@@ -1,20 +1,60 @@
 # app/api/v1/accounting.py
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Body, Request, Path
 from sqlalchemy.orm import Session
 from sqlalchemy import func
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
 from decimal import Decimal
 from typing import List, Optional
-import re
+from app.core.config import settings
 import logging
-from app.api.deps import get_db
+import random
+import string
+# Dependencies
+from app.api.deps import DBSession, CurrentUser, get_db
+
+# Models
+from app.models.audit.accounting_sync_log import AccountingSyncLog
 from app.models.accounting.chart_of_accounts import ChartOfAccount
 from app.models.accounting.general_ledger import GeneralLedgerEntry
+
+from app.models.accounting import (
+    AccountingEvent, 
+    AccountingEventMappingLine, 
+)
+from app.models.accounting.payment_mode import PaymentMode
+
+# Schemas
 from app.schemas.accounting.chart_of_accounts import COACreate, COAUpdate
 from app.schemas.accounting.general_ledger import GeneralLedgerResponse
+from app.schemas.accounting.events import (
+    SalesInvoiceEventRequest,
+    PurchaseInvoiceEventRequest,
+    CustomerPaymentEventRequest,
+    SupplierPaymentEventRequest,
+    ExpenseEventRequest,
+    JournalCreationResponse,
+)
+
+# Services
 from app.services.ledger_service import fetch_general_ledger
+from app.services.accounting.posting_service import PostingService
+from app.services.accounting.event_posting_service import EventPostingService
+from app.services.audit_service import AuditService
+from app.services.ar_service import ARService
+from app.services.ap_ledger_service import APLedgerService
+
+# Other
+from app.models.ar.ar_invoice_state import ARInvoiceState
+from app.models.ap.ap_ledger import APLedger
+from app.models.ap.ap_supplier_account import APSupplierAccount
+from app.models.integration.commercial_invoice import ExternalCommercialInvoice
+from app.models.ap.ap_invoice_state import APInvoiceState
 from sqlalchemy.orm import joinedload
-from app.models.accounting import AccountingEvent, AccountingEventMappingLine
+from app.schemas.accounting.payment_mode import PaymentModeCreate, PaymentModeResponse
+from app.db.sales_db_session import SalesSessionLocal
+from app.db.purchase_db_session import PurchaseSessionLocal
+from sqlalchemy import text
+from app.api.v1.voucher_pdf import voucher_pdf
 
 router = APIRouter(prefix="/accounting", tags=["Accounting"])
 logger = logging.getLogger(__name__)
@@ -24,20 +64,37 @@ logger = logging.getLogger(__name__)
 # --------------------------------------------------------------------------
 def account_has_postings(account_id: int, db: Session) -> bool:
     """Check if account has any posted ledger entries."""
-    return (
+    
+    count = (
         db.query(func.count(GeneralLedgerEntry.id))
         .filter(GeneralLedgerEntry.account_id == account_id)
         .scalar()
-        > 0
     )
+    return count > 0
+
+def make_json_serializable(data):
+    """Convert Decimals and other non-serializable types to str/int"""
+    if isinstance(data, dict):
+        return {k: make_json_serializable(v) for k, v in data.items()}
+    elif isinstance(data, list):
+        return [make_json_serializable(i) for i in data]
+    elif isinstance(data, Decimal):
+        return str(data)
+    elif isinstance(data, (date, datetime)):
+        return data.isoformat()
+    return data
+
 def get_account_balance(account_id: int, db: Session) -> Decimal:
     """Calculate current balance (debit - credit)."""
+    
+    
     result = (
         db.query(func.sum(GeneralLedgerEntry.debit - GeneralLedgerEntry.credit))
         .filter(GeneralLedgerEntry.account_id == account_id)
         .scalar()
     )
     return result or Decimal("0")
+
 def would_create_cycle(account_id: int, new_parent_id: Optional[int], db: Session) -> bool:
     """Detect if changing parent would create a cycle."""
     if new_parent_id is None:
@@ -118,45 +175,98 @@ def calculate_next_code(parent_id: Optional[int], db: Session) -> str:
 # Endpoints - Chart of Accounts
 # --------------------------------------------------------------------------
 @router.get("/coa/tree", response_model=List[dict])
-def get_chart_of_accounts_tree(db: Session = Depends(get_db)):
-    """Return full nested tree of Chart of Accounts."""
-    accounts = db.query(ChartOfAccount).order_by(ChartOfAccount.code).all()
-    # Convert to plain dicts to avoid session issues in recursion
-    account_data = [
-        {
-            "id": a.id,
-            "code": a.code,
-            "name": a.name,
-            "description": a.description,
-            "account_type": a.account_type,
-            "is_group": a.is_group,
-            "currency": a.currency,
-            "is_active": a.is_active,
-            "is_locked": a.is_locked,
-            "parent_id": a.parent_id,
+def get_chart_of_accounts_tree(
+    db: Session = Depends(get_db)
+):
+    """
+    Optimized COA Tree
+    O(n) tree construction
+    Suitable for 5,000+ accounts
+    """
+
+    accounts = (
+        db.query(
+            ChartOfAccount.id,
+            ChartOfAccount.code,
+            ChartOfAccount.name,
+            ChartOfAccount.description,
+            ChartOfAccount.account_type,
+            ChartOfAccount.normal_balance,
+            ChartOfAccount.allow_posting,
+            ChartOfAccount.is_group,
+            ChartOfAccount.is_locked,
+            ChartOfAccount.system_account,
+            ChartOfAccount.is_active,
+            ChartOfAccount.currency,
+            ChartOfAccount.parent_id,
+            ChartOfAccount.is_default_control,
+        )
+        .filter(ChartOfAccount.is_active == True)
+        .order_by(ChartOfAccount.code.asc())
+        .all()
+    )
+
+    if not accounts:
+        return []
+
+    account_map = {}
+    roots = []
+
+    for acc in accounts:
+        account_map[acc.id] = {
+            "id": acc.id,
+            "code": acc.code,
+            "name": acc.name,
+            "description": acc.description,
+            "account_type": acc.account_type,
+            "normal_balance": acc.normal_balance,
+            "allow_posting": acc.allow_posting,
+            "is_group": acc.is_group,
+            "is_locked": acc.is_locked,
+            "system_account": acc.system_account,
+            "is_active": acc.is_active,
+            "currency": acc.currency,
+            "parent_id": acc.parent_id,
+            "is_default_control": acc.is_default_control,
+            "children": []
         }
-        for a in accounts
-    ]
-    def build_tree(nodes: List[dict], parent_id=None) -> List[dict]:
-        tree = []
+
+    for acc in accounts:
+        node = account_map[acc.id]
+
+        if acc.parent_id is None:
+            roots.append(node)
+        else:
+            parent = account_map.get(acc.parent_id)
+
+            if parent:
+                parent["children"].append(node)
+
+    def sort_children(nodes):
+        nodes.sort(key=lambda x: x["code"])
+
         for node in nodes:
-            if node["parent_id"] == parent_id:
-                children = build_tree(nodes, node["id"])
-                if children:
-                    node["children"] = children
-                tree.append(node)
-        return sorted(tree, key=lambda x: x["code"])
-    return build_tree(account_data)
+            if node["children"]:
+                sort_children(node["children"])
+
+    sort_children(roots)
+
+    return roots
+
 @router.get("/coa/next-code")
 def get_next_code(parent_id: Optional[int] = Query(None), db: Session = Depends(get_db)):
     """Calculate next available code based on parent (root or child)."""
     return {"nextCode": calculate_next_code(parent_id, db)}
+
 @router.post("/coa", response_model=dict)
 def create_account(account: COACreate, db: Session = Depends(get_db)):
     """Create new account (root class, group or posting)."""
     # Auto-generate code if not provided
-    if account.code is None:
-        account.code = calculate_next_code(account.parent_id, db)
+    if not account.code:
+        raise HTTPException(
+            status_code=400,
+            detail="Account code is required"
+        )
     # Unique code check
     if db.query(ChartOfAccount).filter(ChartOfAccount.code == account.code).first():
         raise HTTPException(400, "Account code already exists")
@@ -177,82 +287,174 @@ def create_account(account: COACreate, db: Session = Depends(get_db)):
         if account.account_type != parent.account_type:
             raise HTTPException(400, "Child account type must match parent")
     # Currency restrictions (permanent fix)
-    if account.currency is not None and account.currency != "INR":
-        # Only non-INR (foreign) currencies are restricted
-        if account.is_group:
-            raise HTTPException(400, "Group accounts cannot have foreign currency")
-        if account.account_type not in ["Asset", "Liability"]:
-            raise HTTPException(
-                400,
-                f"Only Asset/Liability accounts can have foreign currency ({account.currency}). "
-                "Use 'INR' for Income/Expense/Equity accounts."
-            )
+    # Multi-currency enabled
+    # Any account type may have any currency
+    # Burundi deployment requirement
+    pass
     # Cycle prevention in hierarchy
     if would_create_cycle(0, account.parent_id, db):  # 0 as dummy for new
         raise HTTPException(400, "Selected parent would create a cycle")
-    new_account = ChartOfAccount(**account.dict(exclude_unset=True))
+    # Ensure allow_posting=1 for new bank accounts (ASSET, under Bank Accounts group)
+    parent = None
+    if account.parent_id is not None:
+        parent = db.query(ChartOfAccount).get(account.parent_id)
+    is_bank_account = (
+        account.account_type.upper() == "ASSET"
+        and parent is not None
+        and (parent.code == "1120" or parent.name.lower() == "bank accounts")
+        and not account.is_group
+    )
+    account_data = account.dict(exclude_unset=True)
+    if is_bank_account:
+        account_data["allow_posting"] = True
+    new_account = ChartOfAccount(**account_data)
     db.add(new_account)
     db.commit()
     db.refresh(new_account)
     return new_account.to_dict(include_children=False)
+    
 @router.patch("/coa/{account_id}", response_model=dict)
-def update_account(account_id: int, updates: COAUpdate, db: Session = Depends(get_db)):
-    """Update existing account with strict business rules."""
+def update_account(
+    account_id: int,
+    updates: COAUpdate,
+    db: DBSession,
+    current_user: CurrentUser,
+    request: Request = None,
+    audit_service: AuditService = Depends(lambda db=Depends(get_db): AuditService(db))
+):
+    """
+    Update Chart of Account with cascade code update and full audit logging.
+    """
     account = db.query(ChartOfAccount).filter(ChartOfAccount.id == account_id).first()
     if not account:
-        raise HTTPException(404, "Account not found")
-    if account.is_locked:
-        raise HTTPException(400, "Cannot modify locked account")
-    if not account.is_active:
-        raise HTTPException(400, "Cannot modify inactive account")
+        raise HTTPException(status_code=404, detail="Account not found")
+
     update_data = updates.dict(exclude_unset=True)
+    old_code = account.code
+
+    old_values = {
+        k: getattr(account, k)
+        for k in update_data.keys()
+        if hasattr(account, k)
+    }
+
+    # ====================== VALIDATIONS ======================
     has_postings = account_has_postings(account_id, db)
-    # Immutable fields after postings
+
     if "account_type" in update_data and update_data["account_type"] != account.account_type:
         if has_postings:
             raise HTTPException(400, "Cannot change account type after postings exist")
-    if "currency" in update_data and update_data["currency"] != account.currency:
-        if has_postings:
-            raise HTTPException(400, "Cannot change currency after postings exist")
-    # Parent change restrictions
+
     if "parent_id" in update_data and update_data["parent_id"] != account.parent_id:
         if has_postings:
             raise HTTPException(400, "Cannot move account after postings exist")
         new_parent_id = update_data["parent_id"]
         if new_parent_id is not None:
-            new_parent = db.query(ChartOfAccount).get(new_parent_id)
-            if not new_parent or not new_parent.is_group:
-                raise HTTPException(400, "New parent must be a group account")
+            new_parent = db.query(ChartOfAccount).filter(ChartOfAccount.id == new_parent_id).first()
+            if not new_parent:
+                raise HTTPException(400, "Parent account not found")
+            if not new_parent.is_group:
+                raise HTTPException(400, "Parent must be a group account")
             if new_parent.account_type != account.account_type:
-                raise HTTPException(400, "New parent must have same account type")
-        if would_create_cycle(account_id, new_parent_id, db):
-            raise HTTPException(400, "Cannot move: would create cyclic relationship")
-    # Prevent converting leaf → group if used
+                raise HTTPException(400, "Parent must have same account type")
+
     if "is_group" in update_data and update_data["is_group"] != account.is_group:
-        if update_data["is_group"] and has_postings: # leaf → group
+        if update_data["is_group"] and has_postings:
             raise HTTPException(400, "Cannot convert posting account to group after entries exist")
-    # Currency rules on update
-    if "currency" in update_data and update_data["currency"] is not None:
-        if account.is_group:
-            raise HTTPException(400, "Group accounts cannot have specific currency")
-        if account.account_type not in ["Asset", "Liability"]:
-            raise HTTPException(400, "Only Asset/Liability accounts can have foreign currency")
-    # Code uniqueness
-    if "code" in update_data and update_data["code"] != account.code:
-        if db.query(ChartOfAccount).filter(
-            ChartOfAccount.code == update_data["code"],
-            ChartOfAccount.id != account_id,
-        ).first():
-            raise HTTPException(400, "Account code already exists")
-    # Apply updates
+
+    # ====================== CODE CHANGE ======================
+    code_changed = False
+    new_code = None
+    if "code" in update_data and update_data["code"] != old_code:
+        code_changed = True
+        new_code = update_data["code"]
+
+        existing = db.query(ChartOfAccount).filter(
+            ChartOfAccount.code == new_code,
+            ChartOfAccount.id != account_id
+        ).first()
+        if existing:
+            raise HTTPException(400, f"Account code '{new_code}' already exists")
+
+    # ====================== APPLY UPDATES ======================
     for key, value in update_data.items():
         setattr(account, key, value)
+
     db.commit()
     db.refresh(account)
+
+    # ====================== AUDIT LOG ======================
+    audit_service.log(
+        user_id=current_user.get("id") if isinstance(current_user, dict) else getattr(current_user, 'id', 0),
+        action="UPDATE",
+        entity_type="chart_of_accounts",
+        entity_id=account_id,
+        old_value=old_values,
+        new_value=update_data,
+        description=f"Updated COA: {old_code} → {account.code}" if code_changed else f"Updated COA {account.code}"
+    )
+
+    # ====================== CASCADE CODE UPDATE ======================
+    if code_changed and new_code:
+        events_updated = db.query(AccountingEvent).filter(
+            AccountingEvent.event_code == old_code
+        ).update({
+            "event_code": new_code,
+            "updated_at": datetime.utcnow(),
+            "updated_by": current_user.get("id") if isinstance(current_user, dict) else getattr(current_user, 'id', None)
+        })
+
+        mappings_updated = db.query(AccountingEventMappingLine).filter(
+            AccountingEventMappingLine.source_field == old_code
+        ).update({
+            "source_field": new_code,
+            "updated_at": datetime.utcnow(),
+            "updated_by": current_user.get("id") if isinstance(current_user, dict) else getattr(current_user, 'id', None)
+        })
+
+        db.commit()
+
+        if events_updated > 0 or mappings_updated > 0:
+            audit_service.log(
+                user_id=current_user.get("id") if isinstance(current_user, dict) else getattr(current_user, 'id', 0),
+                action="CASCADE_UPDATE",
+                entity_type="accounting_event",
+                entity_id=account_id,
+                old_value={"event_code": old_code},
+                new_value={"event_code": new_code},
+                description=f"Cascaded code change from COA {account_id}: {old_code} → {new_code}. "
+                           f"Updated {events_updated} events and {mappings_updated} mappings."
+            )
+
     return account.to_dict(include_children=False)
-# --------------------------------------------------------------------------
-# Other COA Actions
-# --------------------------------------------------------------------------
+
+
+@router.delete("/coa/{account_id}")
+def delete_account(
+    account_id: int,
+    db: Session = Depends(get_db)
+):
+    account = (
+        db.query(ChartOfAccount)
+        .filter(ChartOfAccount.id == account_id)
+        .first()
+    )
+
+    if not account:
+        raise HTTPException(
+            status_code=404,
+            detail="Account not found"
+        )
+
+    account.is_active = False
+
+    db.commit()
+
+    return {
+        "success": True,
+        "message": "Account deactivated successfully"
+    }
+            
 @router.post("/coa/{account_id}/toggle-active")
 def toggle_active(account_id: int, db: Session = Depends(get_db)):
     """Toggle account active/inactive status with balance check."""
@@ -268,616 +470,94 @@ def toggle_active(account_id: int, db: Session = Depends(get_db)):
     account.is_active = not account.is_active
     db.commit()
     return {"is_active": account.is_active}
-@router.post("/coa/{account_id}/lock")
-def lock_account(account_id: int, db: Session = Depends(get_db)):
-    """Lock account to prevent future modifications."""
-    account = db.query(ChartOfAccount).filter(ChartOfAccount.id == account_id).first()
-    if not account:
-        raise HTTPException(404, "Account not found")
-    if account.is_locked:
-        raise HTTPException(400, "Account already locked")
-    account.is_locked = True
-    db.commit()
-    return {"is_locked": True}
-@router.post("/coa/reorder")
-def reorder_accounts(reorder_data: List[dict], db: Session = Depends(get_db)):
-    """Bulk update parent_id (and potentially order) for drag & drop."""
-    for item in reorder_data:
-        account = db.query(ChartOfAccount).filter(ChartOfAccount.id == item["id"]).first()
-        if account:
-            account.parent_id = item.get("parent_id")
-            # If you later add sort_order column:
-            # account.sort_order = item.get("order")
-    db.commit()
-    return {"status": "reordered"}
-# --------------------------------------------------------------------------
-# General Ledger View
-# --------------------------------------------------------------------------
-@router.get(
-    "/general-ledger/{account_id}",
-    response_model=GeneralLedgerResponse
-)
-def get_general_ledger_view(
+
+
+@router.post("/coa/{account_id}/toggle-lock")
+def toggle_lock(
     account_id: int,
-    start_date: Optional[datetime] = Query(None),
-    end_date: Optional[datetime] = Query(None),
-    period: str = Query("current_fiscal", description="Options: current_fiscal, last_30, last_quarter, custom"),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db)
 ):
-    try:
-        print(f"Fetching ledger for account_id={account_id}, period={period}")  # ← log
+    account = (
+        db.query(ChartOfAccount)
+        .filter(ChartOfAccount.id == account_id)
+        .first()
+    )
 
-        fiscal_year_start = datetime(2025, 4, 1)  # Make sure this matches your FY
-
-        if period == "last_30":
-            start_date = datetime.now() - timedelta(days=30)
-        elif period == "last_quarter":
-            start_date = datetime.now() - timedelta(days=90)
-
-        data = fetch_general_ledger(
-            db=db,
-            account_id=account_id,
-            start_date=start_date,
-            end_date=end_date,
-            fiscal_year_start=fiscal_year_start if period == "current_fiscal" else None,
-        )
-
-        print(f"Ledger data fetched successfully: {len(data['entries']) if data and 'entries' in data else 'no entries'} entries")
-        return data
-
-    except HTTPException:
-        # Let explicit HTTP errors (404, 400, etc.) propagate
-        raise
-    except Exception as e:
-        import traceback
-        print("Error in get_general_ledger_view:")
-        traceback.print_exc()
+    if not account:
         raise HTTPException(
-            status_code=500,
-            detail=f"Internal server error: {str(e)}"   # ← more helpful during dev
+            status_code=404,
+            detail="Account not found"
         )
 
+    account.is_locked = not account.is_locked
 
-# ────────────────────────────────────────────────────────────────────────────
-# JOURNAL ENTRIES RETRIEVAL
-# ────────────────────────────────────────────────────────────────────────────
-
-@router.get("/journals", response_model=dict)
-def get_journals(
-    limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
-    is_posted: bool = Query(None),
-    is_system_generated: bool = Query(None),
-    reference_type: str = Query(None),
-    db: Session = Depends(get_db),
-):
-    """
-    Get list of all journal entries with optional filtering.
-    
-    Query parameters:
-    - limit: Number of results (default 100)
-    - offset: Skip N results (default 0)
-    - is_posted: Filter by posted status
-    - is_system_generated: Filter by system/manual journals
-    - reference_type: Filter by transaction type (SALES_INVOICE, PURCHASE_INVOICE, etc.)
-    """
-    try:
-        from app.models.accounting import JournalEntry
-        
-        query = db.query(JournalEntry)
-        
-        # Apply filters
-        if is_posted is not None:
-            query = query.filter(JournalEntry.is_posted == is_posted)
-        if is_system_generated is not None:
-            query = query.filter(JournalEntry.is_system_generated == is_system_generated)
-        if reference_type:
-            query = query.filter(JournalEntry.reference_type == reference_type)
-        
-        # Count total
-        total = query.count()
-        
-        # Order by date descending and paginate
-        journals = query.order_by(JournalEntry.date.desc()).offset(offset).limit(limit).all()
-        
-        # Format response
-        data = [
-            {
-                "id": j.id,
-                "date": j.date.isoformat(),
-                "description": j.description,
-                "reference_type": j.reference_type,
-                "reference_id": j.reference_id,
-                "is_posted": j.is_posted,
-                "is_system_generated": j.is_system_generated,
-                "posted_at": j.posted_at.isoformat() if j.posted_at else None,
-                "posted_by": j.posted_by,
-            }
-            for j in journals
-        ]
-        
-        return {
-            "data": data,
-            "total": total,
-            "limit": limit,
-            "offset": offset
-        }
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.get("/journals/{journal_id}", response_model=dict)
-def get_journal_detail(
-    journal_id: int,
-    db: Session = Depends(get_db),
-):
-    """
-    Get full details of a journal entry including all lines.
-    """
-    try:
-        from app.models.accounting import JournalEntry, JournalLine
-        
-        journal = db.query(JournalEntry).filter_by(id=journal_id).first()
-        if not journal:
-            raise HTTPException(404, f"Journal {journal_id} not found")
-        
-        return {
-            "id": journal.id,
-            "date": journal.date.isoformat(),
-            "description": journal.description,
-            "reference_type": journal.reference_type,
-            "reference_id": journal.reference_id,
-            "is_posted": journal.is_posted,
-            "is_system_generated": journal.is_system_generated,
-            "posted_at": journal.posted_at.isoformat() if journal.posted_at else None,
-            "posted_by": journal.posted_by,
-            "lines": [
-                {
-                    "id": line.id,
-                    "account_id": line.account_id,
-                    "account_code": line.account.code if line.account else None,
-                    "account_name": line.account.name if line.account else None,
-                    "debit": float(line.debit),
-                    "credit": float(line.credit),
-                    "description": line.line_description,
-                }
-                for line in journal.lines
-            ]
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-# ────────────────────────────────────────────────────────────────────────────
-# AUTOMATIC JOURNAL CREATION FROM EVENTS
-# ────────────────────────────────────────────────────────────────────────────
-# These endpoints receive events from external services (Sales, Purchase, AR, AP, etc.)
-# and automatically create + post journal entries to the general ledger.
-# ────────────────────────────────────────────────────────────────────────────
-
-from app.services.accounting.journal_service import JournalService
-from app.schemas.accounting.events import (
-    SalesInvoiceEventRequest,
-    PurchaseInvoiceEventRequest,
-    CustomerPaymentEventRequest,
-    SupplierPaymentEventRequest,
-    ExpenseEventRequest,
-    JournalCreationResponse,
-)
-
-
-@router.post("/events/sales-invoice", response_model=JournalCreationResponse, status_code=201)
-def receive_sales_invoice_event(
-    event: SalesInvoiceEventRequest,
-    db: Session = Depends(get_db)
-):
-    """
-    Receive sales invoice event and auto-create journal.
-    
-    Automatically creates:
-    - Dr Accounts Receivable (AR)
-    - Cr Sales Revenue
-    - Cr Output Tax (if applicable)
-    
-    Then posts the journal to the general ledger.
-    """
-    try:
-        service = JournalService(db)
-        result = service.create_sales_invoice_journal(
-            invoice_id=event.invoice_id,
-            invoice_no=event.invoice_no,
-            invoice_date=event.invoice_date,
-            client_name=event.client_name,
-            invoice_amount=event.invoice_amount,
-            tax_amount=event.tax_amount,
-            ar_account_id=event.ar_account_id,
-            revenue_account_id=event.revenue_account_id,
-            tax_account_id=event.tax_account_id,
-            auto_post=event.auto_post
-        )
-        return JournalCreationResponse(**result)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@router.post("/events/purchase-invoice", response_model=JournalCreationResponse, status_code=201)
-def receive_purchase_invoice_event(
-    event: PurchaseInvoiceEventRequest,
-    db: Session = Depends(get_db)
-):
-    """
-    Receive purchase invoice event and auto-create journal.
-    
-    Automatically creates:
-    - Dr Inventory/Expense
-    - Dr Input Tax (if applicable)
-    - Cr Accounts Payable (AP)
-    
-    Then posts the journal to the general ledger.
-    """
-    try:
-        service = JournalService(db)
-        result = service.create_purchase_invoice_journal(
-            purchase_id=event.purchase_id,
-            purchase_no=event.purchase_no,
-            purchase_date=event.purchase_date,
-            supplier_name=event.supplier_name,
-            purchase_amount=event.purchase_amount,
-            tax_amount=event.tax_amount,
-            expense_account_id=event.expense_account_id,
-            ap_account_id=event.ap_account_id,
-            tax_account_id=event.tax_account_id,
-            auto_post=event.auto_post
-        )
-        return JournalCreationResponse(**result)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@router.post("/events/customer-payment", response_model=JournalCreationResponse, status_code=201)
-def receive_customer_payment_event(
-    event: CustomerPaymentEventRequest,
-    db: Session = Depends(get_db)
-):
-    """
-    Receive customer payment event and auto-create journal.
-    
-    Automatically creates:
-    - Dr Cash/Bank
-    - Cr Accounts Receivable (AR)
-    
-    Then posts the journal to the general ledger.
-    """
-    try:
-        service = JournalService(db)
-        result = service.create_customer_payment_journal(
-            payment_id=event.payment_id,
-            receipt_no=event.receipt_no,
-            payment_date=event.payment_date,
-            client_name=event.client_name,
-            payment_amount=event.payment_amount,
-            payment_mode=event.payment_mode.value,
-            bank_account_id=event.bank_account_id,
-            ar_account_id=event.ar_account_id,
-            auto_post=event.auto_post
-        )
-        return JournalCreationResponse(**result)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@router.post("/events/supplier-payment", response_model=JournalCreationResponse, status_code=201)
-def receive_supplier_payment_event(
-    event: SupplierPaymentEventRequest,
-    db: Session = Depends(get_db)
-):
-    """
-    Receive supplier payment event and auto-create journal.
-    
-    Automatically creates:
-    - Dr Accounts Payable (AP)
-    - Cr Bank/Cash
-    
-    Then posts the journal to the general ledger.
-    """
-    try:
-        service = JournalService(db)
-        result = service.create_supplier_payment_journal(
-            payment_id=event.payment_id,
-            payment_no=event.payment_no,
-            payment_date=event.payment_date,
-            supplier_name=event.supplier_name,
-            payment_amount=event.payment_amount,
-            payment_mode=event.payment_mode.value,
-            bank_account_id=event.bank_account_id,
-            ap_account_id=event.ap_account_id,
-            auto_post=event.auto_post
-        )
-        return JournalCreationResponse(**result)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@router.post("/events/expense", response_model=JournalCreationResponse, status_code=201)
-def receive_expense_event(
-    event: ExpenseEventRequest,
-    db: Session = Depends(get_db)
-):
-    """
-    Receive expense event and auto-create journal.
-    
-    Automatically creates:
-    - Dr Expense
-    - Cr Bank/Cash
-    
-    Then posts the journal to the general ledger.
-    """
-    try:
-        service = JournalService(db)
-        result = service.create_expense_journal(
-            expense_id=event.expense_id,
-            expense_no=event.expense_no,
-            expense_date=event.expense_date,
-            description=event.description,
-            expense_amount=event.expense_amount,
-            expense_account_id=event.expense_account_id,
-            bank_account_id=event.bank_account_id,
-            auto_post=event.auto_post
-        )
-        return JournalCreationResponse(**result)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-# --------------------------------------------------------------------------
-# Accounting Event Mapping Endpoints
-# --------------------------------------------------------------------------
-
-from app.models.accounting import AccountingEventMapping
-from app.schemas.accounting.event_mapping import (
-    AccountingEventMappingCreate,
-    AccountingEventMappingUpdate,
-    AccountingEventMappingResponse,
-    AccountingEventMappingDetailedResponse,
-    EventMappingListResponse,
-    PaymentModeLedgerCreate,
-    PaymentModeLedgerResponse,
-)
-from app.schemas.accounting.payment_mode import PaymentModeCreate
-
-
-@router.get("/event-mappings", response_model=EventMappingListResponse)
-def get_event_mappings(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(10, ge=1, le=100),
-    event_type: Optional[str] = Query(None),
-    is_active: Optional[bool] = Query(None),
-    db: Session = Depends(get_db)
-):
-    """
-    Get list of accounting event mappings with filtering and pagination.
-    
-    Query Parameters:
-    - page: Page number (1-indexed)
-    - page_size: Items per page
-    - event_type: Filter by event type (optional)
-    - is_active: Filter by active status (optional)
-    """
-    query = db.query(AccountingEventMapping)
-    
-    if event_type:
-        query = query.filter(AccountingEventMapping.event_type.ilike(f"%{event_type}%"))
-    
-    if is_active is not None:
-        query = query.filter(AccountingEventMapping.is_active == is_active)
-    
-    # Get total count before pagination
-    total = query.count()
-    
-    # Apply pagination
-    mappings = query.offset((page - 1) * page_size).limit(page_size).all()
-    
-    return EventMappingListResponse(
-        total=total,
-        page=page,
-        page_size=page_size,
-        data=[AccountingEventMappingResponse.from_orm(m) for m in mappings]
-    )
-
-
-@router.get("/event-mappings/{mapping_id}", response_model=AccountingEventMappingDetailedResponse)
-def get_event_mapping(
-    mapping_id: int,
-    db: Session = Depends(get_db)
-):
-    """Get a specific event mapping with account details."""
-    mapping = db.query(AccountingEventMapping).filter(
-        AccountingEventMapping.id == mapping_id
-    ).first()
-    
-    if not mapping:
-        raise HTTPException(status_code=404, detail="Event mapping not found")
-    
-    # Build detailed response with account information
-    return AccountingEventMappingDetailedResponse(
-        id=mapping.id,
-        event_type=mapping.event_type,
-        debit_account_id=mapping.debit_account_id,
-        credit_account_id=mapping.credit_account_id,
-        tertiary_account_id=mapping.tertiary_account_id,
-        description=mapping.description,
-        is_active=mapping.is_active,
-        created_at=mapping.created_at,
-        updated_at=mapping.updated_at,
-        created_by=mapping.created_by,
-        updated_by=mapping.updated_by,
-        debit_account=mapping.debit_account.to_dict() if mapping.debit_account else None,
-        credit_account=mapping.credit_account.to_dict() if mapping.credit_account else None,
-        tertiary_account=mapping.tertiary_account.to_dict() if mapping.tertiary_account else None,
-    )
-
-
-@router.post("/event-mappings", response_model=AccountingEventMappingResponse, status_code=201)
-def create_event_mapping(
-    mapping: AccountingEventMappingCreate,
-    db: Session = Depends(get_db)
-):
-    """
-    Create a new accounting event mapping.
-    
-    Maps a business event type (e.g., SALES_INVOICE) to its ledger accounts.
-    This eliminates hardcoded account codes from application logic.
-    """
-    # Check if mapping already exists for this event type
-    existing = db.query(AccountingEventMapping).filter(
-        AccountingEventMapping.event_type == mapping.event_type.upper()
-    ).first()
-    
-    if existing:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Mapping already exists for event type: {mapping.event_type}"
-        )
-    
-    # Verify all account IDs exist
-    for account_id in [mapping.debit_account_id, mapping.credit_account_id, mapping.tertiary_account_id]:
-        if account_id:
-            account = db.query(ChartOfAccount).filter(ChartOfAccount.id == account_id).first()
-            if not account:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Account with ID {account_id} not found"
-                )
-    
-    # Create new mapping
-    new_mapping = AccountingEventMapping(
-        event_type=mapping.event_type.upper(),
-        debit_account_id=mapping.debit_account_id,
-        credit_account_id=mapping.credit_account_id,
-        tertiary_account_id=mapping.tertiary_account_id,
-        description=mapping.description,
-        is_active=mapping.is_active,
-    )
-    
-    db.add(new_mapping)
-    db.commit()
-    db.refresh(new_mapping)
-    
-    return AccountingEventMappingResponse.from_orm(new_mapping)
-
-
-@router.put("/event-mappings/{mapping_id}", response_model=AccountingEventMappingResponse)
-def update_event_mapping(
-    mapping_id: int,
-    updates: AccountingEventMappingUpdate,
-    db: Session = Depends(get_db)
-):
-    """Update an existing event mapping."""
-    mapping = db.query(AccountingEventMapping).filter(
-        AccountingEventMapping.id == mapping_id
-    ).first()
-    
-    if not mapping:
-        raise HTTPException(status_code=404, detail="Event mapping not found")
-    
-    # Verify new account IDs if provided
-    update_data = updates.dict(exclude_unset=True)
-    for field in ["debit_account_id", "credit_account_id", "tertiary_account_id"]:
-        if field in update_data and update_data[field]:
-            account = db.query(ChartOfAccount).filter(
-                ChartOfAccount.id == update_data[field]
-            ).first()
-            if not account:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Account with ID {update_data[field]} not found"
-                )
-    
-    # Update fields
-    for field, value in update_data.items():
-        setattr(mapping, field, value)
-    
-    mapping.updated_at = datetime.utcnow()
-    db.commit()
-    db.refresh(mapping)
-    
-    return AccountingEventMappingResponse.from_orm(mapping)
-
-
-@router.delete("/event-mappings/{mapping_id}", status_code=204)
-def delete_event_mapping(
-    mapping_id: int,
-    db: Session = Depends(get_db)
-):
-    """Delete an event mapping."""
-    mapping = db.query(AccountingEventMapping).filter(
-        AccountingEventMapping.id == mapping_id
-    ).first()
-    
-    if not mapping:
-        raise HTTPException(status_code=404, detail="Event mapping not found")
-    
-    db.delete(mapping)
     db.commit()
 
+    return {
+        "success": True,
+        "is_locked": account.is_locked,
+        "message": (
+            "Account locked"
+            if account.is_locked
+            else "Account unlocked"
+        )
+    }
 
-# --------------------------------------------------------------------------
-# Payment Mode Ledger Mapping Endpoints
-# --------------------------------------------------------------------------
 
-from app.models.accounting.payment_mode import PaymentMode
-from app.core.exceptions import ValidationError, RecordNotFoundError
-
-
-@router.get("/payment-modes", response_model=list[PaymentModeLedgerResponse])
-def get_payment_modes(
-    db: Session = Depends(get_db)
-):
+@router.get("/payment-modes", response_model=list[PaymentModeResponse])
+def get_payment_modes(db: Session = Depends(get_db)):
     """
-    Get all payment modes with their ledger account mappings.
+    Get all payment modes with ledger account mappings.
     
     Returns:
-        List of all payment modes including ledger account details if mapped
+        List of all payment modes including their ledger account mappings
     """
     try:
         modes = db.query(PaymentMode).all()
         logger.info(f"Retrieved {len(modes)} payment modes")
-        return [PaymentModeLedgerResponse.from_orm(m) for m in modes]
+        return modes
     except Exception as e:
         logger.error(f"Error fetching payment modes: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to fetch payment modes: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to fetch payment modes: {str(e)}"
+        )
 
 
-@router.post("/payment-modes", response_model=PaymentModeLedgerResponse, status_code=201)
+@router.post("/payment-modes", response_model=PaymentModeResponse, status_code=201)
 def create_payment_mode(
-    payload: PaymentModeCreate,
+    data: PaymentModeCreate,
     db: Session = Depends(get_db)
 ):
     """
     Create a new payment mode with optional ledger account mapping.
     
     Args:
-        payload: Payment mode data with name, description, and optional ledger_account_id
-        
+        data: Payment mode creation data (name, description, optional ledger_account_id)
+    
     Returns:
         Created payment mode
     """
     try:
-        name = payload.name
-        
         # Check if mode already exists
-        existing = db.query(PaymentMode).filter_by(name=name).first()
+        existing = db.query(PaymentMode).filter(PaymentMode.name == data.name).first()
         if existing:
-            raise ValidationError(f"Payment mode '{name}' already exists")
+            raise HTTPException(
+                status_code=400,
+                detail=f"Payment mode '{data.name}' already exists"
+            )
         
-        # Create mode
+        # Verify ledger account exists if provided
+        ledger_account_id = getattr(data, 'ledger_account_id', None)
+        if ledger_account_id:
+            account = db.query(ChartOfAccount).filter(ChartOfAccount.id == ledger_account_id).first()
+            if not account:
+                raise HTTPException(status_code=400, detail="Ledger account not found")
+        
         mode = PaymentMode(
-            name=name,
-            description=payload.description or None,
+            name=data.name,
+            description=getattr(data, 'description', None),
+            ledger_account_id=ledger_account_id,
             is_active=True
         )
         db.add(mode)
@@ -885,132 +565,51 @@ def create_payment_mode(
         db.refresh(mode)
         
         logger.info(f"Created payment mode: {mode.name} (ID: {mode.id})")
-        return PaymentModeLedgerResponse.from_orm(mode)
-    except ValidationError:
-        db.rollback()
+        return mode
+    except HTTPException:
         raise
     except Exception as e:
         db.rollback()
         logger.error(f"Error creating payment mode: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to create payment mode: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to create payment mode: {str(e)}"
+        )
 
 
-@router.put("/payment-modes/{mode_id}/ledger", response_model=PaymentModeLedgerResponse)
+@router.put("/payment-modes/{mode_id}/ledger", response_model=PaymentModeResponse)
 def update_payment_mode_ledger(
     mode_id: int,
-    update: PaymentModeLedgerCreate,
+    update: dict,
     db: Session = Depends(get_db)
 ):
     """
     Update the ledger account mapping for a payment mode.
     
-    This links a payment method (e.g., Cash, Bank Transfer) to its
-    corresponding general ledger account for automatic posting.
-    
-    Args:
-        mode_id: Payment mode ID
-        update: Update payload with ledger_account_id
-        
-    Returns:
-        Updated payment mode
+    Parameters:
+    - mode_id: Payment mode ID
+    - ledger_account_id: Chart of Accounts ID to map
     """
-    try:
-        mode = db.query(PaymentMode).filter(PaymentMode.id == mode_id).first()
-        
-        if not mode:
-            raise RecordNotFoundError(f"Payment mode {mode_id} not found")
-        
-        # Verify account exists if provided
-        if update.ledger_account_id:
-            account = db.query(ChartOfAccount).filter(
-                ChartOfAccount.id == update.ledger_account_id
-            ).first()
-            if not account:
-                raise ValidationError(f"Account with ID {update.ledger_account_id} not found")
-            
-            # Warn if not postable, but allow the mapping anyway
-            if not account.allow_posting:
-                logger.warning(
-                    f"Payment mode '{mode.name}' mapped to non-postable account '{account.name}' ({account.code}). "
-                    f"This may cause issues during GL posting."
-                )
-            
-            # Type validation: should be Bank, Cash, or Current account
-            account_type = (account.account_type or "").lower()
-            if not any(t in account_type for t in ["bank", "cash", "current"]):
-                logger.warning(
-                    f"Account '{account.name}' type is '{account_type}' - "
-                    f"normally should be Bank/Cash/Current for payment mode"
-                )
-        
-        old_ledger_id = mode.ledger_account_id
-        mode.ledger_account_id = update.ledger_account_id
-        mode.updated_at = datetime.utcnow()
-        db.commit()
-        db.refresh(mode)
-        
-        logger.info(
-            f"Updated payment mode '{mode.name}' ledger: {old_ledger_id} → {update.ledger_account_id}"
-        )
-        return PaymentModeLedgerResponse.from_orm(mode)
-    except (ValidationError, RecordNotFoundError):
-        raise
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error updating payment mode ledger: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to update payment mode: {str(e)}")
+    mode = db.query(PaymentMode).filter(PaymentMode.id == mode_id).first()
+    
+    if not mode:
+        raise HTTPException(status_code=404, detail="Payment mode not found")
+    
+    ledger_account_id = update.get("ledger_account_id")
+    
+    if ledger_account_id:
+        # Verify account exists
+        account = db.query(ChartOfAccount).filter(ChartOfAccount.id == ledger_account_id).first()
+        if not account:
+            raise HTTPException(status_code=400, detail="Ledger account not found")
+    
+    mode.ledger_account_id = ledger_account_id
+    mode.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(mode)
+    
+    return mode
 
-
-@router.post("/payment-modes/seed", status_code=201)
-def seed_default_payment_modes(db: Session = Depends(get_db)):
-    """
-    Initialize default payment modes (idempotent).
-    
-    Creates standard payment modes if they don't exist.
-    Does NOT automatically map ledger accounts - admin must do that.
-    
-    Returns:
-        dict with created count and total modes
-    """
-    try:
-        default_modes = [
-            ("Cash", "Payment by cash/currency"),
-            ("Cheque", "Payment by cheque"),
-            ("Bank Transfer", "Payment via bank transfer (NEFT/RTGS/IMPS)"),
-            ("Demand Draft", "Payment by demand draft"),
-            ("UPI", "Payment via UPI (Unified Payments Interface)"),
-            ("Credit Card", "Payment via credit card"),
-        ]
-        
-        created_count = 0
-        for mode_name, mode_desc in default_modes:
-            existing = db.query(PaymentMode).filter_by(name=mode_name).first()
-            if not existing:
-                mode = PaymentMode(
-                    name=mode_name,
-                    description=mode_desc,
-                    is_active=True
-                )
-                db.add(mode)
-                created_count += 1
-        
-        db.commit()
-        
-        total_modes = db.query(PaymentMode).filter_by(is_active=True).count()
-        
-        logger.info(
-            f"Seeded payment modes: created {created_count}, total active: {total_modes}"
-        )
-        
-        return {
-            "message": "Default payment modes initialized",
-            "created": created_count,
-            "total": total_modes,
-        }
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error seeding payment modes: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to seed payment modes: {str(e)}")
 
 
 # --------------------------------------------------------------------------
@@ -1053,6 +652,7 @@ def post_event(
     """
     try:
         engine = PostingEngine(db)
+        auto_post = getattr(payload, 'auto_post', False)
         result = engine.post_event(
             event_type=payload.event_type,
             reference_id=payload.reference_id,
@@ -1064,7 +664,7 @@ def post_event(
             amount=payload.amount,
             event_data=payload.event_data,
             description=payload.description or f"{payload.event_type} - {payload.reference_number}",
-            auto_post=payload.auto_post,
+            auto_post=auto_post,
             created_by=0  # TODO: Get from auth context
         )
         
@@ -1302,9 +902,733 @@ def get_chart_of_accounts(
                 "description": a.description,
                 "account_type": a.account_type,
                 "is_group": a.is_group,
+                "allow_posting": a.allow_posting,
                 "currency": a.currency,
                 "is_active": a.is_active,
             }
             for a in accounts
+        ]
+    }
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# ACCOUNT BALANCE ENDPOINT
+# ────────────────────────────────────────────────────────────────────────────
+@router.get("/accounts/balances")
+def get_account_balances(
+    account_ids: str = Query(..., description="Comma-separated account IDs"),
+    db: Session = Depends(get_db)
+):
+    ids = [int(i.strip()) for i in account_ids.split(",") if i.strip().isdigit()]
+    if not ids:
+        return {"balances": {}}
+
+    balances = (
+        db.query(
+            GeneralLedgerEntry.account_id,
+            func.sum(GeneralLedgerEntry.debit - GeneralLedgerEntry.credit).label("balance")
+        )
+        .filter(GeneralLedgerEntry.account_id.in_(ids))
+        .group_by(GeneralLedgerEntry.account_id)
+        .all()
+    )
+
+    result = {str(acc_id): float(bal or 0) for acc_id, 
+    bal in balances}
+    
+    # Zero for accounts with no entries
+    for aid in ids:
+        if str(aid) not in result:
+            result[str(aid)] = 0.0
+
+    return {"balances": result}
+
+# ────────────────────────────────────────────────────────────────────────────
+# FLAT CHART OF ACCOUNTS ENDPOINT
+# ────────────────────────────────────────────────────────────────────────────
+@router.get("/coa/flat")
+def get_coa_flat(
+    is_active: bool = True,
+    fiscal_period_id: int | None = None,
+    db: Session = Depends(get_db)
+):
+    query = db.query(ChartOfAccount).filter(
+        ChartOfAccount.is_active == is_active
+    )
+
+    accounts = query.order_by(
+        ChartOfAccount.code
+    ).all()
+
+    balance_query = (
+        db.query(
+            GeneralLedgerEntry.account_id,
+            func.coalesce(
+                func.sum(
+                    GeneralLedgerEntry.debit -
+                    GeneralLedgerEntry.credit
+                ),
+                0
+            ).label("balance")
+        )
+    )
+
+    # Apply only fiscal period filter
+    if fiscal_period_id:
+        balance_query = balance_query.filter(
+            GeneralLedgerEntry.fiscal_period_id == fiscal_period_id
+        )
+
+    balances = dict(
+        balance_query
+        .group_by(
+            GeneralLedgerEntry.account_id
+        )
+        .all()
+    )
+
+    return {
+        "data": [
+            {
+                "id": a.id,
+                "code": a.code,
+                "name": a.name,
+                "type": a.account_type,
+                "currency": a.currency,
+                "allow_posting": a.allow_posting,
+                "is_group": a.is_group,
+                "balance": float(
+                    balances.get(a.id, 0)
+                )
+            }
+            for a in accounts
+        ],
+        "count": len(accounts),
+        "timestamp": datetime.utcnow().isoformat()
+    }
+
+@router.get("/banks/with-ledger")
+def get_banks_with_ledger(db: Session = Depends(get_db)):
+    """
+    Return list of banks with their mapped ledger accounts.
+    Used for payment account dropdown in expense/manual entry.
+    """
+    try:
+        # Assuming you have a Bank model or table (adjust query as per your schema)
+        # If you don't have a separate Bank model, use payment modes or COA filtered by type
+
+        # Option A: If you have PaymentMode with ledger mapping
+        modes = (
+            db.query(PaymentMode)
+            .filter(PaymentMode.is_active == True)
+            .options(joinedload(PaymentMode.ledger_account))
+            .all()
+        )
+
+        result = []
+        for mode in modes:
+            ledger = mode.ledger_account
+            result.append({
+                "bank_id": mode.id,
+                "bank_name": mode.name,
+                "account_number": None,  # add if you store it
+                "ledger_account_id": ledger.id if ledger else None,
+                "ledger_code": ledger.code if ledger else None,
+                "ledger_name": ledger.name if ledger else None,
+            })
+
+        return result
+
+    except Exception as e:
+        logger.exception("Failed to fetch banks with ledger")
+        raise HTTPException(status_code=500, detail="Failed to fetch banks with ledger")
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# Purchase Invoice and Sales Invoice Sync API Locked no changes required
+# ────────────────────────────────────────────────────────────────────────────
+@router.post("/full-sync")
+def full_sync(db: Session = Depends(get_db)):
+    sales_db = SalesSessionLocal()
+    purchase_db = PurchaseSessionLocal()
+    
+    result = {
+        "status": "success",
+        "ar_summary": "No AR invoices to sync",
+        "ap_summary": "No AP invoices to sync",
+        "total_invoices_synced": 0,
+        "total_coa_created": 0,
+        "total_gl_posted": 0,
+        "new_customer_accounts": [],
+        "new_supplier_accounts": [],
+        "errors": []
+    }
+
+    try:
+        # ====================== AR SYNC ======================
+        ar_posted = 0
+        ar_state_created = 0
+        try:
+            ar_invoices = sales_db.execute(text("""
+                SELECT sh.sales_inv_id, sh.sales_inv_no, sh.invoice_date, sh.client_id,
+                       COALESCE(sh.final_amount, 0) AS net_amount,
+                       COALESCE(sh.tax_amount, 0) AS tax_amount,
+                       COALESCE(sh.final_total, 0) AS total_amount,
+                       cm.client_name, sh.company_key
+                FROM sales_head sh
+                LEFT JOIN client_master cm ON sh.client_id = cm.client_id
+                WHERE sh.approval_status = 'APPROVED'
+                  AND COALESCE(sh.accounting_posted, 0) = 0
+                  AND COALESCE(sh.final_total, 0) > 0
+            """)).fetchall()
+
+            logger.info(f"[AR-SYNC] Found {len(ar_invoices)} approved invoices ready for sync")
+
+            if ar_invoices:
+                event_service = EventPostingService(db)
+                posted_refs = {
+                    row[0] for row in db.execute(text("""
+                        SELECT reference_number FROM journal_entries 
+                        WHERE reference_type = 'SALES_INVOICE'
+                    """)).fetchall()
+                }
+
+                for inv in ar_invoices:
+                    sync_log = None
+                    try:
+                        inv_no = inv.sales_inv_no or f"INV-{inv.sales_inv_id}"
+                        if inv_no in posted_refs:
+                            continue
+
+                        net = Decimal(str(inv.net_amount or 0))
+                        tax = Decimal(str(inv.tax_amount or 0))
+                        total = Decimal(str(inv.total_amount or 0))
+
+                        company_key = inv.company_key
+                        company_id = int(company_key) if str(company_key).isdigit() else 1
+
+                        # Use today's date as fallback if invoice_date is NULL
+                        invoice_date = inv.invoice_date or date.today()
+
+                        context = {
+                            "sales_inv_id": int(inv.sales_inv_id),
+                            "reference_id": int(inv.sales_inv_id),
+                            "reference_no": inv_no,
+                            "invoice_number": inv_no,
+                            "invoice_date": invoice_date,
+                            "client_id": int(inv.client_id) if inv.client_id else None,
+                            "customer_name": str(inv.client_name or ""),
+                            "net_amount": str(net),
+                            "tax_amount": str(tax),
+                            "total_amount": str(total),
+                            "company_key": company_id
+                        }
+
+                        safe_payload = make_json_serializable(context)
+
+                        sync_log = AccountingSyncLog(
+                            source_module="SALES_INVOICE",
+                            source_id=inv.sales_inv_id,
+                            event_code="SALES_INVOICE",
+                            reference_no=inv_no,
+                            status="PROCESSING",
+                            payload_json=safe_payload
+                        )
+                        db.add(sync_log)
+                        db.flush()
+
+                        journal_result = event_service.create_and_post_event_journal(
+                            event_code="SALES_INVOICE",
+                            context=context,
+                            company_id=company_id,
+                            currency="BIF",
+                            exchange_rate=None,
+                            performed_by_id=0,
+                            performed_by_name="full-sync-ar"
+                        )
+
+                        if journal_result.get("status") == "duplicate":
+                            sync_log.status = "DUPLICATE"
+                            db.flush()
+                            continue
+
+                        if journal_result.get("status") != "posted":
+                            sync_log.status = "FAILED"
+                            sync_log.error_message = str(journal_result)
+                            db.flush()
+                            continue
+
+                        # ====================== SUCCESS ======================
+                        sync_log.status = "POSTED"
+                        if journal_result.get("journal_entry_id"):
+                            sync_log.journal_entry_id = journal_result.get("journal_entry_id")
+                        db.flush()
+
+                        # === Create ARInvoiceState with safe defaults ===
+                        if not db.query(ARInvoiceState).filter_by(source_invoice_id=inv.sales_inv_id).first():
+                            due_date = invoice_date  # fallback: same as invoice date
+
+                            ar_state = ARInvoiceState(
+                                source_invoice_id=inv.sales_inv_id,
+                                invoice_no=inv_no,
+                                invoice_date=invoice_date,
+                                due_date=due_date,
+                                client_id=int(inv.client_id) if inv.client_id else None,
+                                company_key=company_id,
+                                invoice_amount=total,
+                                received_amount=Decimal('0'),
+                                outstanding_amount=total,
+                                payment_status="OPEN",
+                                currency_code="BIF",
+                                base_amount=total,
+                                base_outstanding=total,
+                                # last_receipt_date=None,
+                                # notes=None
+                            )
+                            db.add(ar_state)
+                            db.flush()
+                            ar_state_created += 1
+                            logger.info(f"[AR-SYNC] ✅ ARInvoiceState created for {inv_no}")
+
+                        # Mark as posted in sales
+                        sales_db.execute(
+                            text("UPDATE sales_head SET accounting_posted = 1 WHERE sales_inv_id = :sid"),
+                            {"sid": inv.sales_inv_id}
+                        )
+                        sales_db.commit()
+
+                        ar_posted += 1
+                        posted_refs.add(inv_no)
+
+                    except Exception as e:
+                        logger.exception(f"[AR-SYNC] Failed {inv_no}")
+                        if sync_log:
+                            sync_log.status = "FAILED"
+                            sync_log.error_message = str(e)
+                            db.flush()
+                        result["errors"].append({"type": "AR", "invoice_no": inv_no, "error": str(e)})
+
+                db.commit()
+                result["ar_summary"] = f"{ar_posted} AR invoices posted, {ar_state_created} AR states created"
+                result["total_invoices_synced"] += ar_posted
+
+        except Exception as e:
+            db.rollback()
+            sales_db.rollback()
+            logger.exception("AR sync failed")
+            result["ar_summary"] = f"AR failed: {str(e)}"
+
+        # ====================== AP SYNC ======================
+        ap_posted = 0
+        ap_state_created = 0
+        try:
+            ap_invoices = purchase_db.query(ExternalCommercialInvoice).filter(
+                ExternalCommercialInvoice.shipment_status == 'GRN-DONE'
+            ).all()
+
+            logger.info(f"[AP-SYNC] Found {len(ap_invoices)} GRN-DONE invoices to process")
+
+            if ap_invoices:
+                event_service = EventPostingService(db)
+                ap_ledger_service = APLedgerService(db)
+
+                posted_ap_refs = {
+                    row[0] for row in db.execute(text("""
+                        SELECT reference_number FROM journal_entries
+                        WHERE reference_type = 'PURCHASE_INVOICE'
+                        AND reference_number IS NOT NULL
+                    """)).fetchall()
+                }
+
+                for idx, inv in enumerate(ap_invoices, 1):
+                    sync_log = None
+                    
+                    try:
+                        invoice_key = getattr(inv, 'commercial_invoice_key', None)
+                        supplier_key = int(getattr(inv, 'supplier_key', 0) or 0)
+                        if supplier_key == 0 or invoice_key is None:
+                            continue
+
+                        inv_no = getattr(inv, 'invoice_number', f"INV-{invoice_key}")
+
+                        if inv_no in posted_ap_refs:
+                            continue
+
+                        total_amount = Decimal(str(getattr(inv, "total_amount", 0) or 0))
+                        tax_amount = Decimal(str(getattr(inv, "tax_amount", 0) or 0))
+
+                        if total_amount <= 0:
+                            continue
+
+                        inv_date = getattr(inv, 'invoice_date', date.today())
+                        company_key = getattr(inv, 'company_key', 1)
+
+                        # Get currency
+                        currency_row = purchase_db.execute(text(f"""
+                            SELECT cm.currency_code
+                            FROM commercial_invoice ci
+                            JOIN sup_prof_inv spi ON spi.sup_prof_inv_key = ci.sup_prof_inv_key
+                            JOIN purchase_order po ON po.purchase_order_key = spi.purchase_order_key
+                            JOIN {settings.USER_DB_NAME}.currency_master cm 
+                                ON cm.currency_key = po.currency_key
+                            WHERE ci.commercial_invoice_key = :invoice_id
+                        """), {"invoice_id": invoice_key}).fetchone()
+
+                        currency_code = currency_row.currency_code if currency_row else "BIF"
+
+                        # ==========================================
+                        # GET INVOICE FX RATE FROM DAILY FX TABLE
+                        # ==========================================
+                        invoice_fx_rate = None
+
+                        if currency_code.upper() == "BIF":
+
+                            invoice_fx_rate = Decimal("1")
+
+                        else:
+
+                            fx_rate_row = db.execute(text("""
+                                SELECT exchange_rate
+                                FROM fx_daily_rates
+                                WHERE currency_code = :currency_code
+                                AND rate_date = :invoice_date
+                                ORDER BY rate_id DESC
+                                LIMIT 1
+                            """), {
+                                "company_key": company_id,
+                                "currency_code": currency_code,
+                                "invoice_date": inv_date
+                            }).fetchone()
+
+                            if fx_rate_row:
+                                invoice_fx_rate = Decimal(
+                                    str(fx_rate_row.exchange_rate)
+                                )
+
+                        # ==========================================
+                        # BASE VALUE IN BIF
+                        # ==========================================
+                        if invoice_fx_rate:
+                            base_amount = (
+                                total_amount *
+                                invoice_fx_rate
+                            )
+                        else:
+                            base_amount = total_amount
+
+                        # === AccountingSyncLog (Safe JSON) ===
+                        sync_log = AccountingSyncLog(
+                            source_module="COMMERCIAL_INVOICE",
+                            source_id=invoice_key,
+                            event_code="PURCHASE_INVOICE",
+                            reference_no=inv_no,
+                            status="PROCESSING",
+                            payload_json={
+                                "supplier_id": supplier_key,
+                                "total_amount": str(total_amount),
+                                "tax_amount": str(tax_amount),
+                                "invoice_number": inv_no
+                            }
+                        )
+                        db.add(sync_log)
+                        db.flush()
+
+                        # Context with safe values
+                        context = {
+                            "commercial_invoice_id": invoice_key,
+                            "supplier_id": supplier_key,
+                            "reference_id": invoice_key,
+                            "reference_no": inv_no,
+                            "invoice_number": inv_no,
+                            "invoice_date": inv_date,
+                            "total_amount": str(total_amount),
+                            "net_amount": str(total_amount - tax_amount),
+                            "tax_amount": str(tax_amount),
+                            "company_key": company_key,
+                        }
+
+                        company_id = int(company_key) if str(company_key).isdigit() else 1
+
+                        journal_result = event_service.create_and_post_event_journal(
+                            event_code="PURCHASE_INVOICE",
+                            context=context,
+                            company_id=company_id,
+                            currency=currency_code,
+                            exchange_rate=None,
+                            performed_by_id=0,
+                            performed_by_name="full-sync-ap"
+                        )
+
+                        if journal_result.get("status") == "duplicate":
+                            sync_log.status = "DUPLICATE"
+                            db.flush()
+                            continue
+
+                        if journal_result.get("status") != "posted":
+                            sync_log.status = "FAILED"
+                            sync_log.error_message = str(journal_result)
+                            db.flush()
+                            continue
+
+                        # ====================== SUCCESS ======================
+                        sync_log.status = "POSTED"
+                        sync_log.response_json = journal_result
+                        if journal_result.get("journal_entry_id"):
+                            sync_log.journal_entry_id = journal_result.get("journal_entry_id")
+                        db.flush()
+
+                        # 1. Mark accounting_posted in commercial_invoice (purchase DB)
+                        purchase_db.execute(text("""
+                            UPDATE commercial_invoice 
+                            SET accounting_posted = 1,
+                                accounting_posted_at = NOW(),
+                                journal_entry_id = :je_id
+                            WHERE commercial_invoice_key = :inv_key
+                        """), {
+                            "je_id": journal_result.get("journal_entry_id"),
+                            "inv_key": invoice_key
+                        })
+                        purchase_db.commit()
+
+                        # 2. Create APInvoiceState if not exists
+                        if not db.query(APInvoiceState).filter_by(source_invoice_id=invoice_key).first():
+                            ap_state = APInvoiceState(
+                                source_invoice_id=invoice_key,
+                                supplier_key=supplier_key,
+                                invoice_number=inv_no,
+                                invoice_date=inv_date,
+                                currency_code=currency_code,
+
+                                total_amount=total_amount,
+                                outstanding_amount=total_amount,
+
+                                exchange_rate=invoice_fx_rate,
+                                invoice_fx_rate=invoice_fx_rate,
+
+                                payment_fx_rate=None,
+                                payment_date=None,
+
+                                base_outstanding=base_amount,
+
+                                status="OPEN",
+                                is_closed="N"
+                            )
+                            db.add(ap_state)
+                            db.flush()
+                            ap_state_created += 1
+
+                        # AP Ledger
+                        try:
+                            existing_ledger = db.query(APLedger).filter_by(
+                                supplier_key=supplier_key,
+                                source_id=invoice_key
+                            ).first()
+                        except:
+                            existing_ledger = None
+
+                        if not existing_ledger:
+                            ap_ledger_service.create_invoice_ledger_entry(
+                                supplier_key=supplier_key,
+                                company_key=str(company_key),
+                                invoice_date=inv_date,
+                                invoice_number=inv_no,
+                                invoice_amount=total_amount,
+                                source_id=invoice_key
+                            )
+                            logger.info(f"[AP-SYNC][{idx}] AP Ledger created")
+                        else:
+                            logger.info(f"[AP-SYNC][{idx}] AP Ledger already exists")
+
+                        # Supplier Account
+                        supplier_account = db.query(APSupplierAccount).filter_by(
+                            supplier_key=supplier_key,
+                            company_key=str(company_key)
+                        ).first()
+
+                        if not supplier_account:
+                            supplier_account = APSupplierAccount(
+                                supplier_key=supplier_key,
+                                company_key=str(company_key),
+                                outstanding_amount=total_amount
+                            )
+                            db.add(supplier_account)
+                        else:
+                            supplier_account.outstanding_amount = (
+                                (supplier_account.outstanding_amount or Decimal('0')) + total_amount
+                            )
+                        db.flush()
+
+                        # === SUCCESS ===
+                        ap_posted += 1
+                        posted_ap_refs.add(inv_no)
+
+                    except Exception as e:
+                        logger.error(f"[AP-SYNC][{idx}] FAILED {inv_no}: {e}")
+                        if sync_log:
+                            sync_log.status = "FAILED"
+                            sync_log.error_message = str(e)
+                            db.flush()
+                        result["errors"].append({
+                            "type": "AP", 
+                            "invoice_key": invoice_key, 
+                            "error": str(e)
+                        })
+
+            db.commit()
+            result["ap_summary"] = f"{len(ap_invoices)} GRN invoices checked, {ap_posted} posted, {ap_state_created} APInvoiceState created"
+            result["total_invoices_synced"] += ap_posted
+            result["total_gl_posted"] += ap_posted
+
+        except Exception as e:
+            db.rollback()
+            purchase_db.rollback()
+            logger.exception("AP sync failed")
+            result["ap_summary"] = f"AP failed: {str(e)}"
+
+            db.commit()
+            result["ap_summary"] = f"{len(ap_invoices)} GRN invoices checked, {ap_posted} posted, {ap_state_created} APInvoiceState created"
+            result["total_invoices_synced"] += ap_posted
+            result["total_gl_posted"] += ap_posted
+
+        except Exception as e:
+            db.rollback()
+            logger.exception("AP sync failed")
+            result["ap_summary"] = f"AP failed: {str(e)}"
+
+        result["total_gl_posted"] = ar_posted + ap_posted
+        result["status"] = "success" if result.get("total_gl_posted", 0) > 0 else "no_changes"
+
+        return result
+
+    except Exception as e:
+        raise HTTPException(500, f"Full sync failed: {str(e)}")
+    finally:
+        sales_db.close()
+        purchase_db.close()
+
+
+
+        
+# ───────────────────────────────────────────────────────────────────────────
+# LEDGER DROPDOWN ENDPOINT
+# ───────────────────────────────────────────────────────────────────────────
+@router.get("/ledgers/dropdown")
+def get_ledgers_for_dropdown(
+    type: Optional[str] = Query(None),           # "cash-bank", "non-cash-bank"
+    db: Session = Depends(get_db)
+):
+    query = db.query(ChartOfAccount).filter(
+        ChartOfAccount.is_active == True,
+        ChartOfAccount.allow_posting == True,
+        ChartOfAccount.is_group == False
+    )
+
+    if type == "cash-bank":
+        query = query.filter(
+            or_(
+                ChartOfAccount.name.ilike("%cash%"),
+                ChartOfAccount.name.ilike("%bank%")
+            )
+        )
+    elif type == "non-cash-bank":
+        query = query.filter(
+            ~ChartOfAccount.name.ilike("%cash%"),
+            ~ChartOfAccount.name.ilike("%bank%")
+        )
+
+    accounts = query.order_by(ChartOfAccount.code).all()
+
+    return {
+        "data": [
+            {
+                "id": a.id,
+                "name": a.name,
+                "code": a.code,
+                "type": a.account_type,
+                "currency": a.currency
+            } for a in accounts
+        ]
+    }
+
+
+        
+# --------------------------------------------------------------------------
+# DELETE MANUAL VOUCHER ENDPOINT (by id or voucher_number)
+# --------------------------------------------------------------------------
+@router.delete("/vouchers/{identifier}", status_code=204)
+def delete_voucher(
+    identifier: str = Path(..., description="Voucher ID (numeric) or voucher_number (e.g. JRN-XXXXXX, RV/2026/XXXX)"),
+    db: Session = Depends(get_db),
+):
+    """
+    Delete a draft manual voucher by either:
+    - Numeric journal ID (e.g. /vouchers/123)
+    - Voucher number (e.g. /vouchers/JRN-000007 or /vouchers/RV/2026/0001)
+    Only allowed for non-posted, non-system-generated vouchers.
+    """
+    from app.models.accounting import JournalEntry, JournalLine
+
+    journal = None
+
+    # Step 1: Try as numeric ID
+    if identifier.isdigit():
+        try:
+            journal = db.query(JournalEntry).filter_by(id=int(identifier)).first()
+        except ValueError:
+            pass
+
+    # Step 2: Try as voucher_number (most common case from frontend)
+    if not journal:
+        journal = db.query(JournalEntry).filter_by(voucher_number=identifier).first()
+
+    # Step 3: Extra fallback for legacy JRN-XXXXXX format
+    if not journal and identifier.startswith("JRN-"):
+        try:
+            legacy_id = int(identifier.replace("JRN-", "").lstrip("0"))
+            journal = db.query(JournalEntry).filter_by(id=legacy_id).first()
+        except (ValueError, TypeError):
+            pass
+
+    if not journal:
+        raise HTTPException(404, detail=f"Voucher {identifier} not found")
+
+    # Business rules
+    if journal.is_posted:
+        raise HTTPException(400, detail="Cannot delete a posted voucher")
+
+    if journal.is_system_generated:
+        raise HTTPException(403, detail="Cannot delete system-generated vouchers")
+
+    # Delete lines first, then header
+    db.query(JournalLine).filter(JournalLine.journal_id == journal.id).delete()
+    db.delete(journal)
+    db.commit()
+
+    return  # 204 No Content
+
+@router.get("/currencies")
+def get_currencies(
+    db: Session = Depends(get_db)
+):
+    rows = db.execute(text("""
+        SELECT
+            currency_key,
+            currency_name,
+            currency_code,
+            symbol
+        FROM alchem_user_service.currency_master
+        WHERE COALESCE(active_status,1) = 1
+        ORDER BY currency_name
+    """)).fetchall()
+
+    return {
+        "data": [
+            {
+                "currency_key": r.currency_key,
+                "currency_name": r.currency_name,
+                "currency_code": r.currency_code,
+                "symbol": r.symbol,
+            }
+            for r in rows
         ]
     }

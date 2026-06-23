@@ -15,6 +15,7 @@ from sqlalchemy import func, text
 
 # Models
 from app.models.ap.ap_ledger import APLedger, APLedgerSourceType
+from app.services.fiscal_period_helper import get_current_fiscal_period_id
 from app.models.ap.ap_receipt_allocation import APReceiptAllocation
 from app.models.ap.ap_supplier_account import APSupplierAccount
 from app.models.ap.ap_payment import APPayment
@@ -154,6 +155,7 @@ class APLedgerService:
             Dict with success status, receipt_no, payment_id, supplier_key, allocation_id
         """
         logger.info(f"🔷 STARTING LEDGER RECORDING: payment_id={payment_id}, supplier={supplier_key}, invoice={invoice_number}")
+        print(f"[DEBUG] record_payment_in_ledger called: payment_id={payment_id}, supplier_key={supplier_key}, company_key={company_key}, payment_amount={payment_amount}")
         try:
             receipt_no = self.generate_receipt_no()
             logger.info(f"🔷 LEDGER: Starting record_payment - payment_id={payment_id}, supplier={supplier_key}, receipt={receipt_no}")
@@ -344,19 +346,31 @@ class APLedgerService:
         supplier_key: int,
         company_key: Optional[str] = None,
         from_date: Optional[date] = None,
-        to_date: Optional[date] = None
+        to_date: Optional[date] = None,
+        fiscal_period_id: Optional[int] = None
     ) -> list:
         """
         Fetch ledger entries for a supplier for UI display.
         Returns: List of ledger entries with running balances.
         Debit from ap_ledger, Credit from commercial_invoice (by supplier_key) using direct SQL.
+        
+        If fiscal_period_id is not provided, fetches current active fiscal period for the company.
         """
+        # Determine fiscal_period_id to filter on
+        if not fiscal_period_id and company_key:
+            fiscal_period_id = get_current_fiscal_period_id(
+                self.db, 
+                int(company_key) if isinstance(company_key, str) and company_key.isdigit() else company_key
+            )
+        
         # 1. Get all entries from ap_ledger for this supplier (for all columns except credit)
         query_ledger = self.db.query(APLedger).filter(
             APLedger.supplier_key == supplier_key
         )
         if company_key:
             query_ledger = query_ledger.filter(APLedger.company_key == company_key)
+        if fiscal_period_id:
+            query_ledger = query_ledger.filter(APLedger.fiscal_period_id == fiscal_period_id)
         if from_date:
             query_ledger = query_ledger.filter(APLedger.entry_date >= from_date)
         if to_date:

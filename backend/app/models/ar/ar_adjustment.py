@@ -1,6 +1,6 @@
 # app/models/ar/ar_adjustment.py  (new model)
 
-from sqlalchemy import Column, BigInteger, ForeignKey, DECIMAL, Date, DateTime, String, text
+from sqlalchemy import Column, BigInteger, Integer, ForeignKey, DECIMAL, Date, DateTime, String, text
 from app.db.base import Base
 
 class ARManualAdjustment(Base):
@@ -19,6 +19,9 @@ class ARManualAdjustment(Base):
 
     created_by = Column(String(100), nullable=False)
     created_at = Column(DateTime, server_default=text("CURRENT_TIMESTAMP"), nullable=False)
+    
+    # Fiscal Period Reference
+    fiscal_period_id = Column(Integer, nullable=True, index=True, comment="FK to fiscal_periods.id")
 
     __table_args__ = (
         {"mysql_engine": "InnoDB"},

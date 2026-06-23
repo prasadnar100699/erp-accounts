@@ -14,12 +14,9 @@ class CorrelationIdMiddleware(BaseHTTPMiddleware):
 
 class AuditMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-        logger.info("Audit start", method=request.method, url=str(request.url))
         try:
-            response = await call_next(request)
-            logger.info("Audit end", status_code=response.status_code)
-            return response
+            return await call_next(request)
+
         except Exception as e:
             logger.error(f"HTTP error: {str(e)}")
-            logger.info("Audit end", status_code=500)
             raise

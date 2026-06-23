@@ -156,7 +156,7 @@ def draw_aging(story, aging):
         ('TOPPADDING', (0,0), (-1,-1), 7),
         ('BOTTOMPADDING', (0,0), (-1,-1), 7),
     ]))
-    story.append(Paragraph('<b>Aging Analysis</b>', styles['Heading4']))
+    story.append(Paragraph('<b>AR Aging</b>', styles['Heading4']))
     story.append(t)
     story.append(Spacer(1, 18))
 
@@ -182,7 +182,7 @@ def generate_supplier_statement_pdf(company, supplier, summary, invoices, aging,
     draw_summary_boxes(story, summary)
     # Invoice Table
     draw_invoice_table(story, invoices)
-    # Aging Analysis
+    # AR Aging
     draw_aging(story, aging)
     def on_first_page(canvas, doc):
         draw_header(canvas, doc, company['name'], company['address'], 'Supplier Statement', logo_path)

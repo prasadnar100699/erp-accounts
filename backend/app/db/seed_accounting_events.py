@@ -1,112 +1,177 @@
 # backend/app/db/seed_accounting_events.py
+"""
+Accounting Events Seeder
+
+Loads accounting events from:
+
+app/db/config/accounting/seed_accounting_events.json
+
+Acts as the master source of truth for accounting events.
+Safe to run repeatedly.
+"""
+
+import json
+import logging
+from pathlib import Path
+
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+
 from app.models.accounting.accounting_event import AccountingEvent
-from app.db.session import SessionLocal  # or use get_db() dependency
+from app.db.session import SessionLocal
+
+logger = logging.getLogger(__name__)
+
+JSON_FILE = (
+    Path(__file__).parent
+    / "config"
+    / "accounting"
+    / "seed_accounting_events.json"
+)
 
 
-CORE_EVENTS = [
-    {
-        "event_code": "SALES_INVOICE",
-        "event_name": "Sales Invoice",
-        "description": "Triggered when a sales invoice is created",
-    },
-    {
-        "event_code": "PURCHASE_INVOICE",
-        "event_name": "Purchase Invoice",
-        "description": "Triggered when a purchase bill is recorded",
-    },
-    {
-        "event_code": "CUSTOMER_PAYMENT",
-        "event_name": "Customer Payment",
-        "description": "Triggered when a customer payment is received",
-    },
-    {
-        "event_code": "SUPPLIER_PAYMENT",
-        "event_name": "Supplier Payment",
-        "description": "Triggered when a supplier payment is made",
-    },
-    {
-        "event_code": "EXPENSE",
-        "event_name": "Expense Entry",
-        "description": "Triggered when an expense is recorded",
-    },
-    {
-        "event_code": "CREDIT_NOTE",
-        "event_name": "Sales Credit Note",
-        "description": "Triggered when a sales return or adjustment is recorded",
-    },
-    {
-        "event_code": "DEBIT_NOTE",
-        "event_name": "Purchase Debit Note",
-        "description": "Triggered when a purchase adjustment occurs",
-    },
-    {
-        "event_code": "FX_REVALUATION",
-        "event_name": "Foreign Currency Revaluation",
-        "description": "Triggered during foreign currency revaluation",
-    },
-]
+def load_events_json() -> dict:
+    if not JSON_FILE.exists():
+        raise FileNotFoundError(
+            f"Accounting events file not found: {JSON_FILE}"
+        )
+
+    with open(JSON_FILE, "r", encoding="utf-8") as f:
+        return json.load(f)
 
 
-def seed_accounting_events(db: Session = None):
-    """
-    Idempotent seeding of core system accounting events.
-    Safe to call multiple times — only inserts missing events.
-    """
-    close_session = False
-    if db is None:
-        db = SessionLocal()
-        close_session = True
+def seed_accounting_events(db: Session):
+    logger.info("=" * 80)
+    logger.info("Loading Accounting Events")
+    logger.info("=" * 80)
+
+    config = load_events_json()
+
+    events = config.get("events", [])
+
+    if not events:
+        raise ValueError(
+            "No events found in seed_accounting_events.json"
+        )
+
+    existing_events = {
+        e.event_code: e
+        for e in db.query(AccountingEvent).all()
+    }
+
+    json_codes = set()
+
+    added = 0
+    updated = 0
+    disabled = 0
+
+    for event_data in events:
+
+        event_code = event_data["event_code"]
+
+        json_codes.add(event_code)
+
+        existing = existing_events.get(event_code)
+
+        if existing:
+
+            changed = False
+
+            if existing.event_name != event_data["event_name"]:
+                existing.event_name = event_data["event_name"]
+                changed = True
+
+            if existing.description != event_data["description"]:
+                existing.description = event_data["description"]
+                changed = True
+
+            if not existing.is_active:
+                existing.is_active = True
+                changed = True
+
+            if changed:
+                updated += 1
+                logger.info(
+                    f"~ Updated event: {event_code}"
+                )
+
+            continue
+
+        new_event = AccountingEvent(
+            event_code=event_code,
+            event_name=event_data["event_name"],
+            description=event_data["description"],
+            is_active=True
+        )
+
+        db.add(new_event)
+
+        added += 1
+
+        logger.info(
+            f"+ Created event: {event_code}"
+        )
+
+    #
+    # Disable events not present in JSON
+    #
+    for event_code, event in existing_events.items():
+
+        if event_code not in json_codes:
+
+            if event.is_active:
+
+                event.is_active = False
+
+                disabled += 1
+
+                logger.warning(
+                    f"- Disabled obsolete event: {event_code}"
+                )
 
     try:
-        print("→ Seeding core accounting events...")
 
-        added_count = 0
-        existing_codes = {
-            e.event_code for e in db.query(AccountingEvent.event_code).all()
-        }
+        db.commit()
 
-        for event_data in CORE_EVENTS:
-            code = event_data["event_code"]
+        logger.info("=" * 80)
+        logger.info(
+            f"Accounting Events Complete "
+            f"(Added={added}, Updated={updated}, Disabled={disabled})"
+        )
+        logger.info("=" * 80)
 
-            if code in existing_codes:
-                # print(f"→ {code} already exists — skipping")
-                continue
+    except IntegrityError as e:
 
-            event = AccountingEvent(
-                event_code=code,
-                event_name=event_data["event_name"],
-                description=event_data["description"],
-                is_active=True,
-                # created_by = 0  # optional - system user
-            )
-            db.add(event)
-            added_count += 1
-            print(f"→ Added {code}")
+        db.rollback()
 
-        if added_count > 0:
-            db.commit()
-            print(f"→ Successfully added {added_count} new accounting events")
-        else:
-            print("→ All core accounting events already exist — no changes")
+        logger.error(
+            f"Integrity error while seeding events: {str(e)}"
+        )
+
+        raise
+
+
+def run_seed():
+    db = SessionLocal()
+
+    try:
+
+        seed_accounting_events(db)
 
     except Exception as e:
-        if db is not None:
-            db.rollback()
-        print(f"⚠ Accounting events seeding failed: {str(e)}")
+
+        db.rollback()
+
+        logger.exception(
+            f"Accounting events seeding failed: {str(e)}"
+        )
+
         raise
 
     finally:
-        if close_session and db is not None:
-            db.close()
 
-    return added_count
-
-
-def run_seed_accounting_events():
-    """CLI / manual execution helper"""
-    seed_accounting_events()
+        db.close()
 
 
 if __name__ == "__main__":
-    run_seed_accounting_events()
+    run_seed()

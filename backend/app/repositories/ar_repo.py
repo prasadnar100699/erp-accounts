@@ -9,14 +9,14 @@ from typing import List, Optional, Dict, Any
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 import logging
-from datetime import date
+from datetime import date, timedelta, datetime
+from decimal import Decimal
 
 # Models imports
 from app.models.ar.ar_receipt import ARReceipt, ReceiptStatus, ARAuditLog
 from app.models.ar.ar_invoice_state import ARInvoiceState
 from app.models.ar.ar_receipt_allocation import ARReceiptAllocation
 from app.models.ar.ar_debtor_account import ARDebtorAccount
-from app.models.ar.ar_aging import ARAging
 from app.models.integration.sales_client_master import SalesClientMaster
 
 logger = logging.getLogger(__name__)
@@ -48,26 +48,47 @@ class ARRepo:
         status: Optional[ReceiptStatus] = None,
         date_from: Optional[date] = None,
         date_to: Optional[date] = None,
+        fiscal_period_id: Optional[int] = None,
         skip: int = 0,
         limit: int = 100,
-    ) -> tuple[List[ARReceipt], int]:
-        """
-        List receipts with optional filtering and pagination.
-        Returns (receipts_list, total_count)
-        """
+    ):
         query = self.db.query(ARReceipt)
 
         if client_id is not None:
             query = query.filter(ARReceipt.client_id == client_id)
+
         if status is not None:
             query = query.filter(ARReceipt.receipt_status == status)
+
         if date_from is not None:
             query = query.filter(ARReceipt.receipt_date >= date_from)
+
         if date_to is not None:
             query = query.filter(ARReceipt.receipt_date <= date_to)
 
+        if fiscal_period_id is not None:
+            from sqlalchemy import or_
+            query = query.filter(
+                or_(
+                    ARReceipt.fiscal_period_id == fiscal_period_id,
+                    ARReceipt.fiscal_period_id.is_(None)
+                )
+            )
+
+        # Newest receipts first
+        query = query.order_by(
+            ARReceipt.receipt_date.desc(),
+            ARReceipt.receipt_id.desc()
+        )
+
         total = query.count()
-        receipts = query.offset(skip).limit(limit).all()
+
+        receipts = (
+            query
+            .offset(skip)
+            .limit(limit)
+            .all()
+        )
 
         return receipts, total
 
@@ -233,12 +254,65 @@ class ARRepo:
             ARInvoiceState.source_invoice_id == source_invoice_id
         ).first()
 
-    def get_open_invoices_for_client(self, client_id: int) -> List[ARInvoiceState]:
-        """Get all open (outstanding > 0) invoice states for a client."""
-        return self.db.query(ARInvoiceState).filter(
+    def get_open_invoices_for_client(self, client_id: int, fiscal_period_id: Optional[int] = None) -> List[ARInvoiceState]:
+        """
+        Get all open (outstanding > 0) invoice states for a client.
+        Fetches from BOTH ar_invoice_state (synced) AND sales_head (approved but not yet synced).
+        Optionally filter by fiscal_period_id.
+        """
+        from datetime import timedelta, datetime
+        from decimal import Decimal
+        
+        # 1. Get already-synced invoices from ar_invoice_state
+        query = self.db.query(ARInvoiceState).filter(
             ARInvoiceState.client_id == client_id,
             ARInvoiceState.outstanding_amount > 0
-        ).all()
+        )
+        if fiscal_period_id is not None:
+            query = query.filter(ARInvoiceState.fiscal_period_id == fiscal_period_id)
+        synced_invoices = query.all()
+        
+        # 2. Get approved invoices from sales_head that are NOT yet in ar_invoice_state
+        synced_invoice_ids = {inv.source_invoice_id for inv in synced_invoices}
+        
+        approved_sales_invoices = self.sales_db.execute(text("""
+            SELECT sh.sales_inv_id, sh.sales_inv_no, sh.invoice_date, 
+                   sh.final_amount, sh.client_id, sh.company_key
+            FROM sales_head sh
+            WHERE sh.approval_status = 'APPROVED' AND sh.client_id = :client_id
+        """), {"client_id": client_id}).fetchall()
+        
+        # 3. Convert unsync­ed sales invoices to ARInvoiceState objects (in-memory, not persisted yet)
+        virtual_invoices = []
+        for sale_inv in approved_sales_invoices:
+            if sale_inv.sales_inv_id not in synced_invoice_ids:
+                # Create virtual ARInvoiceState object
+                invoice_date = sale_inv.invoice_date.date() if isinstance(sale_inv.invoice_date, datetime) else sale_inv.invoice_date or date.today()
+                due_date = invoice_date + timedelta(days=30)
+                final_amount = Decimal(str(sale_inv.final_amount or 0))
+                
+                virtual_inv = ARInvoiceState(
+                    invoice_state_id=None,  # Will be assigned when actually persisted
+                    source_invoice_id=sale_inv.sales_inv_id,
+                    invoice_no=sale_inv.sales_inv_no or f"INV-{sale_inv.sales_inv_id}",
+                    invoice_date=invoice_date,
+                    due_date=due_date,
+                    client_id=client_id,
+                    company_key=sale_inv.company_key or "ABC",
+                    invoice_amount=final_amount,
+                    received_amount=Decimal("0"),
+                    outstanding_amount=final_amount,
+                    payment_status="UNPAID",
+                    currency_code="USD",
+                    exchange_rate=Decimal("1.000000"),
+                    base_amount=final_amount,
+                    base_outstanding=final_amount,
+                    gl_posted=False,
+                )
+                virtual_invoices.append(virtual_inv)
+        
+        # 4. Return combined list (synced + virtual)
+        return synced_invoices + virtual_invoices
 
     def get_client(self, client_id: int) -> Optional[SalesClientMaster]:
         """Fetch client master record from sales DB."""

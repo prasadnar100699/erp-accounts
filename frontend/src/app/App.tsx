@@ -2,7 +2,7 @@
 import React, { lazy, Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 
-// NEW: React Query imports
+// React Query
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 // Layout & Public Components
@@ -10,25 +10,25 @@ import { Layout } from '../components/layout/Layout';
 import { Login } from '../components/Login';
 import { Toaster } from 'react-hot-toast';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
-import SupplierLedger from '../features/ap/SupplierLedger';
-const SupplierLedgerPage = lazy(() => import('../features/ap/SupplierLedgerPage'));
 
-// Context
+// Context & Types
 import { useAuth } from '../context/AuthContext';
 import { AppRoute } from '../types/types';
 
-// Create ONE global QueryClient instance
-const queryClient = new QueryClient({
+
+
+// Global QueryClient - exported for use in other components
+export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: 1,                    // retry once on failure
-      staleTime: 5 * 60 * 1000,   // data fresh for 5 minutes
-      gcTime: 10 * 60 * 1000,     // keep in cache 10 minutes
+      retry: 1,
+      staleTime: 5 * 60 * 1000,   // 5 minutes
+      gcTime: 10 * 60 * 1000,     // 10 minutes
     },
   },
 });
 
-// Clean 404 Page (no auto-redirect)
+// 404 Page
 const NotFound = () => (
   <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
     <div className="text-center px-4">
@@ -41,8 +41,7 @@ const NotFound = () => (
       </p>
       <button
         onClick={() => window.location.href = AppRoute.DASHBOARD}
-        className="px-8 py-3 bg-indigo-600 text-white font-medium rounded-lg 
-                 hover:bg-indigo-700 transition shadow-md"
+        className="px-8 py-3 bg-indigo-600 text-white font-medium rounded-lg hover:bg-indigo-700 transition shadow-md"
       >
         Return to Dashboard
       </button>
@@ -51,39 +50,46 @@ const NotFound = () => (
 );
 
 // Lazy-loaded pages
-const Dashboard = lazy(() => import('../features/dashboard/Dashboard'));
-const ChartOfAccounts = lazy(() => import('../features/chart-of-accounts/ChartOfAccounts'));
-const GeneralLedger = lazy(() => import('../features/general-ledger/GeneralLedger'));
-const JournalEntries = lazy(() => import('../features/general-ledger/JournalEntries'));
-const NewJournalVoucher = lazy(() => import('../features/general-ledger/NewJournalVoucher'));
-const FXRevaluation = lazy(() => import('../features/fx-revaluation/FXRevaluation'));
-const ARAging = lazy(() => import('../features/ar/ARAging'));
-const ARDemoModule = lazy(() => import('../features/ar/ARDemoModule'));
-const ARReceipts = lazy(() => import('../features/ar/Receipts'));
-const Suppliers = lazy(() => import('../features/ap/Suppliers'));
-const SupplierDetail = lazy(() => import('../features/ap/SupplierDetail'));
-const APAging = lazy(() => import('../features/ap/APAging'));
-const ExpenseManagement = lazy(() => import('../features/expenses/ExpenseManagement'));
-const TrialBalance = lazy(() => import('../features/reports/TrialBalance'));
-const FinancialReports = lazy(() => import('../features/reports/FinancialReports'));
-const SyncActions = lazy(() => import('../features/integrations/SyncActions'));
-const SyncLogs = lazy(() => import('../features/integrations/SyncLogs'));
-const AuditTrail = lazy(() => import('../features/audit/AuditTrail'));
-const Settings = lazy(() => import('../features/settings/Settings'));
-const AccountingEventConfig = lazy(() => import('../features/accounting/AccountingEventConfig'));
-const SupplierPayments = lazy(() => import('../features/ap/SupplierPayments'));
-const AddPayment = lazy(() => import('../features/ap/AddPayment'));
-const NewExpenseClaim = lazy(() => import('../features/expenses/NewExpenseClaim'));
-const SuppliersPaymentRequest = lazy(() => import('../features/approval-request/SuppliersPaymentRequest'));
-const ExpensePaymentRequest = lazy(() => import('../features/approval-request/ExpensePaymentRequest'));
-const EmployeePaymentRequest = lazy(() => import('../features/approval-request/EmployeePaymentRequest'));
+const Dashboard                   = lazy(() => import('../features/dashboard/Dashboard'));
+const ChartOfAccounts             = lazy(() => import('../features/chart-of-accounts/ChartOfAccounts'));
+const GeneralLedger               = lazy(() => import('../features/general-ledger/GeneralLedger'));
+const VouchersList                = lazy(() => import('../features/general-ledger/VouchersList'));     // ← CHANGED
+const NewJournalVoucher           = lazy(() => import('../features/general-ledger/vouchers/NewJournalVoucher'));
 
-const SupplierInvoiceAgingPage = lazy(() => import('../features/ap/SupplierInvoiceAgingPage'));
+// Placeholder / future voucher creation pages (implement in next phases)
+const NewReceiptVoucher           = lazy(() => import('../features/general-ledger/vouchers/NewReceiptVoucher'));     // or same folder
+const NewPaymentVoucher           = lazy(() => import('../features/general-ledger/vouchers/NewPaymentVoucher'));
+const ContraVoucher            = lazy(() =>   import('../features/general-ledger/vouchers/ContraVoucher'));
+
+const FXRevaluation               = lazy(() => import('../features/fx-revaluation/FXRevaluation'));
+const ARReceipts                  = lazy(() => import('../features/ar/Receipts'));
+const ARClientsPage               = lazy(() => import('../features/ar/ARClientsPage'));
+const ARCustomerDetails           = lazy(() => import('../features/ar/ARCustomerDetails'));
+const ARAgingPage                 = lazy(() => import('../features/ar/ARAgingPage'));
+const Suppliers                   = lazy(() => import('../features/ap/Suppliers'));
+const SupplierDetail              = lazy(() => import('../features/ap/SupplierDetail'));
+const APAging                     = lazy(() => import('../features/ap/APAging'));
+const TrialBalance                = lazy(() => import('../features/reports/TrialBalance'));
+const SyncActions                 = lazy(() => import('../features/integrations/SyncActions'));
+const SyncLogs                    = lazy(() => import('../features/integrations/SyncLogs'));
+const AuditTrail                  = lazy(() => import('../features/audit/AuditTrail'));
+const Settings                    = lazy(() => import('../features/settings/Settings'));
+const AccountingEventConfig       = lazy(() => import('../features/accounting/AccountingEventConfig'));
+const SupplierPayments            = lazy(() => import('../features/ap/SupplierPayments'));
+const AddPayment                  = lazy(() => import('../features/ap/AddPayment'));
+const SuppliersPaymentRequest     = lazy(() => import('../features/approval-request/SuppliersPaymentRequest'));
+const ExpensePaymentRequest       = lazy(() => import('../features/approval-request/ExpensePaymentRequest'));
+const AgentInvoices               = lazy(() => import('../features/expenses/AgentInvoices'));
+const STIInvoices                 = lazy(() => import('../features/expenses/STIInvoices'));
+const EmployeePaymentRequest      = lazy(() => import('../features/approval-request/EmployeePaymentRequest'));
+const ProfitAndLoss               = lazy(() => import('../features/reports/ProfitAndLoss'));
+const BalanceSheet                = lazy(() => import('../features/reports/BalanceSheet'));
+const CashFlowStatement           = lazy(() => import('../features/reports/CashFlowStatement'));
 
 const App: React.FC = () => {
   const { isAuthenticated, isAuthReady } = useAuth();
 
-  const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
     if (!isAuthReady) {
       return (
         <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-900">
@@ -91,11 +97,10 @@ const App: React.FC = () => {
         </div>
       );
     }
-
     return isAuthenticated ? <>{children}</> : <Navigate to="/login" replace />;
   };
 
-  const PublicRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const PublicRoute = ({ children }: { children: React.ReactNode }) => {
     if (!isAuthReady) {
       return (
         <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-900">
@@ -103,12 +108,10 @@ const App: React.FC = () => {
         </div>
       );
     }
-
     return isAuthenticated ? <Navigate to={AppRoute.DASHBOARD} replace /> : <>{children}</>;
   };
 
   return (
-    // WRAP EVERYTHING in QueryClientProvider
     <QueryClientProvider client={queryClient}>
       <Suspense
         fallback={
@@ -118,7 +121,7 @@ const App: React.FC = () => {
         }
       >
         <Routes>
-          {/* Public: Login */}
+          {/* Public routes */}
           <Route
             path="/login"
             element={
@@ -128,57 +131,85 @@ const App: React.FC = () => {
             }
           />
 
-          {/* Protected routes with Layout */}
+          {/* Protected routes – all wrapped in Layout */}
           <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>
-            {/* Root → Dashboard */}
+            {/* Root redirect to dashboard */}
             <Route path="/" element={<Navigate to={AppRoute.DASHBOARD} replace />} />
 
+            {/* Dashboard */}
             <Route path={AppRoute.DASHBOARD} element={<Dashboard />} />
-            <Route path={AppRoute.CHART_OF_ACCOUNTS} element={<ChartOfAccounts />} />
-            <Route path={AppRoute.GENERAL_LEDGER} element={<GeneralLedger />} />
-            <Route path={AppRoute.JOURNAL_ENTRIES} element={<JournalEntries />} />
-            <Route path={`${AppRoute.JOURNAL_ENTRIES}/new`} element={<NewJournalVoucher />} />
-            <Route path={AppRoute.FX_REVALUATION} element={<FXRevaluation />} />
-            <Route path={AppRoute.AR_AGING} element={<ARAging />} />
-            <Route path={AppRoute.RECEIPTS} element={<ARReceipts />} />
-            {/* AR Demo Module Routes */}
-            <Route path={AppRoute.AR_DEMO_CUSTOMERS} element={<ARDemoModule />} />
-            <Route path="/ar-demo/customers/:id" element={<ARDemoModule />} />
-            <Route path={AppRoute.AR_DEMO_LEDGER} element={<ARDemoModule />} />
-            <Route path="/ar-demo/ledger/:id" element={<ARDemoModule />} />
-            <Route path={AppRoute.AR_DEMO_AGING} element={<ARDemoModule />} />
-            <Route path={AppRoute.AR_DEMO} element={<Navigate to={AppRoute.AR_DEMO_CUSTOMERS} replace />} />
-            <Route path={AppRoute.SUPPLIERS} element={<Suppliers />} />
-            <Route path={AppRoute.SUPPLIER_DETAIL} element={<SupplierDetail />} />
-            <Route path={AppRoute.SUPPLIER_PAYMENTS} element={<SupplierPayments />} />
-            <Route path={AppRoute.SUPPLIER_LEDGER} element={<SupplierLedger />} />
-            <Route path={AppRoute.SUPPLIER_LEDGER_PAGE} element={<SupplierLedgerPage />} />
-            <Route path={AppRoute.SUPPLIER_PAYMENT_ADD} element={<AddPayment />} />
-            <Route path={AppRoute.AP_AGING} element={<APAging />} />
-            <Route path={AppRoute.EXPENSE_CLAIMS} element={<ExpenseManagement type="claim" />} />
-            <Route path={AppRoute.EXPENSE_CLAIMS_NEW} element={<NewExpenseClaim />} />
-            <Route path={AppRoute.MANUAL_EXPENSES} element={<ExpenseManagement type="manual" />} />
-            <Route path={AppRoute.TRIAL_BALANCE} element={<TrialBalance />} />
-            <Route path={AppRoute.PROFIT_LOSS} element={<FinancialReports type="PL" />} />
-            <Route path={AppRoute.BALANCE_SHEET} element={<FinancialReports type="BS" />} />
-            <Route path={AppRoute.CASH_FLOW} element={<FinancialReports type="CF" />} />
-            <Route path={AppRoute.SYNC_SALES} element={<SyncActions module="Sales Invoices" />} />
-            <Route path={AppRoute.SYNC_PURCHASE} element={<SyncActions module="Purchase Bills" />} />
-            <Route path={AppRoute.SYNC_LOGS} element={<SyncLogs />} />
-            <Route path={AppRoute.SUPPLIERS_PAYMENT_REQUEST} element={<SuppliersPaymentRequest />} />
-            <Route path={AppRoute.EXPENSE_PAYMENT_REQUEST} element={<ExpensePaymentRequest />} />
-            <Route path={AppRoute.EMPLOYEE_PAYMENT_REQUEST} element={<EmployeePaymentRequest />} />
+
+            {/* Accounting */}
+            <Route path="/accounting">
+              <Route path="coa" element={<ChartOfAccounts />} />
+              <Route path="ledger" element={<GeneralLedger />} />
+
+              {/* ─── UPDATED: journals → vouchers ─── */}
+              <Route path="vouchers/*" element={<VouchersList />} />
+
+              <Route path="fx-revaluation" element={<FXRevaluation />} />
+              <Route path="events" element={<AccountingEventConfig />} />
+              <Route path="event-mappings" element={<AccountingEventConfig />} />
+            </Route>
+
+            {/* Receivables – all under /receivables/ */}
+            <Route path="/receivables">
+              <Route path="customers" element={<ARClientsPage />} />
+              <Route path="customers/:id" element={<ARCustomerDetails />} />
+              <Route path="receipts" element={<ARReceipts />} />
+              {/* <Route path="receipts/:id" element={<ReceiptDetail />} /> */}
+              <Route path="aging" element={<ARAgingPage />} />
+            </Route>
+
+            {/* Payables */}
+            <Route path="/payables">
+              <Route path="suppliers" element={<Suppliers />} />
+              <Route path="suppliers/:id" element={<SupplierDetail />} />
+              <Route path="payments" element={<SupplierPayments />} />
+              <Route path="payments/:id/add" element={<AddPayment />} />
+              <Route path="aging" element={<APAging />} />
+              {/* Add supplier-invoice-aging if needed */}
+            </Route>
+
+
+            {/* Reports */}
+            <Route path="/reports">
+              <Route path="trial-balance" element={<TrialBalance />} />
+              <Route path="profit-loss" element={<ProfitAndLoss />} />
+              <Route path="balance-sheet" element={<BalanceSheet/>} />
+              <Route path="cash-flow" element={<CashFlowStatement />} />
+            </Route>
+
+            {/* Integrations */}
+            <Route path="/integrations">
+              <Route path="sync-sales" element={<SyncActions module="Sales Invoices" />} />
+              <Route path="sync-purchase" element={<SyncActions module="Purchase Bills" />} />
+              <Route path="sync/logs" element={<SyncLogs />} />
+            </Route>
+
+            {/* Approval Requests */}
+            <Route path="/approval-requests">
+              <Route path="suppliers" element={<SuppliersPaymentRequest />} />
+              <Route path="expenses" element={<ExpensePaymentRequest />} />
+              <Route path="employees" element={<EmployeePaymentRequest />} />
+            </Route>
+            
+            {/* Expenses */}
+            <Route path="/expenses">
+              <Route path="agent-invoices" element={<AgentInvoices />} />
+              <Route path="sti-invoices" element={<STIInvoices />} />
+            </Route>
+
+            {/* System */}
             <Route path={AppRoute.AUDIT_TRAIL} element={<AuditTrail />} />
             <Route path={AppRoute.SETTINGS} element={<Settings />} />
-            <Route path="/accounting/event-mappings" element={<AccountingEventConfig />} />
-            <Route path="/accounting/events" element={<AccountingEventConfig />} />
+            <Route path="/settings/fiscal-periods" element={<Settings />} />
           </Route>
 
-          {/* 404 - LAST route */}
+          {/* Catch-all 404 */}
           <Route path="*" element={<NotFound />} />
         </Routes>
 
-        {/* Global toast notifications */}
         <Toaster position="top-right" richColors />
       </Suspense>
     </QueryClientProvider>

@@ -1,7 +1,6 @@
 
 import React from 'react';
 import { RefreshCw, Play, Search, AlertCircle, CheckCircle2, Clock } from 'lucide-react';
-import { MOCK_SYNC_LOGS } from '@/constants';
 
 export const SyncLogs: React.FC = () => {
   return (
@@ -59,7 +58,7 @@ export const SyncLogs: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {MOCK_SYNC_LOGS.map((job) => (
+              {/* {MOCK_SYNC_LOGS.map((job) => (
                 <tr key={job.id} className="group">
                   <td className="px-6 py-4 font-mono text-slate-900 font-bold">{job.id}</td>
                   <td className="px-6 py-4 font-medium text-slate-700">{job.type}</td>
@@ -86,7 +85,7 @@ export const SyncLogs: React.FC = () => {
                     </div>
                   </td>
                 </tr>
-              ))}
+              ))} */}
             </tbody>
           </table>
         </div>

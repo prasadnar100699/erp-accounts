@@ -4,17 +4,18 @@ from .journal_entry import JournalEntry
 from .journal_lines import JournalLine
 from .general_ledger import GeneralLedgerEntry
 from .accounting_event import AccountingEvent
-from .accounting_event_mapping import AccountingEventMapping
 from .accounting_event_mapping_line import AccountingEventMappingLine
 from .payment_mode import PaymentMode
-
+from .fx_daily_rate import FXDailyRate
+from .fx_rate_history import FXRateHistory
 __all__ = [
     "ChartOfAccount",
     "JournalEntry",
     "JournalLine",
     "GeneralLedgerEntry",
     "AccountingEvent",
-    "AccountingEventMapping",
     "AccountingEventMappingLine",
     "PaymentMode",
+    "FXDailyRate",
+    "FXRateHistory"
 ]

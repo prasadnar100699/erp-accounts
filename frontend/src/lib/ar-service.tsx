@@ -17,6 +17,7 @@
  */
 
 import axios, { AxiosInstance } from 'axios';
+import { getApiBaseUrl } from './apiConfig';
 
 // ========================================
 // 1. API SERVICE LAYER
@@ -34,7 +35,7 @@ Handles:
 - Pagination
 */
 
-const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || 'http://localhost:8000/api/v1';
+const API_BASE_URL = getApiBaseUrl();
 
 interface ARReceipt {
   receipt_id: number;
@@ -153,6 +154,7 @@ class ARService {
     status?: string;
     date_from?: string;
     date_to?: string;
+    fiscal_period_id?: number;
     skip?: number;
     limit?: number;
   }): Promise<{ data: ARReceipt[]; total: number; skip: number; limit: number }> {

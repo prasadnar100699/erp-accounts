@@ -53,6 +53,8 @@ interface ChartOfAccount {
   code: string;
   name: string;
   account_type: string;
+  allow_posting?: boolean;
+  is_group?: boolean;
 }
 
 interface AccountingEvent {
@@ -137,11 +139,26 @@ export default function AccountingEventConfig() {
     setLoading(true);
     try {
       const [eventsRes, accountsRes, modesRes, banksRes, mappingsRes] = await Promise.all([
-        api.get("/accounting/events"),
-        api.get("/accounting/chart-of-accounts?is_active=true"),
-        api.get("/accounting/payment-modes"),
-        api.get("/banks"),
-        api.get("/banks/bank-ledger-mapping"),
+        api.get("/accounting/events").catch(err => {
+          console.error("[ERROR] /accounting/events failed:", err.response?.status, err.response?.data);
+          throw new Error(`Failed to load accounting events: ${err.response?.data?.detail || err.message}`);
+        }),
+        api.get("/accounting/chart-of-accounts?is_active=true").catch(err => {
+          console.error("[ERROR] /accounting/chart-of-accounts failed:", err.response?.status, err.response?.data);
+          throw new Error(`Failed to load chart of accounts: ${err.response?.data?.detail || err.message}`);
+        }),
+        api.get("/accounting/payment-modes").catch(err => {
+          console.error("[ERROR] /accounting/payment-modes failed:", err.response?.status, err.response?.data);
+          throw new Error(`Failed to load payment modes: ${err.response?.data?.detail || err.message}`);
+        }),
+        api.get("/banks").catch(err => {
+          console.error("[ERROR] /banks failed:", err.response?.status, err.response?.data);
+          throw new Error(`Failed to load banks: ${err.response?.data?.detail || err.message}`);
+        }),
+        api.get("/banks/bank-ledger-mapping").catch(err => {
+          console.error("[ERROR] /banks/bank-ledger-mapping failed:", err.response?.status, err.response?.data);
+          throw new Error(`Failed to load bank ledger mappings: ${err.response?.data?.detail || err.message}`);
+        }),
       ]);
 
       // Enrich with mapping count (safe even if mapping_lines missing in list)
@@ -155,9 +172,10 @@ export default function AccountingEventConfig() {
       setPaymentModes(modesRes.data || []);
       setAvailableBanks(banksRes.data || []);
       setBankLedgerMappings(mappingsRes.data || []);
-    } catch (err) {
-      message.error("Failed to load configuration data");
-      console.error(err);
+    } catch (err: any) {
+      const errorMsg = err.message || "Failed to load configuration data";
+      message.error(errorMsg);
+      console.error("[FINAL ERROR]", errorMsg);
     } finally {
       setLoading(false);
     }
@@ -631,7 +649,7 @@ export default function AccountingEventConfig() {
           optionFilterProp="children"
         >
           {accounts
-            .filter((acc) => /bank|cash|current/i.test(acc.name))
+            .filter((acc) => acc.account_type === "ASSET" && acc.allow_posting === true)
             .map((acc) => (
               <Select.Option key={acc.id} value={acc.id}>
                 {acc.code} - {acc.name}
@@ -981,7 +999,7 @@ export default function AccountingEventConfig() {
               optionFilterProp="children"
             >
               {accounts
-                .filter((acc) => /bank|cash|current/i.test(acc.name))
+                .filter((acc) => acc.account_type === "ASSET" && acc.allow_posting === true)
                 .map((acc) => (
                   <Select.Option key={acc.id} value={acc.id}>
                     {acc.code} - {acc.name}
@@ -1053,7 +1071,7 @@ export default function AccountingEventConfig() {
               optionFilterProp="children"
             >
               {accounts
-                .filter((acc) => /bank|cash|current/i.test(acc.name))
+                .filter((acc) => acc.account_type === "ASSET" && acc.allow_posting === true)
                 .map((acc) => (
                   <Select.Option key={acc.id} value={acc.id}>
                     {acc.code} - {acc.name}

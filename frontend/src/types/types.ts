@@ -15,11 +15,8 @@ export enum AppRoute {
   RECEIPTS = '/receivables/receipts',
   RECEIPT_DETAIL = '/receivables/receipts/:id',
   AR_AGING = '/receivables/aging',
-  // AR Demo Module
-  AR_DEMO = '/ar-demo',
-  AR_DEMO_CUSTOMERS = '/ar-demo/customers',
-  AR_DEMO_LEDGER = '/ar-demo/ledger',
-  AR_DEMO_AGING = '/ar-demo/aging',
+  AR_LEDGER = '/receivables/ledger',
+  // (Removed AR Demo Module routes)
   // Payables
   // PURCHASE_BILLS = '/payables/purchase-bills',
   SUPPLIERS = '/payables/suppliers',
@@ -27,7 +24,7 @@ export enum AppRoute {
   SUPPLIER_PAYMENTS = '/payables/payments',
   SUPPLIER_PAYMENT_ADD = '/payables/payments/:id/add',
   SUPPLIER_LEDGER = '/payables/suppliers/:id/ledger',
-  SUPPLIER_LEDGER_PAGE = '/ap/supplier-ledger',
+  SUPPLIER_LEDGER_PAGE = '/payables/suppliers/supplier-ledger',
   AP_AGING = '/payables/aging',
   SUPPLIER_INVOICE_AGING = '/ap/supplier-invoices/:supplier_key',
   // Expenses
@@ -37,9 +34,9 @@ export enum AppRoute {
   MANUAL_EXPENSES_NEW = '/expenses/manual/new',
   // Reports
   TRIAL_BALANCE = '/reports/trial-balance',
-  PROFIT_LOSS = '/reports/profit-loss',
-  BALANCE_SHEET = '/reports/balance-sheet',
-  CASH_FLOW = '/reports/cash-flow',
+  PROFIT_LOSS = "/reports/profit-loss",
+  BALANCE_SHEET = "/reports/balance-sheet",
+  CASH_FLOW = "/reports/cash-flow",
   // Integrations
   SYNC_SALES = '/integrations/sync-sales',
   SYNC_PURCHASE = '/integrations/sync-purchase',

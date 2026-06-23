@@ -4,8 +4,9 @@ import { useNavigate } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { AppRoute } from '@/types/types';
+import { getApiBaseUrl } from '@/lib/apiConfig';
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1';
+const API_BASE = getApiBaseUrl();
 
 export const Login: React.FC = () => {
   const [username, setUsername] = useState('');
@@ -44,12 +45,19 @@ export const Login: React.FC = () => {
       }
 
       // Save auth via context
-      login(data.token || data.accessToken, {
-        id: data.id,
-        username: data.username,
-        email: data.email,
-        roles: data.roles || [],
-      });
+      login(
+        data.token || data.accessToken,
+        {
+          id: data.id,
+          username: data.username,
+          email: data.email,
+          roles: data.roles || [],
+
+          company: data.company || null,
+
+          fiscal: data.fiscal || null,
+        }
+      );
 
       navigate(AppRoute.DASHBOARD);
     } catch (err: any) {

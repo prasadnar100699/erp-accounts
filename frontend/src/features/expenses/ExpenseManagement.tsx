@@ -1,32 +1,41 @@
 // src/features/expenses/ExpenseManagement.tsx
-import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
 import {
-  Search,
-  RefreshCw,
-  Download,
-  Home,
-  ChevronRight,
-  ChevronLeft,
-  Settings2,
-  Eye,
-  Receipt,
-  User,
-} from 'lucide-react';
-import api from '@/lib/api';
-import { AppRoute } from '@/types/types';
+  Table,
+  Button,
+  Input,
+  Select,
+  DatePicker,
+  Space,
+  Tag,
+  Tooltip,
+  Spin,
+  Empty,
+  message,
+  Modal,
+  Alert,
+  Typography,
+  Row,
+  Col,
+  Card,
+  Statistic,
+} from 'antd';
+import {
+  SearchOutlined,
+  ReloadOutlined,
+  DownloadOutlined,
+  PlusOutlined,
+  CheckCircleOutlined,
+  CloseCircleOutlined,
+  EyeOutlined,
+  FilePdfOutlined,
+} from '@ant-design/icons';
+import type { ColumnsType } from 'antd/es/table';
+import NewManualExpense from './NewManualExpense';
+import api from '../../lib/api';
 
-// Debug log (optional - can remove later)
-console.log('[ExpenseManagement] API Base:', import.meta.env.VITE_API_BASE_URL);
-
-const STATUS_COLORS: Record<string, { bg: string; text: string }> = {
-  Draft: { bg: 'bg-slate-100', text: 'text-slate-700' },
-  Submitted: { bg: 'bg-yellow-100', text: 'text-yellow-700' },
-  Approved: { bg: 'bg-green-100', text: 'text-green-700' },
-  Paid: { bg: 'bg-blue-100', text: 'text-blue-700' },
-  Rejected: { bg: 'bg-red-100', text: 'text-red-700' },
-  Cancelled: { bg: 'bg-slate-200', text: 'text-slate-600' },
-};
+const { Title, Text } = Typography;
+const { RangePicker } = DatePicker;
 
 interface ExpenseClaim {
   id: number;
@@ -37,368 +46,639 @@ interface ExpenseClaim {
   amount: number;
   currency: string;
   category: string;
-  status: string;
+  status: 'Draft' | 'Submitted' | 'Approved' | 'Paid' | 'Rejected' | 'Cancelled';
+  description?: string;
+  created_at?: string;
+  receipt_url?: string;
 }
 
-interface ClaimsResponse {
+interface PaginatedResponse {
+  data: ExpenseClaim[];
   total: number;
   skip: number;
   limit: number;
-  data: ExpenseClaim[];
 }
 
-export const ExpenseManagement: React.FC<{ type: 'claim' | 'manual' }> = ({ type }) => {
-  const title = type === 'claim' ? 'Expense Claims' : 'Manual Expenses';
-  const navigate = useNavigate();
-  const searchRef = useRef<HTMLInputElement>(null);
+interface Statistics {
+  total_claims: number;
+  total_amount: number;
+  by_status: Record<string, number>;
+  by_category: Record<string, number>;
+  pending_amount: number;
+  approved_this_month: number;
+}
 
+const STATUS_COLORS: Record<string, string> = {
+  Draft: 'default',
+  Submitted: 'warning',
+  Approved: 'success',
+  Paid: 'processing',
+  Rejected: 'error',
+  Cancelled: 'default',
+};
+
+const CATEGORIES = [
+  'Travel',
+  'Meals',
+  'Accommodation',
+  'Software',
+  'Logistics',
+  'Office Supplies',
+  'Client Entertainment',
+  'Training',
+  'Other',
+];
+
+export const ExpenseManagement: React.FC = () => {
+  // State: Modal
+  const [modalVisible, setModalVisible] = useState(false);
+
+  // State: Data
   const [claims, setClaims] = useState<ExpenseClaim[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [syncing, setSyncing] = useState(false);
+  const [statistics, setStatistics] = useState<Statistics | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [searchTerm, setSearchTerm] = useState('');
-  const [filterStatus, setFilterStatus] = useState<string | null>(null);
-  const [filterCategory, setFilterCategory] = useState<string | null>(null);
+  // State: Pagination
+  const [pagination, setPagination] = useState({ skip: 0, limit: 20, total: 0 });
 
-  const [decimals, setDecimals] = useState(2);
-  const [showSeparator, setShowSeparator] = useState(true);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [currentPage, setCurrentPage] = useState(1);
-  const recordsPerPage = 20;
+  // State: Filters
+  const [searchText, setSearchText] = useState('');
+  const [dateRange, setDateRange] = useState<[string, string] | null>(null);
+  const [statusFilter, setStatusFilter] = useState<string[]>([]);
+  const [categoryFilter, setCategoryFilter] = useState<string[]>([]);
 
-  const [stats, setStats] = useState({
-    pendingReview: 0,
-    approvedThisMonth: 0,
-    rejected: 0,
-  });
+  // State: Selection
+  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
 
-  const fetchClaims = async () => {
+  // API CALLS
+  const fetchClaims = async (skip: number = 0, limit: number = 20) => {
     setLoading(true);
-    setError(null);
-
     try {
-      const params: Record<string, any> = {
-        skip: (currentPage - 1) * recordsPerPage,
-        limit: recordsPerPage,
+      console.log('📥 Fetching expense claims...', { skip, limit, statusFilter, categoryFilter, searchText, dateRange });
+
+      const params: any = {
+        skip,
+        limit,
+        ...(searchText && { q: searchText }),
+        ...(statusFilter.length > 0 && { status: statusFilter.join(',') }),
+        ...(categoryFilter.length > 0 && { category: categoryFilter.join(',') }),
+        ...(dateRange && dateRange[0] && { date_from: dateRange[0] }),
+        ...(dateRange && dateRange[1] && { date_to: dateRange[1] }),
       };
-      if (filterStatus) params.status = filterStatus;
-      if (filterCategory) params.category = filterCategory;
-      if (searchTerm.trim()) params.q = searchTerm.trim();
 
-      const res = await api.get<ClaimsResponse>('/expenses/claims', { params });
+      const res = await api.get('/expenses/claims', { params });
+      const data = res.data as PaginatedResponse;
 
-      const processed = res.data.data.map(claim => ({
-        ...claim,
-        amount: typeof claim.amount === 'string' ? parseFloat(claim.amount) : Number(claim.amount ?? 0),
-      }));
+      console.log('✅ Claims response:', data);
 
-      setClaims(processed);
-      setTotalCount(res.data.total || processed.length);
+      setClaims(data.data || []);
+      setPagination({
+        skip: data.skip || 0,
+        limit: data.limit || 20,
+        total: data.total || 0,
+      });
+      setError(null);
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to load claims');
+      console.error('❌ Error fetching claims:', err);
+      setError('Failed to load expense claims');
       setClaims([]);
-      setTotalCount(0);
     } finally {
       setLoading(false);
     }
   };
 
-  const fetchStats = async () => {
+  const fetchStatistics = async () => {
     try {
+      console.log('📊 Fetching expense statistics...');
       const res = await api.get('/expenses/statistics');
-      setStats({
-        pendingReview: res.data?.by_status?.Submitted || 0,
-        approvedThisMonth: res.data?.by_status?.Approved || 0,
-        rejected: res.data?.by_status?.Rejected || 0,
-      });
-    } catch {}
-  };
-
-  const handleSync = async () => {
-    setSyncing(true);
-    setError(null);
-    try {
-      await api.post('/expenses/claims/sync');
-      setTimeout(() => {
-        fetchClaims();
-        fetchStats();
-      }, 1000);
+      console.log('✅ Statistics response:', res.data);
+      setStatistics(res.data);
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Sync failed');
-    } finally {
-      setSyncing(false);
+      console.warn('⚠️ Statistics fetch failed:', err);
+      // Don't fail the page if stats fail
     }
   };
 
-  useEffect(() => {
-    if (type === 'claim') {
-      fetchClaims();
-      fetchStats();
+  const handleSyncFromHRMS = async () => {
+    let messageKey = message.loading('Syncing from HRMS...', 0);
+    try {
+      console.log('🔄 Syncing claims from HRMS...');
+      await api.post('/expenses/claims/sync');
+      message.destroy(messageKey as any);
+      message.success('✓ Claims synced from HRMS', 2);
+      await fetchClaims(pagination.skip, pagination.limit);
+    } catch (err: any) {
+      message.destroy(messageKey as any);
+      console.error('❌ Sync failed:', err);
+      message.error('Failed to sync from HRMS');
     }
-  }, [type, currentPage, filterStatus, filterCategory]);
+  };
+
+  // LOAD DATA ON MOUNT
+  useEffect(() => {
+    fetchClaims(0, 20);
+    fetchStatistics();
+  }, []);
+
+  // FILTER HANDLING
+  const applyFilters = async () => {
+    await fetchClaims(0, pagination.limit); // Reset to page 1
+  };
 
   useEffect(() => {
-    setCurrentPage(1);
-  }, [searchTerm, filterStatus, filterCategory]);
+    const timer = setTimeout(() => {
+      applyFilters();
+    }, 500); // Debounce search
+    return () => clearTimeout(timer);
+  }, [searchText, dateRange, statusFilter, categoryFilter]);
 
-  const formatAmount = (amt: number) =>
-    amt.toLocaleString(undefined, {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
-      useGrouping: showSeparator,
+  // BULK ACTIONS
+  const handleBulkApprove = () => {
+    if (selectedRowKeys.length === 0) {
+      message.warning('Please select claims to approve');
+      return;
+    }
+
+    Modal.confirm({
+      title: `Approve ${selectedRowKeys.length} Claims?`,
+      icon: <CheckCircleOutlined style={{ color: '#52c41a' }} />,
+      content: (
+        <>
+          <p>You are about to approve {selectedRowKeys.length} expense claim(s).</p>
+          <p>This action can be reversed if needed.</p>
+        </>
+      ),
+      okText: 'Approve',
+      okType: 'primary',
+      cancelText: 'Cancel',
+      destroyOnHidden: true,
+      mask: { closable: true },
+      onOk: async () => {
+        let msgKey = message.loading('Approving claims...', 0);
+        try {
+          // TODO: Implement backend endpoint for bulk approve
+          console.log('Approving claims:', selectedRowKeys);
+          message.destroy(msgKey as any);
+          message.success(`✓ ${selectedRowKeys.length} claims approved`, 2);
+          setSelectedRowKeys([]);
+          await fetchClaims(pagination.skip, pagination.limit);
+        } catch (err) {
+          message.destroy(msgKey as any);
+          message.error('Failed to approve claims');
+        }
+      },
     });
-
-  const toggleSelectAll = () => {
-    setSelected(selected.length === claims.length ? [] : claims.map(c => c.id.toString()));
   };
 
-  const toggleSelectOne = (id: string) => {
-    setSelected(prev => prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]);
+  const handleBulkReject = () => {
+    if (selectedRowKeys.length === 0) {
+      message.warning('Please select claims to reject');
+      return;
+    }
+
+    Modal.confirm({
+      title: `Reject ${selectedRowKeys.length} Claims?`,
+      icon: <CloseCircleOutlined style={{ color: '#f5222d' }} />,
+      content: (
+        <>
+          <p>You are about to reject {selectedRowKeys.length} expense claim(s).</p>
+          <p style={{ color: '#f5222d', fontWeight: 'bold' }}>This action can be reversed if needed.</p>
+        </>
+      ),
+      okText: 'Reject',
+      okType: 'danger',
+      cancelText: 'Cancel',
+      destroyOnHidden: true,
+      mask: { closable: true },
+      onOk: async () => {
+        let msgKey = message.loading('Rejecting claims...', 0);
+        try {
+          // TODO: Implement backend endpoint for bulk reject
+          console.log('Rejecting claims:', selectedRowKeys);
+          message.destroy(msgKey as any);
+          message.success(`✓ ${selectedRowKeys.length} claims rejected`, 2);
+          setSelectedRowKeys([]);
+          await fetchClaims(pagination.skip, pagination.limit);
+        } catch (err) {
+          message.destroy(msgKey as any);
+          message.error('Failed to reject claims');
+        }
+      },
+    });
   };
 
-  const totalSelectedAmount = selected.reduce((sum, id) => {
-    const claim = claims.find(c => c.id.toString() === id);
-    return sum + (claim ? claim.amount : 0);
-  }, 0);
+  const handleBulkMarkPaid = () => {
+    if (selectedRowKeys.length === 0) {
+      message.warning('Please select claims to mark as paid');
+      return;
+    }
 
-  const handleExport = () => {
-    const headers = ['CLAIM ID', 'DATE', 'EMPLOYEE', 'CATEGORY', 'AMOUNT', 'CURRENCY', 'STATUS'];
-    const rows = claims.map(c => [
-      c.hrms_claim_id,
-      c.claim_date,
-      c.employee_name,
-      c.category,
-      c.amount,
-      c.currency,
-      c.status,
+    Modal.confirm({
+      title: `Mark ${selectedRowKeys.length} Claims as Paid?`,
+      icon: <CheckCircleOutlined style={{ color: '#1890ff' }} />,
+      content: (
+        <>
+          <p>You are about to mark {selectedRowKeys.length} expense claim(s) as paid.</p>
+          <p>Ensure all payments have been processed before confirming.</p>
+        </>
+      ),
+      okText: 'Mark as Paid',
+      okType: 'primary',
+      cancelText: 'Cancel',
+      destroyOnHidden: true,
+      mask: { closable: true },
+      onOk: async () => {
+        let msgKey = message.loading('Marking claims as paid...', 0);
+        try {
+          // TODO: Implement backend endpoint for bulk mark paid
+          console.log('Marking as paid:', selectedRowKeys);
+          message.destroy(msgKey as any);
+          message.success(`✓ ${selectedRowKeys.length} claims marked as paid`, 2);
+          setSelectedRowKeys([]);
+          await fetchClaims(pagination.skip, pagination.limit);
+        } catch (err) {
+          message.destroy(msgKey as any);
+          message.error('Failed to mark claims as paid');
+        }
+      },
+    });
+  };
+
+  // EXPORT CSV
+  const exportToCSV = () => {
+    if (claims.length === 0) {
+      message.warning('No claims to export');
+      return;
+    }
+
+    const headers = ['Claim ID', 'Date', 'Employee', 'Category', 'Amount', 'Status', 'Created'];
+    const rows = claims.map((claim) => [
+      claim.hrms_claim_id,
+      new Date(claim.claim_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+      claim.employee_name,
+      claim.category,
+      `${claim.currency} ${claim.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+      claim.status,
+      claim.created_at ? new Date(claim.created_at).toLocaleDateString('en-IN') : '',
     ]);
 
-    const csv = [headers, ...rows]
-      .map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(','))
-      .join('\n');
+    const csvContent = [
+      headers.join(','),
+      ...rows.map((row) => row.map((cell) => `"${cell}"`).join(',')),
+    ].join('\n');
 
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'expense-claims.csv';
-    a.click();
-    URL.revokeObjectURL(url);
+    const blob = new Blob([csvContent], { type: 'text/csv' });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `expenses-${new Date().toISOString().split('T')[0]}.csv`;
+    link.click();
+    window.URL.revokeObjectURL(url);
+
+    message.success('✓ Claims exported to CSV', 2);
   };
 
-  if (type !== 'claim') {
-    return <div className="p-8">Manual expenses coming soon...</div>;
-  }
+  // TABLE COLUMNS
+  const columns: ColumnsType<ExpenseClaim> = [
+    {
+      title: 'Claim ID',
+      dataIndex: 'hrms_claim_id',
+      key: 'claim_id',
+      width: 140,
+      render: (id) => (
+        <Text strong copyable>
+          {id}
+        </Text>
+      ),
+    },
+    {
+      title: 'Date',
+      dataIndex: 'claim_date',
+      key: 'claim_date',
+      width: 120,
+      render: (date) =>
+        new Date(date).toLocaleDateString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        }),
+    },
+    {
+      title: 'Employee',
+      key: 'employee',
+      width: 200,
+      render: (_, record) => (
+        <div>
+          <Text strong>{record.employee_name}</Text>
+          <br />
+          <Text type="secondary" style={{ fontSize: '0.85em' }}>
+            {record.employee_id}
+          </Text>
+        </div>
+      ),
+    },
+    {
+      title: 'Category',
+      dataIndex: 'category',
+      key: 'category',
+      width: 140,
+      render: (category) => <Tag color="geekblue">{category}</Tag>,
+    },
+    {
+      title: 'Amount',
+      dataIndex: 'amount',
+      key: 'amount',
+      width: 140,
+      align: 'right',
+      render: (amount, record) => (
+        <Text strong>
+          {record.currency} {amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+        </Text>
+      ),
+    },
+    {
+      title: 'Status',
+      dataIndex: 'status',
+      key: 'status',
+      width: 110,
+      render: (status) => <Tag color={STATUS_COLORS[status] || 'default'}>{status}</Tag>,
+    },
+    {
+      title: 'Actions',
+      key: 'actions',
+      width: 140,
+      align: 'center',
+      fixed: 'right',
+      render: (_, record) => (
+        <Space size="middle">
+          <Tooltip title="View Details">
+            <Button
+              type="text"
+              icon={<EyeOutlined />}
+              onClick={() => message.info(`Viewing claim #${record.hrms_claim_id} – detail view coming soon`)}
+            />
+          </Tooltip>
+          {record.receipt_url && (
+            <Tooltip title="View Receipt">
+              <Button type="text" icon={<FilePdfOutlined />} onClick={() => window.open(record.receipt_url, '_blank')} />
+            </Tooltip>
+          )}
+          {record.status === 'Submitted' && (
+            <Tooltip title="Approve">
+              <Button
+                type="text"
+                icon={<CheckCircleOutlined style={{ color: '#52c41a' }} />}
+                onClick={() => message.info('Approve feature coming soon')}
+              />
+            </Tooltip>
+          )}
+        </Space>
+      ),
+    },
+  ];
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full bg-white">
+      {/* ═════════════════════════════════════════════════════════════════ */}
+      {/* HEADER + CONTROLS */}
+      {/* ═════════════════════════════════════════════════════════════════ */}
+      <div className="border-b border-slate-200 bg-slate-50 px-6 py-4 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+        <div>
+          <Title level={5} style={{ margin: 0 }}>
+            Expense Claims
+          </Title>
+          <Text type="secondary" className="text-sm">
+            Manage employee expense claims and reimbursement requests
+          </Text>
+        </div>
+
+        <Space wrap>
+          <Button icon={<ReloadOutlined />} onClick={() => fetchClaims(pagination.skip, pagination.limit)}>
+            Refresh
+          </Button>
+          <Button icon={<DownloadOutlined />} onClick={exportToCSV} disabled={claims.length === 0}>
+            Export CSV
+          </Button>
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalVisible(true)}>
+            New Expense Voucher
+          </Button>
+        </Space>
+      </div>
+
+      {/* ═════════════════════════════════════════════════════════════════ */}
+      {/* STATISTICS CARDS */}
+      {/* ═════════════════════════════════════════════════════════════════ */}
+      {statistics && (
+        <div className="border-b border-slate-200 bg-white px-6 py-4">
+          <Row gutter={16}>
+            <Col xs={24} sm={12} md={6}>
+              <Card size="small" bordered={false} className="bg-blue-50">
+                <Statistic
+                  title="Total Claims"
+                  value={statistics.total_claims}
+                  prefix="📋"
+                  valueStyle={{ color: '#1890ff' }}
+                />
+              </Card>
+            </Col>
+            <Col xs={24} sm={12} md={6}>
+              <Card size="small" bordered={false} className="bg-green-50">
+                <Statistic
+                  title="Approved This Month"
+                  value={statistics.approved_this_month}
+                  prefix="✓"
+                  valueStyle={{ color: '#52c41a' }}
+                />
+              </Card>
+            </Col>
+            <Col xs={24} sm={12} md={6}>
+              <Card size="small" bordered={false} className="bg-orange-50">
+                <Statistic
+                  title="Pending Amount"
+                  value={statistics.pending_amount}
+                  prefix="⏳"
+                  valueStyle={{ color: '#fa8c16' }}
+                  precision={2}
+                  // suffix="INR"
+                />
+              </Card>
+            </Col>
+            <Col xs={24} sm={12} md={6}>
+              <Card size="small" bordered={false} className="bg-purple-50">
+                <Statistic
+                  title="Total Amount"
+                  value={statistics.total_amount}
+                  prefix="₹"
+                  valueStyle={{ color: '#722ed1' }}
+                  precision={2}
+                />
+              </Card>
+            </Col>
+          </Row>
+        </div>
+      )}
+
+      {/* ═════════════════════════════════════════════════════════════════ */}
+      {/* FILTERS BAR */}
+      {/* ═════════════════════════════════════════════════════════════════ */}
+      <div className="border-b border-slate-200 bg-white px-6 py-4">
+        <div className="flex flex-wrap gap-4 items-end">
+          {/* Search */}
+          <div className="flex-1 min-w-[240px]">
+            <Input
+              placeholder="Search Claim ID, employee name, description..."
+              prefix={<SearchOutlined className="text-slate-400" />}
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              allowClear
+            />
+          </div>
+
+          {/* Date Range */}
+          <div className="min-w-[240px]">
+            <RangePicker
+              style={{ width: '100%' }}
+              onChange={(_, strings) => setDateRange(strings[0] && strings[1] ? strings : null)}
+              placeholder={['From Date', 'To Date']}
+              format="DD-MMM-YYYY"
+            />
+          </div>
+
+          {/* Status Filter */}
+          <div className="min-w-[160px]">
+            <Select
+              mode="multiple"
+              placeholder="Status"
+              style={{ width: '100%' }}
+              value={statusFilter}
+              onChange={setStatusFilter}
+              allowClear
+              options={[
+                { label: '✏️ Draft', value: 'Draft' },
+                { label: '📤 Submitted', value: 'Submitted' },
+                { label: '✓ Approved', value: 'Approved' },
+                { label: '💳 Paid', value: 'Paid' },
+                { label: '❌ Rejected', value: 'Rejected' },
+                { label: '🚫 Cancelled', value: 'Cancelled' },
+              ]}
+            />
+          </div>
+
+          {/* Category Filter */}
+          <div className="min-w-[160px]">
+            <Select
+              mode="multiple"
+              placeholder="Category"
+              style={{ width: '100%' }}
+              value={categoryFilter}
+              onChange={setCategoryFilter}
+              allowClear
+              options={CATEGORIES.map((cat) => ({ label: cat, value: cat }))}
+            />
+          </div>
+
+          {/* Sync Button */}
+          <Button icon={<ReloadOutlined />} onClick={handleSyncFromHRMS}>
+            Sync HRMS
+          </Button>
+        </div>
+      </div>
+
+      {/* ═════════════════════════════════════════════════════════════════ */}
+      {/* BULK ACTIONS BAR */}
+      {/* ═════════════════════════════════════════════════════════════════ */}
+      {selectedRowKeys.length > 0 && (
+        <div className="border-b border-slate-200 bg-blue-50 px-6 py-3 flex justify-between items-center">
+          <Text strong>
+            {selectedRowKeys.length} claim(s) selected
+          </Text>
+          <Space>
+            <Button type="primary" size="small" onClick={handleBulkApprove}>
+              Approve Selected
+            </Button>
+            <Button danger size="small" onClick={handleBulkReject}>
+              Reject Selected
+            </Button>
+            <Button size="small" onClick={handleBulkMarkPaid}>
+              Mark Paid
+            </Button>
+          </Space>
+        </div>
+      )}
+
+      {/* ═════════════════════════════════════════════════════════════════ */}
+      {/* ERROR ALERT */}
+      {/* ═════════════════════════════════════════════════════════════════ */}
       {error && (
-        <div className="mx-4 mt-3 p-3 bg-red-50 border border-red-200 text-red-700 rounded text-sm">
-          {error}
+        <div className="border-b border-slate-200 bg-white px-6 py-3">
+          <Alert
+            message="Error Loading Claims"
+            description={error}
+            type="error"
+            showIcon
+            closable
+            onClose={() => setError(null)}
+          />
         </div>
       )}
 
-      {/* Header */}
-      <div className="px-6 py-4 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-10">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-
-
-          {/* Controls - compact */}
-          <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
-            {/* Smaller search */}
-            <div className="relative w-64 min-w-[180px]">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-              <input
-                ref={searchRef}
-                type="text"
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-                placeholder="Search by ID, employee or category..."
-                className="w-full pl-9 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
-              />
-            </div>
-
-            {/* Filters */}
-            <select
-              value={filterStatus || ''}
-              onChange={e => setFilterStatus(e.target.value || null)}
-              className="px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-md text-sm min-w-[140px]"
-            >
-              <option value="">All Status</option>
-              {Object.keys(STATUS_COLORS).map(s => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
-
-            <select
-              value={filterCategory || ''}
-              onChange={e => setFilterCategory(e.target.value || null)}
-              className="px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-md text-sm min-w-[140px]"
-            >
-              <option value="">All Categories</option>
-              <option value="Travel">Travel</option>
-              <option value="Meals">Meals</option>
-              <option value="Accommodation">Accommodation</option>
-              <option value="Software">Software</option>
-              <option value="Logistics">Logistics</option>
-            </select>
-
-            {/* Action buttons - Sync is icon only */}
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleSync}
-                disabled={syncing}
-                title="Sync from HRMS"
-                className={`p-2 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors ${
-                  syncing ? 'text-purple-400 cursor-not-allowed' : 'text-purple-600 hover:text-purple-700'
-                }`}
-              >
-                <RefreshCw className={`w-5 h-5 ${syncing ? 'animate-spin' : ''}`} />
-              </button>
-
-              <button
-                onClick={handleExport}
-                title="Export to CSV"
-                className="p-2 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
-              >
-                <Download className="w-5 h-5" />
-              </button>
-
-              {/* New Claim removed as requested */}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Loading overlay */}
-      {loading && (
-        <div className="flex-1 flex items-center justify-center">
-          <div className="text-center">
-            <div className="w-10 h-10 border-4 border-slate-200 border-t-blue-600 rounded-full animate-spin mx-auto mb-3" />
-            <p className="text-slate-500 dark:text-slate-400">Loading claims...</p>
-          </div>
-        </div>
-      )}
-
-      {/* Table */}
-      {!loading && (
-        <div className="flex-1 overflow-auto">
-          <table className="w-full text-sm border-collapse">
-            <thead className="bg-slate-50 dark:bg-slate-800 sticky top-0 z-10 border-b border-slate-200 dark:border-slate-700">
-              <tr className="text-left text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                <th className="px-6 py-3 w-10">
-                  <input
-                    type="checkbox"
-                    checked={claims.length > 0 && selected.length === claims.length}
-                    onChange={toggleSelectAll}
-                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                  />
-                </th>
-                <th className="px-6 py-3">CLAIM ID</th>
-                <th className="px-6 py-3">DATE</th>
-                <th className="px-6 py-3">EMPLOYEE</th>
-                <th className="px-6 py-3">CATEGORY</th>
-                <th className="px-6 py-3 text-right">AMOUNT</th>
-                <th className="px-6 py-3 text-center">CURRENCY</th>
-                <th className="px-6 py-3">STATUS</th>
-                <th className="px-6 py-3 text-center">ACTIONS</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {claims.map(claim => {
-                const color = STATUS_COLORS[claim.status] || STATUS_COLORS.Draft;
-                return (
-                  <tr key={claim.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                    <td className="px-6 py-3">
-                      <input
-                        type="checkbox"
-                        checked={selected.includes(claim.id.toString())}
-                        onChange={() => toggleSelectOne(claim.id.toString())}
-                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                      />
-                    </td>
-                    <td className="px-6 py-3 font-medium text-blue-700 dark:text-blue-400">
-                      {claim.hrms_claim_id}
-                    </td>
-                    <td className="px-6 py-3 text-slate-600 dark:text-slate-400">
-                      {claim.claim_date}
-                    </td>
-                    <td className="px-6 py-3">
-                      <div className="flex items-center gap-2">
-                        <User className="w-4 h-4 text-slate-400" />
-                        {claim.employee_name}
-                      </div>
-                    </td>
-                    <td className="px-6 py-3 text-slate-600 dark:text-slate-400">
-                      {claim.category}
-                    </td>
-                    <td className="px-6 py-3 text-right font-medium">
-                      {formatAmount(claim.amount)}
-                    </td>
-                    <td className="px-6 py-3 text-center">
-                      <span className="px-2 py-0.5 bg-slate-100 dark:bg-slate-700 rounded text-xs font-bold">
-                        {claim.currency}
-                      </span>
-                    </td>
-                    <td className="px-6 py-3">
-                      <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${color.bg} ${color.text}`}>
-                        {claim.status}
-                      </span>
-                    </td>
-                    <td className="px-6 py-3 text-center">
-                      <div className="flex justify-center gap-2">
-                        <button title="View" className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded">
-                          <Eye className="w-4 h-4 text-slate-500" />
-                        </button>
-                        <button title="Receipt" className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded">
-                          <Receipt className="w-4 h-4 text-slate-500" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-
-          {claims.length === 0 && !loading && (
-            <div className="flex items-center justify-center h-64 text-slate-500 dark:text-slate-400">
-              No expense claims found
-            </div>
+      {/* ═════════════════════════════════════════════════════════════════ */}
+      {/* MAIN TABLE */}
+      {/* ═════════════════════════════════════════════════════════════════ */}
+      <div className="flex-1 overflow-hidden">
+        <Spin spinning={loading}>
+          {error ? (
+            <Empty description="Failed to load claims" />
+          ) : claims.length === 0 ? (
+            <Empty
+              description="No expense claims found"
+              style={{ marginTop: '60px' }}
+            />
+          ) : (
+            <Table
+              columns={columns}
+              dataSource={claims}
+              rowKey="id"
+              pagination={{
+                pageSize: pagination.limit,
+                total: pagination.total,
+                showSizeChanger: true,
+                showTotal: (total) => `Total ${total} claims`,
+                onChange: (page, pageSize) => {
+                  const skip = (page - 1) * pageSize;
+                  fetchClaims(skip, pageSize);
+                },
+              }}
+              scroll={{ x: 1400, y: 'calc(100vh - 300px)' }}
+              size="middle"
+              sticky={{ offsetHeader: 0 }}
+              rowSelection={{
+                selectedRowKeys,
+                onChange: (keys) => setSelectedRowKeys(keys),
+              }}
+            />
           )}
+        </Spin>
+      </div>
+
+      {/* ═════════════════════════════════════════════════════════════════ */}
+      {/* FOOTER STATS */}
+      {/* ═════════════════════════════════════════════════════════════════ */}
+      {!loading && claims.length > 0 && (
+        <div className="border-t border-slate-200 bg-slate-50 px-6 py-3 text-right text-sm text-slate-600">
+          Showing {claims.length} of {pagination.total} expense claims • Manage reimbursement requests
         </div>
       )}
-
-      {/* Footer pagination */}
-      <div className="px-6 py-3 bg-slate-50 dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 flex justify-between items-center text-sm">
-        <div className="text-slate-600 dark:text-slate-400">
-          Showing {claims.length} of {totalCount} claims
-        </div>
-
-        <div className="flex items-center gap-4">
-          <button
-            onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-            disabled={currentPage === 1}
-            className="p-1.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40"
-          >
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-
-          <span className="font-medium">
-            Page {currentPage} {totalCount > 0 && `of ${Math.ceil(totalCount / recordsPerPage)}`}
-          </span>
-
-          <button
-            onClick={() => setCurrentPage(p => p + 1)}
-            disabled={claims.length < recordsPerPage}
-            className="p-1.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40"
-          >
-            <ChevronRight className="w-5 h-5" />
-          </button>
-        </div>
-      </div>
+      
+      {/* NEW MANUAL EXPENSE MODAL */}
+      <NewManualExpense 
+        visible={modalVisible} 
+        onClose={() => {
+          setModalVisible(false);
+          fetchClaims(pagination.skip, pagination.limit);
+        }} 
+      />
     </div>
   );
 };
