@@ -1,4 +1,3 @@
-# backend/app/services/accounting/journal_service.py
 """
 Service for automatic journal entry creation from business events.
 
@@ -26,7 +25,7 @@ from datetime import date, datetime
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
-from app.models.accounting import JournalEntry, JournalLine as JournalLineModel, ChartOfAccount, AccountingEventMapping
+from app.models.accounting import JournalEntry, JournalLine as JournalLineModel, ChartOfAccount
 from app.models.accounting.payment_mode import PaymentMode
 from app.services.accounting.posting_service import PostingService
 import logging
@@ -55,7 +54,13 @@ class JournalService:
         description: str,
         lines: List[Dict[str, Any]],
         auto_post: bool = True,
-        created_by: int = 0
+        created_by: int = 0,
+        voucher_type: str = None,
+        voucher_number: str = None,
+        company_key=None,          
+        fiscal_period_id=None,     
+        narration=None,
+        payment_mode: str = None         
     ) -> Dict[str, Any]:
         """
         Create a journal entry with lines and optionally post it.
@@ -108,6 +113,41 @@ class JournalService:
         
         # 3. Create journal entry
         try:
+            # Determine voucher_type if not provided
+            payment_mode = (
+                (payment_mode or "")
+                .upper()
+                .strip()
+            )
+
+            # Fallback from narration only if payment_mode missing
+            if not payment_mode and narration:
+
+                narration_upper = narration.upper()
+
+                if any(
+                    keyword in narration_upper
+                    for keyword in [
+                        "CASH",
+                        "PETTY CASH",
+                        "CASH PAYMENT",
+                        "CASH RECEIPT",
+                        "BY CASH"
+                    ]
+                ):
+                    payment_mode = "CASH"
+                else:
+                    payment_mode = "BANK"
+
+            vt = voucher_type or self._infer_voucher_type(
+                reference_type=reference_type,
+                payment_mode=payment_mode
+            )
+
+            vn = voucher_number or self._generate_voucher_number(
+                voucher_type=vt,
+                entry_date=date
+            )
             journal = JournalEntry(
                 date=date,
                 description=description,
@@ -115,7 +155,11 @@ class JournalService:
                 reference_id=reference_id,
                 is_system_generated=True,  # Auto-created
                 is_posted=False,
-                currency="INR"
+                currency="INR",
+                voucher_type=vt,
+                voucher_number=vn,
+                company_id=company_key,                 # ✅ FIX
+                fiscal_period_id=fiscal_period_id
             )
             self.db.add(journal)
             self.db.flush()  # Get journal ID
@@ -127,17 +171,18 @@ class JournalService:
                     account_id=line_data["account_id"],
                     debit=Decimal(str(line_data.get("debit", 0))),
                     credit=Decimal(str(line_data.get("credit", 0))),
+                    fiscal_period_id=fiscal_period_id,
                     line_description=line_data.get("description", "")
                 )
                 self.db.add(line)
-            
+
             self.db.commit()
-            
+
             logger.info(
                 f"Journal {journal.id} created for {reference_type}#{reference_id} "
                 f"with {len(lines)} lines"
             )
-            
+
             # 5. Auto-post if requested
             if auto_post:
                 try:
@@ -168,11 +213,150 @@ class JournalService:
                     "lines_count": len(lines),
                     "is_posted": False
                 }
-                
+
         except Exception as e:
             self.db.rollback()
             logger.error(f"Error creating journal: {str(e)}")
             raise
+
+    def _infer_voucher_type(
+        self,
+        reference_type: str,
+        payment_mode: str = None
+    ) -> str:
+
+        reference_type = (reference_type or "").upper().strip()
+        payment_mode = (payment_mode or "").upper().strip()
+
+        # ─────────────────────────────────────────────
+        # SALES INVOICE
+        # ─────────────────────────────────────────────
+        if reference_type == "SALES_INVOICE":
+            return "SALES"
+
+        # ─────────────────────────────────────────────
+        # PURCHASE INVOICE
+        # ─────────────────────────────────────────────
+        elif reference_type in (
+            "PURCHASE_INVOICE",
+            "SUPPLIER_INVOICE"
+        ):
+            return "PURCHASE"
+
+        # ─────────────────────────────────────────────
+        # CUSTOMER RECEIPTS
+        # ─────────────────────────────────────────────
+        elif reference_type in (
+            "CUSTOMER_PAYMENT",
+            "MANUAL_RECEIPT"
+        ):
+
+            # CASH RECEIPT
+            if payment_mode in (
+                "CASH",
+                "CASH_PAYMENT",
+                "PETTY_CASH",
+                "BY_CASH"
+            ):
+                return "CASH_RECEIPT"
+
+            # BANK RECEIPT
+            return "BANK_RECEIPT"
+
+        # ─────────────────────────────────────────────
+        # SUPPLIER PAYMENTS
+        # ─────────────────────────────────────────────
+        elif reference_type in (
+            "SUPPLIER_PAYMENT",
+            "MANUAL_PAYMENT"
+        ):
+
+            # CASH PAYMENT
+            if payment_mode in (
+                "CASH",
+                "CASH_PAYMENT",
+                "PETTY_CASH",
+                "BY_CASH"
+            ):
+                return "CASH_PAYMENT"
+
+            # BANK PAYMENT
+            return "BANK_PAYMENT"
+
+        # ─────────────────────────────────────────────
+        # CONTRA
+        # ─────────────────────────────────────────────
+        elif reference_type == "CONTRA":
+            return "CONTRA"
+
+        # ─────────────────────────────────────────────
+        # JOURNAL / ADJUSTMENTS
+        # ─────────────────────────────────────────────
+        elif reference_type in (
+            "JOURNAL",
+            "JOURNAL_VOUCHER",
+            "EXPENSE",
+            "ADJUSTMENT",
+            "GENERAL_JOURNAL"
+        ):
+            return "JOURNAL"
+
+        # ─────────────────────────────────────────────
+        # DEFAULT FALLBACK
+        # ─────────────────────────────────────────────
+        return "JOURNAL"
+
+    def _generate_voucher_number(
+        self,
+        voucher_type: str,
+        entry_date: date
+    ) -> str:
+
+        prefix_map = {
+            "SALES": "SV",
+            "PURCHASE": "PV",
+            "CASH_PAYMENT": "CP",
+            "BANK_PAYMENT": "BP",
+            "CASH_RECEIPT": "CR",
+            "BANK_RECEIPT": "BR",
+            "JOURNAL": "JV",
+            "CONTRA": "CV",
+        }
+
+        prefix = prefix_map.get(
+            voucher_type.upper(),
+            "JV"
+        )
+
+        year = entry_date.year
+
+        last = (
+            self.db.query(JournalEntry)
+            .filter(
+                JournalEntry.voucher_number.like(
+                    f"{prefix}_%_{year}"
+                )
+            )
+            .order_by(
+                JournalEntry.id.desc()
+            )
+            .first()
+        )
+
+        last_num = 0
+
+        if last and last.voucher_number:
+            try:
+                # BR_000001_2026
+                last_num = int(
+                    last.voucher_number.split("_")[1]
+                )
+            except Exception:
+                last_num = 0
+
+        next_num = last_num + 1
+
+        return f"{prefix}_{next_num:06d}_{year}"
 
     # ─────────────────────────────────────────────────────────────────────
     # Event-Specific Journal Creation Methods
@@ -197,12 +381,8 @@ class JournalService:
         Dr Accounts Receivable    (AR)
         Cr Sales Revenue          (Revenue)
         Cr Output Tax             (Tax Liability)
-        
-        First tries to use provided account IDs, then looks up AccountingEventMapping,
-        finally falls back to account codes if no mapping is found.
         """
         
-        # Get account IDs from mapping or parameters
         if not ar_account_id or not revenue_account_id:
             mapping = self._get_event_mapping("SALES_INVOICE")
             if mapping:
@@ -210,7 +390,6 @@ class JournalService:
                 revenue_account_id = revenue_account_id or mapping.credit_account_id
                 tax_account_id = tax_account_id or mapping.tertiary_account_id
             else:
-                # Fallback to legacy codes if no mapping found
                 ar_account_id = ar_account_id or self._get_account_id_by_code("1100")
                 revenue_account_id = revenue_account_id or self._get_account_id_by_code("4000")
                 tax_account_id = tax_account_id or self._get_account_id_by_code("2130")
@@ -233,7 +412,8 @@ class JournalService:
             reference_id=invoice_id,
             description=f"Sales Invoice #{invoice_no} - {client_name}",
             lines=lines,
-            auto_post=auto_post
+            auto_post=auto_post,
+            voucher_type="SALES"
         )
 
     def create_purchase_invoice_journal(
@@ -255,12 +435,8 @@ class JournalService:
         Dr Inventory/Expense      (Expense)
         Dr Input Tax              (ITC/Tax)
         Cr Accounts Payable       (AP)
-        
-        First tries to use provided account IDs, then looks up AccountingEventMapping,
-        finally falls back to account codes if no mapping is found.
         """
         
-        # Get account IDs from mapping or parameters
         if not expense_account_id or not ap_account_id:
             mapping = self._get_event_mapping("PURCHASE_INVOICE")
             if mapping:
@@ -268,7 +444,6 @@ class JournalService:
                 ap_account_id = ap_account_id or mapping.credit_account_id
                 tax_account_id = tax_account_id or mapping.tertiary_account_id
             else:
-                # Fallback to legacy codes if no mapping found
                 expense_account_id = expense_account_id or self._get_account_id_by_code("5100")
                 ap_account_id = ap_account_id or self._get_account_id_by_code("2100")
                 tax_account_id = tax_account_id or self._get_account_id_by_code("1230")
@@ -291,7 +466,8 @@ class JournalService:
             reference_id=purchase_id,
             description=f"Purchase Invoice #{purchase_no} - {supplier_name}",
             lines=lines,
-            auto_post=auto_post
+            auto_post=auto_post,
+            voucher_type="PURCHASE"
         )
 
     def create_customer_payment_journal(
@@ -311,12 +487,8 @@ class JournalService:
         
         Dr Cash/Bank              (Bank)
         Cr Accounts Receivable    (AR)
-        
-        Uses payment mode to determine the bank/cash account via PaymentMode.ledger_account_id,
-        falls back to provided ID or account code if needed.
         """
         
-        # Get or resolve the bank account ID from payment mode
         if not bank_account_id:
             payment_mode_obj = self.db.query(PaymentMode).filter(
                 PaymentMode.name.ilike(f"%{payment_mode.replace('_', ' ')}%")
@@ -325,10 +497,8 @@ class JournalService:
             if payment_mode_obj and payment_mode_obj.ledger_account_id:
                 bank_account_id = payment_mode_obj.ledger_account_id
             else:
-                # Fallback to legacy code
                 bank_account_id = self._get_account_id_by_code("1110")
         
-        # Get AR account from mapping or fallback
         if not ar_account_id:
             mapping = self._get_event_mapping("CUSTOMER_PAYMENT")
             if mapping:
@@ -347,7 +517,8 @@ class JournalService:
             reference_id=payment_id,
             description=f"Customer Receipt #{receipt_no} - {client_name}",
             lines=lines,
-            auto_post=auto_post
+            auto_post=auto_post,
+            narration=f"{payment_mode} Receipt"
         )
 
     def create_supplier_payment_journal(
@@ -367,12 +538,8 @@ class JournalService:
         
         Dr Accounts Payable       (AP)
         Cr Bank/Cash              (Bank)
-        
-        Uses payment mode to determine the bank/cash account via PaymentMode.ledger_account_id,
-        falls back to provided ID or account code if needed.
         """
         
-        # Get or resolve the bank account ID from payment mode
         if not bank_account_id:
             payment_mode_obj = self.db.query(PaymentMode).filter(
                 PaymentMode.name.ilike(f"%{payment_mode.replace('_', ' ')}%")
@@ -381,10 +548,8 @@ class JournalService:
             if payment_mode_obj and payment_mode_obj.ledger_account_id:
                 bank_account_id = payment_mode_obj.ledger_account_id
             else:
-                # Fallback to legacy code
                 bank_account_id = self._get_account_id_by_code("1110")
         
-        # Get AP account from mapping or fallback
         if not ap_account_id:
             mapping = self._get_event_mapping("SUPPLIER_PAYMENT")
             if mapping:
@@ -403,7 +568,8 @@ class JournalService:
             reference_id=payment_id,
             description=f"Supplier Payment #{payment_no} - {supplier_name}",
             lines=lines,
-            auto_post=auto_post
+            auto_post=auto_post,
+            narration=f"{payment_mode} Payment"
         )
 
     def create_expense_journal(
@@ -422,19 +588,14 @@ class JournalService:
         
         Dr Expense                (Expense)
         Cr Bank/Cash              (Bank)
-        
-        First tries to use provided account IDs, then looks up AccountingEventMapping,
-        finally falls back to account codes if no mapping is found.
         """
         
-        # Get account IDs from mapping or parameters
         if not expense_account_id or not bank_account_id:
             mapping = self._get_event_mapping("EXPENSE")
             if mapping:
                 expense_account_id = expense_account_id or mapping.debit_account_id
                 bank_account_id = bank_account_id or mapping.credit_account_id
             else:
-                # Fallback to legacy codes if no mapping found
                 expense_account_id = expense_account_id or self._get_account_id_by_code("5100")
                 bank_account_id = bank_account_id or self._get_account_id_by_code("1110")
         
@@ -449,43 +610,30 @@ class JournalService:
             reference_id=expense_id,
             description=f"Expense #{expense_no} - {description}",
             lines=lines,
-            auto_post=auto_post
+            auto_post=auto_post,
+            voucher_type="JOURNAL"
         )
 
     # ─────────────────────────────────────────────────────────────────────
     # Helper Methods
     # ─────────────────────────────────────────────────────────────────────
 
-    def _get_event_mapping(self, event_type: str) -> Optional[AccountingEventMapping]:
+    def _get_event_mapping(self, event_type: str) -> Optional[dict]:
         """
-        Look up AccountingEventMapping for the given event type.
-        
-        Args:
-            event_type: e.g., SALES_INVOICE, PURCHASE_INVOICE, CUSTOMER_PAYMENT, etc.
-            
-        Returns:
-            AccountingEventMapping object if found and active, None otherwise
+        NOTE: This method currently returns None to trigger fallback to legacy account codes.
+        In the future, this should integrate with the new AccountingEventMappingLine model.
         """
-        mapping = self.db.query(AccountingEventMapping).filter(
-            AccountingEventMapping.event_type == event_type.upper(),
-            AccountingEventMapping.is_active == True
-        ).first()
-        
-        if not mapping:
-            logger.warning(f"No active mapping found for event type: {event_type}")
-        
-        return mapping
+        logger.debug(f"Event mapping lookup for {event_type} - using fallback account codes")
+        return None
 
     def _get_account_id_by_code(self, code: str) -> int:
         """
-        Get account ID by code (legacy fallback method).
-        
-        This is used as a fallback when no EventMapping is found.
-        In production, all accounts should be configured via EventMapping.
+        Fallback when no EventMapping is found.
+        In production, prefer event mappings over hard-coded codes.
         """
         acc = self.db.query(ChartOfAccount).filter_by(code=code).first()
         if not acc:
-            logger.warning(f"Account with code {code} not found (falling back to legacy method)")
+            logger.warning(f"Account with code {code} not found")
             return None
         return acc.id
 

@@ -1,6 +1,6 @@
 # backend/app/models/ap/supplier_coa_mapping.py
 """
-Supplier → Chart of Accounts Mapping
+Supplier â†’ Chart of Accounts Mapping
 Maps inventory supplier_key to its payable ledger in COA.
 Auto-created on first transaction (payment/invoice) for the supplier.
 """

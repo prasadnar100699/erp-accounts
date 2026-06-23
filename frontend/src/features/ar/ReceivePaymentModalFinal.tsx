@@ -1,6 +1,7 @@
 // frontend/src/features/ar/ReceivePaymentModalFinal.tsx
 
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { X, ChevronDown, ChevronUp, AlertCircle, Search, Trash2, Loader2 } from 'lucide-react';
 import { ARCustomer } from '../../types/ar.types';
 import { formatCurrency } from '../../lib/ar-utils';
@@ -32,10 +33,14 @@ interface PaymentMode {
 interface MappedBank {
   bank_id: number;
   bank_name: string;
-  swift_code?: string;
+
   ledger_account_id: number;
+
   ledger_code?: string;
   ledger_name?: string;
+
+  currency?: string;
+  balance?: number;
 }
 
 interface Props {
@@ -51,6 +56,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
   onClose,
   onSuccess,
 }) => {
+  const queryClient = useQueryClient();
   const [paymentType, setPaymentType] = useState<PaymentType>('AGAINST_INVOICE');
   const [amountReceived, setAmountReceived] = useState('');
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split('T')[0]);
@@ -61,6 +67,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
   const [selectedLedgerName, setSelectedLedgerName] = useState('');
   const [referenceNo, setReferenceNo] = useState('');
   const [chequeDate, setChequeDate] = useState('');
+  const [ddDate, setDdDate] = useState('');
   const [upiId, setUpiId] = useState('');
   const [remarks, setRemarks] = useState('');
 
@@ -84,20 +91,6 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
   const invoiceButtonRef = useRef<HTMLButtonElement | null>(null);
   const invoiceDropdownRef = useRef<HTMLDivElement | null>(null);
   const [invoiceDropdownStyle, setInvoiceDropdownStyle] = useState<React.CSSProperties | null>(null);
-
-  // Payment mode classification helpers
-  const modeLower = paymentMode.toLowerCase().trim();
-
-  const isCash = modeLower === 'cash' || modeLower === 'by cash';
-  const isCheque = modeLower.includes('cheque') || modeLower === 'check';
-  const isDD = modeLower.includes('demand draft') || modeLower === 'dd';
-  const isUPI = modeLower === 'upi' || modeLower.includes('upi');
-  const isBankTransfer =
-    modeLower === 'bank transfer' ||
-    modeLower === 'neft' ||
-    modeLower === 'rtgs' ||
-    modeLower === 'imps' ||
-    modeLower.includes('transfer');
 
   // ────────────────────────────────────────────────────────────────
   // Fetch payment modes + mapped banks once when modal opens
@@ -164,12 +157,24 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
     const selectedMode = paymentModes.find((m) => m.name === paymentMode);
     if (!selectedMode) return;
 
-    // Show bank dropdown for non-cash modes (ignore hasDirectLedger for these)
-    const needsBankSelection = isUPI || isCheque || isDD || isBankTransfer;
+    const modeLower = paymentMode.toLowerCase().trim();
+
+    const isChequeLike =
+      modeLower.includes('cheque') ||
+      modeLower.includes('check') ||
+      modeLower.includes('chq');
+    const isDDLike = modeLower.includes('demand draft') || modeLower === 'dd' || modeLower.includes('dd');
+    const isUPILike = modeLower === 'upi' || modeLower.includes('upi');
+    const isBankTransferLike =
+      modeLower.includes('bank transfer') ||
+      modeLower === 'neft' ||
+      modeLower === 'rtgs' ||
+      modeLower === 'imps' ||
+      modeLower.includes('transfer');
+
+    const needsBankSelection = isUPILike || isChequeLike || isDDLike || isBankTransferLike;
 
     if (needsBankSelection) {
-      // Always allow bank selection for these modes
-      // Prefer selected bank ledger if chosen
       if (bankId && mappedBanks.length > 0) {
         const selectedBank = mappedBanks.find((b) => b.bank_id === bankId);
         if (selectedBank) {
@@ -177,7 +182,6 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
           setSelectedLedgerName(selectedBank.ledger_name || '');
         }
       } else if (mappedBanks.length > 0 && !bankId) {
-        // Auto-select first bank
         const first = mappedBanks[0];
         setBankName(first.bank_name);
         setBankId(first.bank_id);
@@ -185,7 +189,6 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
         setSelectedLedgerName(first.ledger_name || '');
       }
     } else {
-      // For modes like Cash or direct-ledger-only modes
       if (selectedMode.ledger_account) {
         setSelectedLedgerCode(selectedMode.ledger_account.code || 'N/A');
         setSelectedLedgerName(selectedMode.ledger_account.name || 'Direct Ledger');
@@ -193,7 +196,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
       setBankName('');
       setBankId(null);
     }
-  }, [paymentMode, paymentModes, mappedBanks, bankId, isUPI, isCheque, isDD, isBankTransfer]);
+  }, [paymentMode, paymentModes, mappedBanks, bankId]);
 
   // ────────────────────────────────────────────────────────────────
   // Load invoices
@@ -207,20 +210,18 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
       try {
         const res = await api.get(`/ar/customers/${customer.id}`);
         const invs = (res.data?.invoices || [])
-          .filter((i: any) => Number(i.outstanding_amount || 0) > 0)
-          .map((i: any) => {
-            const displayNo = i.invoice_no || i.sales_inv_no || 'N/A';
-            const idValue = displayNo !== 'N/A' ? displayNo : String(i.sales_inv_id || i.source_invoice_id || '');
-
-            return {
-              id: idValue,
-              invoiceStateId: String(i.invoice_state_id || ''),
-              invoiceNo: displayNo,
-              invoiceDate: i.invoice_date || 'N/A',
-              dueDate: i.due_date || 'N/A',
-              outstanding: Number(i.outstanding_amount || 0),
-            };
-          });
+          .filter((i: any) => {
+            const outstanding = Number(i.outstanding_amount || 0);
+            return outstanding > 0.01;
+          })
+          .map((i: any) => ({
+            id: String(i.invoice_state_id || i.id || i.sales_inv_id),
+            invoiceStateId: String(i.invoice_state_id || i.id),
+            invoiceNo: i.sales_inv_no || i.invoice_no || 'N/A',
+            invoiceDate: i.invoice_date ? i.invoice_date.split('T')[0] : 'N/A',
+            dueDate: i.due_date ? i.due_date.split('T')[0] : 'N/A',
+            outstanding: Number(i.outstanding_amount || 0),
+          }));
 
         if (mounted) {
           setInvoices(invs);
@@ -239,11 +240,13 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
     };
 
     loadInvoices();
-    return () => { mounted = false; };
+    return () => {
+      mounted = false;
+    };
   }, [isOpen, customer?.id]);
 
   // ────────────────────────────────────────────────────────────────
-  // Invoice multi-select dropdown positioning (unchanged)
+  // Invoice dropdown positioning
   // ────────────────────────────────────────────────────────────────
   useEffect(() => {
     if (!showInvoiceDropdown) return;
@@ -284,11 +287,16 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
   }, [showInvoiceDropdown]);
 
   // ────────────────────────────────────────────────────────────────
-  // Invoice allocation logic (unchanged)
+  // Invoice allocation logic
   // ────────────────────────────────────────────────────────────────
   const totalApplied = useMemo(
     () => selectedIds.reduce((sum, id) => sum + (applied[id] || 0), 0),
     [selectedIds, applied]
+  );
+
+  const selectedBank = useMemo(
+    () => mappedBanks.find((b) => b.bank_id === bankId),
+    [mappedBanks, bankId]
   );
 
   const unallocated = useMemo(
@@ -393,24 +401,42 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
   };
 
   // ────────────────────────────────────────────────────────────────
-  // Form Validation – require bank for non-cash modes
+  // Form Validation
   // ────────────────────────────────────────────────────────────────
-  const validateForm = () => {
+  const validateForm = (): boolean => {
     const errs: Record<string, string> = {};
     const amt = Number(amountReceived) || 0;
+
+    const modeLower = paymentMode.toLowerCase().trim();
+    const isCashLike = modeLower === 'cash' || modeLower === 'by cash';
+    const isChequeLike =
+      modeLower.includes('cheque') || modeLower.includes('check') || modeLower.includes('chq');
+    const isDDLike =
+      modeLower.includes('demand draft') || modeLower === 'dd' || modeLower.includes('dd');
+    const isUPILike = modeLower === 'upi' || modeLower.includes('upi');
+    const isBankTransferLike =
+      modeLower.includes('bank transfer') ||
+      modeLower === 'neft' ||
+      modeLower === 'rtgs' ||
+      modeLower === 'imps' ||
+      modeLower.includes('transfer');
+
+    if (isChequeLike) {
+      if (!referenceNo.trim()) errs.cheque_number = 'Cheque number is required';
+      if (!chequeDate) errs.cheque_date = 'Cheque date is required';
+    }
 
     if (!paymentDate) errs.date = 'Date is required';
     if (amt <= 0) errs.amount = 'Amount must be greater than 0';
     if (!paymentMode) errs.mode = 'Payment mode is required';
 
-    // Require bank/reference for non-cash modes
-    if (!isCash && (isUPI || isCheque || isDD || isBankTransfer)) {
+    if (!isCashLike && (isUPILike || isChequeLike || isDDLike || isBankTransferLike)) {
       if (!referenceNo.trim()) {
-        errs.reference = isCheque
+        errs.reference = isChequeLike
           ? 'Cheque number is required'
-          : isDD
+          : isDDLike
           ? 'DD number is required'
-          : isUPI
+          : isUPILike
           ? 'UPI Transaction ID is required'
           : 'UTR / Reference number is required';
       }
@@ -419,11 +445,11 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
         errs.bank = 'Bank account is required for this payment mode';
       }
 
-      if (isCheque && !chequeDate) {
+      if (isChequeLike && !chequeDate) {
         errs.chequeDate = 'Cheque date is required';
       }
 
-      if (isUPI && !upiId.trim()) {
+      if (isUPILike && !upiId.trim()) {
         errs.upi = 'UPI ID is required';
       }
     }
@@ -438,7 +464,8 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
           errs[`app_${id}`] = 'Amount exceeds invoice outstanding';
         }
       });
-      if (sum <= 0 && selectedIds.length > 0) errs.invoices = 'Total applied amount must be greater than 0';
+      if (sum <= 0 && selectedIds.length > 0)
+        errs.invoices = 'Total applied amount must be greater than 0';
       if (sum > amt) errs.amount = 'Applied amount exceeds received amount';
     }
 
@@ -447,58 +474,79 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
   };
 
   // ────────────────────────────────────────────────────────────────
-  // Submit receipt – send bank_id always when selected
+  // Submit handler
   // ────────────────────────────────────────────────────────────────
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!validateForm() || !customer) return;
 
-    const normalizedMode = paymentMode
-      .toUpperCase()
-      .replace(/^BY\s+/i, '')
-      .replace(/\s+/g, '');
+    const modeLower = paymentMode.toLowerCase().trim();
+    const isChequeLike =
+      modeLower.includes('cheque') || modeLower.includes('check') || modeLower.includes('chq');
+    const isDDLike =
+      modeLower.includes('demand draft') || modeLower === 'dd' || modeLower.includes('dd');
+    const isUPILike = modeLower === 'upi' || modeLower.includes('upi');
+
+    const user = JSON.parse(localStorage.getItem('user') || '{}');
 
     const payload: any = {
-      client_id: customer.id,
+      client_id: Number(customer.id),
       company_key: 'ABC',
       receipt_date: paymentDate,
       receipt_amount: Number(amountReceived),
-      receipt_mode: normalizedMode || 'BANK',
+      receipt_mode: paymentMode.trim().toUpperCase(),
       bank_reference: referenceNo.trim() || undefined,
-      bank_id: bankId || undefined, // send if any bank selected
+      bank_id: bankId !== null ? Number(bankId) : undefined,
       payment_type: paymentType,
       invoice_ids: paymentType === 'AGAINST_INVOICE' ? selectedIds : undefined,
-      created_by: 'prasad@example.com',
+      created_by: user.email || user.username,
+      created_by_id: user.id,
       remarks: remarks.trim() || undefined,
     };
 
-    if (isCheque) {
+    if (bankName.trim()) payload.bank_name = bankName.trim();
+    if (isChequeLike) {
       payload.cheque_number = referenceNo.trim();
-      payload.cheque_date = chequeDate || undefined;
-      payload.bank_name = bankName.trim();
-    } else if (isDD) {
-      payload.dd_number = referenceNo.trim();
-      payload.bank_name = bankName.trim();
-    } else if (isUPI) {
+      payload.cheque_date = chequeDate;
+    }
+    if (isDDLike && ddDate) {
+      payload.dd_number = referenceNo.trim() || undefined;
+      payload.dd_issue_date = ddDate;
+    }
+    if (isUPILike && upiId.trim()) {
       payload.upi_id = upiId.trim();
-      payload.transaction_id = referenceNo.trim();
-    } else if (isBankTransfer) {
-      payload.bank_name = bankName.trim();
-      payload.transaction_id = referenceNo.trim();
     }
 
     setSubmitting(true);
-    const toastId = toast.loading('Recording payment...');
 
     try {
       const res = await api.post('/ar/receipts', payload);
-      toast.success(`Payment recorded! Receipt No: ${res.data.receipt_no}`, { id: toastId });
-      onSuccess?.();
-      onClose();
+
+      await queryClient.refetchQueries({ queryKey: ['journals'], exact: false });
+      await queryClient.refetchQueries({ queryKey: ['receipts'], exact: false });
+      await queryClient.refetchQueries({ queryKey: ['general-ledger'], exact: false });
+      await queryClient.refetchQueries({ queryKey: ['ar/customers'], exact: false });
+
+      toast.success(`Payment recorded successfully! Receipt: ${res.data.receipt_no || 'N/A'}`, {
+        duration: 4000,
+        position: 'top-center',
+        style: {
+          background: '#ffffff',
+          color: '#000000',
+          borderRadius: '8px',
+          padding: '12px 20px',
+          fontSize: '12.5px',
+        },
+      });
+
+      setTimeout(() => {
+        onSuccess?.();
+        onClose();
+      }, 800);
     } catch (err: any) {
       const msg = err.response?.data?.detail || 'Failed to record payment';
-      toast.error(msg, { id: toastId });
+      toast.error(msg, { position: 'top-right', duration: 5000 });
       setErrors({ submit: msg });
     } finally {
       setSubmitting(false);
@@ -506,7 +554,20 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
   };
 
   // ────────────────────────────────────────────────────────────────
-  // Render – full UI with bank dropdown for non-cash modes
+  // Helpers
+  // ────────────────────────────────────────────────────────────────
+
+  /** Format a bank balance with sign + currency code */
+  const formatBankBalance = (bank: MappedBank): string => {
+    const bal = bank.balance ?? 0;
+    return `${bal < 0 ? '-' : ''}${bank.currency} ${Math.abs(bal).toLocaleString('en-IN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  };
+
+  // ────────────────────────────────────────────────────────────────
+  // Render
   // ────────────────────────────────────────────────────────────────
   if (!isOpen || !customer) return null;
 
@@ -521,21 +582,35 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
     );
   }
 
+  const modeLowerRender = paymentMode.toLowerCase().trim();
+  const isChequeLikeRender =
+    modeLowerRender.includes('cheque') ||
+    modeLowerRender.includes('check') ||
+    modeLowerRender.includes('chq');
+  const isDDLikeRender =
+    modeLowerRender.includes('demand draft') || modeLowerRender === 'dd';
+  const isUPILikeRender =
+    modeLowerRender === 'upi' || modeLowerRender.includes('upi');
+  const isBankLikeRender =
+    modeLowerRender.includes('bank transfer') ||
+    modeLowerRender === 'neft' ||
+    modeLowerRender === 'rtgs' ||
+    modeLowerRender === 'imps';
+  const needsBankRender =
+    isChequeLikeRender || isDDLikeRender || isUPILikeRender || isBankLikeRender;
+
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col">
         {/* Header */}
         <div className="px-5 py-3.5 border-b bg-gray-50 flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-gray-900">Record Receipt</h2>
+            <h2 className="text-lg font-semibold text-gray-900">Receipt Voucher</h2>
             <p className="text-xs text-gray-600 mt-0.5 truncate max-w-md">
               {customer.name} • Outstanding: {formatCurrency(customer.totalOutstanding || 0)}
             </p>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 hover:bg-gray-200 rounded-full transition"
-          >
+          <button onClick={onClose} className="p-1.5 hover:bg-gray-200 rounded-full transition">
             <X size={20} className="text-gray-600" />
           </button>
         </div>
@@ -561,11 +636,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                       : 'text-gray-600 hover:bg-gray-200'
                   }`}
                 >
-                  {t === 'AGAINST_INVOICE'
-                    ? 'Against Invoice'
-                    : t === 'ON_ACCOUNT'
-                    ? 'On Account'
-                    : 'Advance'}
+                  {t === 'AGAINST_INVOICE' ? 'Against Invoice' : t === 'ON_ACCOUNT' ? 'On Account' : 'Advance'}
                 </button>
               ))}
             </div>
@@ -591,16 +662,19 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Received Amount *</label>
               <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">₹</span>
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 font-medium">FBu</span>
                 <input
                   type="number"
                   step="0.01"
                   value={amountReceived}
                   onChange={(e) => {
                     setAmountReceived(e.target.value);
-                    setErrors((p) => ({ ...p, amount: undefined }));
+                    setErrors((p) => {
+                      const { amount, ...rest } = p;
+                      return rest;
+                    });
                   }}
-                  className={`w-full pl-8 pr-3 py-2 border rounded-md text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 ${
+                  className={`w-full pl-10 pr-3 py-2 border rounded-md text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 ${
                     errors.amount ? 'border-red-400' : 'border-gray-300'
                   }`}
                 />
@@ -608,7 +682,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
               {errors.amount && <p className="text-red-600 text-xs mt-1">{errors.amount}</p>}
             </div>
 
-            {/* Payment Mode – only name */}
+            {/* Payment Mode */}
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Mode *</label>
               <div className="relative">
@@ -616,14 +690,10 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                   value={paymentMode}
                   onChange={(e) => {
                     setPaymentMode(e.target.value);
-                    setErrors((p) => ({
-                      ...p,
-                      mode: undefined,
-                      reference: undefined,
-                      chequeDate: undefined,
-                      upi: undefined,
-                      bank: undefined,
-                    }));
+                    setErrors((p) => {
+                      const { mode, reference, chequeDate, upi, bank, ddDate, ...rest } = p;
+                      return rest;
+                    });
                   }}
                   disabled={modesLoading || paymentModes.length === 0}
                   className={`w-full px-3 py-2 border rounded-md text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 ${
@@ -637,7 +707,6 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                     </option>
                   ))}
                 </select>
-
                 {modesLoading && (
                   <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-gray-500" />
                 )}
@@ -650,11 +719,17 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
               )}
             </div>
 
-            {/* Bank selection – shown for non-cash modes */}
-            {!isCash && (isUPI || isCheque || isDD || isBankTransfer) && (
+            {/* Bank selection */}
+            {needsBankRender && (
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-1">
-                  {isCheque ? 'Cheque Bank' : isDD ? 'Issuing Bank' : isUPI ? 'UPI Linked Bank' : 'Bank Account'} *
+                  {isChequeLikeRender
+                    ? 'Cheque Bank *'
+                    : isDDLikeRender
+                    ? 'Issuing Bank *'
+                    : isUPILikeRender
+                    ? 'UPI Linked Bank *'
+                    : 'Bank Account *'}
                 </label>
                 <div className="relative">
                   <select
@@ -662,19 +737,20 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                     onChange={(e) => {
                       const val = e.target.value;
                       setBankName(val);
-
-                      const selected = mappedBanks.find((b) => b.bank_name === val);
-                      if (selected) {
-                        setBankId(selected.bank_id);
-                        setSelectedLedgerCode(selected.ledger_code || '');
-                        setSelectedLedgerName(selected.ledger_name || '');
+                      const sel = mappedBanks.find((b) => b.bank_name === val);
+                      if (sel) {
+                        setBankId(sel.bank_id);
+                        setSelectedLedgerCode(sel.ledger_code || '');
+                        setSelectedLedgerName(sel.ledger_name || '');
                       } else {
                         setBankId(null);
                         setSelectedLedgerCode('');
                         setSelectedLedgerName('');
                       }
-
-                      setErrors((p) => ({ ...p, bank: undefined }));
+                      setErrors((p) => {
+                        const { bank, ...rest } = p;
+                        return rest;
+                      });
                     }}
                     disabled={banksLoading || mappedBanks.length === 0}
                     className={`w-full px-3 py-2 border rounded-md text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 ${
@@ -685,11 +761,18 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                     {mappedBanks.map((b) => (
                       <option key={b.bank_id} value={b.bank_name}>
                         {b.bank_name}
-                        {b.ledger_code && ` — ${b.ledger_code}`}
+                        {b.ledger_code ? ` — ${b.ledger_code}` : ''}
+                        {b.currency
+                          ? ` | ${b.balance! < 0 ? '-' : ''}${b.currency} ${Math.abs(
+                              b.balance || 0
+                            ).toLocaleString('en-IN', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}`
+                          : ''}
                       </option>
                     ))}
                   </select>
-
                   {banksLoading && (
                     <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-gray-500" />
                   )}
@@ -700,15 +783,25 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                     No bank accounts mapped to ledger. Contact admin.
                   </p>
                 )}
+
+                {/* ✅ NEW: Current Balance display below bank dropdown */}
+                {selectedBank && selectedBank.currency && (
+                  <div
+                    className="mt-1 text-xs font-medium"
+                    style={{
+                      color: (selectedBank.balance ?? 0) < 0 ? '#ff4d4f' : '#52c41a',
+                    }}
+                  >
+                    Current Balance: {formatBankBalance(selectedBank)}
+                  </div>
+                )}
               </div>
             )}
 
-            {/* Mode-specific fields */}
-            {isCheque && (
+            {/* Cheque Date */}
+            {isChequeLikeRender && (
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">
-                  Cheque Date *
-                </label>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Cheque Date *</label>
                 <input
                   type="date"
                   value={chequeDate}
@@ -717,15 +810,35 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                     errors.chequeDate ? 'border-red-400' : 'border-gray-300'
                   }`}
                 />
-                {errors.chequeDate && <p className="text-red-600 text-xs mt-1">{errors.chequeDate}</p>}
+                {errors.chequeDate && (
+                  <p className="text-red-600 text-xs mt-1">{errors.chequeDate}</p>
+                )}
               </div>
             )}
 
-            {isUPI && (
+            {/* Cheque No */}
+            {isChequeLikeRender && (
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">
-                  UPI ID *
-                </label>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Cheque No *</label>
+                <input
+                  type="text"
+                  value={referenceNo}
+                  onChange={(e) => setReferenceNo(e.target.value)}
+                  placeholder="Enter cheque number"
+                  className={`w-full px-3 py-2 border rounded-md text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 ${
+                    errors.reference ? 'border-red-400' : 'border-gray-300'
+                  }`}
+                />
+                {errors.reference && (
+                  <p className="text-red-600 text-xs mt-1">{errors.reference}</p>
+                )}
+              </div>
+            )}
+
+            {/* UPI ID */}
+            {isUPILikeRender && (
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">UPI ID *</label>
                 <input
                   type="text"
                   value={upiId}
@@ -739,36 +852,56 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
               </div>
             )}
 
-            {/* Reference number */}
-            {!isCash && (
-              <div className={isCheque || isDD ? 'lg:col-span-2' : ''}>
-                <label className="block text-xs font-medium text-gray-700 mb-1">
-                  {isCheque
-                    ? 'Cheque No *'
-                    : isDD
-                    ? 'DD No *'
-                    : isUPI
-                    ? 'Transaction ID *'
-                    : 'UTR / Ref No *'}
-                </label>
+            {/* Reference / DD No / UTR (skip cheque, already in cheque group) */}
+            {!isChequeLikeRender &&
+              (isDDLikeRender ||
+                isUPILikeRender ||
+                modeLowerRender.includes('bank transfer') ||
+                modeLowerRender === 'neft' ||
+                modeLowerRender === 'rtgs' ||
+                modeLowerRender === 'imps') && (
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">
+                    {isDDLikeRender
+                      ? 'DD No *'
+                      : isUPILikeRender
+                      ? 'Transaction ID *'
+                      : 'UTR / Ref No *'}
+                  </label>
+                  <input
+                    type="text"
+                    value={referenceNo}
+                    onChange={(e) => setReferenceNo(e.target.value)}
+                    placeholder={
+                      isDDLikeRender
+                        ? 'Demand Draft number'
+                        : isUPILikeRender
+                        ? 'UPI transaction ref'
+                        : 'UTR number'
+                    }
+                    className={`w-full px-3 py-2 border rounded-md text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 ${
+                      errors.reference ? 'border-red-400' : 'border-gray-300'
+                    }`}
+                  />
+                  {errors.reference && (
+                    <p className="text-red-600 text-xs mt-1">{errors.reference}</p>
+                  )}
+                </div>
+              )}
+
+            {/* DD Date */}
+            {isDDLikeRender && (
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">DD Date *</label>
                 <input
-                  type="text"
-                  value={referenceNo}
-                  onChange={(e) => setReferenceNo(e.target.value)}
-                  placeholder={
-                    isCheque
-                      ? 'Cheque number'
-                      : isDD
-                      ? 'Demand Draft number'
-                      : isUPI
-                      ? 'UPI transaction ref'
-                      : 'UTR number'
-                  }
+                  type="date"
+                  value={ddDate}
+                  onChange={(e) => setDdDate(e.target.value)}
                   className={`w-full px-3 py-2 border rounded-md text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 ${
-                    errors.reference ? 'border-red-400' : 'border-gray-300'
+                    errors.ddDate ? 'border-red-400' : 'border-gray-300'
                   }`}
                 />
-                {errors.reference && <p className="text-red-600 text-xs mt-1">{errors.reference}</p>}
+                {errors.ddDate && <p className="text-red-600 text-xs mt-1">{errors.ddDate}</p>}
               </div>
             )}
           </div>
@@ -873,7 +1006,10 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                                 <div className="flex-1 min-w-0">
                                   <div className="font-medium truncate">{inv.invoiceNo}</div>
                                   <div className="text-xs text-gray-500 mt-0.5">
-                                    Due {inv.dueDate} • ₹{formatCurrency(inv.outstanding)}
+                                    Due {inv.dueDate} •{' '}
+                                    <span className="text-emerald-600 font-medium">
+                                      FBu {formatCurrency(inv.outstanding, false)}
+                                    </span>
                                   </div>
                                 </div>
                               </label>
@@ -911,11 +1047,11 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                         <div className="flex-1 min-w-0">
                           <div className="text-sm font-medium truncate">{inv.invoiceNo}</div>
                           <div className="text-xs text-gray-500 mt-0.5">
-                            Due {inv.dueDate} • ₹{formatCurrency(inv.outstanding)}
+                            Due {inv.dueDate} • FBu {formatCurrency(inv.outstanding, false)}
                           </div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-xs text-gray-600">₹</span>
+                          <span className="text-xs text-gray-600 font-medium">FBu</span>
                           <input
                             type="number"
                             step="0.01"
@@ -935,9 +1071,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
               {selectedIds.length > 0 && (
                 <div className="px-4 py-3 bg-gray-50 text-right text-sm font-medium border-t">
                   Total applied:{' '}
-                  <span className="text-blue-700 font-semibold">
-                    {formatCurrency(totalApplied)}
-                  </span>
+                  <span className="text-blue-700 font-semibold">{formatCurrency(totalApplied)}</span>
                 </div>
               )}
             </div>
@@ -957,21 +1091,17 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
             {showPreview && (
               <div className="p-4 font-mono text-xs bg-white space-y-1 border-t">
                 {(() => {
-                  let debitAccount = 'Bank / Cash';
                   let displayCode = selectedLedgerCode;
                   let displayName = selectedLedgerName;
 
-                  // Priority 1: Selected bank ledger
                   if (bankId && mappedBanks.length > 0) {
-                    const selectedBank = mappedBanks.find(b => b.bank_id === bankId);
-                    if (selectedBank && selectedBank.ledger_code) {
-                      displayCode = selectedBank.ledger_code;
-                      displayName = selectedBank.ledger_name || selectedBank.bank_name || 'Bank Account';
+                    const bank = mappedBanks.find((b) => b.bank_id === bankId);
+                    if (bank && bank.ledger_code) {
+                      displayCode = bank.ledger_code;
+                      displayName = bank.ledger_name || bank.bank_name || 'Bank Account';
                     }
-                  }
-                  // Priority 2: Mode's direct ledger
-                  else if (paymentModes.length > 0) {
-                    const mode = paymentModes.find(m => m.name === paymentMode);
+                  } else if (paymentModes.length > 0) {
+                    const mode = paymentModes.find((m) => m.name === paymentMode);
                     if (mode?.ledger_account) {
                       displayCode = mode.ledger_account.code || 'N/A';
                       displayName = mode.ledger_account.name || 'Direct Ledger';
@@ -980,23 +1110,57 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
 
                   const accDisplay = displayCode
                     ? `${displayCode} – ${displayName}`.slice(0, 36)
-                    : debitAccount;
+                    : 'Bank / Cash';
+
+                  // ✅ NEW: balance line for accounting preview
+                  const balanceDisplay =
+                    selectedBank?.currency ? formatBankBalance(selectedBank) : '';
 
                   const amt = Number(amountReceived) || 0;
 
-                  const lines = [
-                    `Dr  ${accDisplay.padEnd(36)}  ₹${formatCurrency(amt)}`,
-                    `Cr  ${customer.name.slice(0, 28).padEnd(36)}  ₹${formatCurrency(amt)}`,
+                  // ✅ NEW: insert balance line after Dr
+                  const lines: string[] = [
+                    `Dr  ${accDisplay.padEnd(36)}  FBu ${formatCurrency(amt, false)}`,
                   ];
 
-                  if (totalApplied > 0) {
-                    lines.push(`   → Allocated to invoices: ₹${formatCurrency(totalApplied)}`);
-                  }
-                  if (unallocated > 0) {
-                    lines.push(`   → On Account / Advance: ₹${formatCurrency(unallocated)}`);
+                  if (balanceDisplay) {
+                    lines.push(`    Current Balance: ${balanceDisplay}`);
                   }
 
-                  return lines.map((l, i) => <div key={i}>{l}</div>);
+                  lines.push(
+                    `Cr  ${customer.name.slice(0, 28).padEnd(36)}  FBu ${formatCurrency(amt, false)}`
+                  );
+
+                  if (totalApplied > 0) {
+                    lines.push(
+                      `   → Allocated to invoices: FBu ${formatCurrency(totalApplied, false)}`
+                    );
+                  }
+                  if (unallocated > 0) {
+                    lines.push(
+                      `   → On Account / Advance: FBu ${formatCurrency(unallocated, false)}`
+                    );
+                  }
+
+                  // ✅ NEW: color balance line red/green
+                  return (
+                    <>
+                      {lines.map((l, i) => (
+                        <div
+                          key={i}
+                          style={{
+                            color: l.includes('Current Balance:')
+                              ? (selectedBank?.balance ?? 0) < 0
+                                ? '#ff4d4f'
+                                : '#52c41a'
+                              : undefined,
+                          }}
+                        >
+                          {l}
+                        </div>
+                      ))}
+                    </>
+                  );
                 })()}
               </div>
             )}
@@ -1029,10 +1193,11 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                   submitting ||
                   loading ||
                   !amountReceived ||
-                  Number(amountReceived) <= 0
+                  Number(amountReceived) <= 0 ||
+                  Object.keys(errors).length > 0
                 }
                 className={`px-8 py-2 rounded-md text-sm font-medium text-white transition min-w-[160px] ${
-                  submitting
+                  submitting || Object.keys(errors).length > 0
                     ? 'bg-gray-400 cursor-not-allowed'
                     : 'bg-blue-600 hover:bg-blue-700'
                 }`}

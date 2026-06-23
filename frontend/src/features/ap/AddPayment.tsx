@@ -44,7 +44,15 @@ const AddPayment: React.FC = () => {
   const [utr, setUtr] = useState<string>('');
   const [chequeNo, setChequeNo] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
+  // Auto-narration
+  const [narration, setNarration] = useState<string>('');
 
+  // Currency code mapping
+  function getValidCurrencyCode(code: string | undefined) {
+    if (!code) return 'INR';
+    const map: Record<string, string> = { EURO: 'EUR', RUPEES: 'INR', DOLLAR: 'USD' };
+    return map[code.toUpperCase()] || code.toUpperCase();
+  }
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -80,6 +88,14 @@ const AddPayment: React.FC = () => {
     const sanctioned = (payment as any).sanctioned_amount ?? (payment.status === 'approved' ? payment.requested_payment_amount : 0);
     setAmount(String(sanctioned || payment.remaining_amount || payment.requested_payment_amount || ''));
     setDate(payment.requested_at ? payment.requested_at.split('T')[0] : '');
+    // Auto-fetch default bank account (simulate API or use payment data)
+    if (payment && payment.items && payment.items.length > 0) {
+      // Example: use first item's bank if available, else fallback
+      const defaultBank = (payment as any).default_bank_account || (payment as any).bank_account || '';
+      setBankAccount(defaultBank);
+    }
+    // Auto-generate narration
+    setNarration(`Being amount paid towards ${payment.supplier_name}`);
   }, [payment]);
 
   // Memoized totals
@@ -111,8 +127,9 @@ const AddPayment: React.FC = () => {
     else if (amt > totals.remaining) errors.amount = 'Amount exceeds remaining balance';
     if (method === 'Cheque' && !chequeNo) errors.chequeNo = 'Enter cheque number';
     if (method === 'Bank' && !bankAccount) errors.bankAccount = 'Enter bank account';
+    if (!narration) errors.narration = 'Narration required';
     return errors;
-  }, [amount, method, chequeNo, bankAccount, totals.remaining]);
+  }, [amount, method, chequeNo, bankAccount, totals.remaining, narration]);
 
   const errors = useMemo(() => validate(), [validate]);
   const canSubmit = useMemo(() => Object.keys(errors).length === 0, [errors]);
@@ -149,6 +166,7 @@ const AddPayment: React.FC = () => {
         utr: utr || undefined,
         cheque_no: chequeNo || undefined,
         notes: notes || undefined,
+        narration: narration || undefined,
       };
       await api.post('/ap/payments', payload);
       navigate(AppRoute.SUPPLIER_PAYMENTS);
@@ -327,6 +345,11 @@ const AddPayment: React.FC = () => {
                 </div>
               )}
 
+              <div className="col-span-2">
+                <label className="text-xs text-slate-500">Narration</label>
+                <textarea value={narration} onChange={(e) => setNarration(e.target.value)} rows={2} className="mt-1 w-full p-2 rounded border text-sm" />
+                {errors.narration && <div className="text-xs text-red-600 mt-1">{errors.narration}</div>}
+              </div>
               <div className="col-span-2">
                 <label className="text-xs text-slate-500">Notes</label>
                 <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} className="mt-1 w-full p-2 rounded border text-sm" />

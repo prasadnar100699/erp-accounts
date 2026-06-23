@@ -40,3 +40,6 @@ class ExternalCommercialInvoice(ExternalInvoiceBase):
     other_charges_keys = Column(String(255))
     other_charges_amount = Column(String(255))
     payment_approval_status = Column(String(255), nullable=True)  # NULL/"No Action Taken"/"Payment Pending"/"Approved"/"Payment Rejected"
+
+    # New: Track if posted to accounting
+    accounting_posted = Column(Boolean, default=False, server_default="0", nullable=False, comment="Set to True when posted to accounting")

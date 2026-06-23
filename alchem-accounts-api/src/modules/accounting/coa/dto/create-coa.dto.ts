@@ -1,10 +1,16 @@
 // src/modules/accounting/coa/dto/create-coa.dto.ts
-import { IsString, IsNotEmpty, IsBoolean, IsOptional, IsNumber } from 'class-validator';
+import {
+  IsString,
+  IsNotEmpty,
+  IsBoolean,
+  IsOptional,
+  IsNumber,
+} from 'class-validator';
 
 export class CreateCoaDto {
   @IsString()
-  @IsOptional()
-  code?: string;
+  @IsNotEmpty()
+  code: string;
 
   @IsString()
   @IsNotEmpty()
@@ -14,13 +20,24 @@ export class CreateCoaDto {
   @IsOptional()
   description?: string;
 
+  // ── REMOVED @IsIn VALIDATION ──────────────────────────────────────────────
+  // Removed strict whitelist constraint to allow any text format/case
+  // ──────────────────────────────────────────────────────────────────────────
+  @IsString()
+  @IsNotEmpty()
+  account_type: string;
+
   @IsString()
   @IsOptional()
-  account_type?: string;
+  normal_balance?: string;
 
   @IsBoolean()
   @IsOptional()
-  is_group?: boolean = true;
+  allow_posting?: boolean = false;
+
+  @IsBoolean()
+  @IsOptional()
+  is_group?: boolean = false;
 
   @IsString()
   @IsOptional()
@@ -29,4 +46,8 @@ export class CreateCoaDto {
   @IsNumber()
   @IsOptional()
   parent_id?: number | null;
+
+  @IsBoolean()
+  @IsOptional()
+  is_default_control?: boolean = false;
 }

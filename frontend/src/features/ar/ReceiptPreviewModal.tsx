@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Download, RefreshCw, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { getApiBaseUrl } from '@/lib/apiConfig';
 
 interface Props {
   receipt: {
@@ -19,7 +20,7 @@ export default function ReceiptPreviewModal({ receipt, onClose }: Props) {
   const [hasError, setHasError] = useState(false);
 
   // Base URL without query params
-  const baseUrl = `/api/v1/ar/receipts/${receipt.receipt_id}/pdf`;
+  const baseUrl = `${getApiBaseUrl()}/ar/receipts/${receipt.receipt_id}/pdf`;
 
   // Preview URL (inline + cache buster)
   const previewParams = new URLSearchParams({

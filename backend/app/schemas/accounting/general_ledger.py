@@ -4,19 +4,24 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-class GeneralLedgerEntryBase(BaseModel):
-    posting_date: datetime
-    reference_number: str
-    description: Optional[str] = None
-    debit: Decimal
-    credit: Decimal
-    balance: Decimal  # running balance
 
-class GeneralLedgerEntryOut(GeneralLedgerEntryBase):
-    id: int
-    reference_type: str
-    posted_by_username: str
-    source_link: str  # e.g., /sales-invoices/INV-001
+from typing import List
+
+class GeneralLedgerEntry(BaseModel):
+    posting_date: Optional[datetime]
+    particulars: Optional[str]
+    voucher_type: Optional[str]
+    voucher_no: Optional[str]
+    narration: Optional[str]
+    debit: float
+    credit: float
+    balance: float
+    journal_id: Optional[int] = None
+    # Optionals for backward compatibility (can be removed if not needed)
+    id: Optional[int] = None
+    reference_type: Optional[str] = None
+    posted_by_username: Optional[str] = None
+    source_link: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -28,9 +33,14 @@ class GeneralLedgerSummary(BaseModel):
     closing_balance: Decimal
 
 class GeneralLedgerResponse(BaseModel):
+    account_id: Optional[int] = None
     account_code: str
     account_name: str
-    currency: str
+    currency: Optional[str]
     account_type: str
-    entries: list[GeneralLedgerEntryOut]
+    normal_balance: Optional[str] = None  # DEBIT or CREDIT
+    opening_balance: float
+    closing_balance: float
+    total_count: int
+    entries: List[GeneralLedgerEntry]
     summary: GeneralLedgerSummary

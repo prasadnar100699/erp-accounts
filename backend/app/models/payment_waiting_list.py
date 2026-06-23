@@ -65,3 +65,4 @@ class PaymentWaitingList(Base):
         This field controls the AP payment workflow. MUST NOT be NULL.
         """
     )
+    forwarding_agent_key = Column(BigInteger, nullable=True)

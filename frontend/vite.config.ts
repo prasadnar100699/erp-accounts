@@ -17,15 +17,12 @@ export default defineConfig({
     port: 3232,
     strictPort: true,
     host: true,
-
-    fs: {
-      strict: false,           // allows fallback for history API (BrowserRouter)
-    },
+    fs: { strict: false },
 
     proxy: {
-      // Proxy /api → backend (your existing rule)
+      // Proxy everything starting with /api to backend
       '/api': {
-        target: 'http://localhost:8282',
+        target: 'http://10.10.50.130:8282',
         changeOrigin: true,
         secure: false,
         rewrite: (path) => path.replace(/^\/api/, '/api'), // keep /api prefix
@@ -33,7 +30,7 @@ export default defineConfig({
 
       // NEW: Proxy /ar → backend (critical for PDF endpoint)
       '/ar': {
-        target: 'http://localhost:8282',
+        target: 'http://10.10.50.130:8282',
         changeOrigin: true,
         secure: false,
         rewrite: (path) => path, // keep /ar prefix as-is

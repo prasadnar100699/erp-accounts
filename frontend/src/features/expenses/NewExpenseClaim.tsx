@@ -1,114 +1,206 @@
+// src/features/expenses/NewExpenseClaim.tsx
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import {
+  Modal,
+  Form,
+  Input,
+  Select,
+  InputNumber,
+  Button,
+  DatePicker,
+  message,
+  Row,
+  Col,
+  Typography,
+} from 'antd';
 import { AppRoute } from '@/types/types';
 
+const { Title, Text } = Typography;
+const { TextArea } = Input;
+
 const CATEGORIES = ['Travel', 'Meals', 'Software', 'Supplies', 'Logistics', 'Other'];
-const CURRENCIES = ['USD', 'EUR', 'GBP', 'JPY', 'CHF'];
+const CURRENCIES = ['USD', 'EUR', 'GBP', 'JPY', 'CHF', 'INR'];
 
-const NewExpenseClaim: React.FC = () => {
+const NewExpenseClaim: React.FC<{ visible: boolean; onClose: () => void }> = ({ visible, onClose }) => {
   const navigate = useNavigate();
-  const [form, setForm] = useState({
-    employee: '',
-    date: new Date().toISOString().slice(0, 10),
-    category: 'Travel',
-    amount: '',
-    currency: 'USD',
-    description: '',
-    costCenter: '',
-    project: '',
-    paymentMethod: 'Reimburse',
-    approver: '',
-  });
+  const [form] = Form.useForm();
+  const [loading, setLoading] = useState(false);
 
-  const update = (k: string, v: any) => setForm((s) => ({ ...s, [k]: v }));
-
-  const [error, setError] = React.useState('');
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    // Basic client-side validation
-    if (!form.employee || !form.amount) {
-      setError('Please provide required fields: employee and amount');
-      return;
-    }
-
+  const handleSubmit = async () => {
     try {
-      // TODO: POST to API
-      // On success navigate back to list
+      const values = await form.validateFields();
+      setLoading(true);
+
+      // TODO: Replace with real API call
+      console.log('Submitting expense claim:', values);
+
+      // Simulate API success
+      await new Promise(resolve => setTimeout(resolve, 800));
+
+      message.success('Expense claim submitted for approval!');
+      form.resetFields();
+      onClose();
       navigate(AppRoute.EXPENSE_CLAIMS);
-    } catch (err) {
-      setError('Failed to submit expense claim');
+    } catch (err: any) {
+      if (err.errorFields) {
+        message.error('Please fill all required fields');
+      } else {
+        message.error('Failed to submit expense claim');
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
+  const handleCancel = () => {
+    Modal.confirm({
+      title: 'Discard changes?',
+      content: 'Unsaved expense claim data will be lost.',
+      okText: 'Yes, discard',
+      okType: 'danger',
+      cancelText: 'No, keep editing',
+      onOk: () => {
+        form.resetFields();
+        onClose();
+      },
+    });
+  };
+
   return (
-    <div className="p-8 max-w-4xl md:max-w-5xl lg:max-w-7xl mx-auto">
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h2 className="text-2xl font-bold">New Expense Claim</h2>
-          <p className="text-slate-500 mt-1">Create a reimbursement request for an employee. Fill required fields and submit for approval.</p>
-        </div>
-      </div>
-
-      <form onSubmit={handleSubmit} className="bg-white dark:bg-slate-900 rounded-xl p-8 border border-slate-200 dark:border-slate-800 space-y-4">
-        {error && <div className="text-sm text-red-600 font-medium">{error}</div>}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label className="text-xs font-bold text-slate-500">Employee</label>
-            <input value={form.employee} onChange={(e) => update('employee', e.target.value)} placeholder="Employee name or ID" className="w-full mt-2 px-3 py-2 border rounded-md bg-white dark:bg-slate-900" />
-          </div>
-          <div>
-            <label className="text-xs font-bold text-slate-500">Date</label>
-            <input type="date" value={form.date} onChange={(e) => update('date', e.target.value)} className="w-full mt-2 px-3 py-2 border rounded-md bg-white dark:bg-slate-900" />
-          </div>
-
-          <div>
-            <label className="text-xs font-bold text-slate-500">Category</label>
-            <select value={form.category} onChange={(e) => update('category', e.target.value)} className="w-full mt-2 px-3 py-2 border rounded-md bg-white dark:bg-slate-900">
-              {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
-          </div>
-
-          <div>
-            <label className="text-xs font-bold text-slate-500">Amount</label>
-            <div className="flex gap-2 mt-2">
-              <input value={form.amount} onChange={(e) => update('amount', e.target.value)} placeholder="0.00" className="flex-1 px-3 py-2 border rounded-md bg-white dark:bg-slate-900" />
-              <select value={form.currency} onChange={(e) => update('currency', e.target.value)} className="w-28 px-2 py-2 border rounded-md bg-white dark:bg-slate-900">
-                {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="text-xs font-bold text-slate-500">Approver</label>
-            <input value={form.approver} onChange={(e) => update('approver', e.target.value)} placeholder="Approver name or role" className="w-full mt-2 px-3 py-2 border rounded-md bg-white dark:bg-slate-900" />
-          </div>
-
-          <div>
-            <label className="text-xs font-bold text-slate-500">Cost Center</label>
-            <input value={form.costCenter} onChange={(e) => update('costCenter', e.target.value)} placeholder="e.g., CC-100" className="w-full mt-2 px-3 py-2 border rounded-md bg-white dark:bg-slate-900" />
-          </div>
-
-          <div>
-            <label className="text-xs font-bold text-slate-500">Project</label>
-            <input value={form.project} onChange={(e) => update('project', e.target.value)} placeholder="Optional project code" className="w-full mt-2 px-3 py-2 border rounded-md bg-white dark:bg-slate-900" />
-          </div>
-        </div>
-
-        <div>
-          <label className="text-xs font-bold text-slate-500">Description</label>
-          <textarea value={form.description} onChange={(e) => update('description', e.target.value)} placeholder="Add details or notes" className="w-full mt-2 px-3 py-2 border rounded-md bg-white dark:bg-slate-900" rows={4} />
-        </div>
-
+    <Modal
+      title={
         <div className="flex items-center gap-3">
-          <button type="button" disabled title="Receipt upload not implemented" className="px-4 py-2 border rounded-md text-slate-400 cursor-not-allowed">Attach Receipt</button>
-          <div className="flex-1" />
-          <button type="button" onClick={() => navigate(AppRoute.EXPENSE_CLAIMS)} className="px-4 py-2 bg-white border rounded-md">Cancel</button>
-          <button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-md">Submit for Approval</button>
+          <Receipt className="w-5 h-5 text-blue-600" />
+          <span>New Expense Claim</span>
         </div>
-      </form>
-    </div>
+      }
+      open={visible}
+      onCancel={handleCancel}
+      width={1000}
+      footer={[
+        <Button key="cancel" onClick={handleCancel}>
+          Cancel
+        </Button>,
+        <Button
+          key="submit"
+          type="primary"
+          loading={loading}
+          onClick={handleSubmit}
+        >
+          Submit for Approval
+        </Button>,
+      ]}
+      maskClosable={false}
+      destroyOnClose
+      centered
+    >
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{
+          date: new Date(),
+          category: 'Travel',
+          currency: 'INR',
+          paymentMethod: 'Reimburse',
+        }}
+      >
+        <Row gutter={16}>
+          <Col span={12}>
+            <Form.Item
+              label="Employee"
+              name="employee"
+              rules={[{ required: true, message: 'Please enter employee name or ID' }]}
+            >
+              <Input placeholder="Employee name or ID" />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item
+              label="Date"
+              name="date"
+              rules={[{ required: true, message: 'Please select date' }]}
+            >
+              <DatePicker style={{ width: '100%' }} />
+            </Form.Item>
+          </Col>
+
+          <Col span={12}>
+            <Form.Item
+              label="Category"
+              name="category"
+              rules={[{ required: true, message: 'Please select category' }]}
+            >
+              <Select placeholder="Select category">
+                {CATEGORIES.map(cat => (
+                  <Select.Option key={cat} value={cat}>{cat}</Select.Option>
+                ))}
+              </Select>
+            </Form.Item>
+          </Col>
+
+          <Col span={12}>
+            <Form.Item
+              label="Amount"
+              required
+            >
+              <Input.Group compact>
+                <Form.Item
+                  name="amount"
+                  noStyle
+                  rules={[{ required: true, message: 'Please enter amount' }]}
+                >
+                  <InputNumber
+                    style={{ width: '70%' }}
+                    placeholder="0.00"
+                    min={0}
+                    step={0.01}
+                    precision={2}
+                  />
+                </Form.Item>
+                <Form.Item name="currency" noStyle>
+                  <Select style={{ width: '30%' }}>
+                    {CURRENCIES.map(cur => (
+                      <Select.Option key={cur} value={cur}>{cur}</Select.Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+              </Input.Group>
+            </Form.Item>
+          </Col>
+
+          <Col span={12}>
+            <Form.Item label="Approver" name="approver">
+              <Input placeholder="Approver name or role" />
+            </Form.Item>
+          </Col>
+
+          <Col span={12}>
+            <Form.Item label="Cost Center" name="costCenter">
+              <Input placeholder="e.g., CC-100" />
+            </Form.Item>
+          </Col>
+
+          <Col span={12}>
+            <Form.Item label="Project" name="project">
+              <Input placeholder="Optional project code" />
+            </Form.Item>
+          </Col>
+        </Row>
+
+        <Form.Item label="Description" name="description">
+          <TextArea rows={4} placeholder="Add details, receipts notes, or justification..." />
+        </Form.Item>
+
+        <Form.Item label="Payment Method" name="paymentMethod">
+          <Select>
+            <Select.Option value="Reimburse">Reimburse Employee</Select.Option>
+            <Select.Option value="CompanyCard">Company Credit Card</Select.Option>
+            <Select.Option value="DirectPay">Direct Payment to Vendor</Select.Option>
+          </Select>
+        </Form.Item>
+      </Form>
+    </Modal>
   );
 };
 

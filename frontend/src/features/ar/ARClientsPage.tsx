@@ -1,18 +1,20 @@
 // frontend/src/features/ar/ARClientsPage.tsx
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Download, Eye, Send, FileText, Search, ChevronDown, ChevronUp, AlertCircle } from 'lucide-react';
+import { Download, Eye, Send, Search, ChevronDown, ChevronUp, AlertCircle } from 'lucide-react';
 import {
   formatCurrency,
-  getAgingBucketColor,
-  getAgingBucketLabel,
-  sortCustomersByOutstanding,
-  sortCustomersByName,
+  // getAgingBucketColor,
+  // getAgingBucketLabel,
 } from '../../lib/ar-utils';
+import { useFiscalPeriod } from '../../context/FiscalPeriodContext';
+import api from '../../lib/api';
 
 import { ARCustomer as ARCustomerType } from '../../types/ar.types';
+import { toast } from 'react-hot-toast';
+import { ReceivePaymentModalFinal } from './ReceivePaymentModalFinal';
 
-// Local row type – matches exactly what the API returns + some derived fields
+// Local row type
 type ARCustomer = {
   id: string;
   name: string;
@@ -28,7 +30,8 @@ type ARCustomer = {
   unallocated_amount: number;
   credit_days?: number;
   type?: string;
-  agingStatus?: string; // derived
+  agingStatus?: string;
+  client_id?: number;
 };
 
 interface ARClientsPageProps {
@@ -37,37 +40,71 @@ interface ARClientsPageProps {
   onViewDetails?: (customerId: string) => void;
 }
 
+// Wider columns optimized for accounting (amounts fully visible)
+const GRID_COLS = 'grid grid-cols-[minmax(190px,2fr),80px,160px,160px,120px,120px,160px,60px,90px]';
+
 export const ARClientsPage: React.FC<ARClientsPageProps> = ({
   onReceivePayment,
   onViewLedger,
   onViewDetails,
 }) => {
   const navigate = useNavigate();
+  const { currentFiscalPeriod } = useFiscalPeriod();
   const [customers, setCustomers] = useState<ARCustomer[]>([]);
+  const prevCustomersRef = useRef<ARCustomer[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [search, setSearch] = useState('');
-  const [agingFilter, setAgingFilter] = useState<string>('all');
-  const [sortBy, setSortBy] = useState<'outstanding' | 'name'>('outstanding');
-  const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
+  // const [agingFilter, setAgingFilter] = useState<string>('all');
+  const [sortColumn, setSortColumn] = useState<'name' | 'outstanding' | null>(null);
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc' | null>(null);
 
-  // Fetch real data
+  const [selectedCustomerForPayment, setSelectedCustomerForPayment] = useState<ARCustomer | null>(null);
+  const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+
+  const openReceivePaymentModal = (customer: ARCustomer) => {
+    setSelectedCustomerForPayment(customer);
+    setIsPaymentModalOpen(true);
+  };
+
+  const closeReceivePaymentModal = () => {
+    setIsPaymentModalOpen(false);
+  };
+
+  const handlePaymentSuccess = () => {
+    setIsPaymentModalOpen(false);
+    toast.success('Payment recorded successfully');
+    // Refetch after payment
+    window.location.reload(); // Simple way - you can improve this later
+  };
+
+  // Fetch customers
   useEffect(() => {
     const fetchCustomers = async () => {
       try {
         setLoading(true);
         setError(null);
 
-        const response = await fetch('/api/v1/ar/customers');
+        const response = await api.get('/ar/customers');
+        const data: ARCustomer[] = response.data;
 
-        if (!response.ok) {
-          throw new Error(`API error: ${response.status} ${response.statusText}`);
-        }
+        // Fetch aging data
+        // let agingMap: { [key: number]: string } = {};
+        // try {
+        //   const agingResponse = await api.get('/ar/aging/customers');
+        //   const agingData = agingResponse.data || [];
+        //   agingMap = agingData.reduce((acc: any, aging: any) => {
+        //     acc[aging.client_id] =
+        //       aging.amount_90plus > 0 ? '90+' :
+        //       aging.amount_61_90 > 0 ? '61-90' :
+        //       aging.amount_31_60 > 0 ? '31-60' : '0-30';
+        //     return acc;
+        //   }, {});
+        // } catch (err) {
+        //   console.error('Failed to fetch aging data:', err);
+        // }
 
-        const data: ARCustomer[] = await response.json();
-
-        // Enrich / normalize data (API already gives good names now)
         const enriched = data.map((c) => ({
           ...c,
           code: c.code || c.id?.padStart(6, '0') || '—',
@@ -76,11 +113,12 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
           unallocatedAmount: Number(c.unallocated_amount ?? 0),
           totalOutstanding: Number(c.totalOutstanding ?? 0),
           openInvoicesCount: Number(c.openInvoices ?? 0),
-          agingStatus: c.hasOverdue ? '90+' : '0-30',
+          // agingStatus: agingMap[c.id] || '0-30',
           hasOverdue: !!c.hasOverdue,
         }));
 
         setCustomers(enriched);
+        prevCustomersRef.current = enriched;
       } catch (err) {
         console.error('Failed to load customers:', err);
         setError('Failed to load debtors. Please try again later.');
@@ -90,13 +128,12 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
     };
 
     fetchCustomers();
-  }, []);
+  }, [currentFiscalPeriod]);
 
   // Filter & sort
   const filteredCustomers = useMemo(() => {
     let result = [...customers];
 
-    // Search
     if (search.trim()) {
       const lower = search.toLowerCase();
       result = result.filter(
@@ -106,37 +143,45 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
       );
     }
 
-    // Aging filter
-    if (agingFilter !== 'all') {
-      result = result.filter((c) => c.agingStatus === agingFilter);
-    }
-
-    // Sort
-    if (sortBy === 'name') {
-      result = sortCustomersByName(result, sortOrder === 'asc');
-    } else {
-      result = sortCustomersByOutstanding(result, sortOrder === 'asc');
-    }
+    // if (agingFilter !== 'all') {
+    //   result = result.filter((c) => c.agingStatus === agingFilter);
+    // }
 
     return result;
-  }, [customers, search, agingFilter, sortBy, sortOrder]);
+  }, [customers, search, /*agingFilter*/]);
+
+  const sortedCustomers = useMemo(() => {
+    if (!sortColumn || !sortDirection) return filteredCustomers;
+
+    return [...filteredCustomers].sort((a, b) => {
+      if (sortColumn === 'name') {
+        const aVal = a.name.toLowerCase();
+        const bVal = b.name.toLowerCase();
+        return sortDirection === 'asc' ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
+      } else {
+        const aVal = a.totalOutstanding || 0;
+        const bVal = b.totalOutstanding || 0;
+        return sortDirection === 'asc' ? aVal - bVal : bVal - aVal;
+      }
+    });
+  }, [filteredCustomers, sortColumn, sortDirection]);
 
   // Totals
   const totals = useMemo(
     () => ({
-      creditLimit: filteredCustomers.reduce((sum, c) => sum + (c.creditLimit || 0), 0),
-      debit: filteredCustomers.reduce((sum, c) => sum + (c.debitTotal || 0), 0),
-      credit: filteredCustomers.reduce((sum, c) => sum + (c.creditTotal || 0), 0),
-      unallocated: filteredCustomers.reduce((sum, c) => sum + (c.unallocatedAmount || 0), 0),
-      outstanding: filteredCustomers.reduce((sum, c) => sum + (c.totalOutstanding || 0), 0),
-      openInvoices: filteredCustomers.reduce((sum, c) => sum + (c.openInvoicesCount || 0), 0),
+      creditLimit: sortedCustomers.reduce((sum, c) => sum + (c.creditLimit || 0), 0),
+      debit: sortedCustomers.reduce((sum, c) => sum + (c.debitTotal || 0), 0),
+      credit: sortedCustomers.reduce((sum, c) => sum + (c.creditTotal || 0), 0),
+      unallocated: sortedCustomers.reduce((sum, c) => sum + (c.unallocatedAmount || 0), 0),
+      outstanding: sortedCustomers.reduce((sum, c) => sum + (c.totalOutstanding || 0), 0),
+      openInvoices: sortedCustomers.reduce((sum, c) => sum + (c.openInvoicesCount || 0), 0),
     }),
-    [filteredCustomers]
+    [sortedCustomers]
   );
 
   const exportCSV = () => {
     const headers = ['Debtor', 'Code', 'Credit Limit', 'Debit', 'Credit', 'Unallocated', 'Outstanding', 'Open Invoices', 'Aging'];
-    const rows = filteredCustomers.map((c) => [
+    const rows = sortedCustomers.map((c) => [
       c.name,
       c.code || '',
       c.creditLimit.toFixed(2),
@@ -198,7 +243,7 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
           />
         </div>
 
-        <div className="min-w-[140px]">
+        {/* <div className="min-w-[160px]">
           <select
             value={agingFilter}
             onChange={(e) => setAgingFilter(e.target.value)}
@@ -210,27 +255,7 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
             <option value="61-90">61-90 days</option>
             <option value="90+">Over 90 days</option>
           </select>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-slate-600 whitespace-nowrap">Sort:</span>
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as 'outstanding' | 'name')}
-            className="px-3 py-1.5 bg-white border border-slate-300 rounded text-sm focus:outline-none focus:border-blue-500"
-          >
-            <option value="outstanding">Outstanding</option>
-            <option value="name">Name</option>
-          </select>
-
-          <button
-            onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}
-            className="p-1.5 hover:bg-slate-200 rounded transition"
-            title={sortOrder === 'asc' ? 'Ascending' : 'Descending'}
-          >
-            {sortOrder === 'asc' ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-          </button>
-        </div>
+        </div> */}
 
         <button
           onClick={exportCSV}
@@ -264,7 +289,6 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
           <span className="text-slate-500 mr-1.5">Outstanding:</span>
           <span className="font-bold text-slate-900">{formatCurrency(totals.outstanding)}</span>
         </div>
-
         <div className="ml-auto text-slate-500 text-xs">
           Showing {filteredCustomers.length} of {customers.length}
         </div>
@@ -272,62 +296,83 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
 
       {/* Table */}
       <div className="flex-1 overflow-hidden flex flex-col">
+        {/* Header */}
         <div className="bg-slate-100 border-b border-slate-300 sticky top-0 z-10">
-          <div className="grid grid-cols-[minmax(200px,2fr),90px,110px,100px,100px,120px,130px,70px,100px,90px] text-xs font-semibold text-slate-600 uppercase tracking-wide">
-            <div className="px-5 py-3">Debtor Name</div>
+          <div className={`${GRID_COLS} text-xs font-semibold text-slate-600 uppercase tracking-wide`}>
+            <div
+              className="px-5 py-3 cursor-pointer select-none group"
+              onClick={() => {
+                if (sortColumn === 'name') {
+                  if (sortDirection === 'asc') setSortDirection('desc');
+                  else if (sortDirection === 'desc') { setSortColumn(null); setSortDirection(null); }
+                  else setSortDirection('asc');
+                } else { setSortColumn('name'); setSortDirection('asc'); }
+              }}
+            >
+              Debtor Name
+              {sortColumn === 'name' && (sortDirection === 'asc' ? <ChevronUp className="inline w-3 h-3 ml-1" /> : <ChevronDown className="inline w-3 h-3 ml-1" />)}
+            </div>
             <div className="px-3 py-3 text-center">Code</div>
             <div className="px-3 py-3 text-right">Credit Limit</div>
             <div className="px-3 py-3 text-right">Debit</div>
             <div className="px-3 py-3 text-right">Credit</div>
             <div className="px-3 py-3 text-right">Unallocated</div>
-            <div className="px-3 py-3 text-right font-semibold text-slate-800">Outstanding</div>
+            <div
+              className="px-3 py-3 text-right font-semibold text-slate-800 cursor-pointer select-none group"
+              onClick={() => {
+                if (sortColumn === 'outstanding') {
+                  if (sortDirection === 'asc') setSortDirection('desc');
+                  else if (sortDirection === 'desc') { setSortColumn(null); setSortDirection(null); }
+                  else setSortDirection('asc');
+                } else { setSortColumn('outstanding'); setSortDirection('asc'); }
+              }}
+            >
+              Outstanding
+              {sortColumn === 'outstanding' && (sortDirection === 'asc' ? <ChevronUp className="inline w-3 h-3 ml-1" /> : <ChevronDown className="inline w-3 h-3 ml-1" />)}
+            </div>
             <div className="px-3 py-3 text-center">Open</div>
-            <div className="px-3 py-3 text-center">Aging</div>
+            {/* <div className="px-3 py-3 text-center">Aging</div> */}
             <div className="px-3 py-3 text-center">Actions</div>
           </div>
         </div>
 
+        {/* Rows */}
         <div className="flex-1 overflow-auto">
-          {filteredCustomers.length === 0 ? (
+          {sortedCustomers.length === 0 ? (
             <div className="p-12 text-center text-slate-500">
               {customers.length === 0 ? 'No debtors found' : 'No debtors match the current filters'}
             </div>
           ) : (
-            filteredCustomers.map((customer) => (
+            sortedCustomers.map((customer) => (
               <div
                 key={customer.id}
-                className="grid grid-cols-[minmax(200px,2fr),90px,110px,100px,100px,120px,130px,70px,100px,90px] items-center border-b border-slate-100 hover:bg-slate-50/70 transition"
+                className={`${GRID_COLS} items-center border-b border-slate-100 hover:bg-slate-50/70 transition py-0.5`}
               >
                 <div className="px-5 py-3">
-                  <button
-                    onClick={() => onViewLedger?.(customer.id) || navigate(`/ar-demo/ledger/${customer.id}`)}
-                    className="font-medium text-blue-600 hover:text-blue-800 hover:underline text-left transition"
-                  >
-                    {customer.name}
-                  </button>
+                  <span className="font-medium text-slate-900">{customer.name}</span>
                 </div>
 
                 <div className="px-3 py-3 text-center font-mono text-slate-600">
                   {customer.code || '-'}
                 </div>
 
-                <div className="px-3 py-3 text-right font-mono text-slate-700">
+                <div className="px-3 py-3 text-right font-mono text-slate-700" title={formatCurrency(customer.creditLimit, false)}>
                   {formatCurrency(customer.creditLimit, false)}
                 </div>
 
-                <div className="px-3 py-3 text-right font-mono text-red-700">
+                <div className="px-3 py-3 text-right font-mono text-red-700" title={formatCurrency(customer.debitTotal || 0, false)}>
                   {formatCurrency(customer.debitTotal || 0, false)}
                 </div>
 
-                <div className="px-3 py-3 text-right font-mono text-emerald-700">
+                <div className="px-3 py-3 text-right font-mono text-emerald-700" title={formatCurrency(customer.creditTotal || 0, false)}>
                   {formatCurrency(customer.creditTotal || 0, false)}
                 </div>
 
-                <div className="px-3 py-3 text-right font-mono text-blue-700">
+                <div className="px-3 py-3 text-right font-mono text-blue-700" title={formatCurrency(customer.unallocatedAmount || 0, false)}>
                   {formatCurrency(customer.unallocatedAmount || 0, false)}
                 </div>
 
-                <div className="px-3 py-3 text-right font-bold text-slate-900 font-mono">
+                <div className="px-3 py-3 text-right font-bold text-slate-900 font-mono" title={formatCurrency(customer.totalOutstanding || 0, false)}>
                   {formatCurrency(customer.totalOutstanding || 0, false)}
                 </div>
 
@@ -335,7 +380,7 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
                   {customer.openInvoicesCount || 0}
                 </div>
 
-                <div className="px-3 py-3 text-center">
+                {/* <div className="px-3 py-3 text-center">
                   <span
                     className={`inline-block px-2.5 py-0.5 text-xs font-medium rounded-full ${getAgingBucketColor(
                       customer.agingStatus || '0-30'
@@ -343,11 +388,19 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
                   >
                     {getAgingBucketLabel(customer.agingStatus || '0-30')}
                   </span>
-                </div>
+                </div> */}
 
                 <div className="px-3 py-3 flex justify-center gap-3 text-slate-500">
                   <button
-                    onClick={() => onViewDetails?.(customer.id)}
+                    onClick={() => {
+                      const numericId = customer.client_id ?? Number(customer.id);
+                      if (isNaN(numericId)) {
+                        toast.error('Invalid customer ID – please contact support');
+                        return;
+                      }
+                      onViewDetails?.(numericId.toString());
+                      navigate(`/receivables/customers/${numericId}`);
+                    }}
                     title="View details"
                     className="hover:text-blue-600 transition"
                   >
@@ -355,15 +408,10 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
                   </button>
 
                   <button
-                    onClick={() => onViewLedger?.(customer.id) || navigate(`/ar-demo/ledger/${customer.id}`)}
-                    title="View ledger"
-                    className="hover:text-slate-800 transition"
-                  >
-                    <FileText size={16} />
-                  </button>
-
-                  <button
-                    onClick={() => onReceivePayment?.(customer)}
+                    onClick={() => {
+                      openReceivePaymentModal(customer);
+                      onReceivePayment?.(customer);
+                    }}
                     title="Generate Receipt"
                     className="hover:text-emerald-600 transition"
                   >
@@ -377,32 +425,46 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
 
         {/* Footer Totals */}
         <div className="bg-slate-100 border-t-2 border-slate-800 sticky bottom-0 z-10">
-          <div className="grid grid-cols-[minmax(200px,2fr),90px,110px,100px,100px,120px,130px,70px,100px,90px] text-sm font-medium">
+          <div className={`${GRID_COLS} text-sm font-medium`}>
             <div className="px-5 py-3 font-semibold text-slate-900">TOTAL</div>
-            <div className="px-3 py-3"></div>
-            <div className="px-3 py-3 text-right font-mono text-slate-800">
+            { <div className="px-3 py-3" /> }
+
+            <div className="px-3 py-3 text-right font-mono text-slate-800" title={formatCurrency(totals.creditLimit, false)}>
               {formatCurrency(totals.creditLimit, false)}
             </div>
-            <div className="px-3 py-3 text-right font-mono text-red-800">
+
+            <div className="px-3 py-3 text-right font-mono text-red-800" title={formatCurrency(totals.debit, false)}>
               {formatCurrency(totals.debit, false)}
             </div>
-            <div className="px-3 py-3 text-right font-mono text-emerald-800">
+
+            <div className="px-3 py-3 text-right font-mono text-emerald-800" title={formatCurrency(totals.credit, false)}>
               {formatCurrency(totals.credit, false)}
             </div>
-            <div className="px-3 py-3 text-right font-mono text-blue-800">
+
+            <div className="px-3 py-3 text-right font-mono text-blue-800" title={formatCurrency(totals.unallocated, false)}>
               {formatCurrency(totals.unallocated, false)}
             </div>
-            <div className="px-3 py-3 text-right font-bold font-mono text-slate-950">
+
+            <div className="px-3 py-3 text-right font-bold font-mono text-slate-950" title={formatCurrency(totals.outstanding, false)}>
               {formatCurrency(totals.outstanding, false)}
             </div>
+
             <div className="px-3 py-3 text-center font-semibold text-slate-900">
               {totals.openInvoices}
             </div>
-            <div className="px-3 py-3"></div>
-            <div className="px-3 py-3"></div>
+
+            <div className="px-3 py-3" />
+            <div className="px-3 py-3" />
           </div>
         </div>
       </div>
+
+      <ReceivePaymentModalFinal
+        customer={selectedCustomerForPayment}
+        isOpen={isPaymentModalOpen}
+        onClose={closeReceivePaymentModal}
+        onSuccess={handlePaymentSuccess}
+      />
     </div>
   );
 };

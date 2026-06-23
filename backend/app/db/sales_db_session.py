@@ -14,6 +14,14 @@ SALES_DATABASE_URL = f"mysql+pymysql://{settings.SALES_DB_USER}:{password}@{sett
 
 logger.info(f"Sales DB Connection: mysql+pymysql://{settings.SALES_DB_USER}:***@{settings.SALES_DB_HOST}:{settings.SALES_DB_PORT}/{settings.SALES_DB_NAME}")
 
+logger.warning(
+    f"[SALES DB DETAILS] "
+    f"HOST={settings.SALES_DB_HOST} "
+    f"PORT={settings.SALES_DB_PORT} "
+    f"DB={settings.SALES_DB_NAME} "
+    f"USER={settings.SALES_DB_USER}"
+)
+
 # Create engine with connection pooling
 sales_engine = create_engine(
     SALES_DATABASE_URL,

@@ -3,27 +3,22 @@ import {
   Controller,
   Get,
   Post,
+  Delete,
   Patch,
   Param,
   Body,
-  Query,
 } from '@nestjs/common';
 import { CoaService } from '../services/coa.service';
 import { CreateCoaDto } from '../dto/create-coa.dto';
 import { UpdateCoaDto } from '../dto/update-coa.dto';
 
-@Controller('accounting/coa')   // ← This must match frontend calls
+@Controller('accounting/coa')
 export class CoaController {
   constructor(private readonly coaService: CoaService) {}
 
   @Get('tree')
   getTree() {
     return this.coaService.getTree();
-  }
-
-  @Get('next-code')
-  getNextCode(@Query('parent_id') parentId?: string) {
-    return this.coaService.getNextCode(parentId ? Number(parentId) : undefined);
   }
 
   @Post()
@@ -36,13 +31,21 @@ export class CoaController {
     return this.coaService.update(Number(id), dto);
   }
 
+  @Delete(':id')
+  deleteAccount(@Param('id') id: string) {
+    return this.coaService.deleteAccount(Number(id));
+  }
+
   @Post(':id/toggle-active')
   toggleActive(@Param('id') id: string) {
     return this.coaService.toggleActive(Number(id));
   }
 
-  @Post(':id/lock')
-  lockAccount(@Param('id') id: string) {
-    return this.coaService.lockAccount(Number(id));
+  // ── UPDATED ───────────────────────────────────────────────────────────────
+  // Changed route from ':id/lock' to match frontend request structure
+  // ──────────────────────────────────────────────────────────────────────────
+  @Post(':id/toggle-lock')
+  toggleLock(@Param('id') id: string) {
+    return this.coaService.toggleLock(Number(id));
   }
 }

@@ -94,7 +94,7 @@ const ARModule: React.FC<ARModuleProps> = ({ initialView = 'customers' }) => {
                 }`}
               >
                 <TrendingUp size={18} />
-                <span>Aging Analysis</span>
+                <span>AR Aging</span>
               </button>
             </div>
           </div>

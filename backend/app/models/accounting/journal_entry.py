@@ -29,12 +29,20 @@ class JournalEntry(Base):
     reference_id = Column(Integer, nullable=True, index=True, comment="ID of source document")
     reference_number = Column(String(100), nullable=True, comment="Number of source document")
     
+
+    # Voucher system fields
+    voucher_type = Column(String(20), nullable=True, index=True)
+    voucher_number = Column(String(32), nullable=True, index=True)
+
     # Posting status
     is_posted = Column(Boolean, server_default=text("0"), nullable=False, index=True)
     is_system_generated = Column(Boolean, server_default=text("0"), nullable=False, index=True)
     posted_at = Column(DateTime, nullable=True)
     posted_by = Column(Integer, nullable=True)
 
+    # Fiscal Period Reference
+    fiscal_period_id = Column(Integer, nullable=True, index=True, comment="FK to fiscal_periods.id")
+    
     # Audit timestamps
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)

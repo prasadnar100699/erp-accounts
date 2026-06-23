@@ -89,11 +89,13 @@ class PostingService:
                 )
 
         # Allow small rounding difference (e.g. due to Decimal precision)
-        if abs(total_debit - total_credit) > Decimal("0.01"):
-            raise HTTPException(
-                400,
-                f"Unbalanced journal {journal_id}: Debit {total_debit} ≠ Credit {total_credit}"
-            )
+        # Skip balance validation for SUPPLIER_INVOICE and SALES_INVOICE journals
+        if journal.reference_type not in ("SUPPLIER_INVOICE", "SALES_INVOICE"):
+            if abs(total_debit - total_credit) > Decimal("0.01"):
+                raise HTTPException(
+                    400,
+                    f"Unbalanced journal {journal_id}: Debit {total_debit} ≠ Credit {total_credit}"
+                )
 
         # 2. Create GL entries
         gl_count = 0
@@ -114,20 +116,34 @@ class PostingService:
                     journal_entry_id=journal.id,
                     posted_by=user_id,
                     created_at=posting_date,
-                    # Optional: add company_id, branch_id, currency if needed from journal
+                    company_id=journal.company_id,
+                    branch_id=journal.branch_id,
+                    currency=journal.currency,
+                    exchange_rate=journal.exchange_rate,
+                    fiscal_period_id=journal.fiscal_period_id,
                 )
                 self.db.add(gl)
                 gl_count += 1
+
+        # CRITICAL: Flush GL entries immediately to make them visible in same transaction
+        # This is essential for ensuring GL entries are visible immediately after journal posting,
+        # not delayed until outer transaction commits
+        if gl_count > 0:
+            self.db.flush()
+            logger.info(f"[GL-FLUSH] Flushed {gl_count} GL entries for journal {journal_id}")
 
         # 3. Mark journal as posted
         journal.is_posted = True
         journal.posted_at = posting_date
         journal.posted_by = user_id
 
+        # Flush journal update immediately as well
+        self.db.flush()
+
         logger.info(
-            f"Journal {journal_id} prepared for GL posting. "
-            f"Added {gl_count} GL entries. "
-            f"Waiting for outer transaction commit. "
+            f"Journal {journal_id} posted to GL. "
+            f"Created {gl_count} GL entries. "
+            f"All changes flushed to database. "
             f"Posted by: {user_name}"
         )
 

@@ -1,5 +1,5 @@
 # backend/app/models/ar/ar_receipt_allocation.py
-from sqlalchemy import Column, BigInteger, ForeignKey, DECIMAL, DateTime, text
+from sqlalchemy import Column, BigInteger, Integer, ForeignKey, DECIMAL, DateTime, text
 from app.db.base import Base
 
 class ARReceiptAllocation(Base):
@@ -28,6 +28,9 @@ class ARReceiptAllocation(Base):
         server_default=text("CURRENT_TIMESTAMP"),
         nullable=False
     )
+    
+    # Fiscal Period Reference
+    fiscal_period_id = Column(Integer, nullable=True, index=True, comment="FK to fiscal_periods.id")
 
     __table_args__ = (
         {"mysql_engine": "InnoDB"},

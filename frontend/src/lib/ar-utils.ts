@@ -13,20 +13,20 @@ import {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Formats a number as Indian currency (₹) with 2 decimal places.
+ * Formats a number as Burundian Franc (FBu) with 2 decimal places.
  * @param value The number to format
- * @param showSymbol Whether to include the ₹ symbol (default: true)
- * @returns Formatted string like "₹ 1,23,456.78" or "1,23,456.78"
+ * @param showSymbol Whether to include the FBu symbol (default: true)
+ * @returns Formatted string like "FBu 1,23,456.78" or "1,23,456.78"
  */
 export const formatCurrency = (value: number | null | undefined, showSymbol = true): string => {
-  if (value == null || isNaN(value)) return showSymbol ? '₹ 0.00' : '0.00';
+  if (value == null || isNaN(value)) return showSymbol ? 'FBu 0.00' : '0.00';
 
   const formatted = new Intl.NumberFormat('en-IN', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(value);
 
-  return showSymbol ? `₹ ${formatted}` : formatted;
+  return showSymbol ? `FBu ${formatted}` : formatted;
 };
 
 /**
@@ -127,27 +127,31 @@ export const calculateAgingBucket = (invoiceDate: string | null | undefined): Ag
 /**
  * Returns Tailwind class for aging badge background/text color
  */
-export const getAgingBucketColor = (bucket: AgingBucket): string => {
-  const colors: Record<AgingBucket, string> = {
+export const getAgingBucketColor = (bucket: AgingBucket | string | null | undefined): string => {
+  const colors: Record<string, string> = {
     '0-30': 'bg-green-100 text-green-800',
     '31-60': 'bg-yellow-100 text-yellow-800',
     '61-90': 'bg-orange-100 text-orange-800',
     '90+': 'bg-red-100 text-red-800',
+    '91+': 'bg-red-100 text-red-800',  // Handle backend format
   };
-  return colors[bucket] || 'bg-gray-100 text-gray-800';
+  const normalizedBucket = (bucket || '0-30').toString();
+  return colors[normalizedBucket] || 'bg-green-100 text-green-800';
 };
 
 /**
  * Human-readable label for aging bucket
  */
-export const getAgingBucketLabel = (bucket: AgingBucket): string => {
-  const labels: Record<AgingBucket, string> = {
+export const getAgingBucketLabel = (bucket: AgingBucket | string | null | undefined): string => {
+  const labels: Record<string, string> = {
     '0-30': '0-30 Days',
     '31-60': '31-60 Days',
     '61-90': '61-90 Days',
     '90+': '90+ Days',
+    '91+': '90+ Days',  // Handle backend format as well
   };
-  return labels[bucket] || 'Unknown';
+  const normalizedBucket = (bucket || '0-30').toString();
+  return labels[normalizedBucket] || '0-30 Days';
 };
 
 /**
@@ -155,6 +159,7 @@ export const getAgingBucketLabel = (bucket: AgingBucket): string => {
  */
 export const getStatusColor = (status: string): string => {
   const colors: Record<string, string> = {
+    // Old statuses (for backward compatibility)
     draft: 'bg-gray-100 text-gray-800',
     issued: 'bg-blue-100 text-blue-800',
     partial: 'bg-yellow-100 text-yellow-800',
@@ -163,7 +168,13 @@ export const getStatusColor = (status: string): string => {
     UNPAID: 'bg-red-100 text-red-800',
     PARTIALLY_PAID: 'bg-yellow-100 text-yellow-800',
     PAID: 'bg-green-100 text-green-800',
+
+    // NEW Statuses for Customer Payment Receiving
+    'NOT RECEIVED': 'bg-red-100 text-red-700 border-red-200',
+    'PARTIALLY RECEIVED': 'bg-amber-100 text-amber-700 border-amber-200',
+    'RECEIVED': 'bg-emerald-100 text-emerald-700 border-emerald-200',
   };
+  
   return colors[status] || 'bg-gray-100 text-gray-800';
 };
 

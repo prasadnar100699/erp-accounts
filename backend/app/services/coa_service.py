@@ -28,7 +28,7 @@ def ensure_supplier_ledger(
     ).scalars().first()
 
     if mapping:
-        logger.info(f"[COA] Found existing mapping → coa_account_id={mapping.coa_account_id}")
+        logger.info(f"[COA] Found existing mapping â†’ coa_account_id={mapping.coa_account_id}")
         return mapping.coa_account_id
 
     # 2. Fetch supplier name
@@ -74,17 +74,18 @@ def ensure_supplier_ledger(
 
     logger.info(f"[COA] Parent group found: id={parent_group.id}, code={parent_group.code}, name={parent_group.name}")
 
-    # 4. Create ledger if code not exists
-    ledger_code = f"SUP-{supplier_key:06d}"
+
+    # 4. Create ledger if code not exists (format: 2100-<supplier_key_padded>)
+    ledger_code = f"2100-{int(supplier_key):04d}"
     existing = db.execute(
         select(ChartOfAccount).where(ChartOfAccount.code == ledger_code)
     ).scalars().first()
 
     if existing:
-        logger.warning(f"[COA] Ledger code {ledger_code} already exists → reusing id={existing.id}")
+        logger.warning(f"[COA] Ledger code {ledger_code} already exists â†’ reusing id={existing.id}")
         ledger = existing
     else:
-        ledger_name = f"{supplier_name} - Payable"
+        ledger_name = f"Creditors - {supplier_name}"
         ledger = ChartOfAccount(
             code=ledger_code,
             name=ledger_name,
@@ -132,5 +133,5 @@ def ensure_supplier_ledger(
     sup_acct.coa_ledger_id = ledger.id
     db.flush()
 
-    logger.info(f"[COA] SUCCESS | supplier={supplier_key} → coa_account_id={ledger.id} ({ledger.code})")
+    logger.info(f"[COA] SUCCESS | supplier={supplier_key} â†’ coa_account_id={ledger.id} ({ledger.code})")
     return ledger.id

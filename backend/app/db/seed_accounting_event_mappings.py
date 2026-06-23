@@ -1,134 +1,206 @@
-# backend/app/db/seed_accounting_event_mappings.py
+"""
+Accounting Event Mapping Seeder
+
+Loads mappings from:
+
+app/db/config/accounting/seed_accounting_event_mappings.json
+
+Resolves account_code -> account_id dynamically.
+
+Safe for:
+- Fresh installs
+- Upgrades
+- COA reseeding
+- New client databases
+"""
+
+import json
+import logging
+from pathlib import Path
+
 from sqlalchemy.orm import Session
-from app.models.accounting import AccountingEvent, AccountingEventMappingLine, ChartOfAccount
+
 from app.db.session import SessionLocal
+from app.models.accounting.accounting_event import AccountingEvent
+from app.models.accounting.accounting_event_mapping_line import (
+    AccountingEventMappingLine
+)
+from app.models.accounting.chart_of_accounts import ChartOfAccount
+
+logger = logging.getLogger(__name__)
+
+JSON_FILE = (
+    Path(__file__).parent
+    / "config"
+    / "accounting"
+    / "seed_accounting_event_mappings.json"
+)
 
 
-def get_account_by_code(db: Session, code: str) -> ChartOfAccount | None:
-    return db.query(ChartOfAccount).filter_by(code=code, is_active=True).first()
+def load_mapping_json():
+
+    if not JSON_FILE.exists():
+        raise FileNotFoundError(
+            f"Mapping file not found: {JSON_FILE}"
+        )
+
+    with open(JSON_FILE, "r", encoding="utf-8") as f:
+        return json.load(f)
 
 
-def seed_default_event_mappings(db: Session):
-    """
-    Production-ready event mappings for pharma wholesale distribution.
-    - Uses dynamic sources wherever possible (customer_ledger, payment_mode_ledger, etc.)
-    - Idempotent — only adds if missing
-    """
-    print("→ Seeding pharma-ready event mappings...")
+def get_account_id(db: Session, account_code: str | None):
 
-    # Core control accounts (should already be seeded)
-    ar_acc    = get_account_by_code(db, "1200")  # Debtors / AR
-    ap_acc    = get_account_by_code(db, "2100")  # Creditors / AP
-    sales_acc = get_account_by_code(db, "4100")  # Sales - Medicines
-    purchase_acc = get_account_by_code(db, "5100")  # Purchase Cost - Medicines
-    tax_out   = get_account_by_code(db, "2200")  # Taxes Payable (output VAT)
+    if not account_code:
+        return None
 
-    if not all([ar_acc, ap_acc, sales_acc, purchase_acc, tax_out]):
-        print("⚠ Missing core control accounts — cannot seed mappings")
-        return
+    account = (
+        db.query(ChartOfAccount)
+        .filter(
+            ChartOfAccount.code == account_code
+        )
+        .first()
+    )
+
+    if not account:
+        raise ValueError(
+            f"COA account not found: {account_code}"
+        )
+
+    return account.id
+
+
+def seed_event_mappings(db: Session):
+
+    logger.info("=" * 80)
+    logger.info("Loading Accounting Event Mappings")
+    logger.info("=" * 80)
+
+    config = load_mapping_json()
+
+    mappings = config.get("mappings", [])
+
+    if not mappings:
+        raise ValueError(
+            "No mappings found in seed_accounting_event_mappings.json"
+        )
+
+    #
+    # Build event map
+    #
+    event_map = {
+        e.event_code: e
+        for e in db.query(AccountingEvent).all()
+    }
+
+    #
+    # Development mode:
+    # Reset all mappings
+    #
+    deleted = (
+        db.query(AccountingEventMappingLine)
+        .delete(synchronize_session=False)
+    )
+
+    logger.info(
+        f"Deleted {deleted} existing mapping lines"
+    )
+
+    db.flush()
 
     added = 0
 
-    # ── 1. SALES_INVOICE ───────────────────────────────────────────────────────
-    event = db.query(AccountingEvent).filter_by(event_code="SALES_INVOICE").first()
-    if event and not db.query(AccountingEventMappingLine).filter_by(event_id=event.id).count():
-        db.add_all([
-            AccountingEventMappingLine(
-                event_id=event.id, sequence=10,
-                is_dynamic=True, dynamic_source="customer_ledger",
-                entry_type="DEBIT", source_field="total_amount",
-                description="Debit to Customer (AR) account"
-            ),
-            AccountingEventMappingLine(
-                event_id=event.id, sequence=20,
-                account_id=sales_acc.id,
-                entry_type="CREDIT", source_field="net_amount",
-                description="Credit to Sales - Medicines"
-            ),
-            AccountingEventMappingLine(
-                event_id=event.id, sequence=30,
-                account_id=tax_out.id,
-                entry_type="CREDIT", source_field="tax_amount",
-                description="Credit to Output VAT / Taxes Payable"
-            ),
-        ])
-        added += 3
+    for mapping in mappings:
 
-    # ── 2. CUSTOMER_PAYMENT ────────────────────────────────────────────────────
-    event = db.query(AccountingEvent).filter_by(event_code="CUSTOMER_PAYMENT").first()
-    if event and not db.query(AccountingEventMappingLine).filter_by(event_id=event.id).count():
-        db.add_all([
-            AccountingEventMappingLine(
-                event_id=event.id, sequence=10,
-                is_dynamic=True, dynamic_source="payment_mode_ledger",
-                entry_type="DEBIT", source_field="receipt_amount",
-                description="Debit to Cash/Bank (from payment mode)"
-            ),
-            AccountingEventMappingLine(
-                event_id=event.id, sequence=20,
-                is_dynamic=True, dynamic_source="customer_ledger",
-                entry_type="CREDIT", source_field="receipt_amount",
-                description="Credit to Customer (AR) account"
-            ),
-        ])
-        added += 2
+        event_code = mapping["event_code"]
 
-    # ── 3. PURCHASE_INVOICE ────────────────────────────────────────────────────
-    event = db.query(AccountingEvent).filter_by(event_code="PURCHASE_INVOICE").first()
-    if event and not db.query(AccountingEventMappingLine).filter_by(event_id=event.id).count():
-        db.add_all([
-            AccountingEventMappingLine(
-                event_id=event.id, sequence=10,
-                account_id=purchase_acc.id,
-                entry_type="DEBIT", source_field="net_amount",
-                description="Debit to Purchase Cost - Medicines"
-            ),
-            AccountingEventMappingLine(
-                event_id=event.id, sequence=20,
-                is_dynamic=True, dynamic_source="supplier_ledger",
-                entry_type="CREDIT", source_field="total_amount",
-                description="Credit to Supplier (AP) account"
-            ),
-            AccountingEventMappingLine(
-                event_id=event.id, sequence=30,
-                account_id=tax_out.id,
-                entry_type="DEBIT", source_field="tax_amount",  # Input tax recoverable
-                description="Debit to Input VAT / Tax Credit"
-            ),
-        ])
-        added += 3
+        event = event_map.get(event_code)
 
-    # ── 4. SUPPLIER_PAYMENT ────────────────────────────────────────────────────
-    event = db.query(AccountingEvent).filter_by(event_code="SUPPLIER_PAYMENT").first()
-    if event and not db.query(AccountingEventMappingLine).filter_by(event_id=event.id).count():
-        db.add_all([
-            AccountingEventMappingLine(
-                event_id=event.id, sequence=10,
-                is_dynamic=True, dynamic_source="supplier_ledger",
-                entry_type="DEBIT", source_field="amount",
-                description="Debit to Supplier (AP) account"
-            ),
-            AccountingEventMappingLine(
-                event_id=event.id, sequence=20,
-                is_dynamic=True, dynamic_source="payment_mode_ledger",
-                entry_type="CREDIT", source_field="amount",
-                description="Credit to Cash/Bank (from payment mode)"
-            ),
-        ])
-        added += 2
+        if not event:
 
-    if added > 0:
-        db.commit()
-        print(f"→ Added {added} pharma-ready mapping lines")
-    else:
-        print("→ All event mappings already seeded")
+            logger.warning(
+                f"Event not found: {event_code}"
+            )
+
+            continue
+
+        for line in mapping["lines"]:
+
+            account_id = None
+
+            if not line.get("is_dynamic", False):
+
+                account_id = get_account_id(
+                    db,
+                    line.get("account_code")
+                )
+
+            new_line = AccountingEventMappingLine(
+                event_id=event.id,
+                account_id=account_id,
+                entry_type=line["entry_type"],
+                sequence=line["sequence"],
+                source_field=line.get(
+                    "source_field"
+                ),
+                is_dynamic=line.get(
+                    "is_dynamic",
+                    False
+                ),
+                dynamic_source=line.get(
+                    "dynamic_source"
+                ),
+                description=line.get(
+                    "description"
+                ),
+                fixed_amount=line.get(
+                    "fixed_amount"
+                ),
+                amount_modifier=line.get(
+                    "amount_modifier"
+                ),
+                is_active=True
+            )
+
+            db.add(new_line)
+
+            added += 1
+
+            logger.info(
+                f"Added: {event_code} "
+                f"seq={line['sequence']} "
+                f"{line['entry_type']}"
+            )
+
+    db.commit()
+
+    logger.info("=" * 80)
+    logger.info(
+        f"Accounting Event Mappings Loaded "
+        f"({added} lines)"
+    )
+    logger.info("=" * 80)
 
 
 def run_seed():
+
     db = SessionLocal()
+
     try:
-        seed_default_event_mappings(db)  # ← yeh sahi naam use karo
+
+        seed_event_mappings(db)
+
+    except Exception as e:
+
+        db.rollback()
+
+        logger.exception(
+            f"Mapping seed failed: {str(e)}"
+        )
+
+        raise
+
     finally:
+
         db.close()
 
 

@@ -1,11 +1,16 @@
+# backend/app/repositories/accounting_repo.py
+
 from typing import Optional, Tuple, List, Dict
-from decimal import Decimal
 from datetime import datetime
 
-from sqlalchemy import select, func, literal
-from sqlalchemy.orm import Session           # ← This was missing!
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session
 
 from app.models.accounting.general_ledger import GeneralLedgerEntry
+from app.models.accounting.journal_entry import JournalEntry
+from app.services.fiscal_period_balance_service import (
+    get_opening_balance_for_fiscal_period,
+)
 
 
 def get_general_ledger(
@@ -14,85 +19,214 @@ def get_general_ledger(
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
     fiscal_year_start: Optional[datetime] = None,
-) -> Tuple[List[Dict], Dict]:
-    """
-    Fetch ledger entries with running balance.
-    Uses func.coalesce to guarantee running_balance is never NULL.
-    """
-    query = select(
-        GeneralLedgerEntry.id,
-        GeneralLedgerEntry.posting_date,
-        GeneralLedgerEntry.debit,
-        GeneralLedgerEntry.credit,
-        GeneralLedgerEntry.reference_type,
-        GeneralLedgerEntry.reference_id,
-        GeneralLedgerEntry.reference_number,
-        GeneralLedgerEntry.description,
-        func.coalesce(
-            func.sum(GeneralLedgerEntry.debit - GeneralLedgerEntry.credit)
-            .over(
-                order_by=GeneralLedgerEntry.posting_date,
-                rows=(None, 0)  # unbounded preceding to current row
-            ),
-            literal(Decimal('0.00'))
-        ).label("running_balance")
-    ).where(
+    limit: int = 50,
+    offset: int = 0,
+
+    voucher_types: Optional[List[str]] = None,
+
+    min_amount: Optional[float] = None,
+    max_amount: Optional[float] = None,
+
+    fiscal_period_id: Optional[int] = None,
+) -> Tuple[List[Dict], Dict, int, float, float]:
+
+    filters = [
         GeneralLedgerEntry.account_id == account_id
-    ).order_by(
-        GeneralLedgerEntry.posting_date,
-        GeneralLedgerEntry.id
+    ]
+
+    if start_date:
+        filters.append(
+            GeneralLedgerEntry.posting_date >= start_date
+        )
+
+    if end_date:
+        filters.append(
+            GeneralLedgerEntry.posting_date <= end_date
+        )
+
+    # Voucher Type Filter
+    if voucher_types:
+        filters.append(
+            JournalEntry.voucher_type.in_(voucher_types)
+        )
+
+    if min_amount is not None:
+        filters.append(
+            (GeneralLedgerEntry.debit - GeneralLedgerEntry.credit)
+            >= min_amount
+        )
+
+    if max_amount is not None:
+        filters.append(
+            (GeneralLedgerEntry.debit - GeneralLedgerEntry.credit)
+            <= max_amount
+        )
+
+    if fiscal_period_id is not None:
+        filters.append(
+            or_(
+                GeneralLedgerEntry.fiscal_period_id == fiscal_period_id,
+                GeneralLedgerEntry.fiscal_period_id.is_(None),
+            )
+        )
+
+    # --------------------------------------------------------------
+    # COUNT
+    # --------------------------------------------------------------
+
+    total_count = (
+        db.query(func.count(GeneralLedgerEntry.id))
+        .outerjoin(
+            JournalEntry,
+            JournalEntry.id == GeneralLedgerEntry.journal_entry_id
+        )
+        .filter(*filters)
+        .scalar()
     )
 
-    if start_date:
-        query = query.where(GeneralLedgerEntry.posting_date >= start_date)
-    if end_date:
-        query = query.where(GeneralLedgerEntry.posting_date <= end_date)
+    # --------------------------------------------------------------
+    # FETCH ROWS
+    # --------------------------------------------------------------
 
-    result = db.execute(query)
-    rows = result.all()
+    rows = (
+        db.query(GeneralLedgerEntry)
+        .outerjoin(
+            JournalEntry,
+            JournalEntry.id == GeneralLedgerEntry.journal_entry_id
+        )
+        .filter(*filters)
+        .order_by(
+            GeneralLedgerEntry.posting_date,
+            GeneralLedgerEntry.id
+        )
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+
+    # --------------------------------------------------------------
+    # OPENING BALANCE
+    # --------------------------------------------------------------
+
+    if fiscal_period_id is not None:
+
+        opening_balance = (
+            get_opening_balance_for_fiscal_period(
+                db=db,
+                account_id=account_id,
+                fiscal_period_id=fiscal_period_id,
+            )
+            or 0.0
+        )
+
+    else:
+
+        opening_filters = [
+            GeneralLedgerEntry.account_id == account_id
+        ]
+
+        if start_date:
+            opening_filters.append(
+                GeneralLedgerEntry.posting_date < start_date
+            )
+
+        elif fiscal_year_start:
+            opening_filters.append(
+                GeneralLedgerEntry.posting_date < fiscal_year_start
+            )
+
+        opening_balance = (
+            db.query(
+                func.coalesce(
+                    func.sum(
+                        GeneralLedgerEntry.debit
+                        - GeneralLedgerEntry.credit
+                    ),
+                    0
+                )
+            )
+            .filter(*opening_filters)
+            .scalar()
+            or 0.0
+        )
+
+    # --------------------------------------------------------------
+    # TOTALS
+    # --------------------------------------------------------------
+
+    total_debit = sum(
+        float(row.debit or 0)
+        for row in rows
+    )
+
+    total_credit = sum(
+        float(row.credit or 0)
+        for row in rows
+    )
+
+    closing_balance = (
+        float(opening_balance)
+        + total_debit
+        - total_credit
+    )
+
+    # --------------------------------------------------------------
+    # RESPONSE ENTRIES
+    # --------------------------------------------------------------
 
     entries = []
+
     for row in rows:
+
         entries.append({
             "id": row.id,
-            "posting_date": row.posting_date.isoformat() if row.posting_date else None,
-            "debit": float(row.debit) if row.debit is not None else 0.0,
-            "credit": float(row.credit) if row.credit is not None else 0.0,
-            "reference_type": row.reference_type or "",
-            "reference_id": row.reference_id,
-            "reference_number": row.reference_number or "",
-            "description": row.description or "",
-            "balance": float(row.running_balance),
+
+            "posting_date":
+                row.posting_date.isoformat()
+                if row.posting_date else None,
+
+            "debit":
+                float(row.debit or 0),
+
+            "credit":
+                float(row.credit or 0),
+
+            "reference_type":
+                row.reference_type or "",
+
+            "reference_id":
+                row.reference_id,
+
+            "reference_number":
+                row.reference_number or "",
+
+            "description":
+                row.description or "",
+
+            "balance": None,
+
+            "journal_entry_id":
+                row.journal_entry_id,
+
+            "currency":
+                row.currency,
         })
 
-    # Opening balance
-    opening_balance = Decimal("0")
-    opening_filter = []
-    if start_date:
-        opening_filter.append(GeneralLedgerEntry.posting_date < start_date)
-    elif fiscal_year_start:
-        opening_filter.append(GeneralLedgerEntry.posting_date < fiscal_year_start)
-
-    if opening_filter:
-        opening_query = select(
-            func.sum(GeneralLedgerEntry.debit - GeneralLedgerEntry.credit)
-        ).where(
-            GeneralLedgerEntry.account_id == account_id,
-            *opening_filter
-        )
-        opening_result = db.execute(opening_query)
-        opening_balance = opening_result.scalar() or Decimal("0")
-
-    total_debit = sum(e["debit"] for e in entries)
-    total_credit = sum(e["credit"] for e in entries)
-    closing_balance = float(opening_balance) + total_debit - total_credit
+    # --------------------------------------------------------------
+    # SUMMARY
+    # --------------------------------------------------------------
 
     summary = {
-        
         "total_debit": total_debit,
         "total_credit": total_credit,
         "opening_balance": float(opening_balance),
-        "closing_balance": closing_balance,
+        "closing_balance": float(closing_balance),
     }
 
-    return entries, summary
+    return (
+        entries,
+        summary,
+        total_count,
+        float(opening_balance),
+        float(closing_balance),
+    )

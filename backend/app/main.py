@@ -50,12 +50,6 @@ app.mount(
     name="uploads"
 )
 
-# ────────────────────────────────────────────────
-# Custom middlewares
-# ────────────────────────────────────────────────
-# NOTE: CORS middleware is registered later (after custom middlewares)
-# so it can reliably add Access-Control-Allow-* headers even when
-# other middlewares or exception handlers generate errors.
 
 # ────────────────────────────────────────────────
 # Custom middlewares
@@ -68,11 +62,11 @@ app.add_middleware(AuditMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
+        "http://10.10.50.56:3232",
+        "https://alchemdemo.tejgroup.in",
+        "http://10.10.50.130:3232",
         "http://localhost:3232",
-        "http://localhost:3232",
-        "http://localhost:3232",
+        "http://localhost:5252",
     ],
     allow_credentials=False,
     allow_methods=["*"],
@@ -84,9 +78,9 @@ app.add_middleware(
 # ────────────────────────────────────────────────
 # Startup: initialize DB
 # ────────────────────────────────────────────────
-@app.on_event("startup")
-def startup_event():
-    init_db()
+# @app.on_event("startup")
+# def startup_event():
+#     init_db()
 
 # ────────────────────────────────────────────────
 # Include API routers (all under /api/v1)

@@ -36,6 +36,15 @@ class ReceiptMode(str, Enum):
     DD           = "DD"
 
 
+class PaymentModeGroup:
+    """Groups of receipt modes for workflow classification"""
+    # Modes that auto-confirm and post immediately (no approval needed)
+    AUTO_CONFIRM = {"CASH"}
+    
+    # Modes that require approval before GL posting (e.g., CHEQUE clearance, verification)
+    PENDING_APPROVAL = {"CHEQUE", "DD", "UPI", "BANK_TRANSFER", "NEFT", "RTGS", "IMPS"}
+
+
 class ARReceipt(Base):
     """
     Core AR Receipt Table.
@@ -96,8 +105,12 @@ class ARReceipt(Base):
     gl_journal_entry_id = Column(BigInteger, nullable=True)
     gl_reversal_entry_id = Column(BigInteger, nullable=True)
     
+    # Fiscal Period Reference
+    fiscal_period_id = Column(Integer, nullable=True, index=True, comment="FK to fiscal_periods.id")
+    
     # Audit Trail
     created_by = Column(String(100), nullable=False)
+    created_by_id = Column(BigInteger, nullable=True)
     created_at = Column(
         DateTime,
         server_default=text("CURRENT_TIMESTAMP"),
@@ -105,9 +118,11 @@ class ARReceipt(Base):
     )
     
     confirmed_by = Column(String(100), nullable=True)
+    confirmed_by_id = Column(BigInteger, nullable=True)
     confirmed_at = Column(DateTime, nullable=True)
     
     reversed_by = Column(String(100), nullable=True)
+    reversed_by_id = Column(BigInteger, nullable=True)
     reversed_at = Column(DateTime, nullable=True)
     reversal_reason = Column(Text, nullable=True)
     
@@ -177,6 +192,9 @@ class ARAuditLog(Base):
     
     # Reference to GL entry (if applicable)
     gl_entry_id = Column(BigInteger, nullable=True)
+    
+    # Fiscal Period Reference
+    fiscal_period_id = Column(Integer, nullable=True, index=True, comment="FK to fiscal_periods.id")
     
     # Indexes for audit queries
     __table_args__ = (

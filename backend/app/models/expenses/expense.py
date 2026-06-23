@@ -1,3 +1,4 @@
+# backend/app/models/expenses/expense.py
 from sqlalchemy import Column, Integer, Date, Numeric, String, ForeignKey
 
 from app.db.base import Base

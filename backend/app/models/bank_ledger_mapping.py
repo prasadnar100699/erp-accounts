@@ -40,6 +40,9 @@ class BankLedgerMapping(Base):
         index=True
     )
     
+    # Fiscal Period Reference (optional - for period-specific bank mappings)
+    fiscal_period_id = Column(Integer, ForeignKey("fiscal_periods.id"), nullable=True, index=True)
+    
     # Flag to indicate if this is the primary mapping for the bank
     is_default = Column(Boolean, server_default="1", nullable=False)
     

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, BigInteger, String, DECIMAL, Date, Text, DateTime, Enum, text
+from sqlalchemy import Column, BigInteger, String, DECIMAL, Date, Text, DateTime, Enum, text, ForeignKey, Integer
 from app.db.base import Base
 from enum import Enum as PyEnum
 
@@ -26,6 +26,9 @@ class ARLedger(Base):
 
     source_type = Column(Enum(LedgerSourceType), nullable=False)
     source_id = Column(BigInteger, nullable=True)  # receipt_id or invoice_state_id
+    
+    # Fiscal Period Reference
+    fiscal_period_id = Column(Integer, nullable=True, index=True, comment="FK to fiscal_periods.id")
 
     created_at = Column(
         DateTime,

@@ -81,3 +81,78 @@ def require_role(required_roles: List[str]):
         return current_user
     
     return check_role
+
+
+def attach_fiscal_period_to_user(current_user, db, company_key: int):
+    """
+    Enhance current_user with fiscal_period_id for given company.
+    
+    This helper fetches the active fiscal period from company_fiscal_settings
+    and attaches it to the user object. If no fiscal period is set for the company,
+    fiscal_period_id will be None.
+    
+    Args:
+        current_user: SimpleNamespace with user info
+        db: Database session
+        company_key: Company identifier
+    
+    Returns:
+        Enhanced user object with fiscal_period_id attribute
+    """
+    from app.models.masters.company_fiscal_settings import CompanyFiscalSettings
+    
+    try:
+        settings = db.query(CompanyFiscalSettings).filter(
+            CompanyFiscalSettings.company_key == company_key
+        ).first()
+        
+        fiscal_period_id = None
+        if settings:
+            fiscal_period_id = settings.current_fiscal_period_id
+        
+        # Attach fiscal_period_id to user object
+        current_user.fiscal_period_id = fiscal_period_id
+        current_user.company_key = company_key
+        
+        if fiscal_period_id:
+            logger.debug(f"Attached fiscal_period_id={fiscal_period_id} to user (company={company_key})")
+        else:
+            logger.warning(f"No fiscal period set for company {company_key}")
+        
+        return current_user
+        
+    except Exception as e:
+        logger.warning(f"Failed to attach fiscal period: {str(e)}")
+        # Still return user, just without fiscal_period_id
+        current_user.fiscal_period_id = None
+        current_user.company_key = company_key
+        return current_user
+
+
+def get_current_user_with_company(company_key: int):
+    """
+    Factory function that returns a dependency for getting authenticated user with fiscal period.
+    
+    Usage in endpoints:
+        @router.get("/ledger")
+        def get_ledger(
+            company_key: int = Query(...),
+            db: Session = Depends(get_db),
+            current_user = Depends(get_current_user_with_company(company_key))
+        ):
+            # current_user.fiscal_period_id is now available
+            pass
+    
+    Args:
+        company_key: Company identifier (should be passed as Query parameter in endpoint)
+    
+    Returns:
+        Dependency function that returns current_user enriched with fiscal_period_id
+    """
+    async def get_user_with_fiscal_period(
+        current_user = Depends(get_current_user),
+        db = Depends(lambda: __import__('app.db.session', fromlist=['get_db']).get_db().__next__())
+    ):
+        return attach_fiscal_period_to_user(current_user, db, company_key)
+    
+    return get_user_with_fiscal_period

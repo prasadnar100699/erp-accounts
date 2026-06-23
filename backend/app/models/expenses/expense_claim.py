@@ -1,3 +1,4 @@
+# backend/app/models/expenses/expense_claim.py
 """Expense Claim Model - represents employee expense claims from HRMS"""
 from sqlalchemy import Column, Integer, Date, Numeric, String, ForeignKey, Enum, Text, DateTime
 from datetime import datetime

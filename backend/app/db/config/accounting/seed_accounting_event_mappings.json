@@ -1,0 +1,318 @@
+// backend/app/db/config/accounting/seed_accounting_event_mappings.json
+{
+  "template_name": "Default Accounting Event Mappings",
+  "version": "3.0",
+  "mappings": [
+    {
+      "event_code": "SALES_INVOICE",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": null,
+          "source_field": "total_amount",
+          "is_dynamic": true,
+          "dynamic_source": "customer_or_cash",
+          "description": "Debit Customer Ledger / Cash"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "CREDIT",
+          "account_code": "1310",
+          "source_field": "tax_amount",
+          "is_dynamic": false,
+          "description": "Credit Output TVA"
+        },
+        {
+          "sequence": 30,
+          "entry_type": "CREDIT",
+          "account_code": "1161",
+          "source_field": "total_amount",
+          "is_dynamic": false,
+          "description": "Credit Stock In Hand"
+        }
+      ]
+    },
+
+    {
+      "event_code": "PURCHASE_INVOICE",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": "1161",
+          "source_field": "net_amount",
+          "is_dynamic": false,
+          "description": "Debit Stock In Hand"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "DEBIT",
+          "account_code": "1210",
+          "source_field": "tax_amount",
+          "is_dynamic": false,
+          "description": "Debit Input TVA"
+        },
+        {
+          "sequence": 30,
+          "entry_type": "CREDIT",
+          "source_field": "total_amount",
+          "is_dynamic": true,
+          "dynamic_source": "supplier_ledger",
+          "description": "Credit Supplier Ledger"
+        }
+      ]
+    },
+
+    {
+      "event_code": "CUSTOMER_PAYMENT",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": null,
+          "source_field": "receipt_amount",
+          "is_dynamic": true,
+          "dynamic_source": "bank_ledger",
+          "description": "Debit Bank Ledger"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "CREDIT",
+          "account_code": null,
+          "source_field": "receipt_amount",
+          "is_dynamic": true,
+          "dynamic_source": "customer_ledger",
+          "description": "Credit Customer Ledger"
+        }
+      ]
+    },
+
+    {
+      "event_code": "SUPPLIER_PAYMENT",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": null,
+          "source_field": "amount",
+          "is_dynamic": true,
+          "dynamic_source": "supplier_ledger",
+          "description": "Debit Supplier Ledger"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "CREDIT",
+          "account_code": null,
+          "source_field": "amount",
+          "is_dynamic": true,
+          "dynamic_source": "bank_ledger",
+          "description": "Credit Bank Ledger"
+        }
+      ]
+    },
+
+    { 
+      "event_code": "AP_AGENT_EXPENSE_INVOICE", 
+      "lines": [ 
+        { 
+          "sequence": 10, 
+          "entry_type": "DEBIT", 
+          "account_code": "5200", 
+          "source_field": "amount", 
+          "is_dynamic": false, 
+          "dynamic_source": null, 
+          "description": "Debit Freight & Clearing Charges" 
+        }, 
+        { 
+          "sequence": 20, 
+          "entry_type": "CREDIT", 
+          "account_code": "2160", 
+          "source_field": "amount", 
+          "is_dynamic": false, 
+          "dynamic_source": null, 
+          "description": "Credit Agent Expense Payable" 
+          } 
+        ] 
+      }, 
+      { 
+        "event_code": "AP_AGENT_EXPENSE_PAYMENT", 
+        "lines": [ 
+          { 
+            "sequence": 10, 
+            "entry_type": "DEBIT", 
+            "account_code": "2160", 
+            "source_field": "amount", 
+            "is_dynamic": false, 
+            "dynamic_source": null, 
+            "description": "Debit Agent Expense Payable" 
+          }, 
+          { 
+            "sequence": 20, 
+            "entry_type": "CREDIT", 
+            "account_code": null, 
+            "source_field": "amount", 
+            "is_dynamic": true, 
+            "dynamic_source": "bank_ledger", 
+            "description": "Credit Bank Ledger" 
+          } 
+        ] 
+    },
+
+    {
+      "event_code": "CREDIT_NOTE",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": "4110",
+          "source_field": "net_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Debit Sales Reversal"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "DEBIT",
+          "account_code": "2200",
+          "source_field": "tax_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Debit GST/VAT Payable Reversal"
+        },
+        {
+          "sequence": 30,
+          "entry_type": "CREDIT",
+          "account_code": null,
+          "source_field": "total_amount",
+          "is_dynamic": true,
+          "dynamic_source": "customer_ledger",
+          "description": "Credit Customer Ledger"
+        }
+      ]
+    },
+
+    {
+      "event_code": "DEBIT_NOTE",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": null,
+          "source_field": "total_amount",
+          "is_dynamic": true,
+          "dynamic_source": "supplier_ledger",
+          "description": "Debit Supplier Ledger"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "CREDIT",
+          "account_code": "5110",
+          "source_field": "net_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Credit Purchase Reversal"
+        },
+        {
+          "sequence": 30,
+          "entry_type": "CREDIT",
+          "account_code": "1310",
+          "source_field": "tax_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Credit Input GST Reversal"
+        }
+      ]
+    },
+
+    {
+      "event_code": "AP_CREDIT_NOTE",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": null,
+          "source_field": "total_amount",
+          "is_dynamic": true,
+          "dynamic_source": "supplier_ledger",
+          "description": "Debit Supplier Ledger"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "CREDIT",
+          "account_code": "5110",
+          "source_field": "net_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Credit Purchase Reversal"
+        },
+        {
+          "sequence": 30,
+          "entry_type": "CREDIT",
+          "account_code": "1310",
+          "source_field": "tax_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Credit Input GST Reversal"
+        }
+      ]
+    },
+
+    {
+      "event_code": "AP_DEBIT_NOTE",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": "5110",
+          "source_field": "net_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Debit Purchase Account"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "DEBIT",
+          "account_code": "1310",
+          "source_field": "tax_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Debit Input GST Credit"
+        },
+        {
+          "sequence": 30,
+          "entry_type": "CREDIT",
+          "account_code": null,
+          "source_field": "total_amount",
+          "is_dynamic": true,
+          "dynamic_source": "supplier_ledger",
+          "description": "Credit Supplier Ledger"
+        }
+      ]
+    },
+
+    {
+      "event_code": "EXPENSE",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": "5200",
+          "source_field": "amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Debit Expense Account"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "CREDIT",
+          "account_code": null,
+          "source_field": "amount",
+          "is_dynamic": true,
+          "dynamic_source": "bank_ledger",
+          "description": "Credit Bank Ledger"
+        }
+      ]
+    }
+  ]
+}

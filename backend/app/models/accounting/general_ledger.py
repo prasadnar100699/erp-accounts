@@ -13,6 +13,9 @@ class GeneralLedgerEntry(Base):
     posting_date = Column(DateTime, nullable=False, index=True)
     account_id = Column(Integer, ForeignKey("chart_of_accounts.id"), nullable=False, index=True)
     
+    # Fiscal Period Reference
+    fiscal_period_id = Column(Integer, nullable=True, index=True, comment="FK to fiscal_periods.id")
+    
     # Amounts
     debit = Column(Numeric(15, 2), server_default="0.00", nullable=False)
     credit = Column(Numeric(15, 2), server_default="0.00", nullable=False)

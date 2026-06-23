@@ -1,12 +1,32 @@
-
-// Modified: src/features/ap/Suppliers.tsx
-import React, { useState, useEffect, useRef } from 'react';
+// src/features/ap/Suppliers.tsx
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import InvoiceDetailsPopup from './InvoiceDetailsPopup';
 import { Link, useNavigate } from 'react-router-dom';
-import { AppRoute } from '@/types/types';
-import { Filter, Download, FileText, Settings2, RefreshCw } from 'lucide-react';
+import {
+  Download,
+  RefreshCw,
+  Search,
+  Settings2,
+} from 'lucide-react';
+import {
+  Button,
+  Select,
+  Table,
+  Tag,
+  Typography,
+  Skeleton,
+  Empty,
+} from 'antd';
+import type { TablePaginationConfig, ColumnsType } from 'antd/es/table';
+import { Resizable } from 'react-resizable';
+import 'react-resizable/css/styles.css';
+import { InboxOutlined } from '@ant-design/icons';
 import api from '@/lib/api';
+import { useFiscalPeriod } from '../../context/FiscalPeriodContext';
 
+const { Text } = Typography;
+
+// ─── Types ─────────────────────────────────────────────────────────────────────
 interface Supplier {
   id: string;
   name: string;
@@ -15,448 +35,655 @@ interface Supplier {
   outstanding: number;
   open_bills: number;
   last_activity: string;
+  supplier_category: string;
 }
 
+// ─── Resizable Header Cell ─────────────────────────────────────────────────────
+interface ResizableHeaderCellProps extends React.ThHTMLAttributes<HTMLTableCellElement> {
+  width?: number;
+  onResize?: (e: React.SyntheticEvent, data: { size: { width: number; height: number } }) => void;
+  minWidth?: number;
+}
 
+const ResizableHeaderCell: React.FC<ResizableHeaderCellProps> = ({
+  width,
+  onResize,
+  minWidth = 60,
+  children,
+  ...restProps
+}) => {
+  if (!width || !onResize) {
+    return <th {...restProps}>{children}</th>;
+  }
+
+  return (
+    <Resizable
+      width={width}
+      height={0}
+      handle={
+        <span
+          className="react-resizable-handle"
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            right: 0,
+            top: 0,
+            bottom: 0,
+            width: '6px',
+            cursor: 'col-resize',
+            zIndex: 10,
+            background: 'transparent',
+            borderRight: '2px solid transparent',
+            transition: 'border-color 0.15s',
+          }}
+          onMouseEnter={(e) => {
+            (e.currentTarget as HTMLElement).style.borderRightColor = '#3b82f6';
+          }}
+          onMouseLeave={(e) => {
+            (e.currentTarget as HTMLElement).style.borderRightColor = 'transparent';
+          }}
+        />
+      }
+      onResize={onResize}
+      draggableOpts={{ enableUserSelectHack: false }}
+      minConstraints={[minWidth, 0]}
+      maxConstraints={[800, 0]}
+    >
+      <th
+        {...restProps}
+        style={{
+          ...restProps.style,
+          position: 'relative',
+          userSelect: 'none',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {children}
+      </th>
+    </Resizable>
+  );
+};
+
+// ─── Helpers ───────────────────────────────────────────────────────────────────
+const formatDate = (iso: string): string => {
+  if (!iso) return '—';
+  try {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '—';
+    const day = String(d.getDate()).padStart(2, '0');
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const year = d.getFullYear();
+    return `${day}/${month}/${year}`;
+  } catch {
+    return '—';
+  }
+};
+
+const formatAmount = (amount: number, decimals: number, showSeparator: boolean): string => {
+  return amount.toLocaleString(undefined, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+    useGrouping: showSeparator,
+  });
+};
+
+// ─── Default Column Widths ─────────────────────────────────────────────────────
+const DEFAULT_COL_WIDTHS: Record<string, number> = {
+  name: 220,
+  contact: 180,
+  supplier_category: 130,
+  outstanding: 150,
+  currency: 90,
+  open_bills: 90,
+  last_activity: 140,
+};
+
+// ─── Component ─────────────────────────────────────────────────────────────────
 export const Suppliers: React.FC = () => {
-  // Invoice Details Popup State
+  const navigate = useNavigate();
+  const { currentFiscalPeriod } = useFiscalPeriod();
+
+  // ── Data state ──
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // ── Display settings ──
+  const [decimals, setDecimals] = useState(2);
+  const [showSeparator, setShowSeparator] = useState(true);
+
+  // ── Column widths (resizable) ──
+  const [colWidths, setColWidths] = useState<Record<string, number>>(DEFAULT_COL_WIDTHS);
+
+  // ── Filters ──
+  const [searchQuery, setSearchQuery] = useState('');
+  const [outstandingFilter, setOutstandingFilter] = useState<'all' | 'positive' | 'zero' | 'high'>('all');
+  const [openBillsFilter, setOpenBillsFilter] = useState<'all' | 'none' | 'any' | 'multiple'>('all');
+  const [sortOrder, setSortOrder] = useState<'latest' | 'oldest' | 'outstanding_desc' | 'outstanding_asc' | 'bills_desc' | 'name_asc'>('latest');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'domestic' | 'international'>('all');
+
+
+  // ── Invoice popup state ──
   const [showInvoicePopup, setShowInvoicePopup] = useState(false);
   const [invoicePopupLoading, setInvoicePopupLoading] = useState(false);
   const [invoicePopupError, setInvoicePopupError] = useState<string | null>(null);
   const [invoicePopupData, setInvoicePopupData] = useState<any>(null);
 
-  // Handler to view invoice details (reused from SupplierDetail.tsx)
-  const handleViewInvoice = async (invoiceId: string) => {
-    setShowInvoicePopup(true);
-    setInvoicePopupLoading(true);
-    setInvoicePopupError(null);
-    try {
-      const res = await api.get(`/invoice/${invoiceId}/details`);
-      const d = res.data;
-      const amounts = d.amounts || {};
-      const patchedData = {
-        ...d,
-        invoice: {
-          ...d.invoice,
-          shipment_status: d.invoice.shipment_status || '',
-          linked_document: d.invoice.linked_document ?? false,
-        },
-        supplier: d.supplier || null,
-        amounts: {
-          gross_amount: amounts.total_payable ?? amounts.total_amount ?? 0,
-          tax_amount: amounts.credit_amount ?? 0,
-          other_charges: amounts.partial_paid_amount ?? 0,
-          total_amount: amounts.total_payable ?? amounts.total_amount ?? 0,
-        },
-        products: d.products || [],
-      };
-      setInvoicePopupData(patchedData);
-    } catch (err: any) {
-      setInvoicePopupError(err.response?.data?.detail || "Failed to load invoice details");
-    } finally {
-      setInvoicePopupLoading(false);
-    }
-  };
-    const navigate = useNavigate();
-  // PDF Preview Modal State
-  // Removed unused PDF modal state
+  // ── Pagination ──
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
-
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [decimals, setDecimals] = useState(2);
-  const [showSeparator, setShowSeparator] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [currentPage, setCurrentPage] = useState(1);
-  const recordsPerPage = 50;
   const searchRef = useRef<HTMLInputElement | null>(null);
 
-  // Outstanding Amount Filter
-  const [outstandingFilter, setOutstandingFilter] = useState<string>('');
-  const [outstandingDropdownOpen, setOutstandingDropdownOpen] = useState(false);
-  const outstandingDropdownRef = useRef<HTMLDivElement | null>(null);
+  // ── Resize handler factory ──
+  const handleResize = useCallback(
+    (key: string) =>
+      (_: React.SyntheticEvent, { size }: { size: { width: number; height: number } }) => {
+        setColWidths((prev) => ({ ...prev, [key]: Math.max(60, size.width) }));
+      },
+    []
+  );
 
-  // Open Bills Filter
-  const [openBillsFilter, setOpenBillsFilter] = useState<string>('');
-  const [openBillsDropdownOpen, setOpenBillsDropdownOpen] = useState(false);
-  const openBillsDropdownRef = useRef<HTMLDivElement | null>(null);
-
-  // Fetch suppliers from backend
-  useEffect(() => {
-    const fetchSuppliers = async () => {
-      try {
-        setLoading(true);
-        setError(null);
-        const response = await api.get<Supplier[]>('/ap/suppliers');
-        setSuppliers(response.data);
-      } catch (err) {
-        console.error('Failed to fetch suppliers:', err);
-        setError('Failed to load suppliers. Please try again later.');
-        setSuppliers([]);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchSuppliers();
-  }, []);
-
-  const formatAmount = (amount: number) => {
-    return amount.toLocaleString(undefined, {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
-      useGrouping: showSeparator,
-    });
-  };
-
-  const [selected, setSelected] = useState<string[]>([]);
-
-
-  // Sorting logic for Outstanding and Open Bills columns
-  const [sortColumn, setSortColumn] = useState<'outstanding' | 'open_bills' | null>(null);
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc' | null>(null);
-
-  // Store original order for reset
-  const [originalSuppliers, setOriginalSuppliers] = useState<Supplier[]>([]);
-  useEffect(() => {
-    setOriginalSuppliers(suppliers);
-  }, [suppliers]);
-
-  const filteredSuppliers = suppliers.filter((s) => {
-    const q = searchQuery.trim().toLowerCase();
-    let matches = true;
-    if (q) {
-      matches = s.name.toLowerCase().includes(q) || s.contact.toLowerCase().includes(q);
-    }
-    return matches;
-  });
-
-  const sortedSuppliers = React.useMemo(() => {
-    if (!sortColumn || !sortDirection) return filteredSuppliers;
-    const sorted = [...filteredSuppliers].sort((a, b) => {
-      const aVal = a[sortColumn] || 0;
-      const bVal = b[sortColumn] || 0;
-      if (aVal < bVal) return sortDirection === 'asc' ? -1 : 1;
-      if (aVal > bVal) return sortDirection === 'asc' ? 1 : -1;
-      return 0;
-    });
-    return sorted;
-  }, [filteredSuppliers, sortColumn, sortDirection]);
-  // Dropdown close on outside click
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (outstandingDropdownRef.current && !outstandingDropdownRef.current.contains(event.target as Node)) {
-        setOutstandingDropdownOpen(false);
-      }
-      if (openBillsDropdownRef.current && !openBillsDropdownRef.current.contains(event.target as Node)) {
-        setOpenBillsDropdownOpen(false);
-      }
-    }
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  // Pagination logic
-  // const totalPages = Math.ceil(filteredSuppliers.length / recordsPerPage); // Unused
-  const startIndex = (currentPage - 1) * recordsPerPage;
-  const endIndex = startIndex + recordsPerPage;
-  const paginatedSuppliers = sortedSuppliers.slice(startIndex, endIndex);
-
-  // Reset to page 1 when search changes
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery]);
-
-  const handleExportCSV = () => {
-    const headers = ['Supplier','Contact','Outstanding','Currency','Open Bills','Last Activity'];
-    const rows = filteredSuppliers.map(s => [s.name, s.contact, s.outstanding, s.currency, s.open_bills, s.last_activity]);
-    const csv = [headers, ...rows].map(r => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.setAttribute('download', 'suppliers-ap.csv');
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  };
-
-  const toggleSelectAll = () => {
-    const ids = filteredSuppliers.map(s => s.id);
-    const allSelected = ids.every(id => selected.includes(id));
-    if (allSelected) {
-      setSelected((prev) => prev.filter((id) => !ids.includes(id)));
-    } else {
-      setSelected((prev) => Array.from(new Set([...prev, ...ids])));
-    }
-  };
-
-  const toggleSelectOne = (id: string) => {
-    setSelected((prev) => (prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]));
-  };
-
-  // const totalSelectionAmount = filteredSuppliers.filter(s => selected.includes(s.id)).reduce((sum, s) => sum + s.outstanding, 0); // Unused
-
-  const handleRefresh = async () => {
+  // ── Fetch suppliers ──
+  const fetchSuppliers = async () => {
     try {
       setLoading(true);
       setError(null);
       const response = await api.get<Supplier[]>('/ap/suppliers');
       setSuppliers(response.data);
     } catch (err) {
-      console.error('Failed to refresh suppliers:', err);
-      setError('Failed to refresh suppliers. Please try again.');
+      console.error('Failed to fetch suppliers:', err);
+      setError('Failed to load suppliers. Please try again.');
+      setSuppliers([]);
     } finally {
       setLoading(false);
     }
   };
 
+  useEffect(() => {
+    fetchSuppliers();
+  }, [currentFiscalPeriod]);
+
+  // Reset page when filters change
+  useEffect(() => {
+    setPage(1);
+  }, [searchQuery, outstandingFilter, openBillsFilter, sortOrder, categoryFilter]);
+
+  // ── Filtered + sorted suppliers ──
+  const processedSuppliers = useMemo(() => {
+    let list = [...suppliers];
+
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      list = list.filter(
+        (s) =>
+          s.name.toLowerCase().includes(q) || s.contact.toLowerCase().includes(q)
+      );
+    }
+
+    if (categoryFilter === 'domestic') {
+      list = list.filter((s) => s.supplier_category.toLowerCase() === 'domestic');
+    } else if (categoryFilter === 'international') {
+      list = list.filter((s) => s.supplier_category.toLowerCase() === 'international');
+    }
+
+    if (outstandingFilter === 'positive') list = list.filter((s) => s.outstanding > 0);
+    else if (outstandingFilter === 'zero') list = list.filter((s) => s.outstanding === 0);
+    else if (outstandingFilter === 'high') list = list.filter((s) => s.outstanding > 10000);
+
+    if (openBillsFilter === 'none') list = list.filter((s) => s.open_bills === 0);
+    else if (openBillsFilter === 'any') list = list.filter((s) => s.open_bills > 0);
+    else if (openBillsFilter === 'multiple') list = list.filter((s) => s.open_bills > 1);
+
+    list.sort((a, b) => {
+      if (sortOrder === 'latest') return new Date(b.last_activity).getTime() - new Date(a.last_activity).getTime();
+      if (sortOrder === 'oldest') return new Date(a.last_activity).getTime() - new Date(b.last_activity).getTime();
+      if (sortOrder === 'outstanding_desc') return b.outstanding - a.outstanding;
+      if (sortOrder === 'outstanding_asc') return a.outstanding - b.outstanding;
+      if (sortOrder === 'bills_desc') return b.open_bills - a.open_bills;
+      if (sortOrder === 'name_asc') return a.name.localeCompare(b.name);
+      return 0;
+    });
+
+    return list;
+  }, [suppliers, searchQuery, outstandingFilter, openBillsFilter, sortOrder, categoryFilter]);
+
+  // ── Pagination config ──
+  const pagination: TablePaginationConfig = {
+    current: page,
+    pageSize,
+    total: processedSuppliers.length,
+    showSizeChanger: true,
+    pageSizeOptions: ['10', '20', '50', '100'],
+    showTotal: (total, range) => `${range[0]}–${range[1]} of ${total} suppliers`,
+    onChange: (newPage, newSize) => {
+      setPage(newPage);
+      if (newSize !== pageSize) {
+        setPageSize(newSize);
+        setPage(1);
+      }
+    },
+  };
+
+  // ── CSV Export ──
+  const handleExportCSV = () => {
+    const headers = ['Supplier', 'Contact', 'Category', 'Outstanding', 'Currency', 'Open Bills', 'Last Activity'];
+    const rows = processedSuppliers.map((s) => [
+      s.name,
+      s.contact,
+      s.supplier_category,
+      s.outstanding,
+      s.currency,
+      s.open_bills,
+      formatDate(s.last_activity),
+    ]);
+
+    const csv = [headers, ...rows]
+      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `suppliers-ap.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  // ─── Table Columns ─────────────────────────────────────────────────────────
+  const columns: ColumnsType<Supplier> = [
+    {
+      title: 'SUPPLIER',
+      dataIndex: 'name',
+      key: 'name',
+      width: colWidths.name,
+      onHeaderCell: () => ({
+        width: colWidths.name,
+        onResize: handleResize('name'),
+      }),
+      render: (name: string, record: Supplier) => (
+        <Link
+          to={`/payables/suppliers/${record.id}`}
+          className="font-semibold text-blue-700 dark:text-blue-400 hover:underline text-xs"
+        >
+          {name}
+        </Link>
+      ),
+    },
+    {
+      title: 'CONTACT',
+      dataIndex: 'contact',
+      key: 'contact',
+      width: colWidths.contact,
+      onHeaderCell: () => ({
+        width: colWidths.contact,
+        onResize: handleResize('contact'),
+      }),
+      render: (v: string) => <span className="text-slate-600 dark:text-slate-400 text-xs">{v || '—'}</span>,
+    },
+    {
+      title: 'CATEGORY',
+      dataIndex: 'supplier_category',
+      key: 'supplier_category',
+      align: 'center' as const,
+      width: colWidths.supplier_category,
+      onHeaderCell: () => ({
+        width: colWidths.supplier_category,
+        onResize: handleResize('supplier_category'),
+      }),
+      render: (category: string) => {
+        const isInternational = category.toLowerCase() === 'international';
+        return (
+          <Tag color={isInternational ? 'orange' : 'blue'} className="text-xs font-bold">
+            {category}
+          </Tag>
+        );
+      },
+    },
+    {
+      title: 'OUTSTANDING',
+      dataIndex: 'outstanding',
+      key: 'outstanding',
+      align: 'right' as const,
+      width: colWidths.outstanding,
+      onHeaderCell: () => ({
+        width: colWidths.outstanding,
+        onResize: handleResize('outstanding'),
+      }),
+      render: (amt: number) => (
+        <span
+          className={`font-mono font-semibold text-xs ${
+            amt > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-400'
+          }`}
+        >
+          {formatAmount(amt, decimals, showSeparator)}
+        </span>
+      ),
+    },
+    {
+      title: 'CCY',
+      dataIndex: 'currency',
+      key: 'currency',
+      align: 'center' as const,
+      width: colWidths.currency,
+      onHeaderCell: () => ({
+        width: colWidths.currency,
+        onResize: handleResize('currency'),
+      }),
+      render: (c: string) => <Tag color="default" className="text-xs font-bold">{c}</Tag>,
+    },
+    {
+      title: 'BILLS',
+      dataIndex: 'open_bills',
+      key: 'open_bills',
+      align: 'center' as const,
+      width: colWidths.open_bills,
+      onHeaderCell: () => ({
+        width: colWidths.open_bills,
+        onResize: handleResize('open_bills'),
+      }),
+      render: (n: number) =>
+        n > 0 ? (
+          <Tag color={n > 3 ? 'orange' : 'blue'} className="text-xs font-bold">
+            {n}
+          </Tag>
+        ) : (
+          <span className="text-slate-400 text-xs">—</span>
+        ),
+    },
+    {
+      title: 'LAST ACTIVITY',
+      dataIndex: 'last_activity',
+      key: 'last_activity',
+      width: colWidths.last_activity,
+      onHeaderCell: () => ({
+        width: colWidths.last_activity,
+        onResize: handleResize('last_activity'),
+      }),
+      render: (v: string) => (
+        <span className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+          {formatDate(v)}
+        </span>
+      ),
+    },
+  ];
+
+  if (loading) {
+    return (
+      <div className="flex flex-col h-full bg-white dark:bg-slate-900">
+        <div className="border-b bg-slate-50 dark:bg-slate-800 px-6 py-4">
+          <Skeleton.Input active style={{ width: 520 }} />
+        </div>
+        <div className="px-6 py-3 border-b">
+          <Skeleton.Input active style={{ width: 320 }} />
+        </div>
+        <div className="px-6 pt-4">
+          <Skeleton active paragraph={{ rows: 10 }} />
+        </div>
+      </div>
+    );
+  }
+
+  // ─── Main Render ──────────────────────────────────────────────────────────
   return (
-    <div className="p-0mx-auto space-y-6">
+    <div className="flex flex-col h-full bg-white dark:bg-slate-900">
+      {/* Error banner */}
       {error && (
-        <div className="px-4 py-3 bg-red-100 dark:bg-red-900/30 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 rounded-md text-sm">
+        <div className="shrink-0 mx-6 mt-3 px-4 py-2.5 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-700 text-red-700 dark:text-red-400 rounded-md text-sm">
           {error}
         </div>
       )}
 
-      {loading ? (
-        <div className="flex items-center justify-center h-96">
-          <div className="text-center">
-            <div className="w-8 h-8 border-4 border-slate-200 dark:border-slate-700 border-t-blue-500 rounded-full animate-spin mx-auto mb-4"></div>
-            <p className="text-slate-500 dark:text-slate-400">Loading suppliers...</p>
+      {/* Filters / Toolbar */}
+      <div className="shrink-0 border-b bg-slate-50 dark:bg-slate-800/50 px-4 py-3 flex flex-wrap items-center gap-3">
+        {/* Search */}
+        <div className="relative w-56">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+          <input
+            ref={searchRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search supplier…"
+            className="w-full pl-8 pr-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-md text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:border-blue-400 transition-all"
+          />
+        </div>
+
+        {/* Outstanding Filter */}
+        <Select
+          value={outstandingFilter}
+          onChange={(v) => setOutstandingFilter(v as any)}
+          style={{ width: 160 }}
+          size="small"
+          options={[
+            { value: 'all', label: 'All Outstanding' },
+            { value: 'positive', label: 'Has Balance' },
+            { value: 'zero', label: 'Zero Balance' },
+            { value: 'high', label: 'High Balance (>10K)' },
+          ]}
+        />
+
+        {/* Category Filter */}
+        <Select
+          value={categoryFilter}
+          onChange={(v) => setCategoryFilter(v as any)}
+          style={{ width: 160 }}
+          size="small"
+          options={[
+            { value: 'all', label: 'All Categories' },
+            { value: 'domestic', label: 'Domestic' },
+            { value: 'international', label: 'International' },
+          ]}
+        />
+
+        {/* Open Bills Filter */}
+        <Select
+          value={openBillsFilter}
+          onChange={(v) => setOpenBillsFilter(v as any)}
+          style={{ width: 150 }}
+          size="small"
+          options={[
+            { value: 'all', label: 'All Bills' },
+            { value: 'any', label: 'Has Open Bills' },
+            { value: 'none', label: 'No Open Bills' },
+            { value: 'multiple', label: 'Multiple Bills (>1)' },
+          ]}
+        />
+
+        {/* Sort Order */}
+        <Select
+          value={sortOrder}
+          onChange={(v) => setSortOrder(v as any)}
+          style={{ width: 190 }}
+          size="small"
+          options={[
+            { value: 'latest', label: '↓ Latest Activity First' },
+            { value: 'oldest', label: '↑ Oldest Activity First' },
+            { value: 'outstanding_desc', label: '↓ Highest Outstanding' },
+            { value: 'outstanding_asc', label: '↑ Lowest Outstanding' },
+            { value: 'bills_desc', label: '↓ Most Open Bills' },
+            { value: 'name_asc', label: 'A–Z Supplier Name' },
+          ]}
+        />
+
+        {/* Right side actions */}
+        <div className="ml-auto flex items-center gap-2 border-l border-slate-200 dark:border-slate-700 pl-3">
+          <div className="flex items-center gap-1.5">
+            <Settings2 className="w-3 h-3 text-slate-400" />
+            <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Dec</span>
+            <select
+              value={decimals}
+              onChange={(e) => setDecimals(Number(e.target.value))}
+              className="px-1.5 py-0.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-xs text-slate-700 dark:text-slate-300 outline-none focus:ring-2 focus:ring-blue-500/20"
+            >
+              {[0, 2, 3, 4].map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1 border-l border-slate-200 dark:border-slate-700 pl-2">
+            <span className="text-[9px] font-bold text-slate-400 uppercase">Sep</span>
+            <button
+              onClick={() => setShowSeparator(!showSeparator)}
+              className={`px-1.5 py-0.5 border rounded text-[9px] font-bold uppercase transition-colors ${
+                showSeparator
+                  ? 'bg-blue-50 dark:bg-blue-900/30 border-blue-200 text-blue-600'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 text-slate-400'
+              }`}
+            >
+              {showSeparator ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          {/* Reset column widths */}
+          <Button
+            size="small"
+            onClick={() => setColWidths(DEFAULT_COL_WIDTHS)}
+            title="Reset column widths"
+            className="text-[10px]"
+          >
+            Reset Cols
+          </Button>
+
+          <Button
+            size="small"
+            icon={<RefreshCw className="w-3 h-3" />}
+            onClick={fetchSuppliers}
+            loading={loading}
+          >
+            Refresh
+          </Button>
+
+          <Button size="small" icon={<Download className="w-3 h-3" />} onClick={handleExportCSV}>
+            Export CSV
+          </Button>
+        </div>
+      </div>
+
+      {/* Summary Bar */}
+      <div className="shrink-0 px-6 py-2 border-b bg-white dark:bg-slate-900 text-sm flex flex-wrap items-center gap-x-6 gap-y-1">
+        <Text>
+          Suppliers: <Text strong>{processedSuppliers.length}</Text>
+        </Text>
+        <Text>
+          International:{' '}
+          <Text strong>
+            {processedSuppliers.filter((s) => s.supplier_category.toLowerCase() === 'international').length}
+          </Text>
+        </Text>
+        <Text>
+          Total Outstanding:{' '}
+          <Text strong>
+            {formatAmount(
+              processedSuppliers.reduce((s, r) => s + r.outstanding, 0),
+              decimals,
+              showSeparator
+            )}
+          </Text>
+        </Text>
+        <Text>
+          Open Bills:{' '}
+          <Text strong type="warning">
+            {processedSuppliers.reduce((s, r) => s + r.open_bills, 0)}
+          </Text>
+        </Text>
+        <Text type="secondary" className="ml-auto text-xs">
+          {searchQuery && processedSuppliers.length === 0
+            ? 'No results found'
+            : `Showing ${Math.min((page - 1) * pageSize + 1, processedSuppliers.length)}–${Math.min(
+                page * pageSize,
+                processedSuppliers.length
+              )} of ${processedSuppliers.length}`}
+        </Text>
+      </div>
+
+      {/* Table - Flex container for proper scrolling */}
+      <div className="flex-1 overflow-hidden flex flex-col min-w-0">
+        <div className="flex-1 overflow-auto w-full">
+          <Table
+            components={{
+              header: {
+                cell: ResizableHeaderCell,
+              },
+            }}
+            columns={columns}
+            dataSource={processedSuppliers}
+            rowKey="id"
+            size="small"
+            pagination={false}
+            scroll={{ x: 'max-content' }}
+            sticky
+            rowClassName="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+            locale={{
+              emptyText: (
+                <Empty
+                  image={<InboxOutlined style={{ fontSize: 40, color: '#cbd5e1' }} />}
+                  description={
+                    <Text type="secondary">
+                      {searchQuery ? `No suppliers found for "${searchQuery}"` : 'No suppliers found'}
+                    </Text>
+                  }
+                />
+              ),
+            }}
+          />
+        </div>
+
+        {/* Sticky Pagination at bottom */}
+        <div className="shrink-0 border-t bg-white dark:bg-slate-900 px-6 py-3 flex items-center justify-between">
+          <div className="text-sm text-slate-600 dark:text-slate-400">
+            <span>
+              {processedSuppliers.length === 0
+                ? 'No suppliers'
+                : `${Math.min((page - 1) * pageSize + 1, processedSuppliers.length)}–${Math.min(
+                    page * pageSize,
+                    processedSuppliers.length
+                  )} of ${processedSuppliers.length}`}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <select
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setPage(1);
+              }}
+              className="px-2 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-sm"
+            >
+              {['10', '20', '50', '100'].map((size) => (
+                <option key={size} value={size}>
+                  {size} per page
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={() => setPage(Math.max(1, page - 1))}
+              disabled={page === 1}
+              className="px-3 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-sm disabled:opacity-50 disabled:cursor-not-allowed hover:bg-slate-200 dark:hover:bg-slate-700"
+            >
+              ← Prev
+            </button>
+            <span className="text-sm text-slate-600 dark:text-slate-400 min-w-[80px] text-center">
+              Page {page} / {Math.ceil(processedSuppliers.length / pageSize) || 1}
+            </span>
+            <button
+              onClick={() => setPage(Math.min(Math.ceil(processedSuppliers.length / pageSize), page + 1))}
+              disabled={page >= Math.ceil(processedSuppliers.length / pageSize)}
+              className="px-3 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-sm disabled:opacity-50 disabled:cursor-not-allowed hover:bg-slate-200 dark:hover:bg-slate-700"
+            >
+              Next →
+            </button>
           </div>
         </div>
-      ) : (
-        <div className="bg-white dark:bg-slate-900 transition-colors overflow-hidden flex flex-col h-screen">
-          {/* Fixed Header Section */}
-          <div className="px-2 py-1 bg-gradient-to-r from-slate-50 to-slate-50 dark:from-slate-800/50 dark:to-slate-800/30 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30">
-            <div className="flex justify-between items-center gap-4">
+      </div>
 
-
-              {/* Search */}
-              <div className="flex items-center gap-2 flex-1 min-w-0">
-                <div className="relative w-full max-w-xs">
-                  <div className="flex items-center w-full h-full">
-                    <span className="absolute left-3 flex items-center h-full pointer-events-none">
-                      <svg className="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" /><path d="M21 21l-4.35-4.35" strokeLinecap="round" /></svg>
-                    </span>
-                    <input
-                      ref={searchRef}
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Search supplier name "
-                      className="w-full pl-10 pr-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:border-blue-400 transition-all shadow-sm"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Decimals Settings */}
-              <div className="flex items-center gap-2 border-l border-slate-200 dark:border-slate-700 pl-2 flex-shrink-0">
-                <div className="flex items-center gap-1.5">
-                  <Settings2 className="w-3.5 h-3.5 text-slate-400" />
-                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Dec</span>
-                </div>
-                <select 
-                  value={decimals}
-                  onChange={(e) => setDecimals(Number(e.target.value))}
-                  className="px-2 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-xs text-slate-700 dark:text-slate-300 outline-none focus:ring-2 focus:ring-blue-500/20"
-                >
-                  <option value={0}>0</option>
-                  <option value={2}>2</option>
-                  <option value={3}>3</option>
-                  <option value={4}>4</option>
-                </select>
-              </div>
-
-              {/* Separator Settings */}
-              <div className="flex items-center gap-1.5 border-l border-slate-200 dark:border-slate-700 pl-2 flex-shrink-0">
-                <span className="text-[9px] font-bold text-slate-400 uppercase">Sep</span>
-                <button 
-                  onClick={() => setShowSeparator(!showSeparator)}
-                  className={`px-1.5 py-1 border rounded text-[9px] font-bold uppercase transition-colors ${showSeparator ? 'bg-blue-50 dark:bg-blue-900/30 border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-400'}`}
-                >
-                  {showSeparator ? 'On' : 'Off'}
-                </button>
-              </div>
-
-              {/* Export, Filters, and Refresh Buttons */}
-              <div className="flex gap-2 border-l border-slate-200 dark:border-slate-700 pl-2 flex-shrink-0">
-                <button onClick={handleRefresh} className="px-3.5 py-2 bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 transition-colors shadow-xs" title="Refresh Suppliers data">
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Refresh
-                </button>
-                <button onClick={handleExportCSV} className="px-3.5 py-2 bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 transition-colors shadow-xs">
-                  <Download className="w-3.5 h-3.5" />
-                  Export
-                </button>
-                <button onClick={() => searchRef.current?.focus()} className="px-3.5 py-2 bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 transition-colors shadow-xs">
-                  <Filter className="w-3.5 h-3.5" />
-                  Filters
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Table Section - Scrollable */}
-          <div className="flex-1 overflow-y-auto pb-24">
-            <table className="w-full text-xs table-fixed">
-              <thead className="bg-slate-100 dark:bg-slate-800 sticky top-0 z-10 border-b border-slate-200 dark:border-slate-700">
-                <tr className="text-left font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
-                  <th className="px-4 py-2.5 w-8">
-                    <input
-                      type="checkbox"
-                      checked={filteredSuppliers.length > 0 && filteredSuppliers.every(s => selected.includes(s.id))}
-                      onChange={toggleSelectAll}
-                      className="rounded text-blue-600 dark:bg-slate-900 dark:border-slate-700 cursor-pointer"
-                    />
-                  </th>
-                  <th className="px-4 py-2.5 w-[160px]">Supplier</th>
-                  <th className="px-4 py-2.5 w-[160px]">Contact</th>
-                  <th
-                    className="px-4 py-2.5 text-right w-[120px] cursor-pointer select-none group"
-                    onClick={() => {
-                      if (sortColumn === 'outstanding') {
-                        if (sortDirection === 'asc') {
-                          setSortDirection('desc');
-                        } else if (sortDirection === 'desc') {
-                          setSortColumn(null);
-                          setSortDirection(null);
-                        } else {
-                          setSortDirection('asc');
-                        }
-                      } else {
-                        setSortColumn('outstanding');
-                        setSortDirection('asc');
-                      }
-                    }}
-                    title="Sort by Outstanding"
-                  >
-                    <span className="inline-flex items-center gap-1 font-semibold transition-colors group-hover:text-blue-600 dark:group-hover:text-blue-300">
-                      Outstanding
-                      {sortColumn === 'outstanding' && sortDirection === 'asc' && (
-                        <svg className="w-3 h-3 ml-0.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 8l-6 6h12l-6-6z" />
-                        </svg>
-                      )}
-                      {sortColumn === 'outstanding' && sortDirection === 'desc' && (
-                        <svg className="w-3 h-3 ml-0.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 16l6-6H6l6 6z" />
-                        </svg>
-                      )}
-                    </span>
-                  </th>
-                  <th className="px-4 py-2.5 w-[80px] text-center">Currency</th>
-                  <th
-                    className="px-4 py-2.5 w-[90px] text-center cursor-pointer select-none group"
-                    onClick={() => {
-                      if (sortColumn === 'open_bills') {
-                        if (sortDirection === 'asc') {
-                          setSortDirection('desc');
-                        } else if (sortDirection === 'desc') {
-                          setSortColumn(null);
-                          setSortDirection(null);
-                        } else {
-                          setSortDirection('asc');
-                        }
-                      } else {
-                        setSortColumn('open_bills');
-                        setSortDirection('asc');
-                      }
-                    }}
-                    title="Sort by Open Bills"
-                  >
-                    <span className="inline-flex items-center gap-1 font-semibold transition-colors group-hover:text-blue-600 dark:group-hover:text-blue-300">
-                      Open Bills
-                      {sortColumn === 'open_bills' && sortDirection === 'asc' && (
-                        <svg className="w-3 h-3 ml-0.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 8l-6 6h12l-6-6z" />
-                        </svg>
-                      )}
-                      {sortColumn === 'open_bills' && sortDirection === 'desc' && (
-                        <svg className="w-3 h-3 ml-0.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 16l6-6H6l6 6z" />
-                        </svg>
-                      )}
-                    </span>
-                  </th>
-                  <th className="px-4 py-2.5 w-[100px]">Last Activity</th>
-                  <th className="px-4 py-2.5 w-28 text-center">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {paginatedSuppliers.map((s) => (
-                  <tr key={s.id} className="hover:bg-blue-50 dark:hover:bg-slate-800/40 transition-colors">
-                    <td className="px-4 py-2">
-                      <input
-                        type="checkbox"
-                        checked={selected.includes(s.id)}
-                        onChange={() => toggleSelectOne(s.id)}
-                        className="rounded text-blue-600 dark:bg-slate-900 dark:border-slate-700 cursor-pointer"
-                      />
-                    </td>
-                    <td className="px-4 py-2 whitespace-normal break-words">
-                      <Link to={`/payables/suppliers/${s.id}`} className="font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer text-xs">{s.name}</Link>
-                    </td>
-                    <td className="px-4 py-2 text-xs text-slate-700 dark:text-slate-300 whitespace-normal break-words">{s.contact}</td>
-                    <td className="px-4 py-2 text-right font-mono font-semibold text-xs text-slate-900 dark:text-slate-100">{formatAmount(s.outstanding)}</td>
-                    <td className="px-4 py-2 text-xs text-center">
-                      <span className="inline-block bg-slate-100 dark:bg-slate-700 px-2 py-1 rounded text-xs font-bold text-slate-700 dark:text-slate-300">{s.currency}</span>
-                    </td>
-                    <td className="px-4 py-2 text-center font-bold text-xs text-slate-900 dark:text-slate-100">{s.open_bills}</td>
-                    <td className="px-4 py-2 text-xs text-slate-600 dark:text-slate-400">{new Date(s.last_activity).toLocaleDateString()}</td>
-                    <td className="px-4 py-2">
-                      <div className="flex items-center justify-center gap-1">
-                        <Link to={`/payables/suppliers/${s.id}#bills`} className="p-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 rounded transition-colors text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300" title="View Bills">
-                          <FileText className="w-3.5 h-3.5" />
-                        </Link>
-                        {/* Professional download icon: downward arrow in circle */}
-                        <button
-                          className="p-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 rounded transition-colors text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300"
-                          title="View Supplier Ledger"
-                          style={{ cursor: 'pointer' }}
-                          onClick={() => {
-                            // Navigate to the SupplierLedger page using AppRoute
-                            navigate(AppRoute.SUPPLIER_LEDGER.replace(':id', s.id));
-                          }}
-                        >
-                          {/* Downward arrow in circle icon */}
-                          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.5" fill="none" />
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M12 8v6m0 0l-3-3m3 3l3-3" />
-                          </svg>
-                        </button>
-                        {/* View Invoice Details Button - Eye Icon */}
-                        <button
-                          className="p-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 rounded transition-colors text-slate-500 dark:text-slate-400 flex items-center justify-center"
-                          title="View Invoice Details"
-                          style={{ cursor: 'pointer' }}
-                          onClick={() => {
-                            // TODO: Replace with actual invoice id for this supplier
-                            // For demo, open popup with a placeholder or fetch the latest invoice for this supplier
-                            // You may want to fetch the latest invoice or show a list to pick from
-                            handleViewInvoice(s.id);
-                          }}
-                        >
-                          {/* Eye icon remains here */}
-                          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path d="M1.5 12C3.5 7 7.5 4 12 4s8.5 3 10.5 8c-2 5-6 8-10.5 8s-8.5-3-10.5-8z" stroke="currentColor" strokeWidth="1.5" fill="none" />
-                            <circle cx="12" cy="12" r="3.5" stroke="currentColor" strokeWidth="1.5" fill="none" />
-                          </svg>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-      {/* Invoice Details Popup */}
+      {/* Invoice Popup */}
       <InvoiceDetailsPopup
         showPopup={showInvoicePopup}
         setShowPopup={setShowInvoicePopup}

@@ -101,9 +101,10 @@ cp .env.example .env
 # Edit .env with your values (see below)
 
 # Initialize database
-mysql -u root -p -e "CREATE DATABASE `alchem_accounts_client_prod` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+mysql -u root -p -e "CREATE DATABASE `alchem_accounts` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 
 # Start server
+python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8282
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8282
 API will be available at: http://localhost:8282
 Interactive docs: http://localhost:8282/docs
@@ -124,7 +125,7 @@ SECRET_KEY=your_very_long_random_secret_key_here
 ACCESS_TOKEN_EXPIRE_MINUTES=1440
 
 # MySQL connection
-DATABASE_URL=mysql+pymysql://alchem_user:alchem_password@localhost:3306/`alchem_accounts_client_prod`
+DATABASE_URL=mysql+pymysql://alchem_user:alchem_password@localhost:3306/`alchem_accounts`
 
 # External service endpoints (update when available)
 SALES_SERVICE_URL=http://localhost:8001/api/v1
