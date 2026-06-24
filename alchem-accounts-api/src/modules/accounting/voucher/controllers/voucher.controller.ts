@@ -1,34 +1,71 @@
 // src/modules/accounting/voucher/controllers/voucher.controller.ts
-import { Controller, Get, Query, Patch, Param, Body, ParseIntPipe } from '@nestjs/common';
+import { Controller, Get, Query, Patch, Param, Body, ParseIntPipe, Post, UsePipes, ValidationPipe } from '@nestjs/common';
 import { VoucherService } from '../services/voucher.service';
 import { VoucherQueryDto } from '../dto/voucher-query.dto';
 import { UpdateVoucherDto } from '../dto/update-voucher.dto';
+import { CreateReceiptVoucherDto } from '../dto/create-receipt-voucher.dto';
+import { CreatePaymentVoucherDto } from '../dto/create-payment-voucher.dto';
+import { CreateContraVoucherDto } from '../dto/create-contra-voucher.dto';
+import { CreateJournalVoucherDto } from '../dto/create-journal-voucher.dto';
+import { PostVoucherDto } from '../dto/post-voucher.dto';
 
 @Controller('journals')
 export class VoucherController {
-  constructor(
-    private readonly voucherService: VoucherService,
-  ) {}
+  constructor(private readonly voucherService: VoucherService) {}
 
-    @Get()
-    async getJournals(
-        @Query() query: VoucherQueryDto,
-    ) {
-        return this.voucherService.getJournals(query);
-    }
+  @Get()
+  async getJournals(@Query() query: VoucherQueryDto) {
+    return this.voucherService.getJournals(query);
+  }
 
-    @Patch(':journal_id')
-    async updateManualJournal(
+  @Get(':journal_id')
+  async getJournalDetail(@Param('journal_id', ParseIntPipe) journalId: number) {
+    return this.voucherService.getJournalDetail(journalId);
+  }
+
+  @Patch(':journal_id')
+  async updateManualJournal(
     @Param('journal_id', ParseIntPipe) journalId: number,
     @Body() payload: UpdateVoucherDto,
-    ) {
+  ) {
     return this.voucherService.updateManualJournal(journalId, payload);
-    }
+  }
 
-    @Get(':journal_id')
-    async getJournalDetail(
-    @Param('journal_id', ParseIntPipe) journalId: number,
-    ) {
-    return this.voucherService.getJournalDetail(journalId);
-    }
+  // ✅ Disable validation for this endpoint
+  @Post('vouchers/receipt')
+  @UsePipes(new ValidationPipe({ 
+    whitelist: true, 
+    forbidNonWhitelisted: false, 
+    transform: true 
+  }))
+  async createReceipt(@Body() payload: CreateReceiptVoucherDto) {
+    return this.voucherService.createReceipt(payload);
+  }
+
+  @Post('vouchers/payment')
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: false, transform: true }))
+  async createPayment(@Body() payload: CreatePaymentVoucherDto) {
+    return this.voucherService.createPayment(payload);
+  }
+
+  @Post('vouchers/contra')
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: false, transform: true }))
+  async createContra(@Body() payload: CreateContraVoucherDto) {
+    return this.voucherService.createContra(payload);
+  }
+
+  @Post('vouchers/manual')
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: false, transform: true }))
+  async createManualJournal(@Body() payload: CreateJournalVoucherDto) {
+    return this.voucherService.createManualJournal(payload);
+  }
+
+  @Post('vouchers/:voucher_number/post')
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: false, transform: true }))
+  async postVoucher(
+    @Param('voucher_number') voucherNumber: string,
+    @Body() payload: PostVoucherDto,
+  ) {
+    return this.voucherService.postVoucher(voucherNumber, payload);
+  }
 }

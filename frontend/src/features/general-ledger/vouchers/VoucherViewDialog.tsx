@@ -41,7 +41,7 @@ const VoucherViewDialog: React.FC<VoucherViewDialogProps> = ({
       setError(null);
       setData(null);
 
-      fetch(`/api/v1/journals/vouchers/${voucherNumber}`)
+      fetch(`/api/v1/journals/${voucherNumber}`)
         .then(async (res) => {
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
@@ -60,32 +60,22 @@ const VoucherViewDialog: React.FC<VoucherViewDialogProps> = ({
 
   const handleDownloadPDF = async () => {
     if (!voucherNumber) return;
-
     setPdfLoading(true);
     try {
-      const response = await fetch(
-        `/api/v1/accounting/vouchers/${voucherNumber}/pdf`
-      );
-
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.detail || 'Failed to generate PDF');
-      }
-
+      const response = await fetch(`/api/v1/accounting/vouchers/${voucherNumber}/pdf`);
+      if (!response.ok) throw new Error('Failed to generate PDF');
       const blob = await response.blob();
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `${voucherNumber.replace(/\//g, '-')}.pdf`);
+      link.download = `Voucher-${voucherNumber}.pdf`;
       document.body.appendChild(link);
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
-
       message.success('PDF downloaded successfully');
     } catch (err: any) {
       message.error(err.message || 'Could not download PDF');
-      console.error('PDF download failed:', err);
     } finally {
       setPdfLoading(false);
     }
@@ -93,16 +83,30 @@ const VoucherViewDialog: React.FC<VoucherViewDialogProps> = ({
 
   const handlePrint = () => {
     if (!voucherNumber) return;
-    // Best practice: open clean PDF version in new tab → user prints from there
-    window.open(
-      `/api/v1/accounting/vouchers/${voucherNumber}/pdf`,
-      '_blank',
-      'noopener,noreferrer'
-    );
+    window.open(`/api/v1/accounting/vouchers/${voucherNumber}/pdf`, '_blank');
     message.info('Opening PDF for printing...');
   };
 
-  const voucherType = data?.voucher_type || data?.reference_type || 'Voucher';
+  // Calculate totals safely
+  const totals = React.useMemo(() => {
+    if (!data?.lines?.length) return { debit: 0, credit: 0 };
+    return data.lines.reduce(
+      (acc: any, line: any) => {
+        acc.debit += Number(line.debit) || 0;
+        acc.credit += Number(line.credit) || 0;
+        return acc;
+      },
+      { debit: 0, credit: 0 }
+    );
+  }, [data]);
+
+  const getVoucherTitle = () => {
+    if (data?.voucher_type) return data.voucher_type;
+    if (data?.reference_type?.includes('CONTRA')) return 'Contra Voucher';
+    if (data?.reference_type?.includes('RECEIPT')) return 'Receipt Voucher';
+    if (data?.reference_type?.includes('PAYMENT')) return 'Payment Voucher';
+    return 'Voucher';
+  };
 
   return (
     <Modal
@@ -110,229 +114,115 @@ const VoucherViewDialog: React.FC<VoucherViewDialogProps> = ({
       onCancel={onClose}
       title={null}
       footer={null}
-      width={820}
+      width={850}
       centered
       maskClosable={false}
       destroyOnClose
-      styles={{
-        body: { padding: '12px 20px 16px', maxHeight: '82vh', overflowY: 'auto' },
-      }}
+      styles={{ body: { padding: '0', maxHeight: '85vh', overflowY: 'auto' } }}
     >
       {loading && (
-        <div style={{ textAlign: 'center', padding: '80px 0' }}>
+        <div style={{ textAlign: 'center', padding: '100px 0' }}>
           <Spin size="large" />
         </div>
       )}
 
       {error && (
-        <Alert
-          type="error"
-          message="Error loading voucher"
-          description={error}
-          showIcon
-          style={{ margin: '20px 0' }}
-        />
+        <Alert type="error" message="Error loading voucher" description={error} showIcon style={{ margin: 20 }} />
       )}
 
       {data && !loading && !error && (
-        <div style={{ fontSize: 14 }}>
+        <div style={{ padding: '20px' }}>
           {/* HEADER */}
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: 12,
-              paddingBottom: 10,
-              borderBottom: '1px solid #e5e5e5',
-            }}
-          >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, borderBottom: '1px solid #e5e5e5', paddingBottom: 12 }}>
             <div>
               <Title level={4} style={{ margin: 0 }}>
-                {voucherType}
+                {getVoucherTitle()}
               </Title>
-              <Text strong>{data.voucher_number}</Text>
+              <Text strong style={{ fontSize: 16 }}>
+                {data.voucher_number || `#${data.id}`}
+              </Text>
             </div>
 
-            <Space size="small">
-              <Tag color="success" icon={<CheckCircleOutlined />} style={{ margin: 0 }}>
+            <Space size="middle">
+              <Tag color="success" icon={<CheckCircleOutlined />}>
                 POSTED
               </Tag>
-
-              <Button
-                size="small"
-                icon={<PrinterOutlined />}
-                onClick={handlePrint}
-                disabled={pdfLoading}
-              >
+              <Button icon={<PrinterOutlined />} onClick={handlePrint}>
                 Print
               </Button>
-
-              <Button
-                size="small"
-                icon={<DownloadOutlined />}
-                onClick={handleDownloadPDF}
-                loading={pdfLoading}
-              >
+              <Button icon={<DownloadOutlined />} onClick={handleDownloadPDF} loading={pdfLoading}>
                 PDF
               </Button>
             </Space>
           </div>
 
-          {/* META INFO - compact grid */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-              gap: '8px 24px',
-              marginBottom: 12,
-              background: '#f9f9f9',
-              padding: '10px 14px',
-              borderRadius: 6,
-            }}
-          >
+          {/* META INFO */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: 20, background: '#fafafa', padding: '16px', borderRadius: 8 }}>
             <div>
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                Date
-              </Text>
-              <div style={{ fontWeight: 500 }}>
-                {data.date
-                  ? new Date(data.date).toLocaleDateString('en-IN', {
-                      day: 'numeric',
-                      month: 'short',
-                      year: 'numeric',
-                    })
-                  : '—'}
+              <Text type="secondary">Date</Text>
+              <div style={{ fontWeight: 500, fontSize: 15 }}>
+                {new Date(data.date).toLocaleDateString('en-IN', {
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric',
+                })}
               </div>
             </div>
-
             <div>
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                Source
-              </Text>
-              <div style={{ fontWeight: 500 }}>
-                {data.source || data.reference_type || '—'}
+              <Text type="secondary">Source</Text>
+              <div style={{ fontWeight: 500, fontSize: 15 }}>
+                {data.reference_type?.replace(/_/g, ' ') || '—'}
               </div>
             </div>
-
             <div>
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                Reference
-              </Text>
-              <div style={{ fontWeight: 500 }}>
-                {data.reference_number || data.voucher_number || '—'}
+              <Text type="secondary">Reference</Text>
+              <div style={{ fontWeight: 500, fontSize: 15 }}>
+                {data.reference_number || data.reference_id || '—'}
               </div>
             </div>
           </div>
 
           {/* NARRATION */}
           {data.description && (
-            <div style={{ marginBottom: 12 }}>
-              <Text
-                type="secondary"
-                style={{ fontSize: 12, display: 'block', marginBottom: 4 }}
-              >
-                Narration
-              </Text>
-              <div
-                style={{
-                  background: '#fdfdfd',
-                  padding: '8px 12px',
-                  borderRadius: 4,
-                  border: '1px solid #eee',
-                  lineHeight: 1.4,
-                  whiteSpace: 'pre-wrap',
-                }}
-              >
+            <div style={{ marginBottom: 20 }}>
+              <Text type="secondary" style={{ fontSize: 13 }}>Narration</Text>
+              <div style={{ background: '#fff', padding: '12px 16px', border: '1px solid #e5e5e5', borderRadius: 6, marginTop: 4 }}>
                 {data.description}
               </div>
             </div>
           )}
 
-          {/* ACCOUNTING ENTRIES TABLE */}
-          <div style={{ marginBottom: 8 }}>
-            <Text
-              strong
-              style={{ fontSize: 15, display: 'block', marginBottom: 6 }}
-            >
+          {/* ACCOUNTING ENTRIES */}
+          <div>
+            <Text strong style={{ fontSize: 16, marginBottom: 12, display: 'block' }}>
               Accounting Entries
             </Text>
 
-            <table
-              style={{
-                width: '100%',
-                borderCollapse: 'collapse',
-                fontSize: 14,
-                lineHeight: 1.3,
-              }}
-            >
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
-                <tr
-                  style={{
-                    background: '#f5f5f5',
-                    borderBottom: '1px solid #ddd',
-                  }}
-                >
-                  <th style={{ padding: '6px 8px', textAlign: 'left', width: '60px' }}>
-                    Dr/Cr
-                  </th>
-                  <th style={{ padding: '6px 8px', textAlign: 'left' }}>
-                    Particulars
-                  </th>
-                  <th
-                    style={{ padding: '6px 8px', textAlign: 'right', width: '110px' }}
-                  >
-                    Debit (₹)
-                  </th>
-                  <th
-                    style={{ padding: '6px 8px', textAlign: 'right', width: '110px' }}
-                  >
-                    Credit (₹)
-                  </th>
+                <tr style={{ background: '#f5f5f5' }}>
+                  <th style={{ padding: '10px 12px', textAlign: 'left', width: '70px' }}>Dr/Cr</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'left' }}>Particulars</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'right', width: '140px' }}>Debit (₹)</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'right', width: '140px' }}>Credit (₹)</th>
                 </tr>
               </thead>
               <tbody>
                 {data.lines?.map((line: any, i: number) => (
                   <tr key={i} style={{ borderBottom: '1px solid #f0f0f0' }}>
-                    <td style={{ padding: '6px 8px' }}>
-                      <Tag
-                        color={line.type === 'DEBIT' ? 'success' : 'error'}
-                        style={{ minWidth: 48, textAlign: 'center', padding: '2px 6px' }}
-                      >
-                        {line.type === 'DEBIT' ? 'Dr' : 'Cr'}
+                    <td style={{ padding: '10px 12px' }}>
+                      <Tag color={line.debit > 0 ? 'green' : 'red'} style={{ minWidth: 50, textAlign: 'center' }}>
+                        {line.debit > 0 ? 'Dr' : 'Cr'}
                       </Tag>
                     </td>
-                    <td style={{ padding: '6px 8px' }}>
-                      {line.account_name}{' '}
-                      <Text type="secondary">({line.account_code})</Text>
+                    <td style={{ padding: '10px 12px' }}>
+                      {line.account_name} <Text type="secondary">({line.account_code})</Text>
                     </td>
-                    <td
-                      style={{
-                        padding: '6px 8px',
-                        textAlign: 'right',
-                        fontWeight: line.type === 'DEBIT' ? 600 : 400,
-                        color: line.type === 'DEBIT' ? '#216e39' : '#333',
-                      }}
-                    >
-                      {line.type === 'DEBIT'
-                        ? line.amount.toLocaleString('en-IN', {
-                            minimumFractionDigits: 2,
-                          })
-                        : '—'}
+                    <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 500, color: '#216e39' }}>
+                      {line.debit ? Number(line.debit).toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '—'}
                     </td>
-                    <td
-                      style={{
-                        padding: '6px 8px',
-                        textAlign: 'right',
-                        fontWeight: line.type === 'CREDIT' ? 600 : 400,
-                        color: line.type === 'CREDIT' ? '#a83232' : '#333',
-                      }}
-                    >
-                      {line.type === 'CREDIT'
-                        ? line.amount.toLocaleString('en-IN', {
-                            minimumFractionDigits: 2,
-                          })
-                        : '—'}
+                    <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 500, color: '#d32f2f' }}>
+                      {line.credit ? Number(line.credit).toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '—'}
                     </td>
                   </tr>
                 ))}
@@ -340,82 +230,25 @@ const VoucherViewDialog: React.FC<VoucherViewDialogProps> = ({
             </table>
 
             {/* TOTALS */}
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'flex-end',
-                gap: 48,
-                marginTop: 8,
-                fontSize: 14.5,
-                fontWeight: 600,
-              }}
-            >
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 60, marginTop: 16, fontWeight: 600 }}>
               <div>
-                <Text type="secondary" style={{ fontSize: 13 }}>
-                  Total Debit
-                </Text>
-                <div style={{ color: '#216e39' }}>
-                  ₹{' '}
-                  {data.totals.debit.toLocaleString('en-IN', {
-                    minimumFractionDigits: 2,
-                  })}
+                <Text type="secondary">Total Debit</Text>
+                <div style={{ color: '#216e39', fontSize: 16 }}>
+                  ₹ {totals.debit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </div>
               </div>
               <div>
-                <Text type="secondary" style={{ fontSize: 13 }}>
-                  Total Credit
-                </Text>
-                <div style={{ color: '#a83232' }}>
-                  ₹{' '}
-                  {data.totals.credit.toLocaleString('en-IN', {
-                    minimumFractionDigits: 2,
-                  })}
+                <Text type="secondary">Total Credit</Text>
+                <div style={{ color: '#d32f2f', fontSize: 16 }}>
+                  ₹ {totals.credit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </div>
               </div>
             </div>
           </div>
 
-          {/* AUDIT TRAIL */}
-          <div
-            style={{
-              fontSize: 12.5,
-              color: '#6b7280',
-              textAlign: 'right',
-              marginTop: 12,
-              paddingTop: 8,
-              borderTop: '1px solid #eee',
-            }}
-          >
-            <Space size="middle" split={<span>•</span>}>
-              <span>
-                Created By: <strong>{data.audit?.created_by || 'System'}</strong>
-              </span>
-              <span>
-                Created:{' '}
-                <strong>
-                  {new Date(data.audit?.created_at).toLocaleString('en-IN', {
-                    dateStyle: 'medium',
-                    timeStyle: 'short',
-                  })}
-                </strong>
-              </span>
-              {data.audit?.posted_at && (
-                <span>
-                  Posted:{' '}
-                  <strong>
-                    {new Date(data.audit.posted_at).toLocaleString('en-IN', {
-                      dateStyle: 'medium',
-                      timeStyle: 'short',
-                    })}
-                  </strong>
-                </span>
-              )}
-            </Space>
-          </div>
-
-          {/* ACTIONS */}
-          <div style={{ textAlign: 'center', marginTop: 20 }}>
-            <Button type="primary" onClick={onClose} style={{ minWidth: 140 }}>
+          {/* CLOSE BUTTON */}
+          <div style={{ textAlign: 'center', marginTop: 32 }}>
+            <Button type="primary" size="large" onClick={onClose} style={{ minWidth: 160 }}>
               Close
             </Button>
           </div>

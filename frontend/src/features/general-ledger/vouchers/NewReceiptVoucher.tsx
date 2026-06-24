@@ -96,7 +96,6 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
   const storedFiscalPeriod = localStorage.getItem('current_fiscal_period_id');
   const fiscalPeriodId = storedFiscalPeriod ? Number(storedFiscalPeriod) : NaN;
   const hasFiscalPeriod = Number.isFinite(fiscalPeriodId) && fiscalPeriodId > 0;
-  const companyKey = user?.company?.company_key;
 
   // ── Reused from NewJournalVoucher.tsx: voucher number placeholder pattern ──
   const voucherNumber = useMemo(() => {
@@ -153,7 +152,7 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
     try {
       setAccountsLoading(true);
       setAccountsError(null);
-      const accRes = await api.get('/accounting/coa/flat', {
+      const accRes = await api.get('/general-ledger/coa/flat', {
         params: { is_active: true, fiscal_period_id: fiscalPeriodId },
       });
       const accList: AccountOption[] = (Array.isArray(accRes.data) ? accRes.data : accRes.data?.data || []).map(
@@ -312,10 +311,6 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
         message.error('Please select fiscal period');
         return;
       }
-      if (!companyKey) {
-        message.error('Company context missing');
-        return;
-      }
 
       const values = await form.validateFields();
 
@@ -332,10 +327,10 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
 
       setLoading(true);
 
+      // Inside handleSave()
       const payload = {
         date: values.date.format('YYYY-MM-DD'),
         fiscal_period_id: fiscalPeriodId,
-        company_key: companyKey,
         mode: values.mode,
         instrument_no: values.instrumentNo || null,
         instrument_date: values.instrumentDate ? values.instrumentDate.format('YYYY-MM-DD') : null,
@@ -346,6 +341,7 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
           credit: l.drCr === 'Cr' ? Number(l.amount) : 0,
           line_narration: l.narration?.trim() || '',
         })),
+        // Do NOT send company_key at all
       };
 
       const res = await api.post('/journals/vouchers/receipt', payload);

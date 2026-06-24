@@ -1,4 +1,4 @@
-// src/features/general-ledger/VouchersList.tsx
+// src/features/general-ledgerconst VoucherViewDialogList.tsx
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useMatch, useLocation } from 'react-router-dom';
 import {
@@ -60,12 +60,17 @@ interface Voucher {
   voucher_number: string;
   voucher_type: string;
   date: string;
+  description?: string;
   particulars?: string;
   amount: number;
   source?: string;
-  is_posted: boolean;
+  reference_type?: string;
   reference_number?: string;
-  description?: string;
+  is_posted: boolean;
+  is_system_generated: boolean;
+  is_reversal: boolean;
+  status: 'reversed' | 'posted' | 'draft';
+  posted_at?: string | null;
 }
 
 const VOUCHER_TYPE_COLOR: Record<string, string> = {
@@ -170,7 +175,7 @@ const VouchersList: React.FC = () => {
       if (search)                    params.search = search;
       if (currentFiscalPeriod?.id)   params.fiscal_period_id = currentFiscalPeriod.id;
 
-      const res = await api.get('/journals/journals', { params });
+      const res = await api.get('/journals', { params });
       return res.data;   // Return full response (contains data + total)
     },
     staleTime: 60 * 1000,
@@ -183,38 +188,22 @@ const VouchersList: React.FC = () => {
 
   const handleReverse = async (id: number) => {
     try {
-      const res = await fetch(`/api/v1/journals/vouchers/${id}/reverse-vouchers`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.detail || 'Failed to reverse voucher');
-      }
-      const data = await res.json();
-      message.success(`Reversal voucher created: ${data.reference}`);
-      await queryClient.refetchQueries({ queryKey: ['journals'], exact: false });
+      const res = await api.post(`/journals/${id}/reverse`); // Update to match your actual backend reverse route structure
+      message.success(`Reversal voucher created: ${res.data?.reference || id}`);
+      await queryClient.invalidateQueries({ queryKey: ['journals'] });
     } catch (err: any) {
-      message.error(err.message || 'Could not reverse voucher');
+      message.error(err.response?.data?.message || 'Could not reverse voucher');
     }
   };
 
-  const handlePost = async (id: number) => {
+  const handlePost = async (voucherNumber: string) => {
     try {
-      const voucher = vouchers.find((v) => v.id === id);
-      if (!voucher?.voucher_number) throw new Error('Voucher number not found');
-      const res = await fetch(
-        `/api/v1/journals/vouchers/${encodeURIComponent(voucher.voucher_number)}/post`,
-        { method: 'POST', headers: { 'Content-Type': 'application/json' } }
-      );
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.detail || 'Failed to post');
-      }
+      await api.post(`/journals/vouchers/${voucherNumber}/post`); 
       message.success('Voucher posted successfully');
-      await queryClient.refetchQueries({ queryKey: ['journals'], exact: false });
+      await queryClient.invalidateQueries({ queryKey: ['journals'] });
     } catch (err: any) {
-      message.error(err.message || 'Could not post voucher');
+      const errorMsg = err.response?.data?.message || err.message || 'Could not post voucher';
+      message.error(errorMsg);
     }
   };
 
@@ -223,9 +212,8 @@ const VouchersList: React.FC = () => {
     setEditModalOpen(true);
     setEditLoading(true);
     try {
-      const res = await fetch(`/api/v1/journals/journals/${id}`);
-      if (!res.ok) throw new Error('Failed to fetch voucher details');
-      const data = await res.json();
+      const res = await api.get(`/journals/${id}`);
+      const data = res.data;
       setEditInitialValues({
         date:      data.date?.split('T')[0] || '',
         voucherNo: data.voucher_number || '',
@@ -242,7 +230,7 @@ const VouchersList: React.FC = () => {
         })),
       });
     } catch (err: any) {
-      message.error(err.message || 'Could not load voucher for editing');
+      message.error(err.response?.data?.message || 'Could not load voucher for editing');
       setEditModalOpen(false);
     } finally {
       setEditLoading(false);
@@ -251,20 +239,11 @@ const VouchersList: React.FC = () => {
 
   const handleDelete = async (id: number) => {
     try {
-      const voucher    = vouchers.find((v) => v.id === id);
-      const identifier = voucher?.voucher_number
-        ? encodeURIComponent(voucher.voucher_number)
-        : id;
-      const res = await fetch(`/api/v1/journals/vouchers/${identifier}`, { method: 'DELETE' });
-      if (!res.ok && res.status !== 204) {
-        let errMsg = 'Failed to delete voucher';
-        try { errMsg = (await res.json()).detail || errMsg; } catch {}
-        throw new Error(errMsg);
-      }
+      await api.delete(`/journals/${id}`);
       message.success('Voucher deleted successfully');
-      await queryClient.refetchQueries({ queryKey: ['journals'], exact: false });
+      await queryClient.invalidateQueries({ queryKey: ['journals'] });
     } catch (err: any) {
-      message.error(err.message || 'Could not delete voucher');
+      message.error(err.response?.data?.message || 'Could not delete voucher');
     }
   };
 
@@ -435,7 +414,7 @@ const VouchersList: React.FC = () => {
           <Button
             type="text"
             icon={<EyeOutlined />}
-            onClick={() => setViewVoucher(record.voucher_number)}
+            onClick={() => setViewVoucher(record.id)}
           />
           {record.is_posted ? (
             <Popconfirm
@@ -455,7 +434,7 @@ const VouchersList: React.FC = () => {
                 description="This will finalize and post to ledger. Continue?"
                 okText="Post"
                 cancelText="Cancel"
-                onConfirm={() => handlePost(record.id)}
+                onConfirm={() => handlePost(record.voucher_number)}
               >
                 <Button type="primary" size="small">Post</Button>
               </Popconfirm>

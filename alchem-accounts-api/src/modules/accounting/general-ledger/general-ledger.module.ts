@@ -1,21 +1,29 @@
+// src/modules/accounting/general-ledger/general-ledger.module.ts
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { GeneralLedgerEntry } from '../entities/general-ledger-entry.entity';
-import { JournalEntry } from '../entities/journal-entry.entity'; // 1. Import it here
-import { GeneralLedgerController } from './controllers/general-ledger.controller';
+
 import { GeneralLedgerService } from './services/general-ledger.service';
+import { GeneralLedgerController } from './controllers/general-ledger.controller';
 import { GeneralLedgerRepository } from './repositories/general-ledger.repository';
-import { JournalLine } from '../entities/journal-line.entity';
+import { GeneralLedgerEntry } from '../entities/general-ledger-entry.entity';
+
 import { CoaModule } from '../coa/coa.module';
+import { FiscalPeriodModule } from '../fiscal-period/fiscal-period.module';   // ← Import this
 
 @Module({
   imports: [
-    // 2. Add JournalEntry to the forFeature array so TypeORM loads its metadata
-    TypeOrmModule.forFeature([GeneralLedgerEntry, JournalEntry, JournalLine, ]), 
-    CoaModule, 
+    CoaModule,
+    FiscalPeriodModule,           // ← This makes FiscalPeriodRepository available
+    TypeOrmModule.forFeature([GeneralLedgerEntry]),
   ],
   controllers: [GeneralLedgerController],
-  providers: [GeneralLedgerService, GeneralLedgerRepository],
-  exports: [GeneralLedgerService],
+  providers: [
+    GeneralLedgerService,
+    GeneralLedgerRepository,
+  ],
+  exports: [
+    GeneralLedgerService,
+    GeneralLedgerRepository,
+  ],
 })
 export class GeneralLedgerModule {}

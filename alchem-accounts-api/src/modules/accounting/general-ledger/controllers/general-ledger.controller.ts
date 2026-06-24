@@ -17,10 +17,13 @@ export class GeneralLedgerController {
 
   @Get('coa/flat')
   getCoaFlat(
-    @Query('is_active', new ParseBoolPipe({ optional: true })) isActive = true,
-    @Query('fiscal_period_id', new ParseIntPipe({ optional: true })) fiscalPeriodId?: number,
+    @Query('is_active') isActive?: string,
+    @Query('fiscal_period_id') fiscalPeriodId?: string,
   ) {
-    return this.glService.getFlatCoaWithBalances(isActive, fiscalPeriodId);
+    return this.glService.getFlatCoaWithBalances(
+      isActive === 'true',
+      fiscalPeriodId ? Number(fiscalPeriodId) : undefined,
+    );
   }
 
   @Get(':accountId')

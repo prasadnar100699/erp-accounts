@@ -57,3 +57,13 @@ export const getSalesDbConfig = (): TypeOrmModuleOptions => ({
   autoLoadEntities: true,
   synchronize: false,
 });
+
+console.log('USER_DB_HOST', process.env.USER_DB_HOST);
+console.log('USER_DB_PORT', process.env.USER_DB_PORT);
+console.log('USER_DB_NAME', process.env.USER_DB_NAME);
+
+console.log('INVENTORY_DB_HOST', process.env.INVENTORY_DB_HOST);
+console.log('INVENTORY_DB_PORT', process.env.INVENTORY_DB_PORT);
+
+console.log('SALES_DB_HOST', process.env.SALES_DB_HOST);
+console.log('SALES_DB_PORT', process.env.SALES_DB_PORT);
