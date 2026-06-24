@@ -133,15 +133,14 @@ const DEFAULT_COL_PREFS: ColPrefs = {
 };
 
 const VOUCHER_TYPE_OPTIONS = [
-  { label: 'All', value: '' },
-  { label: 'Bank Receipt', value: 'BANK RECEIPT' },
-  { label: 'Cash Receipt', value: 'CASH RECEIPT' },
+  { label: 'Bank Receipt', value: 'BANK_RECEIPT' },
+  { label: 'Cash Receipt', value: 'CASH_RECEIPT' },
   { label: 'Bank Payment', value: 'BANK_PAYMENT' },
   { label: 'Cash Payment', value: 'CASH_PAYMENT' },
   { label: 'Contra', value: 'CONTRA' },
-  { label: 'Journal', value: 'Journal' },
-  { label: 'Sales', value: 'Sales' },
-  { label: 'Purchase', value: 'Purchase' },
+  { label: 'Journal', value: 'JOURNAL' },
+  { label: 'Sales', value: 'SALES' },
+  { label: 'Purchase', value: 'PURCHASE' },
 ];
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -833,6 +832,14 @@ export const GeneralLedger: React.FC = () => {
         );
 
         const data = response.data;
+        console.log(
+          'API Response Entries:',
+          data.entries?.map(x => ({
+            voucher: x.voucher_no,
+            type: x.voucher_type,
+            journal: x.journal_id,
+          })),
+        );
         setRawEntries(data.entries ?? []);
         setLedgerSummary({
           opening_balance: data.opening_balance ?? 0,
@@ -1008,22 +1015,42 @@ export const GeneralLedger: React.FC = () => {
       const wanted = new Set(
         filters.voucherTypes.map((v) => v.toUpperCase()),
       );
+
       rows = rows.filter((e) =>
         wanted.has((e.voucher_type || '').toUpperCase()),
       );
     }
 
     const q = filters.search.trim().toLowerCase();
+
     if (q) {
       rows = rows.filter((e) =>
         [e.particulars, e.voucher_no, e.narration]
           .filter(Boolean)
-          .some((field) => (field as string).toLowerCase().includes(q)),
+          .some((field) =>
+            (field as string)
+              .toLowerCase()
+              .includes(q),
+          ),
       );
     }
 
+    console.log(
+      'Raw Entries',
+      rawEntries.map(x => x.voucher_no),
+    );
+
+    console.log(
+      'Filtered Entries',
+      rows.map(x => x.voucher_no),
+    );
+
     return rows;
-  }, [rawEntries, filters.voucherTypes, filters.search]);
+  }, [
+    rawEntries,
+    filters.voucherTypes,
+    filters.search,
+  ]);
 
   const totals = useMemo(() => {
     const totalDebit = filteredEntries.reduce(
@@ -1595,8 +1622,12 @@ export const GeneralLedger: React.FC = () => {
                         </td>
                       </tr>
                     ) : (
-                      filteredEntries.map((entry, i) => (
-                        <LedgerRow key={i} entry={entry} colPrefs={colPrefs} />
+                      filteredEntries.map((entry) => (
+                        <LedgerRow
+                          key={`${entry.journal_id}-${entry.voucher_no}`}
+                          entry={entry}
+                          colPrefs={colPrefs}
+                        />
                       ))
                     )}
                   </tbody>

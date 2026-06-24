@@ -1,22 +1,41 @@
 // src/modules/accounting/voucher/voucher.module.ts
+
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { JournalEntry } from '../entities/journal-entry.entity';
-import { JournalLine } from '../entities/journal-line.entity';
+
 import { VoucherController } from './controllers/voucher.controller';
 import { VoucherService } from './services/voucher.service';
+import { VoucherNumberService } from './services/voucher-number.service';
+import { PostingService } from './services/posting.service';
 import { JournalRepository } from './repositories/journal.repository';
+
+import { GeneralLedgerEntry } from '../entities/general-ledger-entry.entity';
+import { JournalEntry } from '../entities/journal-entry.entity';
+import { JournalLine } from '../entities/journal-line.entity';
+import { ChartOfAccount } from '../entities/coa.entity';
 
 @Module({
   imports: [
-    // Register the entities so TypeORM can use them in this module
-    TypeOrmModule.forFeature([JournalEntry, JournalLine]),
+    TypeOrmModule.forFeature([
+      JournalEntry,
+      JournalLine,
+      ChartOfAccount,
+      GeneralLedgerEntry,
+    ]),
   ],
-  controllers: [VoucherController],
+  controllers: [
+    VoucherController,
+  ],
   providers: [
     VoucherService,
-    JournalRepository, // Register your custom repository
+    VoucherNumberService,
+    JournalRepository,
+    PostingService,
   ],
-  exports: [VoucherService], // Export it if accounting.module.ts needs it
+  exports: [
+    VoucherService,
+    VoucherNumberService,
+    PostingService,
+  ],
 })
 export class VoucherModule {}

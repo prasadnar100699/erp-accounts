@@ -78,7 +78,6 @@ interface NewJournalVoucherProps {
 
 const NewJournalVoucher: React.FC<NewJournalVoucherProps> = ({ open, onClose, onSuccess, initialValues, editMode, voucherId, loading: externalLoading }) => {
   const [form] = Form.useForm();
-  const { user } = useAuth();
   const [loading, setLoading] = useState(false);
   const [accountsLoading, setAccountsLoading] = useState(true);
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
@@ -133,7 +132,7 @@ const NewJournalVoucher: React.FC<NewJournalVoucherProps> = ({ open, onClose, on
       );
 
       const accRes = await api.get(
-        '/accounting/coa/flat',
+        '/general-ledger/coa/flat',
         {
           params: {
             is_active: true,
@@ -282,18 +281,10 @@ const NewJournalVoucher: React.FC<NewJournalVoucherProps> = ({ open, onClose, on
         );
         return;
       }
-      if (!user?.company?.company_key) {
-        message.error(
-          'Company context missing'
-        );
-        return;
-      }
       const payload = {
         date: values.date,
         fiscal_period_id:
           fiscalPeriodId,
-        company_key:
-          user.company.company_key,
         reference:
           values.reference?.trim() || '',
         narration:
@@ -319,11 +310,11 @@ const NewJournalVoucher: React.FC<NewJournalVoucherProps> = ({ open, onClose, on
       }
       if (editMode && voucherId) {
         // PATCH endpoint for editing
-        await api.patch(`/accounting/journals/${voucherId}`, payload);
+        await api.patch(`/journals/vouchers/${voucherId}`, payload);
         message.success('Journal voucher updated successfully');
       } else {
         // Use correct endpoint for manual journal
-        await api.post('/accounting/journals/manual', payload);
+        await api.post('/journals/vouchers/manual', payload);
         message.success('Journal voucher created as Draft');
       }
       onSuccess?.();

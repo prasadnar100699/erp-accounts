@@ -4,11 +4,12 @@ import {
   PrimaryGeneratedColumn,
   Column,
   CreateDateColumn,
+  UpdateDateColumn,
   ManyToOne,
   JoinColumn,
 } from 'typeorm';
 import { ChartOfAccount } from '../entities/coa.entity';
-import { JournalEntry } from '../entities/journal-entry.entity'; // Create this simple placeholder or real entity
+import { JournalEntry } from '../entities/journal-entry.entity';
 
 @Entity('general_ledger_entries')
 export class GeneralLedgerEntry {
@@ -36,14 +37,50 @@ export class GeneralLedgerEntry {
   @Column({ type: 'varchar', length: 50, nullable: true })
   reference_type: string;
 
+  // Future implementation: ID of the source document driving this GL entry
+  // (e.g. invoice id, payment id). Not validated or enforced anywhere yet.
+  @Column({ name: 'reference_id', type: 'int', nullable: true })
+  reference_id: number | null;
+
   @Column({ type: 'varchar', length: 100, nullable: true })
   reference_number: string;
 
   @Column({ type: 'text', nullable: true })
   description: string;
 
-  @CreateDateColumn()
+  // Future implementation: multi-company scoping. No validation applied —
+  // left nullable until multi-company support is actually built.
+  @Column({ name: 'company_id', type: 'int', nullable: true })
+  company_id: number | null;
+
+  // Future implementation: multi-branch scoping. Same as company_id above.
+  @Column({ name: 'branch_id', type: 'int', nullable: true })
+  branch_id: number | null;
+
+  // Future implementation: multi-currency support. Defaults to INR for now.
+  @Column({ type: 'varchar', length: 3, nullable: true, default: 'INR' })
+  currency: string;
+
+  // Future implementation: FX rate vs base currency. Defaults to 1.
+  @Column({
+    name: 'exchange_rate',
+    type: 'decimal',
+    precision: 18,
+    scale: 6,
+    nullable: true,
+    default: 1,
+  })
+  exchange_rate: number;
+
+  // Future implementation: track which user posted this entry.
+  @Column({ name: 'posted_by', type: 'int', nullable: true })
+  posted_by: number | null;
+
+  @CreateDateColumn({ name: 'created_at' })
   created_at: Date;
+
+  @UpdateDateColumn({ name: 'updated_at' })
+  updated_at: Date;
 
   @ManyToOne(() => ChartOfAccount)
   @JoinColumn({ name: 'account_id' })

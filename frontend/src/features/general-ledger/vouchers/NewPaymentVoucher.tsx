@@ -53,7 +53,8 @@ interface AccountOption {
   id: string;
   code: string;
   name: string;
-  type: string;
+  type?: string;
+  account_type?: string;
   currency?: string;
   allow_posting?: boolean;
   is_group?: boolean;
@@ -67,12 +68,20 @@ interface NewPaymentVoucherProps {
 }
 
 const isCashOrBank = (a: AccountOption) => {
-  const n = (a.name || '').toLowerCase();
+   const n = (a.name || '').toLowerCase();
+  const currentType = (a.account_type || a.type || '').toUpperCase();
+
+  // Match if type contains ASSET, BANK, or CASH, or fallback to code prefixes
+  const isAssetType = currentType.includes('ASSET') || currentType.includes('BANK') || currentType.includes('CASH');
+
   return (
-    (a.type || '').toUpperCase() === 'ASSET' &&
-    (n.includes('cash') || n.includes('bank') || a.code?.startsWith('111') || a.code?.startsWith('112'))
+    isAssetType &&
+    (n.includes('cash') ||
+     n.includes('bank') ||
+     a.code?.startsWith('111') ||
+     a.code?.startsWith('112'))
   );
-};
+ };
 
 const NewPaymentVoucher: React.FC<NewPaymentVoucherProps> = ({ open, onClose, onSuccess }) => {
   const [form] = Form.useForm();
@@ -98,7 +107,6 @@ const NewPaymentVoucher: React.FC<NewPaymentVoucherProps> = ({ open, onClose, on
   const storedFiscalPeriod = localStorage.getItem('current_fiscal_period_id');
   const fiscalPeriodId = storedFiscalPeriod ? Number(storedFiscalPeriod) : NaN;
   const hasFiscalPeriod = Number.isFinite(fiscalPeriodId) && fiscalPeriodId > 0;
-  const companyKey = user?.company?.company_key;
 
   // ── Reused from NewJournalVoucher.tsx: voucher number placeholder pattern ──
   const voucherNumber = useMemo(() => {
@@ -145,7 +153,7 @@ const NewPaymentVoucher: React.FC<NewPaymentVoucherProps> = ({ open, onClose, on
     try {
       setAccountsLoading(true);
       setAccountsError(null);
-      const accRes = await api.get('/accounting/coa/flat', {
+      const accRes = await api.get('/general-ledger/coa/flat', {
         params: { is_active: true, fiscal_period_id: fiscalPeriodId },
       });
       const accList: AccountOption[] = (Array.isArray(accRes.data) ? accRes.data : accRes.data?.data || []).map(
@@ -306,10 +314,6 @@ const NewPaymentVoucher: React.FC<NewPaymentVoucherProps> = ({ open, onClose, on
         message.error('Please select fiscal period');
         return;
       }
-      if (!companyKey) {
-        message.error('Company context missing');
-        return;
-      }
 
       const values = await form.validateFields();
 
@@ -329,7 +333,6 @@ const NewPaymentVoucher: React.FC<NewPaymentVoucherProps> = ({ open, onClose, on
       const payload = {
         date: values.date.format('YYYY-MM-DD'),
         fiscal_period_id: fiscalPeriodId,
-        company_key: companyKey,
         mode: values.mode,
         instrument_number: values.instrumentNo || null,
         instrument_date: values.instrumentDate ? values.instrumentDate.format('YYYY-MM-DD') : null,
