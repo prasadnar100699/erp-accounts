@@ -269,48 +269,45 @@ const NewJournalVoucher: React.FC<NewJournalVoucherProps> = ({ open, onClose, on
 
       const values = await form.validateFields();
 
-      // Prepare payload for /accounting/journals/manual or PATCH
       const fiscalPeriodId = Number(
-        localStorage.getItem(
-          'current_fiscal_period_id'
-        )
+        localStorage.getItem('current_fiscal_period_id')
       );
       if (!fiscalPeriodId) {
-        message.error(
-          'Please select fiscal period'
-        );
+        message.error('Please select fiscal period');
         return;
       }
-      const payload = {
+
+      // ── CONSTRUCT PAYLOAD ──────────────────────────────────────────────────
+      const payload: any = {
         date: values.date,
-        fiscal_period_id:
-          fiscalPeriodId,
-        reference:
-          values.reference?.trim() || '',
-        narration:
-          values.narration?.trim() || '',
+        fiscal_period_id: fiscalPeriodId,
+        reference: values.reference?.trim() || '',
+        narration: values.narration?.trim() || '',
         lines: lines.map(l => ({
-          account_id:
-            Number(l.accountId),
-          debit:
-            l.drCr === 'Dr'
-              ? Number(l.amount)
-              : 0,
-          credit:
-            l.drCr === 'Cr'
-              ? Number(l.amount)
-              : 0,
-          line_narration:
-            l.narration?.trim() || '',
+          account_id: Number(l.accountId),
+          debit: l.drCr === 'Dr' ? Number(l.amount) : 0,
+          credit: l.drCr === 'Cr' ? Number(l.amount) : 0,
+          line_narration: l.narration?.trim() || '',
         })),
       };
+
+      // ── FIX: Clean company_key if it leaked from initialValues form binding ──
+      if (values.company_key && typeof values.company_key === 'string' && values.company_key.trim() !== '') {
+        payload.company_key = values.company_key.trim();
+      } else {
+        // Ensure it is completely missing or omitted from validation cycles
+        delete payload.company_key; 
+      }
+
       if (!payload.narration) {
         message.error('Narration is required');
         return;
       }
+
+      // ── DISPATCH API CALL ──────────────────────────────────────────────────
       if (editMode && voucherId) {
         // PATCH endpoint for editing
-        await api.patch(`/journals/vouchers/${voucherId}`, payload);
+        await api.patch(`/journals/${voucherId}`, payload);
         message.success('Journal voucher updated successfully');
       } else {
         // Use correct endpoint for manual journal
@@ -320,8 +317,8 @@ const NewJournalVoucher: React.FC<NewJournalVoucherProps> = ({ open, onClose, on
       onSuccess?.();
       onClose();
     } catch (err: any) {
-      const msg = err.response?.data?.detail || err.message || 'Failed to save journal voucher';
-      message.error(msg);
+      const msg = err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to save journal voucher';
+      message.error(typeof msg === 'object' ? JSON.stringify(msg) : msg);
       console.error(err);
     } finally {
       setLoading(false);

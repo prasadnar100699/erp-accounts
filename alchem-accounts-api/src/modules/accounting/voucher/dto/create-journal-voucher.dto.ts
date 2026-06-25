@@ -1,5 +1,12 @@
-// src/modules/accounting/voucher/dto/create-manual-journal-voucher.dto.ts
-import { IsNotEmpty, IsArray, IsOptional, IsString, IsNumber, ValidateNested } from 'class-validator';
+// src/modules/accounting/voucher/dto/create-journal-voucher.dto.ts
+import {
+  IsNotEmpty,
+  IsArray,
+  IsOptional,
+  IsString,
+  IsNumber,
+  ValidateNested,
+} from 'class-validator';
 import { Type } from 'class-transformer';
 
 class ManualJournalLineDto {
@@ -23,7 +30,7 @@ class ManualJournalLineDto {
 export class CreateJournalVoucherDto {
   @IsNotEmpty()
   @IsString()
-  date: string; // YYYY-MM-DD
+  date: string;
 
   @IsNotEmpty()
   @IsNumber()

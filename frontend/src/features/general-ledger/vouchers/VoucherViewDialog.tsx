@@ -15,6 +15,7 @@ import {
   PrinterOutlined,
   DownloadOutlined,
   CheckCircleOutlined,
+  RollbackOutlined,
 } from '@ant-design/icons';
 
 const { Text, Title } = Typography;
@@ -108,6 +109,17 @@ const VoucherViewDialog: React.FC<VoucherViewDialogProps> = ({
     return 'Voucher';
   };
 
+  // Determine if this entry represents a reversal chain lifecycle item
+  const isVoucherReversed = React.useMemo(() => {
+    if (!data) return false;
+    return (
+      data.status === 'reversed' ||
+      data.voucher_type === 'REVERSAL' ||
+      data.reference_type === 'MANUAL_REVERSE' ||
+      data.reference_number?.startsWith('REV-')
+    );
+  }, [data]);
+
   return (
     <Modal
       open={open}
@@ -144,9 +156,15 @@ const VoucherViewDialog: React.FC<VoucherViewDialogProps> = ({
             </div>
 
             <Space size="middle">
-              <Tag color="success" icon={<CheckCircleOutlined />}>
-                POSTED
-              </Tag>
+              {isVoucherReversed ? (
+                <Tag color="orange" icon={<RollbackOutlined />}>
+                  REVERSED
+                </Tag>
+              ) : (
+                <Tag color="success" icon={<CheckCircleOutlined />}>
+                  {data.is_posted ? 'POSTED' : 'DRAFT'}
+                </Tag>
+              )}
               <Button icon={<PrinterOutlined />} onClick={handlePrint}>
                 Print
               </Button>
