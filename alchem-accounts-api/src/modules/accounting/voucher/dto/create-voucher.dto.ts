@@ -1,4 +1,4 @@
-// src/modules/accounting/voucher/dto/create-receipt-voucher.dto.ts
+// src/modules/accounting/voucher/dto/create-voucher.dto.ts
 import { IsNotEmpty, IsDateString, IsArray, ValidateNested, IsOptional, IsNumber, IsString } from 'class-validator';
 import { Type } from 'class-transformer';
 

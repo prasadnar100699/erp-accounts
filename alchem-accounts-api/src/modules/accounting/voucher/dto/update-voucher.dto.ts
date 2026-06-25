@@ -1,8 +1,13 @@
-// src/modules/accounting/voucher/dto/update-voucher.dto.ts
 import { Type } from 'class-transformer';
-import { 
-  IsString, IsNotEmpty, IsArray, ArrayMinSize, ValidateNested, 
-  IsNumber, IsOptional, Min 
+import {
+  IsString,
+  IsNotEmpty,
+  IsArray,
+  ArrayMinSize,
+  ValidateNested,
+  IsNumber,
+  IsOptional,
+  Min,
 } from 'class-validator';
 
 export class VoucherLineUpdateDto {
@@ -28,7 +33,7 @@ export class VoucherLineUpdateDto {
 export class UpdateVoucherDto {
   @IsNotEmpty()
   @IsString()
-  date: string; // expects YYYY-MM-DD
+  date: string;
 
   @IsNotEmpty()
   @IsString()
@@ -42,13 +47,13 @@ export class UpdateVoucherDto {
   @IsNumber()
   fiscal_period_id: number;
 
-  @IsNotEmpty()
-  @IsString() // matching your python code payload expectation
-  company_key: string;
-
   @IsArray()
-  @ArrayMinSize(2, { message: 'At least two lines are required' })
+  @ArrayMinSize(2, {
+    message: 'At least two lines are required',
+  })
   @ValidateNested({ each: true })
   @Type(() => VoucherLineUpdateDto)
   lines: VoucherLineUpdateDto[];
+
+  [key: string]: any;
 }

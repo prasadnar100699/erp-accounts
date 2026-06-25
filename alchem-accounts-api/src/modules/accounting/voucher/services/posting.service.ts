@@ -122,8 +122,6 @@ export class PostingService {
             journal_entry_id: journal.id,
             posted_by: userId || null,
             fiscal_period_id: journal.fiscal_period_id ?? null,
-            // company_id / branch_id / currency / exchange_rate: future
-            // implementation, intentionally left unset/default, no validation.
           });
 
           await glRepo.save(gl);
@@ -154,7 +152,6 @@ export class PostingService {
       await queryRunner.release();
     }
   }
-
   /**
    * Check if a journal already exists for a given reference.
    */

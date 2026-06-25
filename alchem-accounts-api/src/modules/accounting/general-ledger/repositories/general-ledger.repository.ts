@@ -57,49 +57,60 @@ export class GeneralLedgerRepository {
 
   async getOpeningBalance(accountId: number, startDate?: string): Promise<number> {
     if (!startDate) return 0;
-    
     const result = await this.repo
       .createQueryBuilder('gl')
       .select('SUM(gl.debit - gl.credit)', 'balance')
       .where('gl.account_id = :accountId', { accountId })
-      .andWhere('gl.posting_date < :startDate', { startDate })
+      .andWhere('DATE(gl.posting_date) < :startDate', { startDate })
       .getRawOne();
-      
+
     return parseFloat(result?.balance || 0);
   }
 
-  async findLedgerEntries(accountId: number, query: GeneralLedgerQueryDto, startDate?: string, endDate?: string) {
+  async findLedgerEntries(
+    accountId: number,
+    query: GeneralLedgerQueryDto,
+    startDate?: string,
+    endDate?: string,
+  ) {
     const qb = this.repo
       .createQueryBuilder('gl')
       .leftJoinAndSelect('gl.journalEntry', 'je')
-      // Bypasses missing decorator metadata by performing intentional structural string joins
-      .leftJoinAndMapMany('je.lines','journal_lines','jl','jl.journal_id = je.id',)
+      .leftJoinAndMapMany('je.lines', 'journal_lines', 'jl', 'jl.journal_id = je.id')
       .leftJoinAndMapOne('jl.account', 'chart_of_accounts', 'jla', 'jla.id = jl.account_id')
       .where('gl.account_id = :accountId', { accountId });
 
     if (startDate) {
       qb.andWhere('gl.posting_date >= :startDate', { startDate });
     }
+
     if (endDate) {
-      qb.andWhere('gl.posting_date <= :endDate', { endDate });
+      // ✅ Append end-of-day time so 2026-06-25 covers the full day
+      // Without this, '2026-06-25' is treated as '2026-06-25 00:00:00'
+      // and any entry posted after midnight is silently excluded
+      const endOfDay = `${endDate} 23:59:59`;
+      qb.andWhere('gl.posting_date <= :endDate', { endDate: endOfDay });
     }
+
     if (query.fiscal_period_id) {
-      qb.andWhere('gl.fiscal_period_id = :fiscalPeriodId', { fiscalPeriodId: query.fiscal_period_id });
+      qb.andWhere('gl.fiscal_period_id = :fiscalPeriodId', {
+        fiscalPeriodId: query.fiscal_period_id,
+      });
     }
     if (query.min_amount) {
-      qb.andWhere('(gl.debit >= :min || gl.credit >= :min)', { min: query.min_amount });
+      qb.andWhere('(gl.debit >= :min OR gl.credit >= :min)', { min: query.min_amount });
     }
     if (query.max_amount) {
-      qb.andWhere('(gl.debit <= :max || gl.credit <= :max)', { max: query.max_amount });
+      qb.andWhere('(gl.debit <= :max OR gl.credit <= :max)', { max: query.max_amount });
     }
     if (query.voucherTypes && query.voucherTypes.length > 0) {
       qb.andWhere('je.voucher_type IN (:...vTypes)', { vTypes: query.voucherTypes });
     }
-
     if (query.search) {
-      qb.andWhere('(gl.description LIKE :search || je.voucher_number LIKE :search || gl.reference_number LIKE :search)', {
-        search: `%${query.search}%`,
-      });
+      qb.andWhere(
+        '(gl.description LIKE :search OR je.voucher_number LIKE :search OR gl.reference_number LIKE :search)',
+        { search: `%${query.search}%` },
+      );
     }
 
     const totalCount = await qb.getCount();

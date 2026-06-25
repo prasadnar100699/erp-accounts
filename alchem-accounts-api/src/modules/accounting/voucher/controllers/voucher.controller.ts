@@ -1,5 +1,5 @@
 // src/modules/accounting/voucher/controllers/voucher.controller.ts
-import { Controller, Get, Query, Patch, Param, Body, ParseIntPipe, Post, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Controller, Get, Delete, Query, Patch, Param, Body, ParseIntPipe, Post, UsePipes, ValidationPipe } from '@nestjs/common';
 import { VoucherService } from '../services/voucher.service';
 import { VoucherQueryDto } from '../dto/voucher-query.dto';
 import { UpdateVoucherDto } from '../dto/update-voucher.dto';
@@ -67,5 +67,19 @@ export class VoucherController {
     @Body() payload: PostVoucherDto,
   ) {
     return this.voucherService.postVoucher(voucherNumber, payload);
+  }
+
+  @Delete('delete/:journal_id')
+  async deleteVoucher(
+    @Param('journal_id', ParseIntPipe) journalId: number,
+  ) {
+    return this.voucherService.deleteVoucher(journalId);
+  }
+
+  @Post(':journal_id/reverse-vouchers')
+  async reverseVoucher(
+    @Param('journal_id', ParseIntPipe) journalId: number,
+  ) {
+    return this.voucherService.reverseVoucher(journalId);
   }
 }

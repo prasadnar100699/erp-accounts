@@ -1,4 +1,4 @@
-// src/features/general-ledgerconst VoucherViewDialogList.tsx
+// src/features/general-ledger/VouchersList.tsx
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useMatch, useLocation } from 'react-router-dom';
 import {
@@ -82,6 +82,7 @@ const VOUCHER_TYPE_COLOR: Record<string, string> = {
   PURCHASE: 'orange',
   CREDIT_NOTE: 'magenta',
   DEBIT_NOTE: 'volcano',
+  REVERSAL: 'orange',
 };
 
 const VouchersList: React.FC = () => {
@@ -143,8 +144,6 @@ const VouchersList: React.FC = () => {
   const [editLoading,       setEditLoading]       = useState(false);
 
   // ── Data fetching ─────────────────────────────────────────────────────────
-
-    // ── Data fetching ─────────────────────────────────────────────────────────
   const { data: apiData, isLoading, refetch } = useQuery({
     queryKey: [
       'journals',
@@ -188,7 +187,7 @@ const VouchersList: React.FC = () => {
 
   const handleReverse = async (id: number) => {
     try {
-      const res = await api.post(`/journals/${id}/reverse`); // Update to match your actual backend reverse route structure
+      const res = await api.post(`/journals/${id}/reverse-vouchers`); // Update to match your actual backend reverse route structure
       message.success(`Reversal voucher created: ${res.data?.reference || id}`);
       await queryClient.invalidateQueries({ queryKey: ['journals'] });
     } catch (err: any) {
@@ -220,13 +219,13 @@ const VouchersList: React.FC = () => {
         reference: data.reference_id || '',
         narration: data.description || '',
         lines: (data.lines || []).map((l: any, idx: number) => ({
-          key:         String(l.id || idx + 1),
-          drCr:        l.debit > 0 ? 'Dr' : 'Cr',
-          accountId:   String(l.account_id),
+          key:          String(l.id || idx + 1),
+          drCr:         l.debit > 0 ? 'Dr' : 'Cr',
+          accountId:    String(l.account_id),
           accountName: l.account_name || '',
           accountCode: l.account_code || '',
-          amount:      l.debit > 0 ? l.debit : l.credit,
-          narration:   l.description || '',
+          amount:       l.debit > 0 ? l.debit : l.credit,
+          narration:    l.description || '',
         })),
       });
     } catch (err: any) {
@@ -239,7 +238,7 @@ const VouchersList: React.FC = () => {
 
   const handleDelete = async (id: number) => {
     try {
-      await api.delete(`/journals/${id}`);
+      await api.delete(`/journals/delete/${id}`);
       message.success('Voucher deleted successfully');
       await queryClient.invalidateQueries({ queryKey: ['journals'] });
     } catch (err: any) {
@@ -394,7 +393,12 @@ const VouchersList: React.FC = () => {
       key: 'status',
       width: 110,
       render: (_: any, record: Voucher) => {
-        const isReversal = record.reference_number?.startsWith('REV-');
+        const isReversal = 
+          record.reference_number?.startsWith('REV-') || 
+          record.voucher_type === 'REVERSAL' || 
+          record.source === 'MANUAL_REVERSE' ||
+          record.status === 'reversed';
+
         if (isReversal) return <Tag color="orange">Reversed</Tag>;
         return (
           <Tag color={record.is_posted ? 'success' : 'warning'}>
@@ -409,49 +413,65 @@ const VouchersList: React.FC = () => {
       width: 260,
       align: 'center',
       fixed: 'right',
-      render: (_, record) => (
-        <Space size="small">
-          <Button
-            type="text"
-            icon={<EyeOutlined />}
-            onClick={() => setViewVoucher(record.id)}
-          />
-          {record.is_posted ? (
-            <Popconfirm
-              title="Reverse Voucher"
-              description="This will create a reversal entry. Continue?"
-              okText="Reverse"
-              cancelText="Cancel"
-              onConfirm={() => handleReverse(record.id)}
-            >
-              <Button icon={<RollbackOutlined />} size="small">Reverse</Button>
-            </Popconfirm>
-          ) : (
-            <>
-              <Button type="text" icon={<EditOutlined />} onClick={() => handleEdit(record.id)} />
-              <Popconfirm
-                title="Post Voucher"
-                description="This will finalize and post to ledger. Continue?"
-                okText="Post"
-                cancelText="Cancel"
-                onConfirm={() => handlePost(record.voucher_number)}
-              >
-                <Button type="primary" size="small">Post</Button>
-              </Popconfirm>
-              <Popconfirm
-                title="Delete Draft"
-                description="This draft will be permanently deleted. Continue?"
-                okText="Delete"
-                okButtonProps={{ danger: true }}
-                cancelText="Cancel"
-                onConfirm={() => handleDelete(record.id)}
-              >
-                <Button danger size="small" icon={<DeleteOutlined />} />
-              </Popconfirm>
-            </>
-          )}
-        </Space>
-      ),
+      render: (_, record) => {
+        const isAlreadyReversed = 
+          record.reference_number?.startsWith('REV-') || 
+          record.voucher_type === 'REVERSAL' || 
+          record.source === 'MANUAL_REVERSE' ||
+          record.status === 'reversed';
+
+        return (
+          <Space size="small">
+            <Button
+              type="text"
+              icon={<EyeOutlined />}
+              onClick={() => setViewVoucher(record.id)}
+            />
+            {record.is_posted ? (
+              isAlreadyReversed ? (
+                <Button icon={<RollbackOutlined />} size="small" disabled>
+                  Reverse
+                </Button>
+              ) : (
+                <Popconfirm
+                  title="Reverse Voucher"
+                  description="This will create a reversal entry. Continue?"
+                  okText="Reverse"
+                  cancelText="Cancel"
+                  onConfirm={() => handleReverse(record.id)}
+                >
+                  <Button icon={<RollbackOutlined />} size="small">
+                    Reverse
+                  </Button>
+                </Popconfirm>
+              )
+            ) : (
+              <>
+                <Button type="text" icon={<EditOutlined />} onClick={() => handleEdit(record.id)} />
+                <Popconfirm
+                  title="Post Voucher"
+                  description="This will finalize and post to ledger. Continue?"
+                  okText="Post"
+                  cancelText="Cancel"
+                  onConfirm={() => handlePost(record.voucher_number)}
+                >
+                  <Button type="primary" size="small">Post</Button>
+                </Popconfirm>
+                <Popconfirm
+                  title="Delete Draft"
+                  description="This draft will be permanently deleted. Continue?"
+                  okText="Delete"
+                  okButtonProps={{ danger: true }}
+                  cancelText="Cancel"
+                  onConfirm={() => handleDelete(record.id)}
+                >
+                  <Button danger size="small" icon={<DeleteOutlined />} />
+                </Popconfirm>
+              </>
+            )}
+          </Space>
+        );
+      },
     },
   ];
 
@@ -502,7 +522,8 @@ const VouchersList: React.FC = () => {
               { value: 'MANUAL_PAYMENT', label: 'Manual Payment' },
               { value: 'MANUAL_CONTRA',  label: 'Contra' },
               { value: 'MANUAL_RECEIPT', label: 'Manual Receipt' },
-              { value: 'MANUAL_JOURNAL', label: 'Journal' },
+              { value: 'MANUAL_JOURNAL', label: 'Manual Journal' },
+              { value: 'MANUAL_REVERSE', label: 'Manual Reverse' },
             ]}
           />
 
@@ -672,13 +693,20 @@ const VouchersList: React.FC = () => {
       </Modal>
 
       {/* Sync Result Modal */}
+      {/* Sync Result Modal */}
       <Modal
         title={
           <div className="flex items-center gap-2">
             {syncError ? (
-              <><ExclamationCircleOutlined style={{ color: '#ff4d4f', fontSize: 18 }} /> Sync Failed</>
+              <>
+                <ExclamationCircleOutlined style={{ color: '#ff4d4f', fontSize: 18 }} /> 
+                Sync Failed
+              </>
             ) : (
-              <><CheckCircleOutlined style={{ color: '#52c41a', fontSize: 18 }} /> Sync Completed</>
+              <>
+                <CheckCircleOutlined style={{ color: '#52c41a', fontSize: 18 }} /> 
+                Sync Completed
+              </>
             )}
           </div>
         }

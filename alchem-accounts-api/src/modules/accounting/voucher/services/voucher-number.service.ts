@@ -1,3 +1,4 @@
+// src/modules/accounting/voucher/services/voucher-number.service.ts
 import { Injectable } from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -98,6 +99,8 @@ export class VoucherNumberService {
         .toUpperCase()
         .trim()
     ) {
+      case 'REVERSAL':
+        return 'RV';
       case 'BANK_RECEIPT':
         return 'BR';
 

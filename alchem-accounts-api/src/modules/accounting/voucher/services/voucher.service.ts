@@ -16,6 +16,7 @@ import { PostVoucherDto } from '../dto/post-voucher.dto';
 import { JournalEntry } from '../../entities/journal-entry.entity';
 import { JournalLine } from '../../entities/journal-line.entity';
 import { ChartOfAccount } from '../../entities/coa.entity';
+import * as crypto from 'crypto';
 
 @Injectable()
 export class VoucherService {
@@ -153,6 +154,10 @@ export class VoucherService {
       journal.description = payload.narration;
       (journal as any).reference_id = payload.reference || null;
       (journal as any).fiscal_period_id = payload.fiscal_period_id;
+
+      if (payload.company_key) {
+        (journal as any).company_key = payload.company_key;
+      }
 
       await queryRunner.manager.save(JournalEntry, journal);
       await queryRunner.manager.delete(JournalLine, { journal_id: journal.id });
@@ -1553,5 +1558,157 @@ export class VoucherService {
       message:
         'Voucher posted successfully to general ledger',
     };
+  }
+
+  async deleteVoucher(journalId: number) {
+    const queryRunner = this.dataSource.createQueryRunner();
+
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    try {
+      const journal = await queryRunner.manager.findOne(JournalEntry, {
+        where: { id: journalId },
+      });
+
+      if (!journal) {
+        throw new NotFoundException(
+          `Voucher ${journalId} not found`,
+        );
+      }
+
+      if (journal.is_posted) {
+        throw new BadRequestException(
+          'Posted vouchers cannot be deleted.',
+        );
+      }
+
+      await queryRunner.manager.delete(
+        JournalLine,
+        {
+          journal_id: journal.id,
+        },
+      );
+
+      await queryRunner.manager.delete(
+        JournalEntry,
+        {
+          id: journal.id,
+        },
+      );
+
+      await queryRunner.commitTransaction();
+
+      return {
+        id: journal.id,
+        voucher_number: journal.voucher_number,
+        voucher_type: journal.voucher_type,
+        message: 'Voucher deleted successfully',
+      };
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+  }
+
+  async reverseVoucher(journalId: number) {
+    const original = await this.journalRepository.findOne({
+      where: { id: journalId },
+      relations: { lines: true },
+    });
+
+    if (!original) {
+      throw new NotFoundException(`Journal ${journalId} not found`);
+    }
+
+    if (!original.is_posted) {
+      throw new BadRequestException('Can only reverse posted journals');
+    }
+
+    if (original.is_system_generated) {
+      throw new BadRequestException('Cannot reverse system-generated journals');
+    }
+
+    if (original.reference_number && original.reference_number.startsWith('REV-')) {
+      throw new BadRequestException('Cannot reverse an already reversed entry');
+    }
+
+    if (!original.lines || original.lines.length === 0) {
+      throw new BadRequestException(`Journal ${journalId} has no lines to reverse`);
+    }
+
+    const randomSuffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+    const today = new Date();
+
+    // Fixed: Passing 'REVERSAL' to generate an 'RV' prefixed voucher code string sequence
+    const generatedVoucherNo = await this.voucherNumService.generateVoucherNumber(
+      'REVERSAL',
+      today
+    );
+
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    let savedReversal: JournalEntry;
+
+    try {
+      const reversalJournal = queryRunner.manager.create(JournalEntry, {
+        date: today.toISOString().split('T')[0],
+        voucher_number: generatedVoucherNo, 
+        voucher_type: 'REVERSAL', // Updated type context to keep sequences separate from JV
+        description: `Reversal of journal #${original.id}`,
+        reference_type: 'MANUAL',
+        reference_number: `REV-${original.id}-${randomSuffix}`,
+        source: 'MANUAL_REVERSE', 
+        is_system_generated: false,
+        is_posted: false,
+        fiscal_period_id: original.fiscal_period_id,
+      } as any);
+
+      savedReversal = await queryRunner.manager.save(JournalEntry, reversalJournal);
+
+      const reversalLines = original.lines.map((origLine) => {
+        return queryRunner.manager.create(JournalLine, {
+          journal_id: savedReversal.id,
+          account_id: origLine.account_id,
+          debit: origLine.credit, 
+          credit: origLine.debit, 
+          line_description: `Rev - ${origLine.line_description || 'Line'}`,
+        });
+      });
+
+      await queryRunner.manager.save(JournalLine, reversalLines);
+      await queryRunner.commitTransaction();
+    } catch (err: any) {
+      await queryRunner.rollbackTransaction();
+      throw new BadRequestException(`Failed to reverse journal: ${err.message}`);
+    } finally {
+      await queryRunner.release();
+    }
+
+    try {
+      const postResult = await this.postingService.postJournal(
+        savedReversal.id,
+        0,
+        'system',
+      );
+
+      return {
+        id: savedReversal.id,
+        reference: savedReversal.reference_number,
+        voucher_number: savedReversal.voucher_number,
+        status: 'posted',
+        message: 'Reversing journal created and posted successfully',
+        reversed_journal_id: original.id,
+        gl_entries_created: postResult?.gl_count || 0,
+      };
+    } catch (postError: any) {
+      throw new BadRequestException(
+        `Journal reversed with voucher ID ${savedReversal.voucher_number}, but ledger posting step failed: ${postError.message}`
+      );
+    }
   }
 }

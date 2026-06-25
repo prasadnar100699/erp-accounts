@@ -4,63 +4,52 @@ import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { NestExpressApplication } from '@nestjs/platform-express';
+import { Request, Response, NextFunction } from 'express';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
-  // 1. Correct Proxy Configuration for Express
   app.set('trust proxy', 1);
 
-  // CORS
-  app.enableCors({
-    origin: '*', 
-    credentials: true,
+  // No-cache headers — must be FIRST, before prefix/pipes
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('Surrogate-Control', 'no-store');
+    next();
   });
 
-  // Global Prefix
+  app.enableCors({ origin: '*', credentials: true });
   app.setGlobalPrefix(process.env.API_PREFIX || 'api/v1');
 
-  // Global Validation Pipe
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
-      forbidNonWhitelisted: false, 
+      forbidNonWhitelisted: false,
       transform: true,
-      transformOptions: {
-        enableImplicitConversion: true,
-      },
+      transformOptions: { enableImplicitConversion: true },
       disableErrorMessages: false,
     }),
   );
 
-  // Swagger Setup
   const config = new DocumentBuilder()
     .setTitle('Alchem Accounts API')
     .setDescription('Accounting & Voucher Management System')
     .setVersion('1.0')
-    .addBearerAuth(
-      {
-        type: 'http',
-        scheme: 'bearer',
-        bearerFormat: 'JWT',
-      },
-      'JWT',
-    )
+    .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' }, 'JWT')
     .build();
 
   const document = SwaggerModule.createDocument(app, config);
-  
   SwaggerModule.setup('api/docs', app, document, {
-    swaggerOptions: {
-      persistAuthorization: true,
-    },
+    swaggerOptions: { persistAuthorization: true },
   });
 
   const port = process.env.PORT || 8282;
   await app.listen(port);
 
-  console.log(`🚀 Server running on port ${port} in ${process.env.NODE_ENV || 'development'} mode`);
-  console.log(`📄 Swagger UI available at http://10.10.50.130:${port}/api/docs`);
+  console.log(`🚀 Server running on port ${port}`);
+  console.log(`📄 Swagger: http://10.10.50.130:${port}/api/docs`);
 }
 
 bootstrap();
