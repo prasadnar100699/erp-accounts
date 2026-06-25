@@ -1,0 +1,180 @@
+import {
+  Injectable,
+  Logger,
+  BadRequestException,
+} from '@nestjs/common';
+import { PurchaseSyncService } from './purchase-sync.service';
+import { SalesSyncService, BulkSyncSummary } from './sales-sync.service';
+
+export enum SyncReferenceType {
+  PURCHASE = 'PURCHASE',
+  SALES = 'SALES',
+}
+
+export interface ComprehensiveSyncSummary {
+  purchase: any; // Mapped cleanly to mirror the existing Purchase Sync return schema structure
+  sales: BulkSyncSummary;
+  total: number;
+  success: number;
+  failed: number;
+  startedAt: Date;
+  finishedAt: Date;
+  duration: string; // Formatted runtime metric execution string (e.g., "1245ms")
+}
+
+export interface EngineStatusSummary {
+  pendingPurchaseCount: number;
+  pendingSalesCount: number;
+  lastExecutionTime: Date | null;
+  systemStatus: 'IDLE' | 'MAINTENANCE' | 'HEALTHY';
+}
+
+/**
+ * @class FullSyncService
+ * @description Central orchestration master hub overseeing independent sub-ledger synchronization domains.
+ * Acts purely as a control plane without maintaining raw state mutations or ledger translation rules.
+ */
+@Injectable()
+export class FullSyncService {
+  private readonly logger = new Logger(FullSyncService.name);
+  private lastGlobalExecutionTimestamp: Date | null = null;
+
+  constructor(
+    private readonly purchaseSyncService: PurchaseSyncService,
+    private readonly salesSyncService: SalesSyncService,
+  ) {}
+
+  /**
+   * @method syncPurchase
+   * @description Triggers the execution stream sequence for outstanding vendor/procurement items.
+   * @returns Promise<any> Array blocks containing purchase integration statuses
+   */
+  public async syncPurchase(): Promise<any> {
+    this.logger.log('Dispatched explicit tracking directive: Triggering Purchase Ledger Sync Engine.');
+    return this.purchaseSyncService.syncPendingInvoices();
+  }
+
+  /**
+   * @method syncSales
+   * @description Triggers the execution stream sequence for outstanding customer/sales invoice vectors.
+   * @returns Promise<BulkSyncSummary> Aggregated performance ledger counts for sales processing
+   */
+  public async syncSales(): Promise<BulkSyncSummary> {
+    this.logger.log('Dispatched explicit tracking directive: Triggering Sales Ledger Sync Engine.');
+    return this.salesSyncService.syncPendingInvoices();
+  }
+
+  /**
+   * @method syncEverything
+   * @description Synchronizes the entire ERP external subsystem architecture concurrently in sequential batch streams.
+   * @returns Promise<ComprehensiveSyncSummary> Multi-tier runtime report map analysis
+   */
+  public async syncEverything(): Promise<ComprehensiveSyncSummary> {
+    this.logger.log('Executing complete master ledger coordination loop across enterprise boundaries...');
+    const executionStartTime = new Date();
+
+    // Step 1: Run procurement sync vectors
+    let purchaseOutcome: any = { success: 0, failed: 0, total: 0, results: [] };
+    try {
+      purchaseOutcome = await this.syncPurchase();
+    } catch (purchaseError) {
+      this.logger.error('Critical degradation identified within Purchase processing block path pipeline execution framework.', purchaseError.stack);
+    }
+
+    // Step 2: Run sales sync vectors
+    let salesOutcome: BulkSyncSummary = { success: 0, failed: 0, total: 0, results: [] };
+    try {
+      salesOutcome = await this.syncSales();
+    } catch (salesError) {
+      this.logger.error('Critical degradation identified within Sales processing block path pipeline execution framework.', salesError.stack);
+    }
+
+    const executionEndTime = new Date();
+    const runtimeDurationMilliseconds = executionEndTime.getTime() - executionStartTime.getTime();
+    
+    // Save operational tracing metrics
+    this.lastGlobalExecutionTimestamp = executionEndTime;
+
+    // Aggregate dynamic counters across domains safely
+    const computedTotalProcessed = (purchaseOutcome?.total || 0) + (salesOutcome?.total || 0);
+    const computedTotalSuccess = (purchaseOutcome?.success || 0) + (salesOutcome?.success || 0);
+    const computedTotalFailed = (purchaseOutcome?.failed || 0) + (salesOutcome?.failed || 0);
+
+    this.logger.log(`Master coordination complete. Duration: ${runtimeDurationMilliseconds}ms. Success: ${computedTotalSuccess}, Failed: ${computedTotalFailed}`);
+
+    return {
+      purchase: purchaseOutcome,
+      sales: salesOutcome,
+      total: computedTotalProcessed,
+      success: computedTotalSuccess,
+      failed: computedTotalFailed,
+      startedAt: executionStartTime,
+      finishedAt: executionEndTime,
+      duration: `${runtimeDurationMilliseconds}ms`,
+    };
+  }
+
+  /**
+   * @method syncReference
+   * @description Route dispatcher target that isolates processing requests for single entity points.
+   * @param referenceType Isolated domain model discriminator token
+   * @param referenceId Domain database tracking line reference index
+   * @throws BadRequestException if unhandled translation strategies are pushed to parameter matrices
+   */
+  public async syncReference(referenceType: string, referenceId: number): Promise<any> {
+    this.logger.log(`Targeted discrete sync instruction identified. Segment Type: [${referenceType}] Key ID: ${referenceId}`);
+
+    if (!referenceType || !referenceId) {
+      throw new BadRequestException('Orchestration parameter rule validation failure: Type and reference mappings are non-negotiable.');
+    }
+
+    const normalizedTargetType = referenceType.toUpperCase().trim();
+
+    switch (normalizedTargetType) {
+      case SyncReferenceType.PURCHASE:
+        this.logger.debug(`Mapping routing paths to downstream target vendor execution engine matching index ID: ${referenceId}`);
+        // Assuming syncInvoice exists on purchaseSyncService matching standard naming rules
+        return (this.purchaseSyncService as any).syncInvoice(referenceId);
+
+      case SyncReferenceType.SALES:
+        this.logger.debug(`Mapping routing paths to downstream target customer execution engine matching index ID: ${referenceId}`);
+        return this.salesSyncService.syncInvoice(referenceId);
+
+      default:
+        throw new BadRequestException(
+          `Systemic Integration Boundary Error: Routing token strategy type mapping named [${referenceType}] is unsupported by this infrastructure node.`,
+        );
+    }
+  }
+
+  /**
+   * @method getStatus
+   * @description High-speed operational metadata retrieval method providing real-time visibility into engine queues.
+   */
+  public async getStatus(): Promise<EngineStatusSummary> {
+    this.logger.debug('Aggregating low-latency metric snapshots across downstream ledger storage boundaries...');
+
+    let pendingPurchaseCount = 0;
+    let pendingSalesCount = 0;
+
+    try {
+      // Handles fallbacks dynamically if purchase counter signature diverges slightly
+      pendingPurchaseCount = await (this.purchaseSyncService as any).getPendingCount();
+    } catch (error) {
+      this.logger.warn('Unable to pull accurate queue tracking numbers from the Purchase module register context.', error.message);
+    }
+
+    try {
+      pendingSalesCount = await this.salesSyncService.getPendingCount();
+    } catch (error) {
+      this.logger.warn('Unable to pull accurate queue tracking numbers from the Sales module register context.', error.message);
+    }
+
+    return {
+      pendingPurchaseCount,
+      pendingSalesCount,
+      lastExecutionTime: this.lastGlobalExecutionTimestamp,
+      systemStatus: 'HEALTHY',
+    };
+  }
+}

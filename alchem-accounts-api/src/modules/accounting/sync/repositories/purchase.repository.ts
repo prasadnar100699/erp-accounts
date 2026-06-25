@@ -1,0 +1,99 @@
+// src/modules/accounting/sync/repositories/purchase.repository.ts
+import { Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+
+// Step up two levels to leave 'sync/repositories' and reach 'accounting/integration'
+import { CommercialInvoice } from '../../integration/entities/commercial-invoice.entity';
+import { CommercialInvoiceDetail } from '../../integration/entities/commercial-invoice-detail.entity';
+import { PaymentWaitingList } from '../../integration/entities/payment-waiting-list.entity';
+import { SupplierMaster } from '../../integration/entities/supplier-master.entity';
+
+@Injectable()
+export class PurchaseRepository {
+  private readonly logger = new Logger(PurchaseRepository.name);
+
+  constructor(
+    @InjectDataSource('inventory')
+    private readonly dataSource: DataSource,
+  ) {}
+
+  /**
+   * Retrieves a single Commercial Invoice header record, joining with Supplier metrics.
+   */
+  public async getInvoice(invoiceId: number): Promise<CommercialInvoice> {
+    const invoice = await this.dataSource
+      .createQueryBuilder(CommercialInvoice, 'invoice')
+      .leftJoinAndSelect('invoice.supplier', 'supplier')
+      .where('invoice.commercial_invoice_key = :invoiceId', { invoiceId })
+      .getOne();
+
+    if (!invoice) {
+      throw new NotFoundException(`Inventory Extraction Fault: Invoice key ${invoiceId} could not be resolved.`);
+    }
+
+    return invoice;
+  }
+
+  /**
+   * Retrieves all granular line items referenced within an active invoice breakdown.
+   */
+  public async getInvoiceLines(invoiceId: number): Promise<CommercialInvoiceDetail[]> {
+    return this.dataSource
+      .createQueryBuilder(CommercialInvoiceDetail, 'detail')
+      .where('detail.commercial_invoice_key = :invoiceId', { invoiceId })
+      .getMany();
+  }
+
+  /**
+   * Directly extracts explicit vendor identities from corporate registries.
+   */
+  public async getSupplier(supplierKey: number): Promise<SupplierMaster | null> {
+    return this.dataSource
+      .createQueryBuilder(SupplierMaster, 'supplier')
+      .where('supplier.supplier_key = :supplierKey', { supplierKey })
+      .getOne();
+  }
+
+  /**
+   * Resolves un-posted corporate liabilities that match automated approval triggers.
+   */
+  public async getPendingInvoices(): Promise<CommercialInvoice[]> {
+    return this.dataSource
+      .createQueryBuilder(CommercialInvoice, 'invoice')
+      .innerJoin(
+        PaymentWaitingList,
+        'pwl',
+        'pwl.invoice_number = invoice.invoice_number AND pwl.supplier_key = invoice.supplier_key',
+      )
+      .where('invoice.accounting_posted = :postedState', { postedState: 0 })
+      .andWhere('(pwl.deleted = :notDeleted OR pwl.deleted IS NULL)', { notDeleted: false })
+      .andWhere(
+        '(pwl.status = :approvedStatus OR pwl.payment_status = :readyStatus)',
+        {
+          approvedStatus: 'APPROVED',
+          readyStatus: 'READY_FOR_PAYMENT',
+        },
+      )
+      .getMany();
+  }
+
+  /**
+   * Flags downstream sub-ledger tables that corporate liabilities have been structured 
+   * into immutable journal contexts, preventing overlapping double-posting updates.
+   */
+  public async markPosted(invoiceId: number, journalEntryId: number): Promise<void> {
+    this.logger.log(`Securing idempotency boundaries for Invoice: ${invoiceId}. Linking Journal ID: ${journalEntryId}`);
+    
+    await this.dataSource
+      .createQueryBuilder()
+      .update(CommercialInvoice)
+      .set({
+        accounting_posted: 1,
+        accounting_posted_at: () => 'NOW()',
+        journal_entry_id: journalEntryId,
+      })
+      .where('commercial_invoice_key = :invoiceId', { invoiceId })
+      .execute();
+  }
+}
