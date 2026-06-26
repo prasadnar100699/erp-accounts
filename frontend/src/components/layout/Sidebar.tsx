@@ -24,8 +24,8 @@ import {
   DollarSign,
   Users,
   CheckCircle2,
-  ArrowUpLeft,
   Truck,
+  ServerCog,          // ← Accounting Posting Center icon
 } from 'lucide-react';
 import { AppRoute } from '@/types/types';
 
@@ -85,7 +85,6 @@ const NavSection = ({ label, icon, children, defaultOpen = false }: NavSectionPr
 };
 
 export const Sidebar: React.FC = () => {
-
   return (
     <div className="w-64 h-screen bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 flex flex-col shrink-0 transition-colors duration-200">
       {/* Header / Logo */}
@@ -110,16 +109,21 @@ export const Sidebar: React.FC = () => {
               label="General Ledger"
             />
             <NavItem
-              to="/accounting/vouchers"   // ← updated route
+              to="/accounting/vouchers"
               icon={<FileText className="w-4 h-4" />}
-              label="Vouchers"            // ← updated label
+              label="Vouchers"
             />
             <NavItem
               to={AppRoute.FX_REVALUATION}
               icon={<Coins className="w-4 h-4" />}
               label="FX Revaluation"
             />
-            {/* <NavItem to={AppRoute.ACCOUNTING_EVENT_MAPPINGS} icon={<FileText className="w-4 h-4" />} label="Event Mappings" /> */}
+            {/* ── NEW: Accounting Posting Center ── */}
+            <NavItem
+              to="/accounting/posting-center"
+              icon={<ServerCog className="w-4 h-4" />}
+              label="Posting Center"
+            />
           </NavSection>
 
           <NavSection label="AR Receivables" icon={<DollarSign className="w-5 h-5" />} defaultOpen>
@@ -140,13 +144,11 @@ export const Sidebar: React.FC = () => {
               icon={<FileText className="w-4 h-4" />}
               label="Expense Claims"
             />
-
             <NavItem
               to="/expenses/agent-invoices"
               icon={<Truck className="w-4 h-4" />}
               label="Agent Invoices"
             />
-
             <NavItem
               to="/expenses/sti-invoices"
               icon={<Truck className="w-4 h-4" />}
@@ -154,36 +156,27 @@ export const Sidebar: React.FC = () => {
             />
           </NavSection>
 
-          <NavSection
-            label="Reports"
-            icon={<PieChart className="w-5 h-5" />}
-            defaultOpen
-          >
-
+          <NavSection label="Reports" icon={<PieChart className="w-5 h-5" />} defaultOpen>
             <NavItem
               to={AppRoute.TRIAL_BALANCE}
               icon={<Activity className="w-4 h-4" />}
               label="Trial Balance"
             />
-
             <NavItem
               to={AppRoute.PROFIT_LOSS}
               icon={<FileText className="w-4 h-4" />}
               label="Profit & Loss"
             />
-
             <NavItem
               to={AppRoute.BALANCE_SHEET}
               icon={<BookOpen className="w-4 h-4" />}
               label="Balance Sheet"
             />
-
             <NavItem
               to={AppRoute.CASH_FLOW}
               icon={<Repeat className="w-4 h-4" />}
               label="Cash Flow Statement"
             />
-
           </NavSection>
 
           <NavSection label="Integrations" icon={<RefreshCcw className="w-5 h-5" />}>
@@ -208,8 +201,6 @@ export const Sidebar: React.FC = () => {
           <NavItem to={AppRoute.SETTINGS} icon={<Settings className="w-5 h-5" />} label="Settings" />
         </div>
       </div>
-
-
     </div>
   );
 };

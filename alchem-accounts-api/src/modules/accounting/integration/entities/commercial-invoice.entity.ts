@@ -7,10 +7,10 @@ export class CommercialInvoice {
   @PrimaryGeneratedColumn({ type: 'bigint', name: 'commercial_invoice_key' })
   commercial_invoice_key: number;
 
-  @Column({ varchar: true, length: 255, nullable: false } as any)
+  @Column({ type: 'varchar', length: 255, nullable: false })
   invoice_number: string;
 
-  @Column({ date: true, nullable: true } as any)
+  @Column({ type: 'date', nullable: true })
   invoice_date: Date | null;
 
   @Column({ type: 'bigint', name: 'supplier_key', nullable: false })
@@ -19,82 +19,82 @@ export class CommercialInvoice {
   @Column({ type: 'bigint', name: 'sup_prof_inv_key', nullable: false })
   sup_prof_inv_key: number;
 
-  @Column({ int: true, nullable: true } as any)
+  @Column({ type: 'int', nullable: true })
   status: number | null;
 
-  @Column({ varchar: true, length: 255, nullable: false } as any)
+  @Column({ type: 'varchar', length: 255, nullable: false })
   pending_by: string;
 
   @Column({ name: 'linked_document', type: 'boolean', default: false, nullable: false })
   linked_document: boolean;
 
-  @Column({ decimal: true, precision: 19, scale: 4, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
   total_amount: number | null;
 
-  @Column({ decimal: true, precision: 19, scale: 4, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
   tax_amount: number | null;
 
-  @Column({ decimal: true, precision: 19, scale: 4, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
   gross_amount: number | null;
 
-  @Column({ decimal: true, precision: 19, scale: 4, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
   round_off: number | null;
 
-  @Column({ decimal: true, precision: 19, scale: 4, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
   other_charges: number | null;
 
-  @Column({ decimal: true, precision: 19, scale: 2, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 2, nullable: true })
   other_tax_per: number | null;
 
-  @Column({ decimal: true, precision: 19, scale: 4, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
   other_tax_amount: number | null;
 
-  @Column({ decimal: true, precision: 19, scale: 4, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
   round_off_other: number | null;
 
   @Column({ type: 'bigint', name: 'company_key', nullable: false })
   company_key: number;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   shipment_status: string | null;
 
-  @Column({ datetime: true, nullable: true } as any)
+  @Column({ type: 'datetime', nullable: true })
   date_of_order: Date | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   no_of_cartons: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   no_of_pallets: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   pack_narration: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   total_vol: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   total_weight: string | null;
 
   @Column({ type: 'bigint', nullable: true })
   user_key: number | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   other_charges_keys: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   other_charges_amount: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   payment_approval_status: string | null;
 
-  @Column({ smallint: true, nullable: true } as any)
+  @Column({ type: 'smallint', nullable: true })
   payment_list: number | null;
 
   @Column({ name: 'accounting_posted', type: 'smallint', default: 0, nullable: true })
   accounting_posted: number | null;
 
-  @Column({ datetime: true, nullable: true } as any)
+  @Column({ type: 'datetime', nullable: true })
   accounting_posted_at: Date | null;
 
   @Column({ type: 'bigint', nullable: true })

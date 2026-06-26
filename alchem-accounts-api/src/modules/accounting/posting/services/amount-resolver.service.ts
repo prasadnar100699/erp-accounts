@@ -22,17 +22,17 @@ export class AmountResolverService {
   ): Promise<number> {
     let baseAmount = 0;
 
-    // 1. Process Dynamic Field Extraction
-    if (mappingLine.isDynamic || mappingLine.dynamicSource) {
-      baseAmount = this.resolveDynamicAmount(mappingLine, context);
-    } 
-    // 2. Process Static Matrix Configuration (Fixed Amount Overrides)
-    else if (mappingLine.fixedAmount !== null && mappingLine.fixedAmount !== undefined) {
+    // 1. Process Static Matrix Configuration (Fixed Amount Overrides)
+    if (mappingLine.fixedAmount !== null && mappingLine.fixedAmount !== undefined) {
       baseAmount = this.resolveFixedAmount(mappingLine);
-    } 
-    // 3. Process Standard Context Property Resolution
+    }
+    // 2. Prefer explicit source field extraction when provided.
     else if (mappingLine.sourceField) {
       baseAmount = this.resolveFromSourceField(mappingLine, context);
+    }
+    // 3. Fall back to dynamic source extraction when amount resolution is tied to a runtime field.
+    else if (mappingLine.isDynamic && mappingLine.dynamicSource) {
+      baseAmount = this.resolveDynamicAmount(mappingLine, context);
     }
 
     // 4. Apply Mathematical/Directional Modifiers if explicitly defined

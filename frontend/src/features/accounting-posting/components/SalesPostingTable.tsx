@@ -5,7 +5,7 @@ import { EyeOutlined, SyncOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import PostingToolbar from './PostingToolbar';
 import { fetchSalesInvoices, syncSalesInvoice } from '../api/accountingPostingApi';
-import { postingStatusTag } from './PurchasePostingTable';
+import { postingStatusTag } from '../utils/postingUtils';
 import type { SalesInvoice, PostingStatus } from '../types/posting.types';
 
 const { Text } = Typography;
@@ -117,6 +117,8 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
           </Tag>
         ),
       },
+
+      // ── Amount Columns ─────────────────────────────────────
       {
         title: 'Invoice Amount',
         dataIndex: 'invoice_amount',
@@ -124,11 +126,36 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         align: 'right',
         width: 150,
         render: (v: number, row: SalesInvoice) => (
-          <Text style={{ fontFamily: 'monospace' }}>
+          <Text strong style={{ fontFamily: 'monospace' }}>
             {row.currency} {fmt(v)}
           </Text>
         ),
       },
+      {
+        title: 'Net Amount',
+        dataIndex: 'final_amount',
+        key: 'final_amount',
+        align: 'right',
+        width: 150,
+        render: (v: number, row: SalesInvoice) => (
+          <Text style={{ fontFamily: 'monospace', color: '#52c41a' }}>
+            {row.currency} {fmt(v)}
+          </Text>
+        ),
+      },
+      {
+        title: 'Tax Amount',
+        dataIndex: 'tax_amount',
+        key: 'tax_amount',
+        align: 'right',
+        width: 140,
+        render: (v: number, row: SalesInvoice) => (
+          <Text style={{ fontFamily: 'monospace', color: '#fa8c16' }}>
+            {row.currency} {fmt(v)}
+          </Text>
+        ),
+      },
+
       {
         title: 'Posting Status',
         dataIndex: 'posting_status',
@@ -162,8 +189,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         fixed: 'right',
         width: 140,
         render: (_: any, row: SalesInvoice) => {
-          const isPosted =
-            row.posting_status === 'POSTED' || row.posting_status === 'ALREADY_POSTED';
+          const isPosted = row.posting_status === 'POSTED' || row.posting_status === 'ALREADY_POSTED';
           const isFailed = row.posting_status === 'FAILED';
           return (
             <Space size={4}>

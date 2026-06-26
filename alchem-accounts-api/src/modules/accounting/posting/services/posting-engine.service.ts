@@ -7,6 +7,8 @@ import { JournalEntry } from '../../entities/journal-entry.entity';
 import { JournalLine } from '../../entities/journal-line.entity';
 import { PostingContext } from '../interfaces/posting-context.interface';
 import { PostingResult } from '../interfaces/posting-result.interface';
+import { PurchaseRepository } from '../../sync/repositories/purchase.repository';
+import { SalesRepository } from '../../sync/repositories/sales.repository';
 
 @Injectable()
 export class PostingEngineService {
@@ -17,6 +19,8 @@ export class PostingEngineService {
     private readonly eventRepository: AccountingEventRepository,
     private readonly journalBuilderService: JournalBuilderService,
     private readonly postingService: PostingService,
+    private readonly purchaseRepository: PurchaseRepository,  // inventory DB
+    private readonly salesRepository: SalesRepository,        // sales DB
   ) {}
 
   /**
@@ -57,7 +61,7 @@ export class PostingEngineService {
       this.logger.log(`Ledger entry headers and lines created for ID: ${persistedJournal.id}`);
 
       // 3. Process Ledger Post Mutations (Writes GL entries)
-      await this.postingService.postJournal(persistedJournal.id);
+      await this.postingService.postJournalWithManager(persistedJournal.id, queryRunner.manager);
       this.logger.log(`General Ledger records successfully posted for Journal ID: ${persistedJournal.id}`);
 
       // 4. Refactored Integration Extension point: Post-Posting Database Synchronizations
@@ -98,55 +102,51 @@ export class PostingEngineService {
     queryRunner: QueryRunner,
   ): Promise<void> {
     const timestamp = new Date();
-    this.logger.debug(`Executing database tracking post-hooks for Event [${eventCode}], Reference: ${context.reference_id}`);
+    this.logger.debug(`Executing post-posting sync hooks for Event [${eventCode}], Reference: ${context.reference_id}`);
 
     switch (eventCode.toUpperCase().trim()) {
       case 'PURCHASE_INVOICE':
-        // Update operational Procurement database metadata fields via active query execution managers
-        await queryRunner.manager.query(
-          `UPDATE purchase_invoice 
-           SET accounting_posted = 1, journal_entry_id = ?, accounting_posted_at = ? 
-           WHERE id = ?`,
-          [journalEntryId, timestamp, context.reference_id],
+        // commercial_invoice lives in the inventory DB — separate connection,
+        // separate commit, same as the legacy Python implementation.
+        await this.purchaseRepository.markPosted(
+          Number(context.reference_id),
+          journalEntryId,
         );
-        this.logger.log(`Debtor account updated: Finalized purchase invoice ${context.reference_id} tracking fields.`);
+        this.logger.log(`Marked commercial_invoice ${context.reference_id} as posted (inventory DB).`);
         break;
 
       case 'SALES_INVOICE':
-        // Update operational Order Management billing contexts
-        await queryRunner.manager.query(
-          `UPDATE sales_invoice 
-           SET accounting_posted = 1, journal_entry_id = ?, accounting_posted_at = ? 
-           WHERE id = ?`,
-          [journalEntryId, timestamp, context.reference_id],
+        // sales_head lives in the sales DB — separate connection, separate commit.
+        await this.salesRepository.markPosted(
+          Number(context.reference_id),
+          journalEntryId,
         );
-        this.logger.log(`Debtor account updated: Finalized sales invoice ${context.reference_id} tracking fields.`);
+        this.logger.log(`Marked sales_head ${context.reference_id} as posted (sales DB).`);
         break;
 
       case 'SUPPLIER_PAYMENT':
       case 'CUSTOMER_REFUND':
-        await queryRunner.manager.query(
-          `UPDATE payment_voucher 
-           SET posted = 1, voucher_id = ?, posted_at = ? 
-           WHERE id = ?`,
-          [journalEntryId, timestamp, context.reference_id],
+        // TODO: verify real table/columns before wiring this up — do not guess.
+        // The Python implementation for this event hasn't been confirmed yet;
+        // `payment_voucher` / `voucher_id` / `posted_at` were placeholders, not
+        // verified against any `desc` output. Leaving this as a no-op until the
+        // actual source table + DB connection are confirmed (same way
+        // commercial_invoice/sales_head were just fixed).
+        this.logger.warn(
+          `[afterPosting] No verified post-hook implemented yet for event '${eventCode}' (Reference: ${context.reference_id}). Skipping.`,
         );
-        this.logger.log(`Debtor account updated: Finalized payment mapping flags for tracking entry ID ${context.reference_id}.`);
         break;
 
       case 'BANK_RECEIPT':
       case 'CASH_RECEIPT':
-        await queryRunner.manager.query(
-          `UPDATE receipt_voucher 
-           SET posted = 1, voucher_id = ?, posted_at = ? 
-           WHERE id = ?`,
-          [journalEntryId, timestamp, context.reference_id],
+        // TODO: same as above — verify real table/columns before implementing.
+        this.logger.warn(
+          `[afterPosting] No verified post-hook implemented yet for event '${eventCode}' (Reference: ${context.reference_id}). Skipping.`,
         );
-        this.logger.log(`Debtor account updated: Finalized receipt tracking tags for reference target ID ${context.reference_id}.`);
         break;
 
       default:
-        this.logger.debug(`No specialized data syncing script linked to tracking signature: ${eventCode}. Passing hook process.`);
+        this.logger.debug(`No specialized sync hook for event: ${eventCode}.`);
         break;
     }
   }

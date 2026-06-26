@@ -14,12 +14,16 @@ import type {
 
 const BASE = '/api/v1';
 
-// ─── Status / KPIs ──────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------
+// Dashboard Status
+// ---------------------------------------------------------------------
 
 export const fetchPostingStatus = (): Promise<PostingStatusSummary> =>
   axios.get(`${BASE}/accounting/sync/status`).then((r) => r.data);
 
-// ─── Purchase Invoices ───────────────────────────────────────────────────────
+// ---------------------------------------------------------------------
+// PURCHASE
+// ---------------------------------------------------------------------
 
 export interface FetchPurchaseParams {
   skip?: number;
@@ -32,11 +36,27 @@ export interface FetchPurchaseParams {
 }
 
 export const fetchPurchaseInvoices = (
-  params: FetchPurchaseParams,
-): Promise<PaginatedResponse<PurchaseInvoice>> =>
-  axios.get(`${BASE}/accounting/purchase-invoices`, { params }).then((r) => r.data);
+  params: FetchPurchaseParams = {}
+): Promise<PurchaseInvoice[]> =>
+  axios
+    .get(`${BASE}/accounting/sync/purchase/pending`, { params })
+    .then((r) => r.data);
 
-// ─── Sales Invoices ──────────────────────────────────────────────────────────
+export const syncPurchaseInvoice = (
+  invoiceId: number,
+): Promise<SingleSyncResult> =>
+  axios
+    .post(`${BASE}/accounting/sync/purchase/${invoiceId}`)
+    .then((r) => r.data);
+
+export const syncPendingPurchases = (): Promise<BatchSyncResult> =>
+  axios
+    .post(`${BASE}/accounting/sync/purchase/post/pending`)
+    .then((r) => r.data);
+
+// ---------------------------------------------------------------------
+// SALES
+// ---------------------------------------------------------------------
 
 export interface FetchSalesParams {
   skip?: number;
@@ -49,62 +69,40 @@ export interface FetchSalesParams {
 }
 
 export const fetchSalesInvoices = (
-  params: FetchSalesParams,
-): Promise<PaginatedResponse<SalesInvoice>> =>
-  axios.get(`${BASE}/accounting/sales-invoices`, { params }).then((r) => r.data);
-
-// ─── Posting History ─────────────────────────────────────────────────────────
-
-export interface FetchHistoryParams {
-  skip?: number;
-  limit?: number;
-  date_from?: string;
-  date_to?: string;
-  reference_type?: string;
-}
-
-export const fetchPostingHistory = (
-  params: FetchHistoryParams,
-): Promise<PaginatedResponse<PostingHistoryRecord>> =>
-  axios.get(`${BASE}/accounting/posting-history`, { params }).then((r) => r.data);
-
-// ─── Failed Postings ─────────────────────────────────────────────────────────
-
-export const fetchFailedPostings = (params: {
-  skip?: number;
-  limit?: number;
-}): Promise<PaginatedResponse<FailedPosting>> =>
-  axios.get(`${BASE}/accounting/failed-postings`, { params }).then((r) => r.data);
-
-// ─── Posting Details ─────────────────────────────────────────────────────────
-
-export const fetchPostingDetails = (
-  referenceType: 'PURCHASE' | 'SALES',
-  referenceId: number,
-): Promise<PostingDetails> =>
+  params: FetchSalesParams = {}
+): Promise<SalesInvoice[]> =>
   axios
-    .get(`${BASE}/accounting/posting-details`, {
-      params: { reference_type: referenceType, reference_id: referenceId },
-    })
+    .get(`${BASE}/accounting/sync/sales/pending`, { params })
     .then((r) => r.data);
 
-// ─── Single Sync ─────────────────────────────────────────────────────────────
-
-export const syncPurchaseInvoice = (invoiceId: number): Promise<SingleSyncResult> =>
-  axios.post(`${BASE}/accounting/sync/purchase/${invoiceId}`).then((r) => r.data);
-
-export const syncSalesInvoice = (invoiceId: number): Promise<SingleSyncResult> =>
-  axios.post(`${BASE}/accounting/sync/sales/${invoiceId}`).then((r) => r.data);
-
-// ─── Batch Sync ──────────────────────────────────────────────────────────────
-
-export const syncPendingPurchases = (): Promise<BatchSyncResult> =>
-  axios.post(`${BASE}/accounting/sync/purchase/pending`).then((r) => r.data);
+export const syncSalesInvoice = (
+  invoiceId: number,
+): Promise<SingleSyncResult> =>
+  axios
+    .post(`${BASE}/accounting/sync/sales/${invoiceId}`)
+    .then((r) => r.data);
 
 export const syncPendingSales = (): Promise<BatchSyncResult> =>
-  axios.post(`${BASE}/accounting/sync/sales/pending`).then((r) => r.data);
+  axios
+    .post(`${BASE}/accounting/sync/sales/post/pending`)
+    .then((r) => r.data);
 
-// ─── Full Sync ───────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------
+// FULL SYNC + HISTORY
+// ---------------------------------------------------------------------
 
 export const syncEverything = (): Promise<FullSyncResult> =>
   axios.post(`${BASE}/accounting/sync/full`).then((r) => r.data);
+
+// History / Failed / Details (assuming these are in another controller)
+export const fetchPostingHistory = (params?: any) =>
+  axios.get(`${BASE}/journals`, { params }).then((r) => r.data);
+
+export const fetchFailedPostings = (params?: any) =>
+  axios.get(`${BASE}/journals`, { params: { ...params, status: 'FAILED' } }).then((r) => r.data);
+
+export const fetchPostingDetails = (referenceId: number) =>
+  axios.get(`${BASE}/journals/${referenceId}`).then((r) => r.data);
+
+export const fetchSalesInvoiceDetails = (invoiceId: number) =>
+  axios.get(`${BASE}/accounting/sync/sales/${invoiceId}/details`).then(r => r.data);

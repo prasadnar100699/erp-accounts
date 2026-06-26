@@ -15,25 +15,25 @@ export class CommercialInvoiceDetail {
   @Column({ type: 'bigint', name: 'product_key', nullable: false })
   product_key: number;
 
-  @Column({ int: true, nullable: false } as any)
+  @Column({ type: 'int', nullable: false })
   inv_qty: number;
 
-  @Column({ decimal: true, precision: 19, scale: 4, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
   unit_price: number | null;
 
-  @Column({ decimal: true, precision: 19, scale: 4, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
   amount: number | null;
 
-  @Column({ decimal: true, precision: 19, scale: 2, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 2, nullable: true })
   tax_per: number | null;
 
-  @Column({ decimal: true, precision: 19, scale: 4, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
   tax_amount: number | null;
 
-  @Column({ decimal: true, precision: 19, scale: 4, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
   net_amount: number | null;
 
-  @Column({ int: true, nullable: false } as any)
+  @Column({ type: 'int', nullable: false })
   balance_qty: number;
 
   @Column({ name: 'is_dpav', type: 'boolean', nullable: true })
@@ -48,10 +48,10 @@ export class CommercialInvoiceDetail {
   @Column({ name: 'is_reambursible', type: 'boolean', nullable: true })
   is_reambursible: boolean | null;
 
-  @Column({ date: true, nullable: true } as any)
+  @Column({ type: 'date', nullable: true })
   expiry_date: Date | null;
 
-  @Column({ date: true, nullable: true } as any)
+  @Column({ type: 'date', nullable: true })
   manufacture_date: Date | null;
 
   @ManyToOne(() => CommercialInvoice, (invoice) => invoice.details)

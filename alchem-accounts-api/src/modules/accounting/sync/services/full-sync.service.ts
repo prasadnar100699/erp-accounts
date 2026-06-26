@@ -54,6 +54,10 @@ export class FullSyncService {
     return this.purchaseSyncService.syncPendingInvoices();
   }
 
+  public async getPendingPurchaseInvoices() {
+    return this.purchaseSyncService.getPendingInvoices();
+  }
+
   /**
    * @method syncSales
    * @description Triggers the execution stream sequence for outstanding customer/sales invoice vectors.
@@ -176,5 +180,19 @@ export class FullSyncService {
       lastExecutionTime: this.lastGlobalExecutionTimestamp,
       systemStatus: 'HEALTHY',
     };
+  }
+
+  public async getPendingSalesInvoices(params: any = {}) {
+    return this.salesSyncService.getPendingInvoices(params);
+  }
+
+  private getPostingStatus(accountingPosted: any): string {
+    if (accountingPosted === 1) return 'POSTED';
+    if (accountingPosted === null || accountingPosted === 0) return 'PENDING';
+    return 'FAILED';
+  }
+
+  public async getSalesInvoiceDetails(invoiceId: number) {
+    return this.salesSyncService.getInvoiceDetails(invoiceId);
   }
 }
