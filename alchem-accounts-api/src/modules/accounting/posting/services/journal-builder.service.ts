@@ -52,6 +52,7 @@ export class JournalBuilderService {
     for (const lineConfig of mappingLines) {
       const computedAmount = await this.amountResolver.resolveAmount(lineConfig, context);
       if (computedAmount === 0) {
+        this.logger.warn(`Skipping line seq=${lineConfig.sequence} (${lineConfig.dynamicSource ?? lineConfig.sourceField}): resolved amount is 0 — check context field '${lineConfig.sourceField}'`);
         continue;
       }
 
@@ -59,7 +60,8 @@ export class JournalBuilderService {
 
       const journalLine = new JournalLine();
       journalLine.account_id = targetAccount.id;
-      
+      journalLine.line_description = lineConfig.description || context.description || '';  // ← add this
+
       if (lineConfig.entryType === 'DEBIT') {
         journalLine.debit = computedAmount;
         journalLine.credit = 0;
@@ -99,7 +101,10 @@ export class JournalBuilderService {
 
     const journalHeader = new JournalEntry();
     journalHeader.date = transactionDate.toISOString().split('T')[0];
-    journalHeader.description = context.narration || context.description || `Automated calculation for ${event.eventName}`;
+    journalHeader.description = 
+      context.narration || 
+      context.description || 
+      `${event.eventName} - ${context.reference_no || context.invoice_number || context.reference_id}`;
     journalHeader.currency = context.currency || 'USD';
     journalHeader.exchange_rate = context.exchange_rate ? Number(context.exchange_rate) : 1.0000;
     

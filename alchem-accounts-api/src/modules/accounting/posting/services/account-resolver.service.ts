@@ -18,9 +18,17 @@ export class AccountResolverService {
     private readonly customerLedgerService: CustomerLedgerService,
   ) {}
 
-  /**
-   * Main orchestrator to resolve the correct Chart Of Account for a specific mapping line.
-   */
+  public async resolveCustomerOrCash(context: PostingContext): Promise<ChartOfAccount | null> {
+    if (context.client_id || context.customer_id || context.customer_key) {
+      try {
+        return await this.resolveCustomerLedger(context);
+      } catch (e) {
+        this.logger.warn(`Customer resolution failed, falling back to cash: ${e.message}`);
+      }
+    }
+    return await this.resolveCashAccount(context);
+  }
+
   public async resolveAccount(
     mappingLine: AccountingEventMappingLine,
     context: PostingContext,
@@ -29,38 +37,58 @@ export class AccountResolverService {
 
     if (!mappingLine.isDynamic && mappingLine.accountId) {
       account = await this.resolveStaticAccount(mappingLine);
-    } 
-    else if (mappingLine.isDynamic && mappingLine.dynamicSource) {
-      const dynamicSource = mappingLine.dynamicSource.toUpperCase().trim();
+    } else if (mappingLine.isDynamic && mappingLine.dynamicSource) {
+      const rawSource = mappingLine.dynamicSource?.toString().toUpperCase().trim();
 
-      switch (dynamicSource) {
+      switch (rawSource) {
         case 'SUPPLIER_LEDGER':
+        case 'SUPPLIER':
           account = await this.resolveSupplierLedger(context);
           break;
+
         case 'CUSTOMER_LEDGER':
+        case 'CUSTOMER':
           account = await this.resolveCustomerLedger(context);
           break;
+
+        case 'CUSTOMER_OR_CASH':
+        case 'CASH_OR_CUSTOMER':
+          account = await this.resolveCustomerOrCash(context);
+          break;
+
         case 'CASH_ACCOUNT':
+        case 'CASH':
           account = await this.resolveCashAccount(context);
           break;
+
         case 'BANK_ACCOUNT':
+        case 'BANK':
           account = await this.resolveBankAccount(context);
           break;
+
         case 'INVENTORY_ACCOUNT':
+        case 'INVENTORY':
           account = await this.resolveInventoryAccount(context);
           break;
+
         case 'EXPENSE_ACCOUNT':
+        case 'EXPENSE':
           account = await this.resolveExpenseAccount(context);
           break;
+
         case 'REVENUE_ACCOUNT':
+        case 'REVENUE':
           account = await this.resolveRevenueAccount(context);
           break;
+
         case 'TAX_ACCOUNT':
+        case 'TAX':
           account = await this.resolveTaxAccount(context);
           break;
+
         default:
           throw new BadRequestException(
-            `Unsupported dynamic account source strategy: '${mappingLine.dynamicSource}'`,
+            `Unsupported dynamic account source strategy: '${mappingLine.dynamicSource}' (seq ${mappingLine.sequence})`,
           );
       }
     }
@@ -75,20 +103,26 @@ export class AccountResolverService {
     return account;
   }
 
-  public async resolveStaticAccount(mappingLine: AccountingEventMappingLine): Promise<ChartOfAccount | null> {
+  public async resolveStaticAccount(
+    mappingLine: AccountingEventMappingLine,
+  ): Promise<ChartOfAccount | null> {
     if (!mappingLine.accountId) return null;
     return this.coaRepository.findOne({ where: { id: mappingLine.accountId } });
   }
 
   /**
-   * Refactored: Delegates responsibility directly to SupplierLedgerService.
+   * Resolves the supplier payable ledger COA for the given context.
+   * Delegates provisioning to SupplierLedgerService and guards against orphaned mappings
+   * (where supplier_coa_mapping references a COA ID that no longer exists in chart_of_accounts).
    */
-  public async resolveSupplierLedger(context: PostingContext): Promise<ChartOfAccount | null> {
+  public async resolveSupplierLedger(context: PostingContext): Promise<ChartOfAccount> {
     const supplierKey = context.supplier_key || context.supplier_id;
     const companyKey = context.company_key || context.company_id || 0;
 
     if (!supplierKey) {
-      throw new BadRequestException('Dynamic account configuration requires a valid supplier identifier in context.');
+      throw new BadRequestException(
+        'Dynamic account configuration requires a valid supplier identifier in context.',
+      );
     }
 
     const accountId = await this.supplierLedgerService.ensureSupplierLedger(
@@ -96,18 +130,33 @@ export class AccountResolverService {
       Number(companyKey),
     );
 
-    return this.coaRepository.findOne({ where: { id: accountId } });
+    const account = await this.coaRepository.findOne({ where: { id: accountId } });
+
+    if (!account) {
+      throw new BadRequestException(
+        `Supplier ledger mapping for supplier key ${supplierKey} resolved to COA ID ${accountId}, ` +
+        `but no matching account exists in chart_of_accounts. ` +
+        `The supplier_coa_mapping entry may be orphaned. ` +
+        `Delete the stale mapping for supplier_key=${supplierKey} and retry to trigger re-provisioning.`,
+      );
+    }
+
+    return account;
   }
 
   /**
-   * Refactored: Delegates responsibility directly to CustomerLedgerService.
+   * Resolves the customer receivable ledger COA for the given context.
+   * Delegates provisioning to CustomerLedgerService and guards against orphaned mappings
+   * (where customer_coa_mapping references a COA ID that no longer exists in chart_of_accounts).
    */
-  public async resolveCustomerLedger(context: PostingContext): Promise<ChartOfAccount | null> {
+  public async resolveCustomerLedger(context: PostingContext): Promise<ChartOfAccount> {
     const clientId = context.client_id || context.customer_id;
     const companyKey = context.company_key || context.company_id || '0';
 
     if (!clientId) {
-      throw new BadRequestException('Dynamic account configuration requires a valid client/customer identifier in context.');
+      throw new BadRequestException(
+        'Dynamic account configuration requires a valid client/customer identifier in context.',
+      );
     }
 
     const accountId = await this.customerLedgerService.ensureCustomerLedger(
@@ -115,7 +164,18 @@ export class AccountResolverService {
       String(companyKey),
     );
 
-    return this.coaRepository.findOne({ where: { id: accountId } });
+    const account = await this.coaRepository.findOne({ where: { id: accountId } });
+
+    if (!account) {
+      throw new BadRequestException(
+        `Customer ledger mapping for client ID ${clientId} resolved to COA ID ${accountId}, ` +
+        `but no matching account exists in chart_of_accounts. ` +
+        `The customer_coa_mapping entry may be orphaned. ` +
+        `Delete the stale mapping for client_id=${clientId} and retry to trigger re-provisioning.`,
+      );
+    }
+
+    return account;
   }
 
   public async resolveCashAccount(context: PostingContext): Promise<ChartOfAccount | null> {
@@ -144,23 +204,36 @@ export class AccountResolverService {
 
   public validatePostingAccount(account: ChartOfAccount): void {
     if (!account) {
-      throw new BadRequestException('Posting operation aborted: Target Chart of Account does not exist.');
+      throw new BadRequestException(
+        'Posting operation aborted: Target Chart of Account does not exist.',
+      );
     }
     if (!account.is_active) {
-      throw new BadRequestException(`Posting operation aborted: Account [${account.code}] '${account.name}' is inactive.`);
+      throw new BadRequestException(
+        `Posting operation aborted: Account [${account.code}] '${account.name}' is inactive.`,
+      );
     }
     if (!account.allow_posting) {
-      throw new BadRequestException(`Posting operation aborted: Direct journals are forbidden on control account [${account.code}].`);
+      throw new BadRequestException(
+        `Posting operation aborted: Direct journals are forbidden on control account [${account.code}].`,
+      );
     }
     if (account.is_group) {
-      throw new BadRequestException(`Posting operation aborted: Account [${account.code}] is a summary group node.`);
+      throw new BadRequestException(
+        `Posting operation aborted: Account [${account.code}] is a summary group node.`,
+      );
     }
   }
 
-  private async resolveFallbackByContextField(context: PostingContext, fieldKey: string): Promise<ChartOfAccount | null> {
+  private async resolveFallbackByContextField(
+    context: PostingContext,
+    fieldKey: string,
+  ): Promise<ChartOfAccount | null> {
     const targetAccountId = context[fieldKey];
     if (!targetAccountId) {
-      this.logger.debug(`Dynamic path requested parameter field '${fieldKey}' but it was omitted from context.`);
+      this.logger.debug(
+        `Dynamic path requested parameter field '${fieldKey}' but it was omitted from context.`,
+      );
       return null;
     }
     return this.coaRepository.findOne({ where: { id: Number(targetAccountId) } });

@@ -15,15 +15,13 @@ import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { useAuth } from '../context/AuthContext';
 import { AppRoute } from '../types/types';
 
-
-
-// Global QueryClient - exported for use in other components
+// Global QueryClient
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: 1,
-      staleTime: 5 * 60 * 1000,   // 5 minutes
-      gcTime: 10 * 60 * 1000,     // 10 minutes
+      staleTime: 5 * 60 * 1000,
+      gcTime: 10 * 60 * 1000,
     },
   },
 });
@@ -33,14 +31,12 @@ const NotFound = () => (
   <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
     <div className="text-center px-4">
       <h1 className="text-6xl md:text-8xl font-bold text-gray-800 dark:text-gray-100">404</h1>
-      <p className="mt-6 text-xl md:text-2xl text-gray-600 dark:text-gray-400">
-        Page not found
-      </p>
+      <p className="mt-6 text-xl md:text-2xl text-gray-600 dark:text-gray-400">Page not found</p>
       <p className="mt-3 text-gray-500 dark:text-gray-500 mb-8">
         The page you're looking for doesn't exist or has been moved.
       </p>
       <button
-        onClick={() => window.location.href = AppRoute.DASHBOARD}
+        onClick={() => (window.location.href = AppRoute.DASHBOARD)}
         className="px-8 py-3 bg-indigo-600 text-white font-medium rounded-lg hover:bg-indigo-700 transition shadow-md"
       >
         Return to Dashboard
@@ -49,42 +45,46 @@ const NotFound = () => (
   </div>
 );
 
-// Lazy-loaded pages
-const Dashboard                   = lazy(() => import('../features/dashboard/Dashboard'));
-const ChartOfAccounts             = lazy(() => import('../features/chart-of-accounts/ChartOfAccounts'));
-const GeneralLedger               = lazy(() => import('../features/general-ledger/GeneralLedger'));
-const VouchersList                = lazy(() => import('../features/general-ledger/VouchersList'));     // ← CHANGED
-const NewJournalVoucher           = lazy(() => import('../features/general-ledger/vouchers/NewJournalVoucher'));
+// ─── Lazy-loaded pages ────────────────────────────────────────────────────────
 
-// Placeholder / future voucher creation pages (implement in next phases)
-const NewReceiptVoucher           = lazy(() => import('../features/general-ledger/vouchers/NewReceiptVoucher'));     // or same folder
-const NewPaymentVoucher           = lazy(() => import('../features/general-ledger/vouchers/NewPaymentVoucher'));
-const ContraVoucher            = lazy(() =>   import('../features/general-ledger/vouchers/ContraVoucher'));
+const Dashboard                 = lazy(() => import('../features/dashboard/Dashboard'));
+const ChartOfAccounts           = lazy(() => import('../features/chart-of-accounts/ChartOfAccounts'));
+const GeneralLedger             = lazy(() => import('../features/general-ledger/GeneralLedger'));
+const VouchersList              = lazy(() => import('../features/general-ledger/VouchersList'));
+const NewJournalVoucher         = lazy(() => import('../features/general-ledger/vouchers/NewJournalVoucher'));
+const NewReceiptVoucher         = lazy(() => import('../features/general-ledger/vouchers/NewReceiptVoucher'));
+const NewPaymentVoucher         = lazy(() => import('../features/general-ledger/vouchers/NewPaymentVoucher'));
+const ContraVoucher             = lazy(() => import('../features/general-ledger/vouchers/ContraVoucher'));
+const FXRevaluation             = lazy(() => import('../features/fx-revaluation/FXRevaluation'));
 
-const FXRevaluation               = lazy(() => import('../features/fx-revaluation/FXRevaluation'));
-const ARReceipts                  = lazy(() => import('../features/ar/Receipts'));
-const ARClientsPage               = lazy(() => import('../features/ar/ARClientsPage'));
-const ARCustomerDetails           = lazy(() => import('../features/ar/ARCustomerDetails'));
-const ARAgingPage                 = lazy(() => import('../features/ar/ARAgingPage'));
-const Suppliers                   = lazy(() => import('../features/ap/Suppliers'));
-const SupplierDetail              = lazy(() => import('../features/ap/SupplierDetail'));
-const APAging                     = lazy(() => import('../features/ap/APAging'));
-const TrialBalance                = lazy(() => import('../features/reports/TrialBalance'));
-const SyncActions                 = lazy(() => import('../features/integrations/SyncActions'));
-const SyncLogs                    = lazy(() => import('../features/integrations/SyncLogs'));
-const AuditTrail                  = lazy(() => import('../features/audit/AuditTrail'));
-const Settings                    = lazy(() => import('../features/settings/Settings'));
-const AccountingEventConfig       = lazy(() => import('../features/accounting/AccountingEventConfig'));
-const SupplierPayments            = lazy(() => import('../features/ap/SupplierPayments'));
-const AddPayment                  = lazy(() => import('../features/ap/AddPayment'));
-const SuppliersPaymentRequest     = lazy(() => import('../features/approval-request/SuppliersPaymentRequest'));
-const ExpensePaymentRequest       = lazy(() => import('../features/approval-request/ExpensePaymentRequest'));
-const AgentInvoices               = lazy(() => import('../features/expenses/AgentInvoices'));
-const STIInvoices                 = lazy(() => import('../features/expenses/STIInvoices'));
-const EmployeePaymentRequest      = lazy(() => import('../features/approval-request/EmployeePaymentRequest'));
-const ProfitAndLoss               = lazy(() => import('../features/reports/ProfitAndLoss'));
-const BalanceSheet                = lazy(() => import('../features/reports/BalanceSheet'));
-const CashFlowStatement           = lazy(() => import('../features/reports/CashFlowStatement'));
+// ── NEW ──
+const AccountingPostingCenter   = lazy(() => import('../features/accounting-posting/AccountingPostingCenter'));
+
+const ARReceipts                = lazy(() => import('../features/ar/Receipts'));
+const ARClientsPage             = lazy(() => import('../features/ar/ARClientsPage'));
+const ARCustomerDetails         = lazy(() => import('../features/ar/ARCustomerDetails'));
+const ARAgingPage               = lazy(() => import('../features/ar/ARAgingPage'));
+const Suppliers                 = lazy(() => import('../features/ap/Suppliers'));
+const SupplierDetail            = lazy(() => import('../features/ap/SupplierDetail'));
+const APAging                   = lazy(() => import('../features/ap/APAging'));
+const TrialBalance              = lazy(() => import('../features/reports/TrialBalance'));
+const SyncActions               = lazy(() => import('../features/integrations/SyncActions'));
+const SyncLogs                  = lazy(() => import('../features/integrations/SyncLogs'));
+const AuditTrail                = lazy(() => import('../features/audit/AuditTrail'));
+const Settings                  = lazy(() => import('../features/settings/Settings'));
+const AccountingEventConfig     = lazy(() => import('../features/accounting/AccountingEventConfig'));
+const SupplierPayments          = lazy(() => import('../features/ap/SupplierPayments'));
+const AddPayment                = lazy(() => import('../features/ap/AddPayment'));
+const SuppliersPaymentRequest   = lazy(() => import('../features/approval-request/SuppliersPaymentRequest'));
+const ExpensePaymentRequest     = lazy(() => import('../features/approval-request/ExpensePaymentRequest'));
+const AgentInvoices             = lazy(() => import('../features/expenses/AgentInvoices'));
+const STIInvoices               = lazy(() => import('../features/expenses/STIInvoices'));
+const EmployeePaymentRequest    = lazy(() => import('../features/approval-request/EmployeePaymentRequest'));
+const ProfitAndLoss             = lazy(() => import('../features/reports/ProfitAndLoss'));
+const BalanceSheet              = lazy(() => import('../features/reports/BalanceSheet'));
+const CashFlowStatement         = lazy(() => import('../features/reports/CashFlowStatement'));
+
+// ─── App ──────────────────────────────────────────────────────────────────────
 
 const App: React.FC = () => {
   const { isAuthenticated, isAuthReady } = useAuth();
@@ -133,80 +133,76 @@ const App: React.FC = () => {
 
           {/* Protected routes – all wrapped in Layout */}
           <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>
-            {/* Root redirect to dashboard */}
             <Route path="/" element={<Navigate to={AppRoute.DASHBOARD} replace />} />
 
             {/* Dashboard */}
             <Route path={AppRoute.DASHBOARD} element={<Dashboard />} />
 
-            {/* Accounting */}
+            {/* ── Accounting ──────────────────────────────────────────────── */}
             <Route path="/accounting">
-              <Route path="coa" element={<ChartOfAccounts />} />
-              <Route path="ledger" element={<GeneralLedger />} />
+              <Route path="coa"              element={<ChartOfAccounts />} />
+              <Route path="ledger"           element={<GeneralLedger />} />
+              <Route path="vouchers/*"       element={<VouchersList />} />
+              <Route path="fx-revaluation"   element={<FXRevaluation />} />
+              <Route path="events"           element={<AccountingEventConfig />} />
+              <Route path="event-mappings"   element={<AccountingEventConfig />} />
 
-              {/* ─── UPDATED: journals → vouchers ─── */}
-              <Route path="vouchers/*" element={<VouchersList />} />
-
-              <Route path="fx-revaluation" element={<FXRevaluation />} />
-              <Route path="events" element={<AccountingEventConfig />} />
-              <Route path="event-mappings" element={<AccountingEventConfig />} />
+              {/* ── NEW: Accounting Posting Center ── */}
+              <Route path="posting-center"   element={<AccountingPostingCenter />} />
             </Route>
 
-            {/* Receivables – all under /receivables/ */}
+            {/* ── Receivables ─────────────────────────────────────────────── */}
             <Route path="/receivables">
-              <Route path="customers" element={<ARClientsPage />} />
-              <Route path="customers/:id" element={<ARCustomerDetails />} />
-              <Route path="receipts" element={<ARReceipts />} />
-              {/* <Route path="receipts/:id" element={<ReceiptDetail />} /> */}
-              <Route path="aging" element={<ARAgingPage />} />
+              <Route path="customers"        element={<ARClientsPage />} />
+              <Route path="customers/:id"    element={<ARCustomerDetails />} />
+              <Route path="receipts"         element={<ARReceipts />} />
+              <Route path="aging"            element={<ARAgingPage />} />
             </Route>
 
-            {/* Payables */}
+            {/* ── Payables ────────────────────────────────────────────────── */}
             <Route path="/payables">
-              <Route path="suppliers" element={<Suppliers />} />
-              <Route path="suppliers/:id" element={<SupplierDetail />} />
-              <Route path="payments" element={<SupplierPayments />} />
+              <Route path="suppliers"        element={<Suppliers />} />
+              <Route path="suppliers/:id"    element={<SupplierDetail />} />
+              <Route path="payments"         element={<SupplierPayments />} />
               <Route path="payments/:id/add" element={<AddPayment />} />
-              <Route path="aging" element={<APAging />} />
-              {/* Add supplier-invoice-aging if needed */}
+              <Route path="aging"            element={<APAging />} />
             </Route>
 
-
-            {/* Reports */}
+            {/* ── Reports ─────────────────────────────────────────────────── */}
             <Route path="/reports">
-              <Route path="trial-balance" element={<TrialBalance />} />
-              <Route path="profit-loss" element={<ProfitAndLoss />} />
-              <Route path="balance-sheet" element={<BalanceSheet/>} />
-              <Route path="cash-flow" element={<CashFlowStatement />} />
+              <Route path="trial-balance"    element={<TrialBalance />} />
+              <Route path="profit-loss"      element={<ProfitAndLoss />} />
+              <Route path="balance-sheet"    element={<BalanceSheet />} />
+              <Route path="cash-flow"        element={<CashFlowStatement />} />
             </Route>
 
-            {/* Integrations */}
+            {/* ── Integrations ────────────────────────────────────────────── */}
             <Route path="/integrations">
-              <Route path="sync-sales" element={<SyncActions module="Sales Invoices" />} />
-              <Route path="sync-purchase" element={<SyncActions module="Purchase Bills" />} />
-              <Route path="sync/logs" element={<SyncLogs />} />
+              <Route path="sync-sales"       element={<SyncActions module="Sales Invoices" />} />
+              <Route path="sync-purchase"    element={<SyncActions module="Purchase Bills" />} />
+              <Route path="sync/logs"        element={<SyncLogs />} />
             </Route>
 
-            {/* Approval Requests */}
+            {/* ── Approval Requests ───────────────────────────────────────── */}
             <Route path="/approval-requests">
-              <Route path="suppliers" element={<SuppliersPaymentRequest />} />
-              <Route path="expenses" element={<ExpensePaymentRequest />} />
-              <Route path="employees" element={<EmployeePaymentRequest />} />
-            </Route>
-            
-            {/* Expenses */}
-            <Route path="/expenses">
-              <Route path="agent-invoices" element={<AgentInvoices />} />
-              <Route path="sti-invoices" element={<STIInvoices />} />
+              <Route path="suppliers"        element={<SuppliersPaymentRequest />} />
+              <Route path="expenses"         element={<ExpensePaymentRequest />} />
+              <Route path="employees"        element={<EmployeePaymentRequest />} />
             </Route>
 
-            {/* System */}
-            <Route path={AppRoute.AUDIT_TRAIL} element={<AuditTrail />} />
-            <Route path={AppRoute.SETTINGS} element={<Settings />} />
-            <Route path="/settings/fiscal-periods" element={<Settings />} />
+            {/* ── Expenses ────────────────────────────────────────────────── */}
+            <Route path="/expenses">
+              <Route path="agent-invoices"   element={<AgentInvoices />} />
+              <Route path="sti-invoices"     element={<STIInvoices />} />
+            </Route>
+
+            {/* ── System ──────────────────────────────────────────────────── */}
+            <Route path={AppRoute.AUDIT_TRAIL}      element={<AuditTrail />} />
+            <Route path={AppRoute.SETTINGS}          element={<Settings />} />
+            <Route path="/settings/fiscal-periods"   element={<Settings />} />
           </Route>
 
-          {/* Catch-all 404 */}
+          {/* 404 */}
           <Route path="*" element={<NotFound />} />
         </Routes>
 

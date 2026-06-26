@@ -6,25 +6,25 @@ export class SupplierMaster {
   @PrimaryGeneratedColumn({ type: 'bigint', name: 'supplier_key' })
   supplier_key: number;
 
-  @Column({ varchar: true, length: 255, nullable: false } as any)
+  @Column({ type: 'varchar', length: 255, nullable: false })
   supplier_name: string;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   supplier_code: string | null;
 
   @Column({ type: 'bigint', default: 0, nullable: true })
   department_key: number | null;
 
-  @Column({ varchar: true, length: 255, unique: true, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, unique: true, nullable: true })
   abbreviation: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: false } as any)
+  @Column({ type: 'varchar', length: 255, nullable: false })
   supplier_type: string;
 
-  @Column({ varchar: true, length: 255, nullable: false } as any)
+  @Column({ type: 'varchar', length: 255, nullable: false })
   supplier_category: string;
 
-  @Column({ varchar: true, length: 255, default: 0, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, default: '0', nullable: true })
   supplier_group_key: string | null;
 
   @Column({ type: 'bigint', nullable: false })
@@ -39,19 +39,19 @@ export class SupplierMaster {
   @Column({ name: 'is_multiple_branches', type: 'boolean', default: false, nullable: true })
   is_multiple_branches: boolean | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   supplier_address: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   tax_number: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   nif_business_reg_no: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   tax_id_details: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: false } as any)
+  @Column({ type: 'varchar', length: 255, nullable: false })
   supplier_currency: string;
 
   @Column({ type: 'bigint', default: 0, nullable: true })
@@ -63,52 +63,52 @@ export class SupplierMaster {
   @Column({ varchar: true, length: 255, nullable: false } as any)
   contract_signed_status: string;
 
-  @Column({ date: true, nullable: true } as any)
+  @Column({ type: 'date', nullable: true })
   contract_signed_dte: Date | null;
 
-  @Column({ date: true, nullable: true } as any)
+  @Column({ type: 'date', nullable: true })
   expiry_date: Date | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   contract_remark: string | null;
 
   @Column({ type: 'bigint', default: 0, nullable: true })
   doc_type_key: number | null;
 
-  @Column({ date: true, nullable: true } as any)
+  @Column({ type: 'date', nullable: true })
   doc_created_date: Date | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   doc_id_no: string | null;
 
-  @Column({ date: true, nullable: true } as any)
+  @Column({ type: 'date', nullable: true })
   doc_validity_date: Date | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   doc_owner: string | null;
 
-  @Column({ int: true, default: 0, nullable: true } as any)
+  @Column({ type: 'int', default: 0, nullable: true })
   alert_days: number | null;
 
   @Column({ type: 'bigint', nullable: false })
   company_key: number;
 
-  @Column({ smallint: true, default: 1, nullable: true } as any)
+  @Column({ type: 'smallint', default: 1, nullable: true })
   active_status: number | null;
 
-  @Column({ smallint: true, default: 0, nullable: true } as any)
+  @Column({ type: 'smallint', default: 0, nullable: true })
   is_delete: number | null;
 
-  @Column({ timestamp: true, nullable: true, default: () => 'CURRENT_TIMESTAMP' } as any)
+  @Column({ type: 'timestamp', nullable: true, default: () => 'CURRENT_TIMESTAMP' })
   created_dt: Date | null;
 
-  @Column({ timestamp: true, nullable: true, default: () => 'CURRENT_TIMESTAMP' } as any)
+  @Column({ type: 'timestamp', nullable: true, default: () => 'CURRENT_TIMESTAMP' })
   updated_dt: Date | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   contract_type: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   nick_name: string | null;
 
   @OneToMany(() => CommercialInvoice, (invoice) => invoice.supplier)

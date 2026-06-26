@@ -9,14 +9,16 @@ import { SalesRepository } from '../repositories/sales.repository';
 import { CustomerLedgerService } from '../../posting/services/customer-ledger.service';
 import { EventPostingService } from '../../posting/services/event-posting.service';
 import { SalesHead as SalesInvoice } from '../../integration/entities/sales-head.entity';
+import { PostingContext } from '../../posting/interfaces/posting-context.interface';
 import { ObjectLiteral } from 'typeorm';
 
 export interface SyncResult {
   invoiceId: number;
   invoiceNo: string | null;
-  status: 'SUCCESS' | 'FAILED';
+  status: 'SUCCESS' | 'SKIPPED' | 'FAILED';
   journalEntryId?: number;
   error?: string;
+  reason?: string;
 }
 
 export interface BulkSyncSummary {
@@ -36,41 +38,40 @@ export class SalesSyncService {
     private readonly eventPostingService: EventPostingService,
   ) {}
 
-  /**
-   * @method syncInvoice
-   * @description Orchestrates the isolated lifecycle sync pipeline for a specific sales invoice.
-   * @param invoiceId Primary technical transaction row record index lookups
-   */
+  // ==================== LISTING ====================
+
+  public async getPendingInvoices(params: any = {}) {
+    return this.salesRepository.getPendingInvoices(params);
+  }
+
+  public async getPendingCount(): Promise<number> {
+    return this.salesRepository.getPendingCount();
+  }
+
+  // ==================== SYNC METHODS ====================
+
   public async syncInvoice(invoiceId: number): Promise<SyncResult> {
     this.logger.log(`Initiating accounting module ledger synchronization for Invoice ID: ${invoiceId}`);
 
     try {
-      // 1. Data Aggregation Step Layers
       const invoice = await this.salesRepository.getInvoice(invoiceId);
       const lines = await this.salesRepository.getInvoiceLines(invoiceId);
-      const customer = await this.salesRepository.getCustomer(Number(invoice.clientId));
 
-      // 2. Structural Schema Invariant Assessment
       this.validateInvoice(invoice, lines);
 
-      // 3. Subsidiary Ledger Target Isolation Gateway
-      const customerLedgerAccountId = await this.customerLedgerService.ensureCustomerLedger(
+      await this.customerLedgerService.ensureCustomerLedger(
         Number(invoice.clientId),
         String(invoice.companyKey),
       );
 
-      // 4. Transform Payload Mapping Context
-      const postingContext = this.buildPostingContext(invoice, lines, customerLedgerAccountId);
+      const postingContext = this.buildPostingContext(invoice, lines);
 
-      // 5. Post to Core Ledger Processing Engine
-      // 5. Post to Core Ledger Processing Engine
       const operationalPostingResult = await this.eventPostingService.postSalesInvoice(postingContext);
 
       if (!operationalPostingResult?.journalEntryId) {
-      throw new Error(`Accounting Core Engine Error: No journal entry id returned for invoice ${invoiceId}`);
+        throw new Error(`Accounting Core Engine Error: No journal entry id returned for invoice ${invoiceId}`);
       }
 
-      // 6. Update Source Sales Registers using a guaranteed number
       await this.salesRepository.markPosted(invoiceId, operationalPostingResult.journalEntryId);
 
       this.logger.log(`Successfully synchronized Invoice ID: ${invoiceId} to Ledger Account.`);
@@ -81,11 +82,10 @@ export class SalesSyncService {
         journalEntryId: operationalPostingResult.journalEntryId,
       };
 
-    } catch (error) {
+    } catch (error: any) {
       const exceptionMessage = error.message || 'Unknown integration mapping pipeline error context';
-      this.logger.error(`Failed to complete structural accounting synchronization for Invoice ID: ${invoiceId}. Error: ${exceptionMessage}`, error.stack);
-      
-      // Update data source with the tracking exceptions logs payload context
+      this.logger.error(`Failed to complete structural accounting synchronization for Invoice ID: ${invoiceId}. Error: ${exceptionMessage}`);
+
       await this.salesRepository.markFailed(invoiceId, exceptionMessage);
 
       return {
@@ -97,15 +97,13 @@ export class SalesSyncService {
     }
   }
 
-  /**
-   * @method syncPendingInvoices
-   * @description Fetches all approved untransferred sales items, looping processes into transactional buffers.
-   */
   public async syncPendingInvoices(): Promise<BulkSyncSummary> {
     this.logger.log('Starting execution sweep sequence tracking pending sales entries...');
-    const pendingInvoices = await this.salesRepository.getPendingInvoices();
-    const results: SyncResult[] = [];
 
+    // Use getAllPendingInvoices() for batch sync (returns plain array)
+    const pendingInvoices = await this.salesRepository.getAllPendingInvoices();
+
+    const results: SyncResult[] = [];
     let successCount = 0;
     let failedCount = 0;
 
@@ -113,11 +111,8 @@ export class SalesSyncService {
       const executionOutcome = await this.syncInvoice(invoice.salesInvId);
       results.push(executionOutcome);
 
-      if (executionOutcome.status === 'SUCCESS') {
-        successCount++;
-      } else {
-        failedCount++;
-      }
+      if (executionOutcome.status === 'SUCCESS') successCount++;
+      else failedCount++;
     }
 
     return {
@@ -128,10 +123,6 @@ export class SalesSyncService {
     };
   }
 
-  /**
-   * @method syncInvoiceByNumber
-   * @description Resolves an issue trace using natural semantic invoice identity tracking tokens.
-   */
   public async syncInvoiceByNumber(invoiceNumber: string): Promise<SyncResult> {
     this.logger.log(`Resolving invoice synchronization query tracking code sequence: ${invoiceNumber}`);
     const invoice = await this.salesRepository.getInvoiceByNumber(invoiceNumber);
@@ -143,71 +134,118 @@ export class SalesSyncService {
     return this.syncInvoice(invoice.salesInvId);
   }
 
-  /**
-   * @method buildPostingContext
-   * @description Maps heterogeneous sales entities structurally into unified canonical journal ledger templates.
-   */
+  public async getInvoiceDetails(invoiceId: number) {
+    const invoice = await this.salesRepository.getInvoiceDetails(invoiceId);
+
+    if (!invoice) {
+      throw new NotFoundException(`Invoice ${invoiceId} not found`);
+    }
+
+    const totalAmount = Number(invoice.total_amount);
+    const netAmount = Number(invoice.net_amount);
+    const taxAmount = Number(invoice.tax_amount);
+
+    return {
+      invoice: {
+        invoice_id: invoice.invoice_id,
+        invoice_no: invoice.invoice_no,
+        invoice_date: invoice.invoice_date,
+        customer_name: invoice.customer_name,
+        client_id: invoice.client_id,
+        company_key: invoice.company_key,
+        total_amount: totalAmount,
+        net_amount: netAmount,
+        tax_amount: taxAmount,
+        posting_status:
+          invoice.accounting_posted === 1 ? 'POSTED' : 'PENDING',
+      },
+      accountingPreview: [
+        {
+          entry_type: 'DEBIT',
+          account: 'Customer / Accounts Receivable',
+          amount: totalAmount,
+          description: `Receivable from ${invoice.customer_name}`,
+        },
+        {
+          entry_type: 'CREDIT',
+          account: 'Output Tax (TVA)',
+          amount: taxAmount,
+          description: 'Output Tax Payable',
+        },
+        {
+          entry_type: 'CREDIT',
+          account: 'Sales Revenue',
+          amount: netAmount,
+          description: 'Sales Income / Revenue',
+        },
+      ],
+      totals: {
+        totalDebit: totalAmount,
+        totalCredit: netAmount + taxAmount,
+        isBalanced: Math.abs(totalAmount - (netAmount + taxAmount)) < 1,
+      },
+    };
+  }
+
+  // ==================== PRIVATE HELPERS ====================
+
   private buildPostingContext(
     invoice: SalesInvoice,
     lines: ObjectLiteral[],
-    customerLedgerAccountId: number,
-  ): any {
+  ): PostingContext {
     this.logger.debug(`Structuring analytical accounting map layout context for Invoice ID: ${invoice.salesInvId}`);
+
+    const totalAmount = Number(invoice.finalTotal ?? 0);
+    const netAmount = Number(invoice.finalAmount ?? 0);
+    const taxAmount = Number(invoice.taxAmount ?? 0);
 
     return {
       reference_id: invoice.salesInvId,
       reference_no: invoice.salesInvNo,
       invoice_number: invoice.salesInvNo,
-      invoice_date: invoice.invoiceDate,
-      company_id: invoice.companyKey,
-      branch_id: invoice.warehouseId, // Links local physical warehouse indices to regional analytical balancing components
+      invoice_date: invoice.invoiceDate ?? undefined,
+      company_id: Number(invoice.companyKey),
+      company_key: invoice.companyKey,
+      branch_id: invoice.warehouseId,
       client_id: invoice.clientId,
-      customer_ledger_account_id: customerLedgerAccountId,
-      currency: 'USD', // Normalizes localized currencies safely to transaction system defaults
+
+      total_amount: totalAmount,
+      net_amount: netAmount,
+      tax_amount: taxAmount,
+
+      currency: 'USD',
       exchange_rate: 1.0000,
-      gross_amount: Number(invoice.finalAmount),
-      tax_amount: Number(invoice.taxAmount),
-      net_amount: Number(invoice.finalTotal),
-      voucher_type: 'SALES_INVOICE',
-      description: invoice.note || 'Automated remote ledger integration entry.',
-      narration: `Sales execution row for invoice transaction tracking reference: ${invoice.salesInvNo}`,
-      invoice_lines: lines.map((line) => ({
-        line_id: line.id || line.sales_inv_detail_id,
-        item_id: line.item_id || line.product_id,
-        quantity: Number(line.qty || line.quantity || 0),
-        unit_price: Number(line.rate || line.unit_price || 0),
-        gross_amount: Number(line.amount || line.gross_amount || 0),
-        tax_amount: Number(line.tax_amount || 0),
-        net_amount: Number(line.net_amount || line.final_amount || 0),
-        department_id: line.department_id || invoice.departmentId,
-      })),
-    };
+
+      description: `Sales Invoice - ${invoice.salesInvNo}`,
+      narration: `Sales Invoice - ${invoice.salesInvNo}`,
+
+      invoice_lines: lines.length > 0
+        ? lines.map((line) => ({
+            line_id: line.id || line.sales_inv_detail_id,
+            item_id: line.item_id || line.product_id,
+            quantity: Number(line.qty || line.quantity || 0),
+            unit_price: Number(line.rate || line.unit_price || 0),
+            gross_amount: Number(line.amount || line.gross_amount || 0),
+            tax_amount: Number(line.tax_amount || 0),
+            net_amount: Number(line.net_amount || line.final_amount || 0),
+            department_id: line.department_id || invoice.departmentId,
+          }))
+        : [],
+    } as PostingContext;
   }
 
-  /**
-   * @method validateInvoice
-   * @description Hard-stops the execution frame pipeline sequence if structurally non-compliant invoices are fed.
-   */
   private validateInvoice(invoice: SalesInvoice, lines: ObjectLiteral[]): void {
     if (invoice.accountingPosted === 1) {
-      throw new ConflictException(`Data State Guard Conflict: Invoice context matching ID ${invoice.salesInvId} is already marked synced.`);
+      throw new ConflictException(
+        `Data State Guard Conflict: Invoice context matching ID ${invoice.salesInvId} is already marked synced.`,
+      );
     }
 
-    if (!lines || lines.length === 0) {
-      throw new BadRequestException(`Structural Integrity Exception: Invoice instance ${invoice.salesInvId} possesses 0 listed product detail sequences.`);
+    const totalAmount = Number(invoice.finalTotal ?? 0);
+    if (totalAmount <= 0) {
+      throw new BadRequestException(
+        `Financial Valuation Domain Fault: Invoice ${invoice.salesInvId} final_total is ${totalAmount} — must exceed zero to post.`,
+      );
     }
-
-    const calculatedGrossValue = Number(invoice.finalAmount || 0);
-    if (calculatedGrossValue <= 0) {
-      throw new BadRequestException(`Financial Valuation Domain Fault: Calculated invoice parameters values (${calculatedGrossValue}) must exceed absolute zero.`);
-    }
-  }
-
-  /**
-   * @method getPendingCount
-   * @description Exposes aggregate transaction metrics balances transparently.
-   */
-  public async getPendingCount(): Promise<number> {
-    return this.salesRepository.getPendingCount();
   }
 }

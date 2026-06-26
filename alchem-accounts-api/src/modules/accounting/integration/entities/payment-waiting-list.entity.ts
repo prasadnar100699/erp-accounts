@@ -5,10 +5,10 @@ export class PaymentWaitingList {
   @PrimaryGeneratedColumn({ type: 'bigint', name: 'payment_waiting_id' })
   payment_waiting_id: number;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   against_type: string | null;
 
-  @Column({ decimal: true, precision: 19, scale: 2, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 2, nullable: true })
   amount_need_to_pay: number | null;
 
   @Column({ type: 'bigint', nullable: true })
@@ -20,70 +20,70 @@ export class PaymentWaitingList {
   @Column({ type: 'bigint', nullable: true })
   company_key: number | null;
 
-  @Column({ datetime: true, nullable: true } as any)
+  @Column({ type: 'datetime', nullable: true })
   created_at: Date | null;
 
-  @Column({ decimal: true, precision: 19, scale: 2, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 2, nullable: true })
   credit_amount: number | null;
 
   @Column({ name: 'deleted', type: 'boolean', nullable: true })
   deleted: boolean | null;
 
-  @Column({ datetime: true, nullable: true } as any)
+  @Column({ type: 'datetime', nullable: true })
   invoice_date: Date | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   invoice_number: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   license_number: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   order_for: string | null;
 
-  @Column({ decimal: true, precision: 19, scale: 2, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 2, nullable: true })
   partial_paid_amount: number | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   payment_terms: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   remark: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   status: string | null;
 
   @Column({ type: 'bigint', nullable: true })
   supplier_key: number | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   swift_copy_id: string | null;
 
-  @Column({ decimal: true, precision: 19, scale: 2, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 2, nullable: true })
   total_amount: number | null;
 
-  @Column({ datetime: true, nullable: true } as any)
+  @Column({ type: 'datetime', nullable: true })
   updated_at: Date | null;
 
   @Column({ type: 'bigint', nullable: true })
   user_id: number | null;
 
-  @Column({ varchar: true, length: 50, nullable: true } as any)
+  @Column({ type: 'varchar', length: 50, nullable: true })
   payment_status: string | null;
 
   @Column({ type: 'bigint', nullable: true })
   forwarding_agent_key: number | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   pending_by: string | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   reason: string | null;
 
-  @Column({ date: true, nullable: true } as any)
+  @Column({ type: 'date', nullable: true })
   swift_copy_updated_date: Date | null;
 
-  @Column({ decimal: true, precision: 19, scale: 2, nullable: true } as any)
+  @Column({ type: 'decimal', precision: 19, scale: 2, nullable: true })
   tax_amount: number | null;
 
   @Column({ type: 'bigint', nullable: true })
@@ -95,7 +95,7 @@ export class PaymentWaitingList {
   @Column({ type: 'bigint', nullable: true })
   department_key: number | null;
 
-  @Column({ varchar: true, length: 255, nullable: true } as any)
+  @Column({ type: 'varchar', length: 255, nullable: true })
   category: string | null;
 
   @Column({ name: 'merged', type: 'boolean', nullable: true })

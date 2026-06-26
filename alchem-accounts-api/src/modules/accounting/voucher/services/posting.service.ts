@@ -1,6 +1,6 @@
 // src/modules/accounting/voucher/services/posting.service.ts
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 
 import { JournalEntry } from '../../entities/journal-entry.entity';
 import { JournalLine } from '../../entities/journal-line.entity';
@@ -15,23 +15,15 @@ interface PostJournalResult {
   reference: string;
 }
 
-/**
- * Service for posting journal entries to the general ledger.
- *
- * Responsibilities:
- * - Validate journal balance (Dr = Cr), skipped for SUPPLIER_INVOICE / SALES_INVOICE
- * - Check accounts are postable
- * - Create GeneralLedgerEntry records for each journal line
- * - Mark journal as posted
- *
- * No company_id/company_key validation is performed anywhere in this service —
- * multi-company scoping is a future implementation and is intentionally left
- * unvalidated/unenforced for now.
- */
 @Injectable()
 export class PostingService {
   constructor(private readonly dataSource: DataSource) {}
 
+  /**
+   * Standalone entry point — opens and manages its own transaction.
+   * Use this when there is no existing transaction (e.g. manual voucher posting,
+   * journal reversal) — i.e. this call is the start of the unit of work.
+   */
   async postJournal(
     journalId: number,
     userId = 0,
@@ -42,109 +34,14 @@ export class PostingService {
     await queryRunner.startTransaction();
 
     try {
-      const journalRepo = queryRunner.manager.getRepository(JournalEntry);
-      const lineRepo = queryRunner.manager.getRepository(JournalLine);
-      const coaRepo = queryRunner.manager.getRepository(ChartOfAccount);
-      const glRepo = queryRunner.manager.getRepository(GeneralLedgerEntry);
-
-      const journal = await journalRepo.findOne({ where: { id: journalId } });
-      if (!journal) {
-        throw new NotFoundException(`Journal ${journalId} not found`);
-      }
-
-      if (journal.is_posted) {
-        await queryRunner.commitTransaction();
-        return {
-          status: 'already_posted',
-          journal_id: journal.id,
-          gl_count: 0,
-          posted_at: journal.posted_at ? new Date(journal.posted_at).toISOString() : null,
-          reference: `JRN-${String(journal.id).padStart(6, '0')}`,
-        };
-      }
-
-      const lines = await lineRepo.find({ where: { journal_id: journal.id } });
-
-      if (!lines || lines.length === 0) {
-        throw new BadRequestException(`Journal ${journalId} has no lines`);
-      }
-
-      // 1. Validate balance (debit must equal credit) + postable accounts
-      let totalDebit = 0;
-      let totalCredit = 0;
-
-      for (const line of lines) {
-        totalDebit += Number(line.debit || 0);
-        totalCredit += Number(line.credit || 0);
-
-        const acc = await coaRepo.findOne({ where: { id: line.account_id } });
-        if (!acc) {
-          throw new BadRequestException(
-            `Account ID ${line.account_id} not found in journal line ${line.id}`,
-          );
-        }
-        if (!acc.allow_posting) {
-          throw new BadRequestException(
-            `Cannot post to non-postable account ${acc.code} (${acc.name}) in journal ${journalId}`,
-          );
-        }
-      }
-
-      // Skip balance validation for SUPPLIER_INVOICE and SALES_INVOICE journals
-      const skipBalanceCheck = ['SUPPLIER_INVOICE', 'SALES_INVOICE'].includes(
-        journal.reference_type || '',
+      const result = await this.postJournalWithManager(
+        journalId,
+        queryRunner.manager,
+        userId,
+        userName,
       );
-
-      if (!skipBalanceCheck && Math.abs(totalDebit - totalCredit) > 0.01) {
-        throw new BadRequestException(
-          `Unbalanced journal ${journalId}: Debit ${totalDebit} ≠ Credit ${totalCredit}`,
-        );
-      }
-
-      // 2. Create GL entries
-      let glCount = 0;
-      const postingDate = new Date();
-
-      for (const line of lines) {
-        const debit = Number(line.debit || 0);
-        const credit = Number(line.credit || 0);
-
-        if (debit > 0 || credit > 0) {
-          const gl = glRepo.create({
-            posting_date: postingDate.toISOString(),
-            account_id: line.account_id,
-            debit,
-            credit,
-            description: line.line_description || journal.description,
-            reference_type: journal.reference_type || 'MANUAL',
-            reference_id: line.id,
-            reference_number: `JRN-${String(journal.id).padStart(6, '0')}`,
-            journal_entry_id: journal.id,
-            posted_by: userId || null,
-            fiscal_period_id: journal.fiscal_period_id ?? null,
-          });
-
-          await glRepo.save(gl);
-          glCount += 1;
-        }
-      }
-
-      // 3. Mark journal as posted
-      journal.is_posted = true;
-      (journal as any).posted_at = postingDate;
-      (journal as any).posted_by = userId || null;
-
-      await journalRepo.save(journal);
-
       await queryRunner.commitTransaction();
-
-      return {
-        status: 'posted',
-        journal_id: journal.id,
-        gl_count: glCount,
-        posted_at: postingDate.toISOString(),
-        reference: `JRN-${String(journal.id).padStart(6, '0')}`,
-      };
+      return result;
     } catch (error) {
       await queryRunner.rollbackTransaction();
       throw error;
@@ -152,9 +49,110 @@ export class PostingService {
       await queryRunner.release();
     }
   }
+
   /**
-   * Check if a journal already exists for a given reference.
+   * Transaction-joining entry point — operates on the EntityManager supplied
+   * by the caller. MUST be used when called from inside an already-open
+   * transaction (e.g. PostingEngineService), so the journal header/lines just
+   * inserted are visible, and so commit/rollback stays with the outer caller.
+   * Does NOT commit or rollback — that's the caller's responsibility.
    */
+  async postJournalWithManager(
+    journalId: number,
+    manager: EntityManager,
+    userId = 0,
+    userName = 'system',
+  ): Promise<PostJournalResult> {
+    const journalRepo = manager.getRepository(JournalEntry);
+    const lineRepo = manager.getRepository(JournalLine);
+    const coaRepo = manager.getRepository(ChartOfAccount);
+    const glRepo = manager.getRepository(GeneralLedgerEntry);
+
+    const journal = await journalRepo.findOne({ where: { id: journalId } });
+    if (!journal) {
+      throw new NotFoundException(`Journal ${journalId} not found`);
+    }
+
+    if (journal.is_posted) {
+      return {
+        status: 'already_posted',
+        journal_id: journal.id,
+        gl_count: 0,
+        posted_at: journal.posted_at ? new Date(journal.posted_at).toISOString() : null,
+        reference: `JRN-${String(journal.id).padStart(6, '0')}`,
+      };
+    }
+
+    const lines = await lineRepo.find({ where: { journal_id: journal.id } });
+    if (!lines || lines.length === 0) {
+      throw new BadRequestException(`Journal ${journalId} has no lines`);
+    }
+
+    let totalDebit = 0;
+    let totalCredit = 0;
+
+    for (const line of lines) {
+      totalDebit += Number(line.debit || 0);
+      totalCredit += Number(line.credit || 0);
+
+      const acc = await coaRepo.findOne({ where: { id: line.account_id } });
+      if (!acc) {
+        throw new BadRequestException(`Account ID ${line.account_id} not found in journal line ${line.id}`);
+      }
+      if (!acc.allow_posting) {
+        throw new BadRequestException(
+          `Cannot post to non-postable account ${acc.code} (${acc.name}) in journal ${journalId}`,
+        );
+      }
+    }
+
+    const skipBalanceCheck = ['SUPPLIER_INVOICE', 'SALES_INVOICE'].includes(journal.reference_type || '');
+    if (!skipBalanceCheck && Math.abs(totalDebit - totalCredit) > 0.01) {
+      throw new BadRequestException(`Unbalanced journal ${journalId}: Debit ${totalDebit} ≠ Credit ${totalCredit}`);
+    }
+
+    let glCount = 0;
+    const postingDate = new Date();
+
+    for (const line of lines) {
+      const debit = Number(line.debit || 0);
+      const credit = Number(line.credit || 0);
+
+      if (debit > 0 || credit > 0) {
+        const gl = glRepo.create({
+          posting_date: postingDate.toISOString(),
+          account_id: line.account_id,
+          debit,
+          credit,
+          description: line.line_description || journal.description,
+          reference_type: journal.reference_type || 'MANUAL',
+          reference_id: line.id,
+          reference_number: `JRN-${String(journal.id).padStart(6, '0')}`,
+          journal_entry_id: journal.id,
+          posted_by: userId || null,
+          fiscal_period_id: journal.fiscal_period_id ?? null,
+        });
+
+        await glRepo.save(gl);
+        glCount += 1;
+      }
+    }
+
+    journal.is_posted = true;
+    (journal as any).posted_at = postingDate;
+    (journal as any).posted_by = userId || null;
+
+    await journalRepo.save(journal);
+
+    return {
+      status: 'posted',
+      journal_id: journal.id,
+      gl_count: glCount,
+      posted_at: postingDate.toISOString(),
+      reference: `JRN-${String(journal.id).padStart(6, '0')}`,
+    };
+  }
+
   async checkDuplicateReference(referenceType: string, referenceId: number): Promise<boolean> {
     const existing = await this.dataSource.getRepository(JournalEntry).findOne({
       where: { reference_type: referenceType, reference_id: referenceId },
@@ -162,13 +160,7 @@ export class PostingService {
     return !!existing;
   }
 
-  /**
-   * Get the existing journal for a reference, if any.
-   */
-  async getExistingJournal(
-    referenceType: string,
-    referenceId: number,
-  ): Promise<JournalEntry | null> {
+  async getExistingJournal(referenceType: string, referenceId: number): Promise<JournalEntry | null> {
     return this.dataSource.getRepository(JournalEntry).findOne({
       where: { reference_type: referenceType, reference_id: referenceId },
     });

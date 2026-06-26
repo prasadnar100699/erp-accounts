@@ -107,16 +107,11 @@ export class SalesHead {
   @Column({ type: 'decimal', precision: 19, scale: 0, name: 'received_amount', nullable: true })
   receivedAmount: number | null;
 
-  @Column({ type: 'tinyint', name: 'accounting_posted', default: 0, nullable: true })
+  @Column({ 
+    type: 'tinyint', 
+    name: 'accounting_posted', 
+    default: 0, 
+    nullable: true 
+  })
   accountingPosted: number | null;
-
-  // --- Integration Error/Tracking Extensions ---
-  @Column({ type: 'text', name: 'accounting_error', nullable: true })
-  accountingError: string | null;
-
-  @Column({ type: 'datetime', name: 'accounting_posted_at', nullable: true })
-  accountingPostedAt: Date | null;
-
-  @Column({ type: 'bigint', name: 'journal_entry_id', nullable: true })
-  journalEntryId: number | null;
 }

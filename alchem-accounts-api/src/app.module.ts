@@ -33,6 +33,10 @@ import { HealthModule } from './modules/system/health.module';
 
         SALES_DB_HOST: Joi.string().required(),
         SALES_DB_PORT: Joi.number().required(),
+        // Add these required lines down below to guarantee bootstrap integrity
+        SALES_DB_USER: Joi.string().required(),
+        SALES_DB_PASSWORD: Joi.string().allow('').required(),
+        SALES_DB_NAME: Joi.string().required(),
       }),
     }),
 

@@ -13,15 +13,25 @@ export type ReferenceType = 'PURCHASE' | 'SALES';
 // ─── Purchase Invoice ───────────────────────────────────────────────────────
 
 export interface PurchaseInvoice {
-  invoice_id: number;
-  invoice_no: string;
-  invoice_date: string;
-  supplier_name: string;
-  currency: string;
-  invoice_amount: number;
-  posting_status: PostingStatus;
-  voucher_number?: string;
-  posted_at?: string;
+  invoiceId: number;
+  invoiceNumber: string;
+  invoiceDate: string;
+
+  supplierKey: number;
+  supplierName: string;
+
+  totalAmount: number | string;
+  taxAmount: number | null;
+  grossAmount: number | string;
+
+  companyKey: number;
+
+  accountingPosted: number | null;
+  accountingPostedAt?: string | null;
+  journalEntryId?: number | null;
+
+  paymentApprovalStatus?: string | null;
+  shipmentStatus?: string | null;
 }
 
 // ─── Sales Invoice ──────────────────────────────────────────────────────────
@@ -110,20 +120,42 @@ export interface PostingStatusSummary {
   system_status: 'HEALTHY' | 'DEGRADED' | 'ERROR';
 }
 
-// ─── Sync Responses ─────────────────────────────────────────────────────────
+// ─── Sync Responses ──────────────────────────────────────────────────────────
+//
+// Real API shape (confirmed from live response):
+//
+//   POST /accounting/sync/sales/pending  →  BatchSyncResult
+//   {
+//     "success": 0,
+//     "failed": 1,
+//     "total": 1,
+//     "results": [
+//       {
+//         "invoiceId": "152",
+//         "invoiceNo": null,
+//         "status": "FAILED",
+//         "error": "Structural Integrity Exception: Invoice instance 152 …"
+//       }
+//     ]
+//   }
 
-export interface SingleSyncResult {
-  status: 'SUCCESS' | 'FAILED' | 'SKIPPED';
-  journalEntryId?: number;
+export interface BatchSyncResultItem {
+  /** String or number — API returns invoiceId as a string */
+  invoiceId: string | number;
+  invoiceNo: string | null;
+  status: 'SUCCESS' | 'FAILED' | 'SKIPPED' | 'ALREADY_POSTED';
+  /** Present when status === 'FAILED' */
+  error?: string;
+  /** Present when status === 'SUCCESS' */
   voucherNumber?: string;
-  message: string;
+  journalEntryId?: number;
 }
 
 export interface BatchSyncResult {
-  total: number;
   success: number;
   failed: number;
-  results: SingleSyncResult[];
+  total: number;
+  results: BatchSyncResultItem[];
 }
 
 export interface FullSyncResult {
@@ -145,3 +177,19 @@ export interface PaginatedResponse<T> {
   skip: number;
   limit: number;
 }
+
+
+// ─── Helper Functions ───────────────────────────────────────────────────────
+
+export const postingStatusTag = (status: PostingStatus) => {
+  const map: Record<PostingStatus, { color: string; label: string }> = {
+    PENDING: { color: 'orange', label: 'Pending' },
+    POSTING: { color: 'processing', label: 'Posting…' },
+    POSTED: { color: 'success', label: 'Posted' },
+    FAILED: { color: 'error', label: 'Failed' },
+    SKIPPED: { color: 'default', label: 'Skipped' },
+    ALREADY_POSTED: { color: 'cyan', label: 'Already Posted' },
+  };
+  const cfg = map[status] ?? { color: 'default', label: status };
+  return <Tag color={cfg.color}>{cfg.label}</Tag>;
+};

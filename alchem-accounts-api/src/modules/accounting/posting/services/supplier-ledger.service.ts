@@ -1,3 +1,4 @@
+// src/modules/accounting/posting/services/supplier-ledger.service.ts
 import {
   Injectable,
   Logger,
