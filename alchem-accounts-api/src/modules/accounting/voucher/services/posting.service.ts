@@ -126,11 +126,11 @@ export class PostingService {
           credit,
           description: line.line_description || journal.description,
           reference_type: journal.reference_type || 'MANUAL',
-          reference_id: line.id,
+          reference_id: journal.reference_id,
           reference_number: `JRN-${String(journal.id).padStart(6, '0')}`,
           journal_entry_id: journal.id,
           posted_by: userId || null,
-          fiscal_period_id: journal.fiscal_period_id ?? null,
+          fiscal_period_id: journal.fiscal_period_id,
         });
 
         await glRepo.save(gl);

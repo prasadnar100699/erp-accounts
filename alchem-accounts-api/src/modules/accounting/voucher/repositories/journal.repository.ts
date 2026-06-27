@@ -11,14 +11,21 @@ export class JournalRepository extends Repository<JournalEntry> {
   }
 
   async getJournals(query: VoucherQueryDto) {
-    // Note: Since you're extending Repository, use 'this' instead of 'this.repo'
     const qb = this.createQueryBuilder('journal')
       .leftJoinAndSelect('journal.lines', 'lines')
-      .leftJoinAndSelect('lines.account', 'account');
+      .leftJoinAndSelect('lines.account', 'account')
+      .orderBy('journal.id', 'DESC');
+
+    // Fiscal Period Filter - Critical Fix
+    if (query.fiscal_period_id) {
+      qb.andWhere('journal.fiscal_period_id = :fiscalPeriodId', {
+        fiscalPeriodId: query.fiscal_period_id,
+      });
+    }
 
     if (query.is_posted !== undefined) {
-      qb.andWhere('journal.is_posted = :isPosted', {
-        isPosted: query.is_posted,
+      qb.andWhere('journal.is_posted = :isPosted', { 
+        isPosted: query.is_posted 
       });
     }
 
@@ -36,43 +43,28 @@ export class JournalRepository extends Repository<JournalEntry> {
 
     if (query.search) {
       qb.andWhere(
-        `(journal.voucher_number LIKE :search
-          OR journal.reference_number LIKE :search
+        `(journal.voucher_number LIKE :search 
+          OR journal.reference_number LIKE :search 
           OR journal.description LIKE :search)`,
         { search: `%${query.search}%` },
       );
     }
 
     if (query.from_date) {
-      qb.andWhere('journal.date >= :fromDate', {
-        fromDate: query.from_date,
-      });
+      qb.andWhere('journal.date >= :fromDate', { fromDate: query.from_date });
     }
 
     if (query.to_date) {
-      qb.andWhere('journal.date <= :toDate', {
-        toDate: query.to_date,
-      });
-    }
-
-    if (query.fiscal_period_id) {
-      qb.andWhere(
-        '(journal.fiscal_period_id = :fiscalPeriodId OR journal.fiscal_period_id IS NULL)',
-        { fiscalPeriodId: query.fiscal_period_id },
-      );
+      qb.andWhere('journal.date <= :toDate', { toDate: query.to_date });
     }
 
     const total = await qb.getCount();
 
     const journals = await qb
-      .orderBy('journal.id', 'DESC')
       .skip(query.offset || 0)
       .take(query.limit || 20)
       .getMany();
 
-    return {
-      journals,
-      total,
-    };
+    return { journals, total };
   }
 }

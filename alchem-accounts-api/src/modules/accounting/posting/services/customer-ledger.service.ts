@@ -177,25 +177,25 @@ export class CustomerLedgerService {
 
   /**
    * @method findAccountsReceivableParent
-   * @description Traverses system charts to locate the authoritative root ledger for accounts receivable sub-classes.
-   * @param queryRunner Current transacted state engine container
-   * @returns Promise<ChartOfAccount> Structured system tracking record mapping node
+   * @description Looks for the root parent group "Sundry Debtors" (1200)
    */
   public async findAccountsReceivableParent(queryRunner: QueryRunner): Promise<ChartOfAccount> {
     const coaRepository = queryRunner.manager.getRepository(ChartOfAccount);
 
+    // Primary lookup: By name
     let parentGroup = await coaRepository.findOne({
       where: {
-        name: 'Accounts Receivable (Debtors)',
+        name: 'Sundry Debtors',
         is_group: true,
       } as any,
     });
 
+    // Fallback: By code
     if (!parentGroup) {
-      this.logger.warn(`Primary standard lookup failed. Executing operational fallback verification on code segment [1100]`);
+      this.logger.warn(`Primary lookup for 'Sundry Debtors' failed. Trying fallback code 1200...`);
       parentGroup = await coaRepository.findOne({
         where: {
-          code: '1100',
+          code: '1200',
           is_group: true,
         } as any,
       });
@@ -203,17 +203,11 @@ export class CustomerLedgerService {
 
     if (!parentGroup) {
       throw new InternalServerErrorException(
-        'Infrastructure Constraint Error: Absolute root control node for Accounts Receivable (Debtors) is absent from the ledger chart registers.',
+        'Infrastructure Constraint Error: Absolute root control node for Sundry Debtors (1200) is absent from the ledger chart registers.',
       );
     }
 
-    const allowPosting = parentGroup.allow_posting === true;
-    if (allowPosting) {
-      throw new ConflictException(
-        `Structural Configuration Mismatch: Identified parent control account [${parentGroup.code}] must not be flagged to allow raw direct journal entry posting lines.`,
-      );
-    }
-
+    this.logger.log(`Successfully resolved Sundry Debtors parent group. ID: ${parentGroup.id}, Code: ${parentGroup.code}`);
     return parentGroup;
   }
 

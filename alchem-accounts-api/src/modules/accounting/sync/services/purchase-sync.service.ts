@@ -116,7 +116,7 @@ export class PurchaseSyncService {
       net_amount:     netAmount,
       tax_amount:     taxAmount,
 
-      // ↓ add this
+      fiscal_period_id: undefined,
       description:    `Purchase Invoice - ${invoice.invoice_number}`,
     };
 

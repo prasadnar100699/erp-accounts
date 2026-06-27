@@ -28,27 +28,24 @@ export class VoucherService {
   ) {}
 
   async getJournals(query: VoucherQueryDto) {
-    if (query.page) {
-      query.offset = (query.page - 1) * (query.limit || 10);
-    }
-
     const { journals, total } = await this.journalRepository.getJournals(query);
 
-    const data = journals.map((j) => {
+    const data = journals.map((j: any) => {
       const debitTotal = (j.lines || []).reduce(
-        (sum, line) => sum + Number(line.debit || 0),
+        (sum: number, line: any) => sum + Number(line.debit || 0),
         0,
       );
 
       const creditTotal = (j.lines || []).reduce(
-        (sum, line) => sum + Number(line.credit || 0),
+        (sum: number, line: any) => sum + Number(line.credit || 0),
         0,
       );
 
       const amount = Math.max(debitTotal, creditTotal);
+
       const isReversal = !!j.reference_number?.startsWith('REV-');
-      const isPosted = (j as any).is_posted ?? false;
-      
+      const isPosted = j.is_posted ?? false;
+
       const status = isReversal
         ? 'reversed'
         : isPosted
@@ -58,13 +55,11 @@ export class VoucherService {
       let particulars = j.description || '';
 
       if (!particulars && j.lines?.length) {
-        particulars = [
-          ...new Set(
-            j.lines
-              .filter((l) => l.account?.name)
-              .map((l) => l.account.name),
-          ),
-        ].join(', ');
+        particulars = [...new Set(
+          j.lines
+            .filter((l: any) => l.account?.name)
+            .map((l: any) => l.account.name)
+        )].join(', ');
       }
 
       return {
@@ -79,20 +74,20 @@ export class VoucherService {
         amount,
         source: j.reference_type,
         is_posted: isPosted,
-        is_system_generated: (j as any).is_system_generated ?? false,
+        is_system_generated: j.is_system_generated ?? false,
         is_reversal: isReversal,
         status,
-        posted_at: (j as any).posted_at,
+        posted_at: j.posted_at,
       };
     });
 
     return {
       data,
       total,
-      limit: query.limit,
-      offset: query.offset,
-      page: Math.floor((query.offset || 0) / (query.limit || 10)) + 1,
-      total_pages: Math.ceil(total / (query.limit || 10)),
+      limit: query.limit || 20,
+      offset: query.offset || 0,
+      page: Math.floor((query.offset || 0) / (query.limit || 20)) + 1,
+      total_pages: Math.ceil(total / (query.limit || 20)),
     };
   }
 

@@ -213,6 +213,8 @@ export class SalesSyncService {
       net_amount: netAmount,
       tax_amount: taxAmount,
 
+      fiscal_period_id: undefined,
+
       currency: 'USD',
       exchange_rate: 1.0000,
 
