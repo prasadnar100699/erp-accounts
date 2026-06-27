@@ -94,26 +94,105 @@ export class SalesRepository {
   }
 
   /**
-   * Used by syncPendingInvoices — returns all approved, un-posted invoices with final_total > 0.
+   * Used by frontend listing — returns formatted data with proper customer name and amounts
    */
-  public async getPendingInvoices(params: any = {}): Promise<SalesInvoice[]> {
-    this.logger.debug('Fetching pending (approved, un-posted) sales invoices...');
+  public async getPendingInvoices(params: any = {}): Promise<{ data: any[]; total: number }> {
+    const { skip = 0, limit = 20, search_invoice, search_customer, date_from, date_to } = params;
 
-    return this.dataSource
-      .getRepository(SalesInvoice)
-      .createQueryBuilder('invoice')
-      .where('invoice.accountingPosted = :postedFlag', { postedFlag: 0 })
-      .andWhere('invoice.approvalStatus = :approvedStatus', { approvedStatus: 'APPROVED' })
-      .andWhere('COALESCE(invoice.finalTotal, 0) > 0')
-      .orderBy('invoice.invoiceDate', 'ASC')
-      .getMany();
+    this.logger.debug('Fetching pending sales invoices for listing...');
+
+    const qb = this.dataSource
+      .createQueryBuilder()
+      .select([
+        'sh.sales_inv_id AS invoice_id',
+        'sh.sales_inv_no AS invoice_no',
+        'COALESCE(sh.invoice_date, sh.entry_date) AS invoice_date',
+        'cm.client_name AS customer_name',
+        'COALESCE(sh.final_total, 0) AS invoice_amount',
+        'COALESCE(sh.final_amount, 0) AS final_amount',
+        'COALESCE(sh.tax_amount, 0) AS tax_amount',
+        'sh.accounting_posted',
+        'sh.client_id',
+        'sh.company_key',
+      ])
+      .from('sales_head', 'sh')
+      .leftJoin('client_master', 'cm', 'cm.client_id = sh.client_id')
+      .where('sh.approval_status = :approvedStatus', { approvedStatus: 'APPROVED' })
+      .andWhere('COALESCE(sh.accounting_posted, 0) = 0')
+      .andWhere('COALESCE(sh.final_total, 0) > 0');
+
+    if (search_invoice) {
+      qb.andWhere('sh.sales_inv_no LIKE :invNo', { invNo: `%${search_invoice}%` });
+    }
+    if (search_customer) {
+      qb.andWhere('cm.client_name LIKE :custName', { custName: `%${search_customer}%` });
+    }
+    if (date_from) {
+      qb.andWhere('COALESCE(sh.invoice_date, sh.entry_date) >= :from', { from: date_from });
+    }
+    if (date_to) {
+      qb.andWhere('COALESCE(sh.invoice_date, sh.entry_date) <= :to', { to: date_to });
+    }
+
+    const countQb = qb.clone();
+    const totalResult = await countQb.select('COUNT(*) as total').getRawOne();
+    const total = Number(totalResult?.total || 0);
+
+    const data = await qb
+      .orderBy('COALESCE(sh.invoice_date, sh.entry_date)', 'DESC')
+      .limit(Number(limit))
+      .offset(Number(skip))
+      .getRawMany();
+
+    const formattedData = data.map((row: any) => ({
+      invoice_id: row.invoice_id,
+      invoice_no: row.invoice_no,
+      invoice_date: row.invoice_date,
+      customer_name: row.customer_name || 'Unknown Customer',
+      currency: 'USD',
+      invoice_amount: Number(row.invoice_amount || 0),
+      final_amount: Number(row.final_amount || 0),
+      tax_amount: Number(row.tax_amount || 0),
+      posting_status: row.accounting_posted === 1 ? 'POSTED' : 'PENDING',
+      voucher_number: null,
+      posted_at: null,
+      client_id: row.client_id,
+      company_key: row.company_key,
+    }));
+
+    return { data: formattedData, total };
   }
 
   /**
-   * Alias used by syncPendingInvoices in SalesSyncService.
+   * Used by batch sync (syncPendingInvoices) - returns plain array
    */
-  public async getAllPendingInvoices(): Promise<SalesInvoice[]> {
-    return this.getPendingInvoices();
+  public async getAllPendingInvoices(): Promise<any[]> {
+    this.logger.debug('Fetching ALL pending sales invoices for batch posting...');
+
+    const data = await this.dataSource
+      .createQueryBuilder()
+      .select([
+        'sh.sales_inv_id AS salesInvId',
+        'sh.sales_inv_no AS salesInvNo',
+        'sh.final_total AS finalTotal',
+        'sh.final_amount AS finalAmount',
+        'sh.tax_amount AS taxAmount',
+        'sh.client_id AS clientId',
+        'sh.company_key AS companyKey',
+        'sh.accounting_posted AS accountingPosted',
+        'sh.approval_status AS approvalStatus',
+        'sh.invoice_date AS invoiceDate',
+        'sh.entry_date AS entryDate',
+      ])
+      .from('sales_head', 'sh')
+      .leftJoin('client_master', 'cm', 'cm.client_id = sh.client_id')
+      .where('sh.approval_status = :approvedStatus', { approvedStatus: 'APPROVED' })
+      .andWhere('COALESCE(sh.accounting_posted, 0) = 0')
+      .andWhere('COALESCE(sh.final_total, 0) > 0')
+      .orderBy('COALESCE(sh.invoice_date, sh.entry_date)', 'ASC')
+      .getRawMany();
+
+    return data;
   }
 
   public async markPosted(invoiceId: number, journalEntryId: number): Promise<void> {
@@ -145,13 +224,14 @@ export class SalesRepository {
   }
 
   public async getPendingCount(): Promise<number> {
-    return this.dataSource
-      .getRepository(SalesInvoice)
-      .createQueryBuilder('invoice')
-      .where('invoice.accountingPosted = :postedFlag', { postedFlag: 0 })
-      .andWhere('invoice.approvalStatus = :approvedStatus', { approvedStatus: 'APPROVED' })
-      .andWhere('COALESCE(invoice.finalTotal, 0) > 0')
-      .getCount();
+    const result = await this.dataSource.query(`
+      SELECT COUNT(*) as total 
+      FROM sales_head sh
+      WHERE sh.approval_status = 'APPROVED'
+        AND COALESCE(sh.accounting_posted, 0) = 0
+        AND COALESCE(sh.final_total, 0) > 0
+    `);
+    return Number(result[0].total);
   }
 
   public async exists(invoiceId: number): Promise<boolean> {

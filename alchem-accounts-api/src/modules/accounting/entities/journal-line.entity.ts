@@ -35,9 +35,11 @@ export class JournalLine {
   credit: number;
 
   @Column({
-    nullable: true,
+      name: 'fiscal_period_id',
+      type: 'int',
+      nullable: true,
   })
-  fiscal_period_id: number;
+  fiscal_period_id: number | null;
 
   @Column({
     nullable: true,

@@ -24,6 +24,8 @@ import { ApSupplierAccount } from '../entities/ap-supplier-account.entity';
 import { AccountingEvent } from '../entities/accounting-event.entity';
 import { AccountingEventMappingLine } from '../entities/accounting-event-mapping-line.entity';
 import { IntegrationModule } from '../integration/integration.module';
+import { CompanyFiscalSettings } from '../fiscal-period/entities/company-fiscal-settings.entity';
+
 @Module({
   imports: [
     TypeOrmModule.forFeature([
@@ -33,6 +35,7 @@ import { IntegrationModule } from '../integration/integration.module';
       ApSupplierAccount,
       AccountingEvent,
       AccountingEventMappingLine,
+      CompanyFiscalSettings,
     ]),
     VoucherModule,
     IntegrationModule,
