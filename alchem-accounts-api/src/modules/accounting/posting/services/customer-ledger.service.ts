@@ -131,16 +131,16 @@ export class CustomerLedgerService {
 
     const debtorAccount = await debtorRepository.findOne({
       where: {
-        clientId: clientId,
-        companyKey: String(companyKey),
-      } as any, // Casted to bypass underlying schema type mismatch parameters
+        client_id: clientId,
+        company_key: String(companyKey),
+      },
       select: {
-        ledgerAccountId: true,
+        ledger_account_id: true,
       },
     });
 
-    if (debtorAccount && debtorAccount.ledgerAccountId) {
-      return debtorAccount.ledgerAccountId;
+    if (debtorAccount?.ledger_account_id) {
+      return debtorAccount.ledger_account_id;
     }
 
     return null;
@@ -294,19 +294,22 @@ export class CustomerLedgerService {
 
     const existingDebtorAccount = await debtorRepository.findOne({
       where: {
-        clientId: clientId,
-        companyKey: String(companyKey),
-      } as any,
+        client_id: clientId,
+        company_key: String(companyKey),
+      },
     });
 
     if (existingDebtorAccount) {
-      if (existingDebtorAccount.ledgerAccountId && existingDebtorAccount.ledgerAccountId !== ledgerAccountId) {
+      if (
+          existingDebtorAccount.ledger_account_id &&
+          existingDebtorAccount.ledger_account_id !== ledgerAccountId
+      ) {
         throw new ConflictException(
-          `Validation Violation: Client link entry for ${clientId} is already mapped to a different ledger node: ${existingDebtorAccount.ledgerAccountId}`,
+          `Validation Violation: Client link entry for ${clientId} is already mapped to a different ledger node: ${existingDebtorAccount.ledger_account_id}`,
         );
       }
 
-      existingDebtorAccount.ledgerAccountId = ledgerAccountId;
+      existingDebtorAccount.ledger_account_id = ledgerAccountId;
       if ((existingDebtorAccount as any).status) {
         (existingDebtorAccount as any).status = 'ACTIVE';
       }
@@ -315,19 +318,19 @@ export class CustomerLedgerService {
       this.logger.log(`Debtor account updated: Linked ledger destination context on subledger entry ID: ${existingDebtorAccount.id}`);
     } else {
       const newDebtorRecord = debtorRepository.create({
-        clientId: clientId,
-        companyKey: String(companyKey),
-        ledgerAccountId: ledgerAccountId,
-        creditLimit: null,
-        creditPeriod: null,
-        totalDebit: 0.0000,
-        totalCredit: 0.0000,
-        outstandingAmount: 0.0000,
-        advanceAmount: 0.0000,
-        onAccountAmount: 0.0000,
-        unallocatedAmount: 0.0000,
+        client_id: clientId,
+        company_key: String(companyKey),
+        ledger_account_id: ledgerAccountId,
+        credit_limit: null,
+        credit_period: null,
+        total_debit: 0,
+        total_credit: 0,
+        outstanding_amount: 0,
+        advance_amount: 0,
+        on_account_amount: 0,
+        unallocated_amount: 0,
         status: 'ACTIVE',
-      } as any);
+    });
 
       const createdRecord = await debtorRepository.save(newDebtorRecord) as any;
       this.logger.log(`Debtor account created: Inserted fresh analytical sub-ledger row mapping track entry ID: ${createdRecord.id}`);

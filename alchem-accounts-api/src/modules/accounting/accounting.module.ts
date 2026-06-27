@@ -9,7 +9,7 @@ import { VoucherModule } from './voucher/voucher.module';
 import { FiscalPeriodModule } from './fiscal-period/fiscal-period.module';
 import { PostingModule } from './posting/posting.module';
 import { SyncModule } from './sync/sync.module';
-
+import { ARModule } from './ar/ar.module';
 // Entity Configurations for Named Connections
 import { SalesHead } from './integration/entities/sales-head.entity';
 import { ClientMaster } from './integration/entities/client-master.entity';
@@ -23,6 +23,7 @@ import { ClientMaster } from './integration/entities/client-master.entity';
     FiscalPeriodModule,
     PostingModule,
     SyncModule,
+    ARModule,
     // Explicitly inject entities into the isolated 'sales' connection space
     TypeOrmModule.forFeature([SalesHead, ClientMaster], 'sales'),
   ],
@@ -35,6 +36,7 @@ import { ClientMaster } from './integration/entities/client-master.entity';
     VoucherModule,
     FiscalPeriodModule,
     PostingModule,
+    ARModule,
   ],
 })
 export class AccountingModule {}

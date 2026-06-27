@@ -9,7 +9,7 @@ import { PostingContext } from '../interfaces/posting-context.interface';
 import { PostingResult } from '../interfaces/posting-result.interface';
 import { PurchaseRepository } from '../../sync/repositories/purchase.repository';
 import { SalesRepository } from '../../sync/repositories/sales.repository';
-
+import { ARService } from '../../ar/services/ar.service';
 @Injectable()
 export class PostingEngineService {
   private readonly logger = new Logger(PostingEngineService.name);
@@ -21,6 +21,7 @@ export class PostingEngineService {
     private readonly postingService: PostingService,
     private readonly purchaseRepository: PurchaseRepository,  // inventory DB
     private readonly salesRepository: SalesRepository,        // sales DB
+    private readonly arService: ARService,
   ) {}
 
   /**
@@ -116,7 +117,12 @@ export class PostingEngineService {
         break;
 
       case 'SALES_INVOICE':
-        // sales_head lives in the sales DB — separate connection, separate commit.
+
+        await this.arService.initializeInvoice(
+            context,
+            journalEntryId,
+            queryRunner,
+        );
         await this.salesRepository.markPosted(
           Number(context.reference_id),
           journalEntryId,

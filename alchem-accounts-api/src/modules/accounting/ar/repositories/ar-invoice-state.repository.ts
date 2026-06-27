@@ -1,0 +1,103 @@
+// src/modules/accounting/ar/repositories/ar-invoice-state.repository.ts
+
+import { Injectable, Logger, InternalServerErrorException } from '@nestjs/common';
+import { DataSource, Repository, QueryRunner } from 'typeorm';
+import { ARInvoiceState } from '../../entities/ar-invoice-state.entity';
+import { PostingContext } from '../../posting/interfaces/posting-context.interface';
+
+@Injectable()
+export class ARInvoiceStateRepository {
+  private readonly logger = new Logger(ARInvoiceStateRepository.name);
+  private readonly repository: Repository<ARInvoiceState>;
+
+  constructor(private readonly dataSource: DataSource) {
+    this.repository = this.dataSource.getRepository(ARInvoiceState);
+  }
+
+  private getManager(queryRunner?: QueryRunner) {
+    return queryRunner ? queryRunner.manager : this.repository.manager;
+  }
+
+  /**
+   * Safe lookup using the explicit production field 'source_invoice_id'
+   */
+  async findByInvoice(sourceInvoiceId: number, queryRunner?: QueryRunner): Promise<ARInvoiceState | null> {
+    const manager = this.getManager(queryRunner);
+    return manager.findOne(ARInvoiceState, {
+      where: { source_invoice_id: sourceInvoiceId } as any,
+    });
+  }
+
+  /**
+   * Builds the initial tracking card explicitly matching the Python schema parameters
+   */
+  async createInvoiceState(
+    context: PostingContext,
+    journalEntryId: number,
+    queryRunner?: QueryRunner,
+    ): Promise<ARInvoiceState> {
+    try {
+        const manager = this.getManager(queryRunner);
+
+        // Strict sanitization logic to guarantee clean numerical primitives
+        const rawAmount = context.invoice_amount ?? context.grand_total ?? context.amount ?? 0;
+        const parsedAmount = Number(rawAmount);
+        const invoiceAmount = Number.isNaN(parsedAmount) ? 0 : parsedAmount;
+
+        const rawRate = context.exchange_rate ?? 1.0;
+        const parsedRate = Number(rawRate);
+        const exchangeRate = Number.isNaN(parsedRate) || parsedRate <= 0 ? 1.0 : parsedRate;
+
+        // Direct mathematical matrix safely guarded against NaN leakages
+        const baseAmount = invoiceAmount * exchangeRate;
+
+        const invoiceState = manager.create(ARInvoiceState, {
+        source_invoice_id: Number(context.reference_id),
+        invoice_no: context.reference_no,
+        invoice_date: context.invoice_date ? new Date(context.invoice_date) : new Date(),
+        due_date: context.due_date ? new Date(context.due_date) : new Date(),
+        client_id: Number(context.client_id),
+        company_key: String(context.company_key ?? 'DEFAULT'),
+        invoice_amount: invoiceAmount,
+        received_amount: 0,
+        outstanding_amount: invoiceAmount,
+        payment_status: 'UNPAID',
+        currency_code: context.currency ?? 'USD',
+        exchange_rate: exchangeRate,
+        base_amount: baseAmount,
+        base_outstanding: baseAmount,
+        gl_posted: true,
+        book_value: invoiceAmount,
+        } as any);
+
+        return await manager.save(ARInvoiceState, invoiceState);
+    } catch (error: any) {
+        this.logger.error(`Database Write Abort inside ar_invoice_state: ${error.message}`);
+        throw new InternalServerErrorException(`AR Subsystem Repository Write Error: ${error.message}`);
+    }
+    }
+
+  async updateOutstanding(invoiceId: number, newOutstanding: number, queryRunner?: QueryRunner): Promise<void> {
+    const manager = this.getManager(queryRunner);
+    await manager.update(
+      ARInvoiceState,
+      { source_invoice_id: invoiceId } as any,
+      { 
+        outstanding_amount: newOutstanding,
+        payment_status: newOutstanding <= 0 ? 'PAID' : 'PARTIAL',
+      } as any,
+    );
+  }
+
+  async markPaid(invoiceId: number, queryRunner?: QueryRunner): Promise<void> {
+    const manager = this.getManager(queryRunner);
+    await manager.update(
+      ARInvoiceState,
+      { source_invoice_id: invoiceId } as any,
+      { 
+        outstanding_amount: 0,
+        payment_status: 'PAID',
+      } as any,
+    );
+  }
+}
