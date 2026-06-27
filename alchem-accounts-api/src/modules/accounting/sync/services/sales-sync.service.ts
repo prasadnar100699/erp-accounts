@@ -100,7 +100,6 @@ export class SalesSyncService {
   public async syncPendingInvoices(): Promise<BulkSyncSummary> {
     this.logger.log('Starting execution sweep sequence tracking pending sales entries...');
 
-    // Use getAllPendingInvoices() for batch sync (returns plain array)
     const pendingInvoices = await this.salesRepository.getAllPendingInvoices();
 
     const results: SyncResult[] = [];
@@ -200,21 +199,30 @@ export class SalesSyncService {
     const taxAmount = Number(invoice.taxAmount ?? 0);
 
     return {
-      reference_id: invoice.salesInvId,
-      reference_no: invoice.salesInvNo,
+      reference_id: Number(invoice.salesInvId),
+      reference_no: invoice.salesInvNo || '',
       invoice_number: invoice.salesInvNo,
-      invoice_date: invoice.invoiceDate ?? undefined,
-      company_id: Number(invoice.companyKey),
+      
+      // Explicit AR Phase 1 parameters
+      invoice_date: invoice.invoiceDate ? new Date(invoice.invoiceDate) : new Date(),
+      due_date: (invoice as any).due_date || (invoice as any).dueDate 
+        ? new Date((invoice as any).due_date || (invoice as any).dueDate) 
+        : new Date(),
+      client_id: Number(invoice.clientId),
       company_key: invoice.companyKey,
-      branch_id: invoice.warehouseId,
-      client_id: invoice.clientId,
-
+      grand_total: totalAmount,
+      invoice_amount: totalAmount,
+      
+      // Structural properties for legacy engine systems
+      company_id: Number(invoice.companyKey || 0),
+      branch_id: invoice.warehouseId ? Number(invoice.warehouseId) : undefined,
+      customer_id: Number(invoice.clientId),
+      amount: totalAmount,
       total_amount: totalAmount,
       net_amount: netAmount,
       tax_amount: taxAmount,
 
       fiscal_period_id: undefined,
-
       currency: 'USD',
       exchange_rate: 1.0000,
 

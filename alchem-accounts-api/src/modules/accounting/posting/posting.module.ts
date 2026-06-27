@@ -25,7 +25,7 @@ import { AccountingEvent } from '../entities/accounting-event.entity';
 import { AccountingEventMappingLine } from '../entities/accounting-event-mapping-line.entity';
 import { IntegrationModule } from '../integration/integration.module';
 import { CompanyFiscalSettings } from '../fiscal-period/entities/company-fiscal-settings.entity';
-
+import { ARModule } from '../ar/ar.module';
 @Module({
   imports: [
     TypeOrmModule.forFeature([
@@ -39,6 +39,7 @@ import { CompanyFiscalSettings } from '../fiscal-period/entities/company-fiscal-
     ]),
     VoucherModule,
     IntegrationModule,
+    ARModule,
   ],
   providers: [
     AccountResolverService,

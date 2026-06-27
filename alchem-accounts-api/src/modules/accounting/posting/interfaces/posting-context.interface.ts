@@ -1,3 +1,4 @@
+// src/api/modules/accounting/posting/interfaces/posting-context.interface.ts
 export interface PostingContext {
   reference_id: number;
 
