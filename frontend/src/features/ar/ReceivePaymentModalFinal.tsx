@@ -476,44 +476,70 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
   // ────────────────────────────────────────────────────────────────
   // Submit handler
   // ────────────────────────────────────────────────────────────────
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (e: React.FormEvent) => {e.preventDefault();
 
     if (!validateForm() || !customer) return;
 
     const modeLower = paymentMode.toLowerCase().trim();
     const isChequeLike =
-      modeLower.includes('cheque') || modeLower.includes('check') || modeLower.includes('chq');
+      modeLower.includes('cheque') || 
+      modeLower.includes('check') || 
+      modeLower.includes('chq');
     const isDDLike =
-      modeLower.includes('demand draft') || modeLower === 'dd' || modeLower.includes('dd');
+      modeLower.includes('demand draft') || 
+      modeLower === 'dd' || 
+      modeLower.includes('dd');
     const isUPILike = modeLower === 'upi' || modeLower.includes('upi');
 
     const user = JSON.parse(localStorage.getItem('user') || '{}');
+
+    // ─── Normalize receipt_mode to match backend enum ─────────────────────
+    let normalizedMode = paymentMode.trim().toUpperCase();
+
+    if (normalizedMode.includes('BANK TRANSFER') || 
+        normalizedMode === 'NEFT' || 
+        normalizedMode === 'RTGS' || 
+        normalizedMode === 'IMPS') {
+      normalizedMode = 'BANK_TRANSFER';
+    } else if (normalizedMode === 'CASH' || normalizedMode === 'BY CASH') {
+      normalizedMode = 'CASH';
+    } else if (normalizedMode === 'UPI') {
+      normalizedMode = 'UPI';
+    } else if (normalizedMode.includes('CHEQUE') || normalizedMode.includes('CHECK')) {
+      normalizedMode = 'CHEQUE';
+    } else if (normalizedMode.includes('DEMAND DRAFT') || normalizedMode === 'DD') {
+      normalizedMode = 'DD';
+    }
 
     const payload: any = {
       client_id: Number(customer.id),
       company_key: 'ABC',
       receipt_date: paymentDate,
       receipt_amount: Number(amountReceived),
-      receipt_mode: paymentMode.trim().toUpperCase(),
+      receipt_mode: normalizedMode,                    // ← Fixed
       bank_reference: referenceNo.trim() || undefined,
       bank_id: bankId !== null ? Number(bankId) : undefined,
+      bank_name: bankName.trim() || undefined,
       payment_type: paymentType,
-      invoice_ids: paymentType === 'AGAINST_INVOICE' ? selectedIds : undefined,
-      created_by: user.email || user.username,
+      invoice_ids: paymentType === 'AGAINST_INVOICE' 
+        ? selectedIds.map(id => Number(id))           // ← Convert to numbers
+        : undefined,
+      created_by: user.email || user.username || 'system',
       created_by_id: user.id,
       remarks: remarks.trim() || undefined,
     };
 
-    if (bankName.trim()) payload.bank_name = bankName.trim();
+    // Extra fields for specific modes
     if (isChequeLike) {
       payload.cheque_number = referenceNo.trim();
-      payload.cheque_date = chequeDate;
+      if (chequeDate) payload.cheque_date = chequeDate;
     }
-    if (isDDLike && ddDate) {
+
+    if (isDDLike) {
       payload.dd_number = referenceNo.trim() || undefined;
-      payload.dd_issue_date = ddDate;
+      if (ddDate) payload.dd_issue_date = ddDate;
     }
+
     if (isUPILike && upiId.trim()) {
       payload.upi_id = upiId.trim();
     }
@@ -523,21 +549,15 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
     try {
       const res = await api.post('/ar/receipts', payload);
 
-      await queryClient.refetchQueries({ queryKey: ['journals'], exact: false });
-      await queryClient.refetchQueries({ queryKey: ['receipts'], exact: false });
-      await queryClient.refetchQueries({ queryKey: ['general-ledger'], exact: false });
-      await queryClient.refetchQueries({ queryKey: ['ar/customers'], exact: false });
+      // Refresh related data
+      await queryClient.refetchQueries({ queryKey: ['journals'] });
+      await queryClient.refetchQueries({ queryKey: ['receipts'] });
+      await queryClient.refetchQueries({ queryKey: ['general-ledger'] });
+      await queryClient.refetchQueries({ queryKey: ['ar', 'customers'] });
 
       toast.success(`Payment recorded successfully! Receipt: ${res.data.receipt_no || 'N/A'}`, {
         duration: 4000,
         position: 'top-center',
-        style: {
-          background: '#ffffff',
-          color: '#000000',
-          borderRadius: '8px',
-          padding: '12px 20px',
-          fontSize: '12.5px',
-        },
       });
 
       setTimeout(() => {
@@ -545,9 +565,12 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
         onClose();
       }, 800);
     } catch (err: any) {
-      const msg = err.response?.data?.detail || 'Failed to record payment';
+      const msg = err.response?.data?.detail || 
+                  err.response?.data?.message?.[0] || 
+                  'Failed to record payment';
       toast.error(msg, { position: 'top-right', duration: 5000 });
       setErrors({ submit: msg });
+      console.error('Receipt submission error:', err.response?.data);
     } finally {
       setSubmitting(false);
     }

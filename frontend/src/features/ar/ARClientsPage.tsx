@@ -87,25 +87,8 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
         setError(null);
 
         const response = await api.get('/ar/customers');
-        const data: ARCustomer[] = response.data;
-
-        // Fetch aging data
-        // let agingMap: { [key: number]: string } = {};
-        // try {
-        //   const agingResponse = await api.get('/ar/aging/customers');
-        //   const agingData = agingResponse.data || [];
-        //   agingMap = agingData.reduce((acc: any, aging: any) => {
-        //     acc[aging.client_id] =
-        //       aging.amount_90plus > 0 ? '90+' :
-        //       aging.amount_61_90 > 0 ? '61-90' :
-        //       aging.amount_31_60 > 0 ? '31-60' : '0-30';
-        //     return acc;
-        //   }, {});
-        // } catch (err) {
-        //   console.error('Failed to fetch aging data:', err);
-        // }
-
-        const enriched = data.map((c) => ({
+        const customers: ARCustomer[] = response.data.data ?? [];
+        const enriched = customers.map((c) => ({
           ...c,
           code: c.code || c.id?.padStart(6, '0') || '—',
           debitTotal: Number(c.debitTotal ?? 0),

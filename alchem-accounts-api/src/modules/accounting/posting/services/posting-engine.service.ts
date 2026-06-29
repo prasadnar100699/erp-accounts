@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, Logger, InternalServerErrorException } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger, InternalServerErrorException, Inject, forwardRef } from '@nestjs/common';
 import { DataSource, QueryRunner } from 'typeorm';
 import { AccountingEventRepository } from '../repositories/accounting-event.repository';
 import { JournalBuilderService } from './journal-builder.service';
@@ -21,6 +21,7 @@ export class PostingEngineService {
     private readonly postingService: PostingService,
     private readonly purchaseRepository: PurchaseRepository,  // inventory DB
     private readonly salesRepository: SalesRepository,        // sales DB
+    @Inject(forwardRef(() => ARService))
     private readonly arService: ARService,
   ) {}
 
