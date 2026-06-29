@@ -1,6 +1,110 @@
-import { Controller } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+// src/modules/accounting/ar/controllers/ar.controller.ts
+
+import {
+  Controller,
+  Get,
+  Post,
+  Query,
+  Body,
+  UsePipes,
+  ValidationPipe,
+  Param,
+  ParseIntPipe,
+  HttpCode,
+  HttpStatus,
+} from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
+import { ARService } from '../services/ar.service';
+import { ARCustomerQueryDto } from '../dto/ar-customer-query.dto';
+import { PaginatedARCustomersResponse } from '../dto/ar-customer-response.dto';
+import { ARCustomerDetailResponseDto } from '../dto/ar-customer-detail-response.dto';
+import { CreateReceiptDto } from '../dto/create-receipt.dto';
+import { ConfirmReceiptDto } from '../dto/confirm-receipt.dto';
+import { ReceiptAllocateDto } from '../dto/receipt-allocation.dto';
+import { ReceiptResponseDto } from '../dto/receipt-response.dto';
 
 @ApiTags('Accounts Receivable')
 @Controller('ar')
-export class ARController {}
+export class ARController {
+  constructor(private readonly arService: ARService) {}
+
+  @Get('customers')
+  @ApiOperation({ summary: 'Retrieve aggregated list of customers and balance metrics' })
+  @ApiResponse({ status: 200, type: PaginatedARCustomersResponse })
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async listCustomers(
+    @Query() queryDto: ARCustomerQueryDto,
+  ): Promise<PaginatedARCustomersResponse> {
+    return this.arService.listCustomers(queryDto);
+  }
+
+  @Get('banks/mapped')
+  getMappedBanks() {
+    return this.arService.getMappedBanks();
+  }
+
+  @Get('customers/:client_id')
+  @ApiOperation({ summary: 'Get intensive financial performance and tracking history for an individual customer' })
+  @ApiResponse({ status: 200, type: ARCustomerDetailResponseDto })
+  @ApiResponse({ status: 404, description: 'Customer not found' })
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async getCustomerDetail(
+    @Param('client_id', ParseIntPipe) clientId: number,
+    @Query('fiscal_period_id') fiscalPeriodId?: number,
+  ): Promise<ARCustomerDetailResponseDto> {
+    return this.arService.getCustomerDetail(clientId, fiscalPeriodId);
+  }
+
+  // ────────────────────────────────────────────────
+  // RECEIPTS
+  // ────────────────────────────────────────────────
+
+  @Post('receipts')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Create a new AR receipt' })
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async createReceipt(
+    @Body() dto: CreateReceiptDto,
+    @Query('fiscal_period_id') fiscalPeriodId?: number,
+  ) {
+    // NOTE: ARService.createReceipt() currently only accepts the dto.
+    // fiscal_period_id from the query string is captured here but not yet
+    // forwarded into the service — fold it into the dto or service signature
+    // if/when fiscal-period-aware receipt creation is implemented.
+    return this.arService.createReceipt(dto);
+  }
+
+  @Get('receipts/:receipt_id')
+  @ApiOperation({ summary: 'Get a receipt by ID' })
+  async getReceipt(
+    @Param('receipt_id', ParseIntPipe) receiptId: number,
+  ): Promise<ReceiptResponseDto> {
+    return this.arService.getReceipt(receiptId);
+  }
+
+  @Get('receipts')
+  @ApiOperation({ summary: 'List receipts' })
+  async listReceipts(@Query() filters: any) {
+    return this.arService.listReceipts(filters);
+  }
+
+  @Post('receipts/:receipt_id/confirm')
+  @ApiOperation({ summary: 'Confirm a pending receipt' })
+  async confirmReceipt(
+    @Param('receipt_id', ParseIntPipe) receiptId: number,
+    @Body() dto: ConfirmReceiptDto,
+  ) {
+    // TODO: replace 'system' with the authenticated user once a guard is wired in
+    return this.arService.confirmReceipt(receiptId, dto, 'system');
+  }
+
+  @Post('receipts/:receipt_id/allocate')
+  @ApiOperation({ summary: 'Allocate a confirmed receipt to invoices' })
+  async allocateReceipt(
+    @Param('receipt_id', ParseIntPipe) receiptId: number,
+    @Body() dto: ReceiptAllocateDto,
+  ) {
+    // TODO: replace 'system' with the authenticated user once a guard is wired in
+    return this.arService.allocateReceipt(receiptId, dto, 'system');
+  }
+}

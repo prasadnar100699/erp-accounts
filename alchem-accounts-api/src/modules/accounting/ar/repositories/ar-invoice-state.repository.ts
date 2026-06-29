@@ -19,6 +19,19 @@ export class ARInvoiceStateRepository {
   }
 
   /**
+   * Safe lookup by invoice state ID or original source invoice ID.
+   */
+  async findByIdOrSourceId(idOrSourceId: number, queryRunner?: QueryRunner): Promise<ARInvoiceState | null> {
+    const manager = this.getManager(queryRunner);
+    return manager.findOne(ARInvoiceState, {
+      where: [
+        { invoice_state_id: idOrSourceId } as any,
+        { source_invoice_id: idOrSourceId } as any,
+      ],
+    });
+  }
+
+  /**
    * Safe lookup using the explicit production field 'source_invoice_id'
    */
   async findByInvoice(sourceInvoiceId: number, queryRunner?: QueryRunner): Promise<ARInvoiceState | null> {
@@ -87,6 +100,20 @@ export class ARInvoiceStateRepository {
         payment_status: newOutstanding <= 0 ? 'PAID' : 'PARTIAL',
       } as any,
     );
+  }
+
+  async applyPayment(invoiceStateId: number, amount: number, queryRunner?: QueryRunner): Promise<void> {
+    const manager = this.getManager(queryRunner);
+    await manager.createQueryBuilder()
+      .update(ARInvoiceState)
+      .set({
+        received_amount: () => `received_amount + ${amount}`,
+        outstanding_amount: () => `outstanding_amount - ${amount}`,
+        payment_status: () => `CASE WHEN outstanding_amount - ${amount} <= 0 THEN 'PAID' ELSE 'PARTIAL' END`,
+        last_receipt_date: new Date(),
+      } as any)
+      .where('invoice_state_id = :invoiceStateId', { invoiceStateId })
+      .execute();
   }
 
   async markPaid(invoiceId: number, queryRunner?: QueryRunner): Promise<void> {

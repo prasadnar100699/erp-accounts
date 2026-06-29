@@ -43,6 +43,8 @@ interface Invoice {
   outstanding_amount: number;
   payment_status: string;
   currency?: string;
+  voucher_number?: string | null;
+  is_gl_posted?: boolean;
 }
 
 interface CustomerDetailsProps {
@@ -477,10 +479,10 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
             </div>
           </div>
 
-          <div className="border border-slate-200 rounded-2xl shadow-sm bg-white overflow-visible">
+          <div className="border border-slate-200 rounded-2xl shadow-sm bg-white overflow-x-auto">
             {/* Table Header with Filters */}
-            <div className="bg-gradient-to-r from-slate-50 to-slate-100 border-b border-slate-200 sticky top-0 z-10 overflow-visible">
-              <div className="grid grid-cols-[minmax(150px,2fr),120px,120px,120px,120px,120px,120px] px-6 py-3.5 text-xs font-semibold text-slate-700 uppercase tracking-wider items-center">
+            <div className="bg-gradient-to-r from-slate-50 to-slate-100 border-b border-slate-200 sticky top-0 z-10 min-w-[1180px]">
+              <div className="grid grid-cols-[minmax(150px,2fr),120px,120px,120px,120px,120px,120px,120px,120px,120px] px-6 py-3.5 text-xs font-semibold text-slate-700 uppercase tracking-wider items-center">
                 <div className="cursor-default">Invoice No</div>
 
                 {/* Date Filter */}
@@ -524,6 +526,12 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
                     </div>
                   )}
                 </div>
+
+                {/* Voucher Number */}
+                <div className="cursor-default truncate">Voucher No</div>
+
+                {/* GL Posted */}
+                <div className="text-center cursor-default">GL Posted</div>
 
                 {/* Invoice Amount Filter */}
                 <div className="relative text-right">
@@ -577,7 +585,6 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
                 </div>
 
                 {/* Status Filter */}
-                {/* Status Filter */}
                 <div className="relative text-center">
                   <button onClick={() => setOpenDropdown(openDropdown === 'status' ? null : 'status')} className="flex items-center justify-center gap-1 hover:text-slate-900 transition mx-auto">
                     Status
@@ -603,17 +610,31 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
                 <p className="text-sm">No invoices match your filters</p>
               </div>
             ) : (
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-slate-100 min-w-[1180px]">
                 {filteredInvoices.map((inv, index) => (
                   <div
                     key={inv.id}
-                    className={`grid grid-cols-[minmax(150px,2fr),120px,120px,120px,120px,120px,120px] px-6 py-4 items-center hover:bg-blue-50/30 transition-colors text-sm ${
+                    className={`grid grid-cols-[minmax(150px,2fr),120px,120px,120px,120px,120px,120px,120px,120px,120px] px-6 py-4 items-center hover:bg-blue-50/30 transition-colors text-sm ${
                       index % 2 === 0 ? 'bg-white' : 'bg-slate-50/20'
                     }`}
                   >
                     <div className="font-medium text-slate-900 truncate">{inv.sales_inv_no || '—'}</div>
                     <div className="text-slate-700">{formatDate(inv.invoice_date) || '—'}</div>
                     <div className="text-slate-700">{inv.due_date ? formatDate(inv.due_date) || '—' : '—'}</div>
+                    <div className="text-slate-700 truncate" title={inv.voucher_number || ''}>
+                      {inv.voucher_number || '—'}
+                    </div>
+                    <div className="text-center">
+                      <span
+                        className={`inline-block px-3 py-1 text-xs font-medium rounded-full border ${
+                          inv.is_gl_posted
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-slate-50 text-slate-500 border-slate-200'
+                        }`}
+                      >
+                        {inv.is_gl_posted ? 'Posted' : 'Pending'}
+                      </span>
+                    </div>
                     <div className="text-right font-mono font-semibold text-slate-900">
                       {formatCurrency(Number(inv.final_amount ?? 0), false)}
                     </div>

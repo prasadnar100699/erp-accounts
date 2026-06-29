@@ -83,4 +83,19 @@ export class ARDebtorAccountRepository {
       throw new InternalServerErrorException(`AR Subsystem Ledger Allocation Modification Fault.`);
     }
   }
+
+  async recomputeSummary(clientId: number, companyKey: string, queryRunner?: QueryRunner): Promise<void> {
+    const manager = this.getManager(queryRunner);
+
+    await manager.createQueryBuilder()
+      .update(ARDebtorAccount)
+      .set({
+        unallocated_amount: () => `COALESCE((SELECT SUM(amount) FROM ar_unallocated_balance WHERE client_id = ${clientId} AND company_key = '${companyKey}'), 0)`,
+        advance_amount: () => `COALESCE((SELECT SUM(amount) FROM ar_unallocated_balance WHERE client_id = ${clientId} AND company_key = '${companyKey}' AND balance_type = 'ADVANCE'), 0)`,
+        on_account_amount: () => `COALESCE((SELECT SUM(amount) FROM ar_unallocated_balance WHERE client_id = ${clientId} AND company_key = '${companyKey}' AND balance_type = 'ON_ACCOUNT'), 0)`,
+      } as any)
+      .where('client_id = :clientId', { clientId })
+      .andWhere('company_key = :companyKey', { companyKey })
+      .execute();
+  }
 }

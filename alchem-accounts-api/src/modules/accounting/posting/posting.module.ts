@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AccountResolverService } from './services/account-resolver.service';
 import { CustomerLedgerService } from './services/customer-ledger.service';
@@ -39,7 +39,7 @@ import { ARModule } from '../ar/ar.module';
     ]),
     VoucherModule,
     IntegrationModule,
-    ARModule,
+    forwardRef(() => ARModule),
   ],
   providers: [
     AccountResolverService,

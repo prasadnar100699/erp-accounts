@@ -10,6 +10,7 @@ import { FiscalPeriodModule } from './fiscal-period/fiscal-period.module';
 import { PostingModule } from './posting/posting.module';
 import { SyncModule } from './sync/sync.module';
 import { ARModule } from './ar/ar.module';
+import { PaymentModeModule } from './payment-mode/payment-mode.module';
 // Entity Configurations for Named Connections
 import { SalesHead } from './integration/entities/sales-head.entity';
 import { ClientMaster } from './integration/entities/client-master.entity';
@@ -24,6 +25,7 @@ import { ClientMaster } from './integration/entities/client-master.entity';
     PostingModule,
     SyncModule,
     ARModule,
+    PaymentModeModule,
     // Explicitly inject entities into the isolated 'sales' connection space
     TypeOrmModule.forFeature([SalesHead, ClientMaster], 'sales'),
   ],
