@@ -56,8 +56,58 @@ export class ARReceiptRepository {
     );
   }
 
-  async listReceipts(filters: any = {}, qr?: QueryRunner) {
-    const qb = this.getManager(qr).createQueryBuilder(ARReceipt, 'r');
-    return qb.getManyAndCount();
+  async listReceipts(filters: {
+    client_id?: number;
+    status?: ReceiptStatus;
+    date_from?: Date | string;
+    date_to?: Date | string;
+    fiscal_period_id?: number;
+    skip?: number;
+    limit?: number;
+  }, qr?: QueryRunner): Promise<{ data: ARReceipt[]; total: number }> {
+    const manager = this.getManager(qr);
+    const qb = manager.createQueryBuilder(ARReceipt, 'r');
+
+    if (filters.client_id) {
+      qb.andWhere('r.client_id = :clientId', { clientId: filters.client_id });
+    }
+    if (filters.status) {
+      qb.andWhere('r.receipt_status = :status', { status: filters.status });
+    }
+    if (filters.date_from) {
+      qb.andWhere('r.receipt_date >= :dateFrom', { dateFrom: filters.date_from });
+    }
+    if (filters.date_to) {
+      qb.andWhere('r.receipt_date <= :dateTo', { dateTo: filters.date_to });
+    }
+    if (filters.fiscal_period_id) {
+      qb.andWhere('r.fiscal_period_id = :fiscalPeriodId', { fiscalPeriodId: filters.fiscal_period_id });
+    }
+
+    qb.orderBy('r.receipt_id', 'DESC');
+
+    const skip = filters.skip ?? 0;
+    const limit = filters.limit ?? 20;
+    qb.skip(skip).take(limit);
+
+    const [data, total] = await qb.getManyAndCount();
+    return { data, total };
+  }
+
+  async updateJournalEntry(
+    receiptId: number,
+    journalEntryId: number,
+    qr?: QueryRunner,
+  ): Promise<void> {
+    await this.getManager(qr).update(
+      ARReceipt,
+      { receipt_id: receiptId },
+      {
+        gl_journal_entry_id: journalEntryId,
+        receipt_status: ReceiptStatus.RECEIPT_CONFIRMED,
+        snapshot_locked: true,
+        confirmed_at: new Date(),
+      },
+    );
   }
 }

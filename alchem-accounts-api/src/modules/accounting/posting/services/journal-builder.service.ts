@@ -1,6 +1,6 @@
 import { Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, QueryRunner } from 'typeorm';   // ← add QueryRunner
 import { AccountingEventRepository } from '../repositories/accounting-event.repository';
 import { AccountingEventMappingRepository } from '../repositories/accounting-event-mapping.repository';
 import { AmountResolverService } from './amount-resolver.service';
@@ -57,6 +57,7 @@ export class JournalBuilderService {
   public async buildDraftJournal(
     eventCode: string,
     context: PostingContext,
+    queryRunner: QueryRunner, 
   ): Promise<PreparedJournal> {
     this.logger.debug(`Initializing structural compilation for Accounting Event: '${eventCode}'.`);
 
@@ -70,16 +71,21 @@ export class JournalBuilderService {
       throw new BadRequestException(`Posting rejected: Accounting Event '${eventCode}' has no line rules configured.`);
     }
 
-    // Resolve company ID first — needed for fiscal period lookup
-    const targetCompanyId = Number(context.company_id || context.company_key || 0);
-    if (targetCompanyId === 0) {
-      // Optional: log warning but continue (as per your request)
-      this.logger.warn('company_id/company_key missing - using fallback logic');
+    // === FIXED: Robust Company ID Resolution ===
+    let targetCompanyId = 1; // Safe default
+
+    if (context.company_id !== undefined && context.company_id !== null) {
+      targetCompanyId = Number(context.company_id);
+    } else if (context.company_key !== undefined && context.company_key !== null) {
+      targetCompanyId = Number(context.company_key);
     }
 
-    // Resolve fiscal period:
-    //   - If caller explicitly passes fiscal_period_id in context, honour it
-    //   - Otherwise look it up from company_fiscal_settings (single source of truth)
+    if (isNaN(targetCompanyId) || targetCompanyId <= 0) {
+      targetCompanyId = 1;
+      this.logger.warn(`Invalid/missing company_id/company_key in context for event ${eventCode}. Using default: 1`);
+    }
+
+    // Resolve fiscal period
     const fiscalPeriodId = context.fiscal_period_id
       ? Number(context.fiscal_period_id)
       : await this.resolveFiscalPeriodId();
@@ -95,18 +101,17 @@ export class JournalBuilderService {
       if (computedAmount === 0) {
         this.logger.warn(
           `Skipping line seq=${lineConfig.sequence} ` +
-          `(${lineConfig.dynamicSource ?? lineConfig.sourceField}): ` +
-          `resolved amount is 0 — check context field '${lineConfig.sourceField}'`,
+          `(${lineConfig.dynamicSource ?? lineConfig.sourceField}): amount is 0`,
         );
         continue;
       }
 
-      const targetAccount = await this.accountResolver.resolveAccount(lineConfig, context);
+      const targetAccount = await this.accountResolver.resolveAccount(lineConfig, context, queryRunner);
 
       const journalLine = new JournalLine();
       journalLine.account_id       = targetAccount.id;
       journalLine.line_description = lineConfig.description || context.description || '';
-      journalLine.fiscal_period_id = fiscalPeriodId;   // ← set on every line
+      journalLine.fiscal_period_id = fiscalPeriodId;
 
       if (lineConfig.entryType === 'DEBIT') {
         journalLine.debit  = computedAmount;
@@ -120,34 +125,30 @@ export class JournalBuilderService {
     }
 
     if (compiledLines.length === 0) {
-      throw new BadRequestException(
-        `Posting rejected: Evaluation of event '${eventCode}' generated zero financial impacts.`,
-      );
+      throw new BadRequestException(`Posting rejected: Event '${eventCode}' generated zero financial impacts.`);
     }
 
-    const totalDebit  = compiledLines.reduce((acc, l) => acc + (l.debit  || 0), 0);
+    const totalDebit  = compiledLines.reduce((acc, l) => acc + (l.debit || 0), 0);
     const totalCredit = compiledLines.reduce((acc, l) => acc + (l.credit || 0), 0);
 
     if (Math.abs(totalDebit - totalCredit) > 0.0001) {
-      throw new BadRequestException(
-        `Posting rejected: Unbalanced journal generated. ` +
-        `Total Debits: ${totalDebit}, Total Credits: ${totalCredit}`,
-      );
+      throw new BadRequestException(`Unbalanced journal. Debits: ${totalDebit}, Credits: ${totalCredit}`);
     }
 
-    const transactionDate     = context.invoice_date instanceof Date ? context.invoice_date : new Date();
+    const transactionDate =
+      context.receipt_date instanceof Date ? context.receipt_date
+      : context.invoice_date instanceof Date ? context.invoice_date
+      : new Date();
+
     const computedVoucherType = this.mapEventCodeToVoucherType(eventCode);
-    const assignedVoucherNumber = await this.voucherNumberService.generateVoucherNumber(
-      computedVoucherType,
-      transactionDate,
-    );
+    const assignedVoucherNumber = context.voucher_number
+      ? context.voucher_number
+      : await this.voucherNumberService.generateVoucherNumber(computedVoucherType, transactionDate);
 
     const journalHeader = new JournalEntry();
     journalHeader.date             = transactionDate.toISOString().split('T')[0];
-    journalHeader.description      =
-      context.narration ||
-      context.description ||
-      `${event.eventName} - ${context.reference_no || context.invoice_number || context.reference_id}`;
+    journalHeader.description      = context.narration || context.description || 
+                                    `${event.eventName} - ${context.reference_no || context.invoice_number || context.reference_id}`;
     journalHeader.currency         = context.currency || 'USD';
     journalHeader.exchange_rate    = context.exchange_rate ? Number(context.exchange_rate) : 1.0000;
     journalHeader.reference_type   = eventCode;
@@ -157,14 +158,20 @@ export class JournalBuilderService {
     journalHeader.voucher_number   = assignedVoucherNumber;
     journalHeader.is_system_generated = true;
     journalHeader.is_posted        = false;
-    journalHeader.company_id       = targetCompanyId;
+    journalHeader.company_id       = targetCompanyId;     // ← Now safe
     journalHeader.branch_id        = context.branch_id || 0;
-    journalHeader.fiscal_period_id = fiscalPeriodId;   // ← set on journal header
+    journalHeader.fiscal_period_id = fiscalPeriodId;
 
-    if ('totalDebit'  in journalHeader) (journalHeader as any).totalDebit  = totalDebit;
+    // Optional metadata
+    if ('totalDebit' in journalHeader) (journalHeader as any).totalDebit = totalDebit;
     if ('totalCredit' in journalHeader) (journalHeader as any).totalCredit = totalCredit;
 
-    return { journal: journalHeader, lines: compiledLines, totalDebit, totalCredit };
+    return { 
+      journal: journalHeader, 
+      lines: compiledLines, 
+      totalDebit, 
+      totalCredit 
+    };
   }
 
   private mapEventCodeToVoucherType(eventCode: string): string {
@@ -179,6 +186,7 @@ export class JournalBuilderService {
       'CONTRA_ENTRY':     'CONTRA',
       'CREDIT_NOTE':      'CREDIT_NOTE',
       'DEBIT_NOTE':       'DEBIT_NOTE',
+      'CUSTOMER_PAYMENT': 'RECEIPT',
     };
     return lookupMap[eventCode.toUpperCase().trim()] || eventCode.substring(0, 10);
   }

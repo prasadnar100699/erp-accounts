@@ -21,4 +21,11 @@ export class ARUnallocatedBalanceRepository {
     const entity = manager.create(ARUnallocatedBalance, data);
     return manager.save(entity);
   }
+
+  async findByReceiptId(receiptId: number, qr?: QueryRunner): Promise<ARUnallocatedBalance | null> {
+    return this.getManager(qr).findOne(ARUnallocatedBalance, {
+      where: { source_receipt_id: receiptId },
+    });
+  }
+  
 }

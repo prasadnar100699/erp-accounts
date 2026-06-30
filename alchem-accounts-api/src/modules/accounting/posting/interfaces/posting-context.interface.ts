@@ -8,7 +8,7 @@ export interface PostingContext {
 
   invoice_date?: Date;
 
-  company_key?: number;
+  company_key?: string | number;
 
   company_id?: number;
 
@@ -43,4 +43,10 @@ export interface PostingContext {
   total_amount?: number;
 
   [key: string]: any;
+  
+  voucher_number?: string;
+
+  receipt_date?: Date;
+
+  receipt_amount?: number;
 }

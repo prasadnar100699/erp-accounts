@@ -16,6 +16,8 @@ import { ARLedger } from '../entities/ar-ledger.entity';
 // Modules
 import { PostingModule } from '../posting/posting.module';
 import { FiscalPeriodModule } from '../fiscal-period/fiscal-period.module';
+import { VoucherModule } from '../voucher/voucher.module'; // 1. Import VoucherModule
+import { PaymentModeModule } from '../payment-mode/payment-mode.module'; // Ensure payment mode is here if needed
 
 // Repositories
 import { ARReceiptRepository } from './repositories/ar-receipt.repository';
@@ -32,10 +34,14 @@ import { ARLedgerRepository } from './repositories/ar-ledger.repository';
 
 // Services
 import { ARService } from './services/ar.service';
+import { ReceiptValidationService } from './services/receipt-validation.service';
+import { ReceiptWorkflowService } from './services/receipt-workflow.service';
+import { DebtorBalanceService } from './services/debtor-balance.service';
+import { UnallocatedBalanceService } from './services/unallocated-balance.service';
 import { ReceiptAllocationService } from './services/receipt-allocation.service';
 import { ReceiptPaymentService } from './services/receipt-payment.service';
 import { ReceiptAuditService } from './services/receipt-audit.service';
-import { ReceiptNumberService } from './services/receipt-number.service';
+import { StiTriggerService } from './services/sti-trigger.service';
 
 // Controllers
 import { ARController } from './controllers/ar.controller';
@@ -54,15 +60,21 @@ import { ARController } from './controllers/ar.controller';
       ARLedger,
     ]),
     forwardRef(() => PostingModule),
-    FiscalPeriodModule,
+    FiscalPeriodModule, // 2. Cleanly provides FiscalPeriodService to AR context
+    VoucherModule,      // 3. Cleanly provides VoucherNumberService to AR context
+    PaymentModeModule,  // 4. Provides PaymentModeRepository to ReceiptValidationService
   ],
   controllers: [ARController],
   providers: [
     ARService,
+    ReceiptValidationService,
+    ReceiptWorkflowService,
+    DebtorBalanceService,
+    UnallocatedBalanceService,
     ReceiptAllocationService,
     ReceiptPaymentService,
     ReceiptAuditService,
-    ReceiptNumberService,
+    StiTriggerService,
 
     // Repositories
     ARReceiptRepository,

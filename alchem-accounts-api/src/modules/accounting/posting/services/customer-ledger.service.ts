@@ -39,11 +39,13 @@ export class CustomerLedgerService {
    * un-duplicated ledger record inside the system Chart of Accounts.
    * @param clientId Primary lookup identifier for the client in the Sales domain
    * @param companyKey Multi-tenant corporate boundary scoping parameter
+   * @param queryRunner Required: must be inside an active transaction
    * @returns Promise<number> Resolved primary key database identifier of the ledger account (id)
    */
   public async ensureCustomerLedger(
     clientId: number,
     companyKey: string,
+    queryRunner: QueryRunner,   // ← REQUIRED: caller must provide active transaction
   ): Promise<number> {
     this.logger.log(`Starting customer lookup workflow. Client ID: ${clientId}, Company Key: ${companyKey}`);
 
@@ -51,57 +53,32 @@ export class CustomerLedgerService {
       throw new BadRequestException('Invariant Violation: Client identifier parameter must be provided.');
     }
 
-    // Step 1: Query execution path for fast path lookup before opening transactions
-    const existingLedgerId = await this.findExistingLedger(clientId, companyKey);
+    // Use the SAME queryRunner/manager for the lookup so we see in-flight
+    // changes from this transaction and don't open a second connection
+    // that can deadlock against it.
+    const existingLedgerId = await this.findExistingLedger(clientId, companyKey, queryRunner);
     if (existingLedgerId) {
       this.logger.log(`Ledger exists validation hit: Reusing existing mapping ledger ID: ${existingLedgerId}`);
       return existingLedgerId;
     }
 
-    // Initialize transactional boundaries across the centralized corporate database engine
-    const queryRunner: QueryRunner = this.defaultDataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-
+    // No more independent queryRunner.connect()/startTransaction() here —
+    // everything below runs inside the caller's existing transaction.
     try {
-      // Step 2: Extract reference information from foreign sales system
       const customer = await this.loadCustomer(clientId);
-
-      // Step 3: Find authoritative master asset grouping point for Accounts Receivable accounts
       const parentGroup = await this.findAccountsReceivableParent(queryRunner);
-      this.logger.log(`Parent account found: ID ${parentGroup.id} Code [${parentGroup.code}]`);
-
-      // Step 4: Structurally format uniform systemic account tokens
       const ledgerCode = this.buildLedgerCode(clientId);
+      const coaAccount = await this.createLedger(queryRunner, ledgerCode, customer, parentGroup.id);
 
-      // Step 5: Assert structural instance creation under systemic ledger indices
-      const coaAccount = await this.createLedger(
-        queryRunner,
-        ledgerCode,
-        customer,
-        parentGroup.id,
-      );
+      await this.createOrUpdateDebtorAccount(queryRunner, clientId, String(companyKey), coaAccount.id);
 
-      // Step 6: Map sub-ledger contexts securely matching enterprise dimensions
-      await this.createOrUpdateDebtorAccount(
-        queryRunner,
-        clientId,
-        String(companyKey),
-        coaAccount.id,
-      );
-
-      // Commit changes across the active relational infrastructure context
-      await queryRunner.commitTransaction();
       this.logger.log(`Finished successfully: Provisioned AR Ledger for Client ${clientId}. Ledger ID: ${coaAccount.id}`);
-
       return coaAccount.id;
     } catch (error) {
       this.logger.error(
-        `Critical Exception raised during customer ledger initialization for Client: ${clientId}. Rolling back updates.`,
+        `Critical Exception raised during customer ledger initialization for Client: ${clientId}.`,
         error.stack,
       );
-      await queryRunner.rollbackTransaction();
-
       if (
         error instanceof NotFoundException ||
         error instanceof ConflictException ||
@@ -111,9 +88,9 @@ export class CustomerLedgerService {
         throw error;
       }
       throw new InternalServerErrorException(`AR Subledger Provisioning Fault: ${error.message}`);
-    } finally {
-      await queryRunner.release();
     }
+    // No commit/rollback/release here — the outer caller (PostingEngineService.post)
+    // owns the transaction lifecycle.
   }
 
   /**
@@ -121,29 +98,20 @@ export class CustomerLedgerService {
    * @description Evaluates local domain tables to see if a valid mapping already points to a ledger context.
    * @param clientId Unique customer index identifier
    * @param companyKey Multi-tenant platform isolation indicator
+   * @param queryRunner Required: transaction manager
    * @returns Promise<number | null> The target primary chart of accounts tracking reference, or null if unmapped
    */
   public async findExistingLedger(
     clientId: number,
     companyKey: string,
+    queryRunner: QueryRunner,
   ): Promise<number | null> {
-    const debtorRepository = this.defaultDataSource.getRepository(ARDebtorAccount);
-
-    const debtorAccount = await debtorRepository.findOne({
-      where: {
-        client_id: clientId,
-        company_key: String(companyKey),
-      },
-      select: {
-        ledger_account_id: true,
-      },
+    const debtorAccount = await queryRunner.manager.findOne(ARDebtorAccount, {
+      where: { client_id: clientId },
+      select: { ledger_account_id: true },
     });
 
-    if (debtorAccount?.ledger_account_id) {
-      return debtorAccount.ledger_account_id;
-    }
-
-    return null;
+    return debtorAccount?.ledger_account_id ?? null;
   }
 
   /**
@@ -272,14 +240,15 @@ export class CustomerLedgerService {
 
     const savedLedger = (await coaRepository.save(newLedgerInstance as any)) as unknown as ChartOfAccount;
     this.logger.log(`Ledger created: Successfully inserted dynamic ChartOfAccount row instance with ID: ${savedLedger.id}`);
-    
+
     return savedLedger;
   }
 
   /**
    * @method createOrUpdateDebtorAccount
    * @description Maps sub-ledger control lines to ensure sub-ledgers align across transactions.
-   * @param queryRunner State orchestration data wrapper
+   * Uses pessimistic locking (FOR UPDATE) within the transaction to serialize access.
+   * @param queryRunner State orchestration data wrapper (must be active transaction)
    * @param clientId Customer identity register tracker sequence identifier
    * @param companyKey Multi-tenant workspace segment anchor
    * @param ledgerAccountId Provisioned ledger index target mapping reference
@@ -290,50 +259,63 @@ export class CustomerLedgerService {
     companyKey: string,
     ledgerAccountId: number,
   ): Promise<void> {
-    const debtorRepository = queryRunner.manager.getRepository(ARDebtorAccount);
+    try {
+      // Step 1: Try to find and lock existing debtor account
+      //         This uses pessimistic locking (FOR UPDATE) which is transaction-safe
+      const existing = await queryRunner.manager
+        .createQueryBuilder(ARDebtorAccount, 'debtor')
+        .setLock('pessimistic_write')  // ← Lock row if it exists
+        .where('debtor.client_id = :clientId', { clientId })
+        .getOne();
 
-    const existingDebtorAccount = await debtorRepository.findOne({
-      where: {
-        client_id: clientId,
-        company_key: String(companyKey),
-      },
-    });
-
-    if (existingDebtorAccount) {
-      if (
-          existingDebtorAccount.ledger_account_id &&
-          existingDebtorAccount.ledger_account_id !== ledgerAccountId
-      ) {
-        throw new ConflictException(
-          `Validation Violation: Client link entry for ${clientId} is already mapped to a different ledger node: ${existingDebtorAccount.ledger_account_id}`,
-        );
+      if (existing) {
+        // Row exists — update it if needed
+        if (!existing.ledger_account_id) {
+          existing.ledger_account_id = ledgerAccountId;
+          existing.company_key = String(companyKey);
+          await queryRunner.manager.save(ARDebtorAccount, existing);
+          this.logger.log(`Debtor account updated for client ${clientId} → ledger ${ledgerAccountId}`);
+        } else {
+          this.logger.log(`Debtor account already exists for client ${clientId} with ledger ${existing.ledger_account_id}`);
+        }
+        return;
       }
 
-      existingDebtorAccount.ledger_account_id = ledgerAccountId;
-      if ((existingDebtorAccount as any).status) {
-        (existingDebtorAccount as any).status = 'ACTIVE';
-      }
-
-      await debtorRepository.save(existingDebtorAccount);
-      this.logger.log(`Debtor account updated: Linked ledger destination context on subledger entry ID: ${existingDebtorAccount.id}`);
-    } else {
-      const newDebtorRecord = debtorRepository.create({
+      // Step 2: Row doesn't exist — create it
+      //         No need for advisory locks; transaction isolation handles concurrency
+      const newDebtor = queryRunner.manager.create(ARDebtorAccount, {
         client_id: clientId,
         company_key: String(companyKey),
         ledger_account_id: ledgerAccountId,
-        credit_limit: null,
-        credit_period: null,
+        status: 'ACTIVE',
         total_debit: 0,
         total_credit: 0,
         outstanding_amount: 0,
         advance_amount: 0,
         on_account_amount: 0,
         unallocated_amount: 0,
-        status: 'ACTIVE',
-    });
+      });
 
-      const createdRecord = await debtorRepository.save(newDebtorRecord) as any;
-      this.logger.log(`Debtor account created: Inserted fresh analytical sub-ledger row mapping track entry ID: ${createdRecord.id}`);
+      await queryRunner.manager.save(ARDebtorAccount, newDebtor);
+      this.logger.log(`Debtor account created for client ${clientId} → ledger ${ledgerAccountId}`);
+    } catch (err: any) {
+      // If we get a unique constraint violation (race condition with another transaction),
+      // retry the lookup to reuse the other transaction's debtor record
+      const msg = String(err?.message || '').toLowerCase();
+      if (msg.includes('duplicate') || msg.includes('unique')) {
+        this.logger.log(`Concurrent debtor creation detected. Rechecking and reusing existing record.`);
+        const existing = await queryRunner.manager.findOne(ARDebtorAccount, { where: { client_id: clientId } });
+        if (existing) {
+          if (!existing.ledger_account_id) {
+            existing.ledger_account_id = ledgerAccountId;
+            existing.company_key = String(companyKey);
+            await queryRunner.manager.save(ARDebtorAccount, existing);
+          }
+          return;
+        }
+      }
+      // Non-recoverable error
+      throw err;
     }
   }
 }

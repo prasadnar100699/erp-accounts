@@ -29,17 +29,27 @@ export class PostingEngineService {
    * Refactored Lifecycle Pipeline Engine.
    * Load Event -> Build Draft -> Validate -> Save Header -> Save Lines -> Post Journal -> Hook Execution -> Commit
    */
-  public async post(eventCode: string, context: PostingContext): Promise<PostingResult> {
-    this.logger.log(`Executing ledger posting pipeline for Event: '${eventCode}', Reference ID: ${context.reference_id}`);
+  public async post(
+    eventCode: string,
+    context: PostingContext,
+    existingQueryRunner?: QueryRunner,  // ← ADD THIS PARAMETER
+  ): Promise<PostingResult> {
+    this.logger.log(
+      `Executing ledger posting pipeline for Event: '${eventCode}', Reference ID: ${context.reference_id}`,
+    );
 
     const eventExists = await this.eventRepository.exists(eventCode);
     if (!eventExists) {
-      throw new BadRequestException(`Posting aborted: Target Accounting Event '${eventCode}' is missing or inactive.`);
+      throw new BadRequestException(
+        `Posting aborted: Target Accounting Event '${eventCode}' is missing or inactive.`,
+      );
     }
 
     const existingJournal = await this.validateDuplicate(eventCode, context.reference_id);
     if (existingJournal) {
-      this.logger.warn(`Duplicate operation intercepted. Event '${eventCode}' and Reference ID ${context.reference_id} already contains Journal Entry ID: ${existingJournal.id}.`);
+      this.logger.warn(
+        `Duplicate operation intercepted. Event '${eventCode}' and Reference ID ${context.reference_id} already contains Journal Entry ID: ${existingJournal.id}.`,
+      );
       return {
         status: 'SUCCESS',
         journalEntryId: existingJournal.id,
@@ -48,13 +58,19 @@ export class PostingEngineService {
       };
     }
 
-    const queryRunner: QueryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
+    // ← KEY: Reuse existing transaction or create new
+    const queryRunner: QueryRunner = existingQueryRunner || this.dataSource.createQueryRunner();
+    const isExternalTransaction = !!existingQueryRunner;
+
+    if (!isExternalTransaction) {
+      await queryRunner.connect();
+      await queryRunner.startTransaction();
+    }
 
     try {
       // 1. Build Draft Entities & Totals
-      const { journal, lines, totalDebit, totalCredit } = await this.journalBuilderService.buildDraftJournal(eventCode, context);
+      const { journal, lines, totalDebit, totalCredit } =
+        await this.journalBuilderService.buildDraftJournal(eventCode, context, queryRunner);
       this.logger.log(`Parent account found and drafted. Total Debits: ${totalDebit}, Total Credits: ${totalCredit}`);
 
       // 2. Persist Structural Voucher Records
@@ -66,11 +82,14 @@ export class PostingEngineService {
       await this.postingService.postJournalWithManager(persistedJournal.id, queryRunner.manager);
       this.logger.log(`General Ledger records successfully posted for Journal ID: ${persistedJournal.id}`);
 
-      // 4. Refactored Integration Extension point: Post-Posting Database Synchronizations
+      // 4. Post-Posting Database Synchronizations
       await this.afterPosting(eventCode, context, persistedJournal.id, queryRunner);
       this.logger.log(`Post-posting lifecycle hook execution complete.`);
 
-      await queryRunner.commitTransaction();
+      // ← ONLY commit if we started the transaction
+      if (!isExternalTransaction) {
+        await queryRunner.commitTransaction();
+      }
       this.logger.log(`Finished successfully: Committed transactions for Voucher '${persistedJournal.voucher_number}'`);
 
       return {
@@ -79,17 +98,22 @@ export class PostingEngineService {
         voucherNumber: persistedJournal.voucher_number,
         message: 'Transaction balanced and safely broadcast to the general ledger records.',
       };
-
     } catch (error) {
-      this.logger.error(`Posting engine failed to commit ledger modifications. Rolling back structural pipeline adjustments. Reason: ${error.message}`, error.stack);
-      await queryRunner.rollbackTransaction();
-      
-      return {
-        status: 'FAILED',
-        errors: [error.message || 'Internal ledger orchestration engine fault.'],
-      };
+      this.logger.error(
+        `Posting engine failed to commit ledger modifications. Reason: ${error.message}`,
+        error.stack,
+      );
+
+      // ← ONLY rollback if we started the transaction
+      if (!isExternalTransaction) {
+        await queryRunner.rollbackTransaction();
+      }
+      throw error;
     } finally {
-      await queryRunner.release();
+      // ← ONLY release if we created the queryRunner
+      if (!isExternalTransaction) {
+        await queryRunner.release();
+      }
     }
   }
 
@@ -108,8 +132,6 @@ export class PostingEngineService {
 
     switch (eventCode.toUpperCase().trim()) {
       case 'PURCHASE_INVOICE':
-        // commercial_invoice lives in the inventory DB — separate connection,
-        // separate commit, same as the legacy Python implementation.
         await this.purchaseRepository.markPosted(
           Number(context.reference_id),
           journalEntryId,
@@ -118,11 +140,10 @@ export class PostingEngineService {
         break;
 
       case 'SALES_INVOICE':
-
         await this.arService.initializeInvoice(
-            context,
-            journalEntryId,
-            queryRunner,
+          context,
+          journalEntryId,
+          queryRunner,
         );
         await this.salesRepository.markPosted(
           Number(context.reference_id),
@@ -131,22 +152,23 @@ export class PostingEngineService {
         this.logger.log(`Marked sales_head ${context.reference_id} as posted (sales DB).`);
         break;
 
-      case 'SUPPLIER_PAYMENT':
-      case 'CUSTOMER_REFUND':
-        // TODO: verify real table/columns before wiring this up — do not guess.
-        // The Python implementation for this event hasn't been confirmed yet;
-        // `payment_voucher` / `voucher_id` / `posted_at` were placeholders, not
-        // verified against any `desc` output. Leaving this as a no-op until the
-        // actual source table + DB connection are confirmed (same way
-        // commercial_invoice/sales_head were just fixed).
-        this.logger.warn(
-          `[afterPosting] No verified post-hook implemented yet for event '${eventCode}' (Reference: ${context.reference_id}). Skipping.`,
+      case 'BANK_RECEIPT':
+      case 'CASH_RECEIPT':
+        // Mark receipt as posted and synchronized with GL
+        await this.arService.markReceiptPosted(
+          Number(context.reference_id),
+          journalEntryId,
+          queryRunner,
+        );
+        this.logger.log(
+          `✅ AR Receipt ${context.reference_id} marked as posted. ` +
+          `Journal Entry ID: ${journalEntryId} | Mode: ${context.payment_mode}`
         );
         break;
 
-      case 'BANK_RECEIPT':
-      case 'CASH_RECEIPT':
-        // TODO: same as above — verify real table/columns before implementing.
+      case 'SUPPLIER_PAYMENT':
+      case 'CUSTOMER_REFUND':
+        // TODO: Implement when payment voucher logic is ready
         this.logger.warn(
           `[afterPosting] No verified post-hook implemented yet for event '${eventCode}' (Reference: ${context.reference_id}). Skipping.`,
         );
@@ -157,6 +179,8 @@ export class PostingEngineService {
         break;
     }
   }
+
+
 
   public async validateDuplicate(referenceType: string, referenceId: number): Promise<JournalEntry | null> {
     return this.dataSource.getRepository(JournalEntry).findOne({

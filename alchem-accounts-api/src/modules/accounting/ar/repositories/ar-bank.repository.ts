@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 import { BankMappingResponseDto } from '../dto/bank-mapping-response.dto';
@@ -84,5 +84,42 @@ export class ARBankRepository {
 
       balance: Number(row.balance || 0),
     }));
+  }
+
+  async getLedgerByBankId(bankId: number): Promise<any> {
+    if (!bankId) {
+      throw new BadRequestException('Bank ID is required');
+    }
+
+    const userDb = process.env.USER_DB_NAME || process.env.MAIN_USER_DB_NAME;
+
+    const rows = await this.dataSource.query(
+      `
+      SELECT 
+        blm.bank_id,
+        blm.ledger_account_id,
+        coa.code AS ledger_code,
+        coa.name AS ledger_name
+      FROM bank_ledger_mapping blm
+      LEFT JOIN chart_of_accounts coa ON coa.id = blm.ledger_account_id
+      WHERE blm.bank_id = ?
+        AND blm.is_default = 1
+      LIMIT 1
+      `,
+      [bankId]
+    );
+
+    if (!rows || rows.length === 0) {
+      throw new NotFoundException(`Bank ledger mapping not found for bank_id: ${bankId}`);
+    }
+
+    const result = rows[0];
+
+    return {
+      bank_id: Number(result.bank_id),
+      ledger_account_id: Number(result.ledger_account_id),
+      ledger_code: result.ledger_code,
+      ledger_name: result.ledger_name,
+    };
   }
 }

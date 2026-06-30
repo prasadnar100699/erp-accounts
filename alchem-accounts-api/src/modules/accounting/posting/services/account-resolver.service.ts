@@ -1,11 +1,12 @@
 import { Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, QueryRunner } from 'typeorm';   // ← add QueryRunner here
 import { ChartOfAccount } from '../../entities/coa.entity';
 import { AccountingEventMappingLine } from '../../entities/accounting-event-mapping-line.entity';
 import { PostingContext } from '../interfaces/posting-context.interface';
 import { SupplierLedgerService } from './supplier-ledger.service';
 import { CustomerLedgerService } from './customer-ledger.service';
+import { ARBankRepository } from '../../ar/repositories/ar-bank.repository';
 
 @Injectable()
 export class AccountResolverService {
@@ -16,12 +17,16 @@ export class AccountResolverService {
     private readonly coaRepository: Repository<ChartOfAccount>,
     private readonly supplierLedgerService: SupplierLedgerService,
     private readonly customerLedgerService: CustomerLedgerService,
+    private readonly bankRepository: ARBankRepository,
   ) {}
 
-  public async resolveCustomerOrCash(context: PostingContext): Promise<ChartOfAccount | null> {
+  public async resolveCustomerOrCash(
+    context: PostingContext,
+    queryRunner: QueryRunner,   // ← add this; it calls resolveCustomerLedger
+  ): Promise<ChartOfAccount | null> {
     if (context.client_id || context.customer_id || context.customer_key) {
       try {
-        return await this.resolveCustomerLedger(context);
+        return await this.resolveCustomerLedger(context, queryRunner);
       } catch (e) {
         this.logger.warn(`Customer resolution failed, falling back to cash: ${e.message}`);
       }
@@ -32,6 +37,7 @@ export class AccountResolverService {
   public async resolveAccount(
     mappingLine: AccountingEventMappingLine,
     context: PostingContext,
+    queryRunner: QueryRunner,   // ← add this param
   ): Promise<ChartOfAccount> {
     let account: ChartOfAccount | null = null;
 
@@ -47,13 +53,16 @@ export class AccountResolverService {
           break;
 
         case 'CUSTOMER_LEDGER':
-        case 'CUSTOMER':
-          account = await this.resolveCustomerLedger(context);
+          account = await this.resolveCustomerLedger(context, queryRunner);
+          break;
+
+        case 'BANK_LEDGER':
+          account = await this.resolveReceiptDebitAccount(context);
           break;
 
         case 'CUSTOMER_OR_CASH':
         case 'CASH_OR_CUSTOMER':
-          account = await this.resolveCustomerOrCash(context);
+          account = await this.resolveCustomerOrCash(context, queryRunner);
           break;
 
         case 'CASH_ACCOUNT':
@@ -149,32 +158,29 @@ export class AccountResolverService {
    * Delegates provisioning to CustomerLedgerService and guards against orphaned mappings
    * (where customer_coa_mapping references a COA ID that no longer exists in chart_of_accounts).
    */
-  public async resolveCustomerLedger(context: PostingContext): Promise<ChartOfAccount> {
+  public async resolveCustomerLedger(
+    context: PostingContext,
+    queryRunner: QueryRunner,   // ← new param
+  ): Promise<ChartOfAccount> {
     const clientId = context.client_id || context.customer_id;
     const companyKey = context.company_key || context.company_id || '0';
 
     if (!clientId) {
-      throw new BadRequestException(
-        'Dynamic account configuration requires a valid client/customer identifier in context.',
-      );
+      throw new BadRequestException('Dynamic account configuration requires a valid client/customer identifier in context.');
     }
 
     const accountId = await this.customerLedgerService.ensureCustomerLedger(
       Number(clientId),
       String(companyKey),
+      queryRunner,
     );
 
-    const account = await this.coaRepository.findOne({ where: { id: accountId } });
-
+    const account = await queryRunner.manager.findOne(ChartOfAccount, { where: { id: accountId } });
     if (!account) {
       throw new BadRequestException(
-        `Customer ledger mapping for client ID ${clientId} resolved to COA ID ${accountId}, ` +
-        `but no matching account exists in chart_of_accounts. ` +
-        `The customer_coa_mapping entry may be orphaned. ` +
-        `Delete the stale mapping for client_id=${clientId} and retry to trigger re-provisioning.`,
+        `Customer ledger mapping for client ID ${clientId} resolved to COA ID ${accountId}, but no matching account exists.`,
       );
     }
-
     return account;
   }
 
@@ -237,5 +243,31 @@ export class AccountResolverService {
       return null;
     }
     return this.coaRepository.findOne({ where: { id: Number(targetAccountId) } });
+  }
+
+  public async resolveReceiptDebitAccount(context: PostingContext): Promise<ChartOfAccount> {
+    // Priority 1: debit_account_id (pre-resolved in ARService)
+    if (context.debit_account_id) {
+      const acc = await this.coaRepository.findOne({ 
+        where: { id: Number(context.debit_account_id) } 
+      });
+      if (acc) return acc;
+    }
+
+    // Priority 2: bank_id → BankLedgerMapping
+    if (context.bank_id) {
+      const mapping = await this.bankRepository.getLedgerByBankId(Number(context.bank_id));
+      if (mapping?.ledger_account_id) {
+        const acc = await this.coaRepository.findOne({ 
+          where: { id: mapping.ledger_account_id } 
+        });
+        if (acc) return acc;
+      }
+    }
+
+    throw new BadRequestException(
+      'Cannot resolve debit account for bank_ledger. ' +
+      'Provide debit_account_id or valid bank_id in context.'
+    );
   }
 }
