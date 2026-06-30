@@ -4,6 +4,14 @@ UPDATE salesdb.sales_head
 SET accounting_posted = NULL
 WHERE sales_inv_id > 0;
 
+UPDATE sales_head
+SET
+    payment_status = 'UNPAID',
+    payment_date = NULL,
+    payment_completed_date = NULL,
+    received_amount = NULL;
+
+
 -- Reset accounting fields in Commercial Invoices
 use alchem_user_inventory;
 UPDATE alchem_user_inventory.commercial_invoice 

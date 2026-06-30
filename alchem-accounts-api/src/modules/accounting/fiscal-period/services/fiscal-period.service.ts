@@ -44,4 +44,16 @@ export class FiscalPeriodService {
   async getCurrentFiscalPeriod() {
     return this.fiscalRepo.getCurrentFiscalPeriod();
   }
+
+  async getFiscalPeriodForDate(targetDate: Date) {
+    const period = await this.fiscalRepo.findByDate(targetDate);
+    if (period) {
+      return period;
+    }
+    return this.fiscalRepo.getCurrentFiscalPeriod();
+  }
+
+  async getFiscalPeriodById(id: number) {
+    return this.fiscalRepo.findById(id);
+  }
 }

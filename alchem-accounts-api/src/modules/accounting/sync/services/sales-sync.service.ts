@@ -5,6 +5,7 @@ import {
   BadRequestException,
   ConflictException,
 } from '@nestjs/common';
+import { DataSource, QueryRunner } from 'typeorm';
 import { SalesRepository } from '../repositories/sales.repository';
 import { CustomerLedgerService } from '../../posting/services/customer-ledger.service';
 import { EventPostingService } from '../../posting/services/event-posting.service';
@@ -33,6 +34,7 @@ export class SalesSyncService {
   private readonly logger = new Logger(SalesSyncService.name);
 
   constructor(
+    private readonly dataSource: DataSource,
     private readonly salesRepository: SalesRepository,
     private readonly customerLedgerService: CustomerLedgerService,
     private readonly eventPostingService: EventPostingService,
@@ -53,6 +55,10 @@ export class SalesSyncService {
   public async syncInvoice(invoiceId: number): Promise<SyncResult> {
     this.logger.log(`Initiating accounting module ledger synchronization for Invoice ID: ${invoiceId}`);
 
+    const queryRunner: QueryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
     try {
       const invoice = await this.salesRepository.getInvoice(invoiceId);
       const lines = await this.salesRepository.getInvoiceLines(invoiceId);
@@ -62,6 +68,7 @@ export class SalesSyncService {
       await this.customerLedgerService.ensureCustomerLedger(
         Number(invoice.clientId),
         String(invoice.companyKey),
+        queryRunner,   // ← pass it through
       );
 
       const postingContext = this.buildPostingContext(invoice, lines);
@@ -74,6 +81,8 @@ export class SalesSyncService {
 
       await this.salesRepository.markPosted(invoiceId, operationalPostingResult.journalEntryId);
 
+      await queryRunner.commitTransaction();
+
       this.logger.log(`Successfully synchronized Invoice ID: ${invoiceId} to Ledger Account.`);
       return {
         invoiceId,
@@ -83,6 +92,8 @@ export class SalesSyncService {
       };
 
     } catch (error: any) {
+      await queryRunner.rollbackTransaction();
+
       const exceptionMessage = error.message || 'Unknown integration mapping pipeline error context';
       this.logger.error(`Failed to complete structural accounting synchronization for Invoice ID: ${invoiceId}. Error: ${exceptionMessage}`);
 
@@ -94,6 +105,8 @@ export class SalesSyncService {
         status: 'FAILED',
         error: exceptionMessage,
       };
+    } finally {
+      await queryRunner.release();
     }
   }
 

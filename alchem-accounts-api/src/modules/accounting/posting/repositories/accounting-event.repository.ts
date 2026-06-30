@@ -1,7 +1,7 @@
 // src/modules/accounting/posting/repositories/accounting-event.repository.ts
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, QueryRunner } from 'typeorm';
 import { AccountingEvent } from '../../entities/accounting-event.entity';
 
 @Injectable()

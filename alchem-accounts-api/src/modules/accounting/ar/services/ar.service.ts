@@ -4,7 +4,7 @@ import { DataSource, QueryRunner } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { PostingContext } from '../../posting/interfaces/posting-context.interface';
 import { EventPostingService } from '../../posting/services/event-posting.service';
-
+import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
 // Repositories
 import { ARInvoiceStateRepository } from '../repositories/ar-invoice-state.repository';
 import { ARDebtorAccountRepository } from '../repositories/ar-debtor-account.repository';
@@ -18,7 +18,8 @@ import { ARAuditRepository } from '../repositories/ar-audit.repository';
 import { ARManualAdjustmentRepository } from '../repositories/ar-manual-adjustment.repository';
 import { ARLedgerRepository } from '../repositories/ar-ledger.repository';
 import { ManualAdjustmentDto, AdjustmentFromType } from '../dto/manual-adjustment.dto';
-
+import { PostingResult } from '../../posting/interfaces/posting-result.interface';
+import { PaymentModeRepository } from '../../payment-mode/repositories/payment-mode.repository';
 // Add the  Entities
 import { ARDebtorAccount } from '../../entities/ar-debtor-account.entity';
 import { ARInvoiceState } from '../../entities/ar-invoice-state.entity';
@@ -26,7 +27,6 @@ import { ARUnallocatedBalance } from '../../entities/ar-unallocated-balance.enti
 
 
 // Supporting Services
-import { ReceiptNumberService } from './receipt-number.service';
 import { ReceiptAllocationService } from './receipt-allocation.service';
 import { ReceiptPaymentService } from './receipt-payment.service';
 import { ReceiptAuditService } from './receipt-audit.service';
@@ -41,6 +41,7 @@ import { PaginatedARCustomersResponse } from '../dto/ar-customer-response.dto';
 import { ARCustomerDetailResponseDto } from '../dto/ar-customer-detail-response.dto';
 
 import { ARReceipt, ReceiptStatus } from '../../entities/ar-receipt.entity';
+import { VoucherNumberService } from '../../voucher/services/voucher-number.service';
 
 @Injectable()
 export class ARService {
@@ -67,10 +68,12 @@ export class ARService {
     private readonly ledgerRepo: ARLedgerRepository,
 
     // Supporting Services
-    private readonly receiptNumberService: ReceiptNumberService,
     private readonly receiptAllocationService: ReceiptAllocationService,
     private readonly receiptPaymentService: ReceiptPaymentService,
     private readonly receiptAuditService: ReceiptAuditService,
+    private readonly fiscalPeriodService: FiscalPeriodService,
+    private readonly voucherNumberService: VoucherNumberService,
+    private readonly paymentModeRepository: PaymentModeRepository,
 
     @InjectDataSource('sales')
     private readonly salesDataSource: DataSource,
@@ -117,8 +120,6 @@ export class ARService {
     return this.bankRepository.getMappedBanks();
   }
 
-  // ====================== NEW RECEIPT METHODS ======================
-
   async createReceipt(dto: CreateReceiptDto): Promise<any> {
     const queryRunner: QueryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -127,13 +128,27 @@ export class ARService {
     let receipt: ARReceipt;
 
     try {
-      const receiptNo = await this.receiptNumberService.generateReceiptNo();
-      const isImmediate = dto.receipt_mode === 'CASH';
+      const receiptDate = new Date(dto.receipt_date);
+      const voucherType =
+          dto.receipt_mode === 'CASH'
+              ? 'CASH_RECEIPT'
+              : 'BANK_RECEIPT';
+
+      const receiptNo =
+          await this.voucherNumberService.generateVoucherNumber(
+              voucherType,
+              receiptDate,
+          );
+      const isImmediate = ARService.IMMEDIATE_POST_MODES.has(
+        dto.receipt_mode.toUpperCase().trim()
+      );
+
+      const fiscalPeriodId = await this.resolveFiscalPeriodId(receiptDate);
 
       const receiptData: Partial<ARReceipt> = {
         client_id: dto.client_id,
         company_key: dto.company_key || 'ABC',
-        receipt_date: new Date(dto.receipt_date),
+        receipt_date: receiptDate,
         receipt_no: receiptNo,
         receipt_amount: dto.receipt_amount,
         receipt_mode: dto.receipt_mode,
@@ -144,6 +159,7 @@ export class ARService {
         created_by: dto.created_by || 'system',
         receipt_status: isImmediate ? ReceiptStatus.RECEIPT_CONFIRMED : ReceiptStatus.RECEIPT_CREATED,
         snapshot_locked: isImmediate,
+        fiscal_period_id: fiscalPeriodId,
       };
 
       receipt = await this.receiptRepo.createReceipt(receiptData, queryRunner);
@@ -167,7 +183,12 @@ export class ARService {
 
       // Immediate GL Posting for CASH
       if (isImmediate) {
-        await this.postReceiptToGL(receipt, dto, queryRunner);
+        const postingResult = await this.postReceiptToGL(receipt, dto, queryRunner);  // ← PASS IT
+        if (!postingResult?.journalEntryId) {
+          throw new Error(
+            `GL posting failed for receipt ${receipt.receipt_no}: ${postingResult?.errors?.join(', ') ?? 'no journal entry returned'}`,
+          );
+        }
       }
 
       await queryRunner.commitTransaction();
@@ -191,19 +212,41 @@ export class ARService {
   }
 
   private async postReceiptToGL(receipt: ARReceipt, dto: CreateReceiptDto, qr: QueryRunner) {
+    const debitAccountId = await this.resolveDebitAccountId(dto.receipt_mode, dto.bank_id);
+
     const context: PostingContext = {
-      client_id: receipt.client_id,
-      company_key: Number(receipt.company_key) || 1,   // ← Convert to number
-      receipt_amount: receipt.receipt_amount,
       reference_id: receipt.receipt_id,
       reference_no: receipt.receipt_no,
-      date: receipt.receipt_date,
-      narration: `Receipt ${receipt.receipt_no} - ${dto.receipt_mode}`,
+      receipt_date: receipt.receipt_date,
+      receipt_amount: receipt.receipt_amount,
       payment_mode: dto.receipt_mode,
+      debit_account_id: debitAccountId,
+      bank_id: dto.bank_id,
+      client_id: receipt.client_id,
+      company_id: Number(receipt.company_key) || 1,     // ← Ensure company_id
+      company_key: receipt.company_key,
+      currency: receipt.currency_code || 'USD',         // ← Fix currency
+      exchange_rate: receipt.exchange_rate || 1,
       fiscal_period_id: receipt.fiscal_period_id,
+      description: dto.remarks,
+      narration: dto.remarks,
     };
 
-    await this.eventPostingService.postReceipt(context);
+    return this.eventPostingService.postEvent('CUSTOMER_PAYMENT', context, qr);
+  }
+
+  private async resolveDefaultCashAccountId(): Promise<number> {
+    // TODO: Make configurable via Payment Mode / System Settings
+    // For now returning a placeholder — update with real default cash COA ID
+    return 1; // Replace with actual default cash account ID from COA
+  }
+
+  async markReceiptPosted(
+    receiptId: number,
+    journalEntryId: number,
+    qr: QueryRunner,
+  ): Promise<void> {
+    await this.receiptRepo.updateJournalEntry(receiptId, journalEntryId, qr);
   }
 
   async confirmReceipt(
@@ -232,17 +275,12 @@ export class ARService {
         );
       }
 
-      // Perform allocation (invoice allocation or on-account/advance)
-      const allocationResult = await this.receiptAllocationService.performAllocation(
-        receipt,
-        { invoice_ids: undefined, payment_type: 'ON_ACCOUNT' } as any,
-        queryRunner,
-      );
+      // Allocation already happened at creation time — confirm only
+      // transitions status and posts GL. Do NOT re-run performAllocation here.
 
-      // GL Posting
       const context: PostingContext = {
         client_id: receipt.client_id,
-        company_key: Number(receipt.company_key) || 1,
+        company_key: receipt.company_key || 'ABC',
         receipt_amount: receipt.receipt_amount,
         reference_id: receipt.receipt_id,
         reference_no: receipt.receipt_no,
@@ -252,17 +290,23 @@ export class ARService {
         fiscal_period_id: receipt.fiscal_period_id,
       };
 
-      const postingResult = await this.eventPostingService.postEvent('CUSTOMER_PAYMENT', context);
+      // Post to GL and capture posting result
+      const postingResult = await this.eventPostingService.postEvent(
+        'CUSTOMER_PAYMENT', 
+        context
+      );
 
       if (!postingResult?.journalEntryId) {
-        throw new Error(`Posting engine failed to return a journal entry ID for receipt ${receipt.receipt_no}`);
+        throw new Error(
+          `Posting engine failed to return a journal entry ID for receipt ${receipt.receipt_no}`,
+        );
       }
 
+      receipt.gl_journal_entry_id = postingResult.journalEntryId;
       receipt.receipt_status = ReceiptStatus.RECEIPT_CONFIRMED;
       receipt.snapshot_locked = true;
       receipt.confirmed_by = confirmedBy;
       receipt.confirmed_at = new Date();
-      receipt.gl_journal_entry_id = postingResult.journalEntryId;
 
       await queryRunner.manager.save(ARReceipt, receipt);
 
@@ -276,8 +320,6 @@ export class ARService {
         receipt_no: receipt.receipt_no,
         status: receipt.receipt_status,
         journal_entry_id: postingResult.journalEntryId,
-        allocated: allocationResult.allocated,
-        unallocated: allocationResult.unallocated,
         message: `Receipt ${receipt.receipt_no} confirmed and posted to GL`,
       };
     } catch (error) {
@@ -300,7 +342,87 @@ export class ARService {
   }
 
   async listReceipts(filters: any) {
-    return this.receiptRepo.listReceipts(filters);
+    const page = Number(filters.page) || 1;
+    const limit = Math.min(Number(filters.limit) || 20, 100);
+    const skip = (page - 1) * limit;
+
+    let status: ReceiptStatus | undefined;
+    if (filters.status) {
+      const candidate = String(filters.status).toUpperCase();
+      if (!Object.values(ReceiptStatus).includes(candidate as ReceiptStatus)) {
+        throw new BadRequestException('Invalid status');
+      }
+      status = candidate as ReceiptStatus;
+    }
+
+    const { data: receipts, total } = await this.receiptRepo.listReceipts({
+      client_id: filters.client_id ? Number(filters.client_id) : undefined,
+      status,
+      date_from: filters.date_from,
+      date_to: filters.date_to,
+      fiscal_period_id: filters.fiscal_period_id ? Number(filters.fiscal_period_id) : undefined,
+      skip,
+      limit,
+    });
+
+    // Enhance each receipt with computed allocation/payment_type/client_name,
+    // matching Python's list_receipts_enhanced
+    const enhanced = await Promise.all(
+      receipts.map(async (receipt) => {
+        const allocations = await this.allocationRepo.findByReceipt(receipt.receipt_id);
+        const allocatedAmount = allocations.reduce(
+          (sum, a) => sum + Number(a.allocated_amount),
+          0,
+        );
+
+        let paymentType = 'ON_ACCOUNT';
+        if (allocatedAmount > 0) {
+          paymentType = 'AGAINST_INVOICE';
+        } else {
+          const unalloc = await this.unallocatedRepo.findByReceiptId(receipt.receipt_id);
+          if (unalloc?.balance_type) {
+            paymentType = unalloc.balance_type;
+          }
+        }
+
+        // best-effort client name lookup; falls back gracefully if customer repo has nothing
+        let clientName = `Client #${receipt.client_id}`;
+        try {
+          const detail = await this.customerRepository.getCustomerDetail(receipt.client_id);
+          if (detail?.debtor?.name) clientName = detail.debtor.name;
+        } catch {
+          // swallow — name is cosmetic, not worth failing the list for
+        }
+
+        return {
+          receipt_id: receipt.receipt_id,
+          receipt_no: receipt.receipt_no,
+          receipt_date: receipt.receipt_date,
+          client_id: receipt.client_id,
+          client_name: clientName,
+          receipt_amount: Number(receipt.receipt_amount),
+          allocated_amount: allocatedAmount,
+          unallocated_amount: Number(receipt.receipt_amount) - allocatedAmount,
+          receipt_mode: receipt.receipt_mode,
+          payment_type: paymentType,
+          receipt_status: receipt.receipt_status,
+          bank_reference: receipt.bank_reference,
+          bank_name: receipt.bank_name,
+          remarks: receipt.remarks,
+          created_by: receipt.created_by,
+        };
+      }),
+    );
+
+    return {
+      data: enhanced,
+      total,
+      page,
+      limit,
+      total_pages: Math.ceil(total / limit),
+      has_next: page * limit < total,
+      has_prev: page > 1,
+    };
   }
 
   private static readonly DEFAULT_COMPANY_KEY = 'ABC'; // write-only placeholder; never used in lookups/filters
@@ -458,9 +580,7 @@ export class ARService {
           ? 'PARTIAL_PAID'
           : 'UNPAID';
 
-      const connection = this.dataSource.manager.connection;
-
-      await connection.query(
+      await this.salesDataSource.query(   // ← use salesDataSource, not this.dataSource
         `UPDATE sales_head
         SET received_amount = ?,
             payment_status = ?,
@@ -484,5 +604,60 @@ export class ARService {
         `[SALES SYNC FAILED] source_invoice_id=${invoice.source_invoice_id}: ${error.message}`,
       );
     }
+  }
+
+  async approveReceipt(receiptId: number, approvedBy: string): Promise<any> {
+    const result = await this.confirmReceipt(receiptId, {} as ConfirmReceiptDto, approvedBy);
+    return {
+      success: true,
+      receipt_no: result.receipt_no,
+      status: 'RECEIPT_CONFIRMED',
+      message: 'Receipt approved and posted to GL successfully',
+    };
+  }
+
+  private async resolveFiscalPeriodId(targetDate: Date): Promise<number | undefined> {
+    try {
+      const period = await this.fiscalPeriodService.getFiscalPeriodForDate(targetDate);
+      return period?.id ?? undefined;
+    } catch (err) {
+      this.logger.warn(`Could not resolve fiscal period for ${targetDate}: ${err.message}`);
+      return undefined;
+    }
+  }
+
+  private static readonly IMMEDIATE_POST_MODES = new Set(['CASH']);
+
+  private async resolveDebitAccountId(modeName: string, bankId?: number): Promise<number> {
+    const mode = modeName.toUpperCase().trim();
+
+    if (mode === 'CASH') {
+      // Use raw query to match your existing repository style
+      const rows = await this.dataSource.query(
+        `SELECT ledger_account_id 
+        FROM payment_mode 
+        WHERE name = 'CASH' AND is_active = 1 
+        LIMIT 1`
+      );
+
+      if (!rows || rows.length === 0 || !rows[0].ledger_account_id) {
+        throw new BadRequestException(
+          'CASH payment mode is not mapped to a ledger account. Configure it in Payment Modes.'
+        );
+      }
+      return Number(rows[0].ledger_account_id);
+    }
+
+    // Non-cash modes
+    if (!bankId) {
+      throw new BadRequestException(`Payment mode '${mode}' requires bank selection`);
+    }
+
+    const mapping = await this.bankRepository.getLedgerByBankId(bankId);
+    if (!mapping?.ledger_account_id) {
+      throw new BadRequestException(`No ledger mapping found for bank_id ${bankId}`);
+    }
+
+    return mapping.ledger_account_id;
   }
 }

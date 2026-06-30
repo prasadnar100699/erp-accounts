@@ -29,15 +29,11 @@ export class ARController {
   constructor(private readonly arService: ARService) {}
 
   @Get('customers')
-  @ApiOperation({ summary: 'Retrieve aggregated list of customers and balance metrics' })
-  @ApiResponse({ status: 200, type: PaginatedARCustomersResponse })
-  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
-  async listCustomers(
-    @Query() queryDto: ARCustomerQueryDto,
-  ): Promise<PaginatedARCustomersResponse> {
+  async listCustomers(@Query() queryDto: ARCustomerQueryDto) {
+    // Force ignore fiscal period for list (as per your requirement)
+    delete queryDto.fiscal_period_id;   // or set to undefined
     return this.arService.listCustomers(queryDto);
   }
-
   @Get('banks/mapped')
   getMappedBanks() {
     return this.arService.getMappedBanks();
@@ -50,9 +46,10 @@ export class ARController {
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
   async getCustomerDetail(
     @Param('client_id', ParseIntPipe) clientId: number,
-    @Query('fiscal_period_id') fiscalPeriodId?: number,
+    @Query('fiscal_period_id') fiscalPeriodId?: number,   // Keep for future
   ): Promise<ARCustomerDetailResponseDto> {
-    return this.arService.getCustomerDetail(clientId, fiscalPeriodId);
+    // Temporarily ignore fiscal_period for detail view until frontend is updated
+    return this.arService.getCustomerDetail(clientId, undefined);
   }
 
   // ────────────────────────────────────────────────
@@ -106,5 +103,14 @@ export class ARController {
   ) {
     // TODO: replace 'system' with the authenticated user once a guard is wired in
     return this.arService.allocateReceipt(receiptId, dto, 'system');
+  }
+
+  @Post('receipts/:receipt_id/approve')
+  @ApiOperation({ summary: 'Approve a pending receipt (legacy alias for confirm)' })
+  async approveReceipt(
+    @Param('receipt_id', ParseIntPipe) receiptId: number,
+  ) {
+    // TODO: replace with authenticated user once a guard is wired in
+    return this.arService.approveReceipt(receiptId, 'system');
   }
 }

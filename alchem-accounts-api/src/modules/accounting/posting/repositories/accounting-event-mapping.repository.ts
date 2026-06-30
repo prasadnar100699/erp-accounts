@@ -1,7 +1,7 @@
 // src/modules/accounting/posting/repositories/accounting-event-mapping.repository.ts
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, QueryRunner } from 'typeorm';
 import { AccountingEventMappingLine } from '../../entities/accounting-event-mapping-line.entity';
 
 @Injectable()

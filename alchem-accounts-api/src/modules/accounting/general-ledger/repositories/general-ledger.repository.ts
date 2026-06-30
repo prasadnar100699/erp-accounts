@@ -1,7 +1,7 @@
 // src/modules/accounting/general-ledger/repositories/general-ledger.repository.ts
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, QueryRunner } from 'typeorm';
 import { GeneralLedgerEntry } from '../../entities/general-ledger-entry.entity';
 import { GeneralLedgerQueryDto } from '../dto/general-ledger-query.dto';
 

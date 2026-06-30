@@ -26,6 +26,7 @@ import { AccountingEventMappingLine } from '../entities/accounting-event-mapping
 import { IntegrationModule } from '../integration/integration.module';
 import { CompanyFiscalSettings } from '../fiscal-period/entities/company-fiscal-settings.entity';
 import { ARModule } from '../ar/ar.module';
+import { ARBankRepository } from '../ar/repositories/ar-bank.repository';
 @Module({
   imports: [
     TypeOrmModule.forFeature([
@@ -51,6 +52,7 @@ import { ARModule } from '../ar/ar.module';
     AmountResolverService,
     AccountingEventRepository,
     AccountingEventMappingRepository,
+    ARBankRepository,
   ],
   exports: [
     AccountResolverService,
@@ -58,6 +60,7 @@ import { ARModule } from '../ar/ar.module';
     SupplierLedgerService,
     EventPostingService,
     PostingEngineService,
+    ARBankRepository,
   ],
 })
 export class PostingModule {}

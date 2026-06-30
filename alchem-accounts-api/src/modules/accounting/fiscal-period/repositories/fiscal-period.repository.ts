@@ -1,7 +1,7 @@
 // src/modules/accounting/fiscal-period/repositories/fiscal-period.repository.ts
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, QueryRunner } from 'typeorm';
 
 import { FiscalPeriod } from '../entities/fiscal-period.entity';
 import { CompanyFiscalSettings } from '../entities/company-fiscal-settings.entity';
@@ -37,5 +37,13 @@ export class FiscalPeriodRepository {
     return this.fiscalRepo.findOne({
       where: { id },
     });
+  }
+
+  async findByDate(targetDate: Date): Promise<FiscalPeriod | null> {
+    return this.fiscalRepo
+      .createQueryBuilder('fp')
+      .where('fp.start_date <= :targetDate', { targetDate })
+      .andWhere('fp.end_date >= :targetDate', { targetDate })
+      .getOne();
   }
 }
