@@ -1,109 +1,59 @@
-import { Entity, PrimaryGeneratedColumn, Column, OneToMany, ManyToOne, JoinColumn } from 'typeorm';
-import { CommercialInvoiceDetail } from './commercial-invoice-detail.entity';
+// src/modules/accounting/integration/purchase/entities/commercial-invoice.entity.ts
+import {
+  Entity,
+  PrimaryGeneratedColumn,
+  Column,
+  ManyToOne,
+  JoinColumn,
+} from 'typeorm';
 import { SupplierMaster } from './supplier-master.entity';
 
-@Entity({ name: 'commercial_invoice' })
+@Entity('commercial_invoice')
 export class CommercialInvoice {
-  @PrimaryGeneratedColumn({ type: 'bigint', name: 'commercial_invoice_key' })
+
+  @PrimaryGeneratedColumn()
   commercial_invoice_key: number;
 
-  @Column({ type: 'varchar', length: 255, nullable: false })
+  @Column()
   invoice_number: string;
 
   @Column({ type: 'date', nullable: true })
-  invoice_date: Date | null;
+  invoice_date: Date;
 
-  @Column({ type: 'bigint', name: 'supplier_key', nullable: false })
+  @Column()
   supplier_key: number;
 
-  @Column({ type: 'bigint', name: 'sup_prof_inv_key', nullable: false })
+  @Column()
   sup_prof_inv_key: number;
 
-  @Column({ type: 'int', nullable: true })
-  status: number | null;
-
-  @Column({ type: 'varchar', length: 255, nullable: false })
-  pending_by: string;
-
-  @Column({ name: 'linked_document', type: 'boolean', default: false, nullable: false })
-  linked_document: boolean;
-
-  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
-  total_amount: number | null;
-
-  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
-  tax_amount: number | null;
-
-  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
-  gross_amount: number | null;
-
-  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
-  round_off: number | null;
-
-  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
-  other_charges: number | null;
-
-  @Column({ type: 'decimal', precision: 19, scale: 2, nullable: true })
-  other_tax_per: number | null;
-
-  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
-  other_tax_amount: number | null;
-
-  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
-  round_off_other: number | null;
-
-  @Column({ type: 'bigint', name: 'company_key', nullable: false })
+  @Column({ nullable: true })
   company_key: number;
 
-  @Column({ type: 'varchar', length: 255, nullable: true })
-  shipment_status: string | null;
-
-  @Column({ type: 'datetime', nullable: true })
-  date_of_order: Date | null;
-
-  @Column({ type: 'varchar', length: 255, nullable: true })
-  no_of_cartons: string | null;
-
-  @Column({ type: 'varchar', length: 255, nullable: true })
-  no_of_pallets: string | null;
-
-  @Column({ type: 'varchar', length: 255, nullable: true })
-  pack_narration: string | null;
-
-  @Column({ type: 'varchar', length: 255, nullable: true })
-  total_vol: string | null;
-
-  @Column({ type: 'varchar', length: 255, nullable: true })
-  total_weight: string | null;
-
-  @Column({ type: 'bigint', nullable: true })
-  user_key: number | null;
-
-  @Column({ type: 'varchar', length: 255, nullable: true })
-  other_charges_keys: string | null;
-
-  @Column({ type: 'varchar', length: 255, nullable: true })
-  other_charges_amount: string | null;
-
-  @Column({ type: 'varchar', length: 255, nullable: true })
-  payment_approval_status: string | null;
-
-  @Column({ type: 'smallint', nullable: true })
-  payment_list: number | null;
-
-  @Column({ name: 'accounting_posted', type: 'smallint', default: 0, nullable: true })
-  accounting_posted: number | null;
-
-  @Column({ type: 'datetime', nullable: true })
-  accounting_posted_at: Date | null;
-
-  @Column({ type: 'bigint', nullable: true })
-  journal_entry_id: number | null;
-
-  @ManyToOne(() => SupplierMaster, (supplier) => supplier.invoices)
+  @ManyToOne(() => SupplierMaster, (supplier) => supplier.invoices, { nullable: true })
   @JoinColumn({ name: 'supplier_key' })
   supplier: SupplierMaster;
 
-  @OneToMany(() => CommercialInvoiceDetail, (detail) => detail.invoice)
-  details: CommercialInvoiceDetail[];
+  @Column('decimal', { precision: 19, scale: 4 })
+  total_amount: number;
+
+  @Column('decimal', { precision: 19, scale: 4 })
+  gross_amount: number;
+
+  @Column('decimal', { precision: 19, scale: 4 })
+  tax_amount: number;
+
+  @Column({ nullable: true })
+  payment_approval_status: string;
+
+  @Column({ nullable: true })
+  payment_list: number;
+
+  @Column({ nullable: true })
+  accounting_posted: boolean;
+
+  @Column({ type: 'datetime', nullable: true })
+  accounting_posted_at: Date;
+
+  @Column({ nullable: true })
+  journal_entry_id: number;
 }

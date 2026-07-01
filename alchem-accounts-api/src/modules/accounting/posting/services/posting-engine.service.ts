@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, Logger, InternalServerErrorException, Inject, forwardRef } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger, Inject, forwardRef } from '@nestjs/common';
 import { DataSource, QueryRunner } from 'typeorm';
 import { AccountingEventRepository } from '../repositories/accounting-event.repository';
 import { JournalBuilderService } from './journal-builder.service';
@@ -10,6 +10,7 @@ import { PostingResult } from '../interfaces/posting-result.interface';
 import { PurchaseRepository } from '../../sync/repositories/purchase.repository';
 import { SalesRepository } from '../../sync/repositories/sales.repository';
 import { ARService } from '../../ar/services/ar.service';
+
 @Injectable()
 export class PostingEngineService {
   private readonly logger = new Logger(PostingEngineService.name);
@@ -19,20 +20,16 @@ export class PostingEngineService {
     private readonly eventRepository: AccountingEventRepository,
     private readonly journalBuilderService: JournalBuilderService,
     private readonly postingService: PostingService,
-    private readonly purchaseRepository: PurchaseRepository,  // inventory DB
-    private readonly salesRepository: SalesRepository,        // sales DB
+    private readonly purchaseRepository: PurchaseRepository,
+    private readonly salesRepository: SalesRepository,
     @Inject(forwardRef(() => ARService))
     private readonly arService: ARService,
   ) {}
 
-  /**
-   * Refactored Lifecycle Pipeline Engine.
-   * Load Event -> Build Draft -> Validate -> Save Header -> Save Lines -> Post Journal -> Hook Execution -> Commit
-   */
   public async post(
     eventCode: string,
     context: PostingContext,
-    existingQueryRunner?: QueryRunner,  // ← ADD THIS PARAMETER
+    existingQueryRunner?: QueryRunner,
   ): Promise<PostingResult> {
     this.logger.log(
       `Executing ledger posting pipeline for Event: '${eventCode}', Reference ID: ${context.reference_id}`,
@@ -58,7 +55,6 @@ export class PostingEngineService {
       };
     }
 
-    // ← KEY: Reuse existing transaction or create new
     const queryRunner: QueryRunner = existingQueryRunner || this.dataSource.createQueryRunner();
     const isExternalTransaction = !!existingQueryRunner;
 
@@ -86,7 +82,6 @@ export class PostingEngineService {
       await this.afterPosting(eventCode, context, persistedJournal.id, queryRunner);
       this.logger.log(`Post-posting lifecycle hook execution complete.`);
 
-      // ← ONLY commit if we started the transaction
       if (!isExternalTransaction) {
         await queryRunner.commitTransaction();
       }
@@ -104,13 +99,11 @@ export class PostingEngineService {
         error.stack,
       );
 
-      // ← ONLY rollback if we started the transaction
       if (!isExternalTransaction) {
         await queryRunner.rollbackTransaction();
       }
       throw error;
     } finally {
-      // ← ONLY release if we created the queryRunner
       if (!isExternalTransaction) {
         await queryRunner.release();
       }
@@ -118,8 +111,12 @@ export class PostingEngineService {
   }
 
   /**
-   * Refactored Lifecycle Extension Point.
+   * Lifecycle Extension Point.
    * Modifies source operational contexts natively inside the shared transactional pipeline.
+   *
+   * IMPORTANT: This method must stay a thin dispatcher. All AR business logic
+   * (debtor updates, invoice state, ledger, sales sync, STI, audit) lives in
+   * ARService.completeCustomerPaymentWorkflow() — do not duplicate it here.
    */
   private async afterPosting(
     eventCode: string,
@@ -127,7 +124,6 @@ export class PostingEngineService {
     journalEntryId: number,
     queryRunner: QueryRunner,
   ): Promise<void> {
-    const timestamp = new Date();
     this.logger.debug(`Executing post-posting sync hooks for Event [${eventCode}], Reference: ${context.reference_id}`);
 
     switch (eventCode.toUpperCase().trim()) {
@@ -140,11 +136,7 @@ export class PostingEngineService {
         break;
 
       case 'SALES_INVOICE':
-        await this.arService.initializeInvoice(
-          context,
-          journalEntryId,
-          queryRunner,
-        );
+        await this.arService.initializeInvoice(context, journalEntryId, queryRunner);
         await this.salesRepository.markPosted(
           Number(context.reference_id),
           journalEntryId,
@@ -152,23 +144,25 @@ export class PostingEngineService {
         this.logger.log(`Marked sales_head ${context.reference_id} as posted (sales DB).`);
         break;
 
+      // CUSTOMER_PAYMENT is the event code used by receipt creation (CASH,
+      // immediate post) AND receipt confirmation (all other modes). Both
+      // paths must run the full AR workflow, not just markReceiptPosted.
+      case 'CUSTOMER_PAYMENT':
       case 'BANK_RECEIPT':
       case 'CASH_RECEIPT':
-        // Mark receipt as posted and synchronized with GL
-        await this.arService.markReceiptPosted(
-          Number(context.reference_id),
+        await this.arService.completeCustomerPaymentWorkflow(
+          context,
           journalEntryId,
           queryRunner,
         );
         this.logger.log(
-          `✅ AR Receipt ${context.reference_id} marked as posted. ` +
-          `Journal Entry ID: ${journalEntryId} | Mode: ${context.payment_mode}`
+          `✅ AR Customer Payment workflow completed for receipt ${context.reference_id}. ` +
+          `Journal Entry ID: ${journalEntryId} | Mode: ${context.payment_mode}`,
         );
         break;
 
       case 'SUPPLIER_PAYMENT':
       case 'CUSTOMER_REFUND':
-        // TODO: Implement when payment voucher logic is ready
         this.logger.warn(
           `[afterPosting] No verified post-hook implemented yet for event '${eventCode}' (Reference: ${context.reference_id}). Skipping.`,
         );
@@ -179,8 +173,6 @@ export class PostingEngineService {
         break;
     }
   }
-
-
 
   public async validateDuplicate(referenceType: string, referenceId: number): Promise<JournalEntry | null> {
     return this.dataSource.getRepository(JournalEntry).findOne({

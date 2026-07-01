@@ -26,4 +26,8 @@ export class ManualAdjustmentDto {
   @IsOptional()
   @IsString()
   remarks?: string;
+
+  @IsOptional()
+  @IsString()
+  company_key?: string;
 }

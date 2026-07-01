@@ -19,9 +19,9 @@ export class ReceiptValidationService {
   ) {}
 
   async validateReceipt(dto: CreateReceiptDto, queryRunner?: QueryRunner): Promise<void> {
-    if (!dto.company_key) {
-      throw new BadRequestException('company_key is mandatory.');
-    }
+    // company_key validation intentionally removed. It is optional,
+    // never required, never used as an authorization/rejection gate.
+    // Matches current Python implementation.
 
     // 1. Validate Amount
     this.validateReceiptAmount(dto.amount);
@@ -121,7 +121,10 @@ export class ReceiptValidationService {
     }
   }
 
-  private async validateFiscalPeriod(receiptDate: string | Date, companyKey: string): Promise<void> {
+  // companyKey no longer used for lookup/authorization — retained as a
+  // pass-through parameter only in case fiscal period logic later wants
+  // it, but it must never gate this validation.
+  private async validateFiscalPeriod(receiptDate: string | Date, companyKey?: string): Promise<void> {
     const date = typeof receiptDate === 'string' ? new Date(receiptDate) : receiptDate;
     const period = await this.fiscalPeriodService.getFiscalPeriodForDate(date);
     if (!period) {

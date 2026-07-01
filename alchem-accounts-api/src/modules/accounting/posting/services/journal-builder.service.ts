@@ -1,6 +1,6 @@
 import { Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, QueryRunner } from 'typeorm';   // ← add QueryRunner
+import { Repository, QueryRunner } from 'typeorm';
 import { AccountingEventRepository } from '../repositories/accounting-event.repository';
 import { AccountingEventMappingRepository } from '../repositories/accounting-event-mapping.repository';
 import { AmountResolverService } from './amount-resolver.service';
@@ -32,12 +32,9 @@ export class JournalBuilderService {
     private readonly voucherNumberService: VoucherNumberService,
   ) {}
 
-
   private async resolveFiscalPeriodId(): Promise<number> {
     const settings = await this.fiscalSettingsRepository.find({
-      order: {
-        id: 'ASC',
-      },
+      order: { id: 'ASC' },
       take: 1,
     });
 
@@ -57,7 +54,7 @@ export class JournalBuilderService {
   public async buildDraftJournal(
     eventCode: string,
     context: PostingContext,
-    queryRunner: QueryRunner, 
+    queryRunner: QueryRunner,
   ): Promise<PreparedJournal> {
     this.logger.debug(`Initializing structural compilation for Accounting Event: '${eventCode}'.`);
 
@@ -71,19 +68,23 @@ export class JournalBuilderService {
       throw new BadRequestException(`Posting rejected: Accounting Event '${eventCode}' has no line rules configured.`);
     }
 
-    // === FIXED: Robust Company ID Resolution ===
+    // === company_id resolution ===
+    // IMPORTANT: company_id is a separate numeric field from company_key.
+    // We NEVER derive company_id from company_key via Number(company_key) —
+    // company_key (e.g. "ABC") is not numeric and must never be cast.
     let targetCompanyId = 1; // Safe default
 
     if (context.company_id !== undefined && context.company_id !== null) {
-      targetCompanyId = Number(context.company_id);
-    } else if (context.company_key !== undefined && context.company_key !== null) {
-      targetCompanyId = Number(context.company_key);
+      const parsed = Number(context.company_id);
+      if (!isNaN(parsed) && parsed > 0) {
+        targetCompanyId = parsed;
+      } else {
+        this.logger.warn(`Invalid company_id in context for event ${eventCode}. Using default: 1`);
+      }
     }
-
-    if (isNaN(targetCompanyId) || targetCompanyId <= 0) {
-      targetCompanyId = 1;
-      this.logger.warn(`Invalid/missing company_id/company_key in context for event ${eventCode}. Using default: 1`);
-    }
+    // Deliberately: no fallback to company_key here. company_key is a
+    // business/display identifier only and is unrelated to the numeric
+    // company_id used for journal header scoping.
 
     // Resolve fiscal period
     const fiscalPeriodId = context.fiscal_period_id
@@ -91,7 +92,7 @@ export class JournalBuilderService {
       : await this.resolveFiscalPeriodId();
 
     this.logger.debug(
-      `fiscal_period_id=${fiscalPeriodId} resolved for event='${eventCode}' company=${targetCompanyId}`,
+      `fiscal_period_id=${fiscalPeriodId} resolved for event='${eventCode}' company_id=${targetCompanyId} company_key=${context.company_key ?? '(none)'}`,
     );
 
     const compiledLines: JournalLine[] = [];
@@ -143,11 +144,11 @@ export class JournalBuilderService {
     const computedVoucherType = this.mapEventCodeToVoucherType(eventCode);
     const assignedVoucherNumber = context.voucher_number
       ? context.voucher_number
-      : await this.voucherNumberService.generateVoucherNumber(computedVoucherType, transactionDate);
+      : await this.voucherNumberService.generateVoucherNumber(computedVoucherType, transactionDate, queryRunner);
 
     const journalHeader = new JournalEntry();
     journalHeader.date             = transactionDate.toISOString().split('T')[0];
-    journalHeader.description      = context.narration || context.description || 
+    journalHeader.description      = context.narration || context.description ||
                                     `${event.eventName} - ${context.reference_no || context.invoice_number || context.reference_id}`;
     journalHeader.currency         = context.currency || 'USD';
     journalHeader.exchange_rate    = context.exchange_rate ? Number(context.exchange_rate) : 1.0000;
@@ -158,19 +159,18 @@ export class JournalBuilderService {
     journalHeader.voucher_number   = assignedVoucherNumber;
     journalHeader.is_system_generated = true;
     journalHeader.is_posted        = false;
-    journalHeader.company_id       = targetCompanyId;     // ← Now safe
+    journalHeader.company_id       = targetCompanyId;
     journalHeader.branch_id        = context.branch_id || 0;
     journalHeader.fiscal_period_id = fiscalPeriodId;
 
-    // Optional metadata
     if ('totalDebit' in journalHeader) (journalHeader as any).totalDebit = totalDebit;
     if ('totalCredit' in journalHeader) (journalHeader as any).totalCredit = totalCredit;
 
-    return { 
-      journal: journalHeader, 
-      lines: compiledLines, 
-      totalDebit, 
-      totalCredit 
+    return {
+      journal: journalHeader,
+      lines: compiledLines,
+      totalDebit,
+      totalCredit,
     };
   }
 

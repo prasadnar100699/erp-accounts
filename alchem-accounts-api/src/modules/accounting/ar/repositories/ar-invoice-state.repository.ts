@@ -18,9 +18,6 @@ export class ARInvoiceStateRepository {
     return queryRunner ? queryRunner.manager : this.repository.manager;
   }
 
-  /**
-   * Safe lookup by invoice state ID or original source invoice ID.
-   */
   async findByIdOrSourceId(idOrSourceId: number, queryRunner?: QueryRunner): Promise<ARInvoiceState | null> {
     const manager = this.getManager(queryRunner);
     return manager.findOne(ARInvoiceState, {
@@ -31,9 +28,6 @@ export class ARInvoiceStateRepository {
     });
   }
 
-  /**
-   * Safe lookup using the explicit production field 'source_invoice_id'
-   */
   async findByInvoice(sourceInvoiceId: number, queryRunner?: QueryRunner): Promise<ARInvoiceState | null> {
     const manager = this.getManager(queryRunner);
     return manager.findOne(ARInvoiceState, {
@@ -41,36 +35,34 @@ export class ARInvoiceStateRepository {
     });
   }
 
-  /**
-   * Builds the initial tracking card explicitly matching the Python schema parameters
-   */
   async createInvoiceState(
     context: PostingContext,
     journalEntryId: number,
     queryRunner?: QueryRunner,
-    ): Promise<ARInvoiceState> {
+  ): Promise<ARInvoiceState> {
     try {
-        const manager = this.getManager(queryRunner);
+      const manager = this.getManager(queryRunner);
 
-        // Strict sanitization logic to guarantee clean numerical primitives
-        const rawAmount = context.invoice_amount ?? context.grand_total ?? context.amount ?? 0;
-        const parsedAmount = Number(rawAmount);
-        const invoiceAmount = Number.isNaN(parsedAmount) ? 0 : parsedAmount;
+      const rawAmount = context.invoice_amount ?? context.grand_total ?? context.amount ?? 0;
+      const parsedAmount = Number(rawAmount);
+      const invoiceAmount = Number.isNaN(parsedAmount) ? 0 : parsedAmount;
 
-        const rawRate = context.exchange_rate ?? 1.0;
-        const parsedRate = Number(rawRate);
-        const exchangeRate = Number.isNaN(parsedRate) || parsedRate <= 0 ? 1.0 : parsedRate;
+      const rawRate = context.exchange_rate ?? 1.0;
+      const parsedRate = Number(rawRate);
+      const exchangeRate = Number.isNaN(parsedRate) || parsedRate <= 0 ? 1.0 : parsedRate;
 
-        // Direct mathematical matrix safely guarded against NaN leakages
-        const baseAmount = invoiceAmount * exchangeRate;
+      const baseAmount = invoiceAmount * exchangeRate;
 
-        const invoiceState = manager.create(ARInvoiceState, {
+      const invoiceState = manager.create(ARInvoiceState, {
         source_invoice_id: Number(context.reference_id),
         invoice_no: context.reference_no,
         invoice_date: context.invoice_date ? new Date(context.invoice_date) : new Date(),
         due_date: context.due_date ? new Date(context.due_date) : new Date(),
         client_id: Number(context.client_id),
-        company_key: String(context.company_key ?? 'DEFAULT'),
+        // company_key is optional and stored exactly as supplied. No default
+        // value, no forced string coercion masking undefined as "DEFAULT",
+        // no validation gate.
+        company_key: context.company_key,
         invoice_amount: invoiceAmount,
         received_amount: 0,
         outstanding_amount: invoiceAmount,
@@ -81,37 +73,46 @@ export class ARInvoiceStateRepository {
         base_outstanding: baseAmount,
         gl_posted: true,
         book_value: invoiceAmount,
-        } as any);
+      } as any);
 
-        return await manager.save(ARInvoiceState, invoiceState);
+      return await manager.save(ARInvoiceState, invoiceState);
     } catch (error: any) {
-        this.logger.error(`Database Write Abort inside ar_invoice_state: ${error.message}`);
-        throw new InternalServerErrorException(`AR Subsystem Repository Write Error: ${error.message}`);
+      this.logger.error(`Database Write Abort inside ar_invoice_state: ${error.message}`);
+      throw new InternalServerErrorException(`AR Subsystem Repository Write Error: ${error.message}`);
     }
-    }
+  }
 
   async updateOutstanding(invoiceId: number, newOutstanding: number, queryRunner?: QueryRunner): Promise<void> {
     const manager = this.getManager(queryRunner);
     await manager.update(
       ARInvoiceState,
       { source_invoice_id: invoiceId } as any,
-      { 
+      {
         outstanding_amount: newOutstanding,
         payment_status: newOutstanding <= 0 ? 'PAID' : 'PARTIAL',
       } as any,
     );
   }
 
+  /**
+   * Applies a payment allocation to an invoice state row. Updates
+   * received_amount, outstanding_amount, payment_status, and
+   * last_receipt_date — matching Python's post-allocation logic.
+   * Uses bound parameters (no string interpolation).
+   */
   async applyPayment(invoiceStateId: number, amount: number, queryRunner?: QueryRunner): Promise<void> {
     const manager = this.getManager(queryRunner);
-    await manager.createQueryBuilder()
+    await manager
+      .createQueryBuilder()
       .update(ARInvoiceState)
       .set({
-        received_amount: () => `received_amount + ${amount}`,
-        outstanding_amount: () => `outstanding_amount - ${amount}`,
-        payment_status: () => `CASE WHEN outstanding_amount - ${amount} <= 0 THEN 'PAID' ELSE 'PARTIAL' END`,
+        received_amount: () => `received_amount + :amount`,
+        outstanding_amount: () => `outstanding_amount - :amount`,
+        payment_status: () =>
+          `CASE WHEN outstanding_amount - :amount <= 0.01 THEN 'PAID' ELSE 'PARTIAL' END`,
         last_receipt_date: new Date(),
       } as any)
+      .setParameters({ amount })
       .where('invoice_state_id = :invoiceStateId', { invoiceStateId })
       .execute();
   }
@@ -121,7 +122,7 @@ export class ARInvoiceStateRepository {
     await manager.update(
       ARInvoiceState,
       { source_invoice_id: invoiceId } as any,
-      { 
+      {
         outstanding_amount: 0,
         payment_status: 'PAID',
       } as any,

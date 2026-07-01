@@ -89,7 +89,7 @@ export class PurchaseRepository {
       .createQueryBuilder()
       .update(CommercialInvoice)
       .set({
-        accounting_posted: 1,
+        accounting_posted: true,
         accounting_posted_at: () => 'NOW()',
         journal_entry_id: journalEntryId,
       })

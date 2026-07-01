@@ -109,7 +109,7 @@ export class PurchaseSyncService {
 
       supplier_key:   invoice.supplier_key,
       supplier_id:    invoice.supplier_key,
-      company_key:    invoice.company_key,
+      company_key: invoice.company_key != null ? String(invoice.company_key) : undefined,
       company_id:     Number(invoice.company_key),
 
       total_amount:   totalAmount,

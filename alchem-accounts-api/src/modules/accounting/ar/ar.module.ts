@@ -31,6 +31,7 @@ import { ARCustomerRepository } from './repositories/ar-customer.repository';
 import { ARBankRepository } from './repositories/ar-bank.repository';
 import { ARManualAdjustmentRepository } from './repositories/ar-manual-adjustment.repository';
 import { ARLedgerRepository } from './repositories/ar-ledger.repository';
+import { SalesRepository } from '../sync/repositories/sales.repository';
 
 // Services
 import { ARService } from './services/ar.service';
@@ -75,6 +76,7 @@ import { ARController } from './controllers/ar.controller';
     ReceiptPaymentService,
     ReceiptAuditService,
     StiTriggerService,
+    SalesRepository,
 
     // Repositories
     ARReceiptRepository,

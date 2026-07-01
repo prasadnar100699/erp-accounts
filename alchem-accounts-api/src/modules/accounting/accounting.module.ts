@@ -1,3 +1,4 @@
+// src/modules/accounting/accounting.module.ts
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
@@ -10,10 +11,16 @@ import { FiscalPeriodModule } from './fiscal-period/fiscal-period.module';
 import { PostingModule } from './posting/posting.module';
 import { SyncModule } from './sync/sync.module';
 import { ARModule } from './ar/ar.module';
+import { ApModule } from './ap/ap.module'; // 1. Added ApModule
 import { PaymentModeModule } from './payment-mode/payment-mode.module';
+
 // Entity Configurations for Named Connections
 import { SalesHead } from './integration/entities/sales-head.entity';
 import { ClientMaster } from './integration/entities/client-master.entity';
+import { Supplier } from './integration/entities/supplier.entity'; // 2. Added Purchase Entities
+import { PaymentWaiting } from './integration/entities/payment-waiting.entity';
+import { CommercialInvoice } from './integration/entities/commercial-invoice.entity';
+import { CommercialInvoiceDetail } from './integration/entities/commercial-invoice-detail.entity';
 
 @Module({
   imports: [
@@ -25,9 +32,12 @@ import { ClientMaster } from './integration/entities/client-master.entity';
     PostingModule,
     SyncModule,
     ARModule,
+    ApModule, // 3. Registered ApModule
     PaymentModeModule,
     // Explicitly inject entities into the isolated 'sales' connection space
     TypeOrmModule.forFeature([SalesHead, ClientMaster], 'sales'),
+    // Explicitly inject entities into the isolated 'inventory' connection space
+    TypeOrmModule.forFeature([Supplier, PaymentWaiting, CommercialInvoice, CommercialInvoiceDetail], 'inventory'),
   ],
   controllers: [],
   providers: [],
@@ -39,6 +49,7 @@ import { ClientMaster } from './integration/entities/client-master.entity';
     FiscalPeriodModule,
     PostingModule,
     ARModule,
+    ApModule,
   ],
 })
 export class AccountingModule {}
