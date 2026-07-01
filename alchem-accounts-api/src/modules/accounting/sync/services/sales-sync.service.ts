@@ -222,7 +222,7 @@ export class SalesSyncService {
         ? new Date((invoice as any).due_date || (invoice as any).dueDate) 
         : new Date(),
       client_id: Number(invoice.clientId),
-      company_key: invoice.companyKey,
+      company_key: invoice.companyKey != null ? String(invoice.companyKey) : undefined,
       grand_total: totalAmount,
       invoice_amount: totalAmount,
       

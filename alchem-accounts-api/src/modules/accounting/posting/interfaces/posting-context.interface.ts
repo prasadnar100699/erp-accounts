@@ -1,4 +1,4 @@
-// src/api/modules/accounting/posting/interfaces/posting-context.interface.ts
+// src/modules/accounting/posting/interfaces/posting-context.interface.ts
 export interface PostingContext {
   reference_id: number;
 
@@ -8,8 +8,14 @@ export interface PostingContext {
 
   invoice_date?: Date;
 
-  company_key?: string | number;
+  // company_key is a free-form business identifier (e.g. "ABC").
+  // NEVER coerce this to Number() anywhere in the codebase — it is not
+  // guaranteed to be numeric and doing so silently corrupts data
+  // (ar_unallocated_balance.company_key showing "0" instead of "ABC").
+  company_key?: string;
 
+  // company_id is a SEPARATE, purely numeric field used only for journal
+  // header company scoping. It must never be derived from company_key.
   company_id?: number;
 
   supplier_id?: number;
@@ -42,11 +48,16 @@ export interface PostingContext {
 
   total_amount?: number;
 
-  [key: string]: any;
-  
   voucher_number?: string;
 
   receipt_date?: Date;
 
   receipt_amount?: number;
+
+  receipt_id?: number;
+  payment_type?: string; // AGAINST_INVOICE | ON_ACCOUNT | ADVANCE
+  invoice_ids?: number[];
+  confirmed_by?: string;
+
+  [key: string]: any;
 }

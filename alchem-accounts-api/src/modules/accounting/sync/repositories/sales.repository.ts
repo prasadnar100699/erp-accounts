@@ -271,4 +271,84 @@ export class SalesRepository {
 
     return row || null;
   }
+
+  /**
+   * Updates sales_head payment fields after a customer payment / AR
+   * allocation event. Mirrors the Python "sync_sales_head_payment_status"
+   * behavior:
+   *
+   *   received_amount += paymentAmount
+   *   if new received_amount == final_total -> PAID, payment_completed_date = today
+   *   else -> PARTIAL, payment_date = today
+   *   accounting_posted = 1
+   *
+   * Uses the injected 'sales' DataSource exclusively (constructor already
+   * wires @InjectDataSource('sales')). Never touches the default Accounts
+   * datasource. Failure here is logged and swallowed by the caller
+   * (ARService) so it never rolls back the AR transaction — matching
+   * existing Python "best effort" sync semantics.
+   */
+  public async updatePaymentStatus(
+    salesInvId: number,
+    paymentAmount: number,
+  ): Promise<{ paymentStatus: string; receivedAmount: number }> {
+    this.logger.debug(
+      `Updating sales_head payment status for invoice ${salesInvId}, amount ${paymentAmount}`,
+    );
+ 
+    const invoiceRow = await this.dataSource
+      .createQueryBuilder()
+      .select([
+        'sh.sales_inv_id AS sales_inv_id',
+        'sh.final_total AS final_total',
+        'COALESCE(sh.received_amount, 0) AS received_amount',
+      ])
+      .from('sales_head', 'sh')
+      .where('sh.sales_inv_id = :salesInvId', { salesInvId })
+      .getRawOne();
+ 
+    if (!invoiceRow) {
+      throw new NotFoundException(
+        `Sales Head Sync Failure: Invoice ${salesInvId} was not found in sales database.`,
+      );
+    }
+ 
+    const finalTotal = Number(invoiceRow.final_total || 0);
+    const priorReceived = Number(invoiceRow.received_amount || 0);
+    const newReceived = priorReceived + Number(paymentAmount || 0);
+ 
+    const isFullyPaid = Math.abs(newReceived - finalTotal) < 0.01 || newReceived >= finalTotal;
+    const paymentStatus = isFullyPaid ? 'PAID' : 'PARTIAL';
+ 
+    const updatePayload: Record<string, any> = {
+      received_amount: newReceived,
+      payment_status: paymentStatus,
+      accounting_posted: 1,
+    };
+ 
+    if (isFullyPaid) {
+      updatePayload.payment_completed_date = () => 'CURDATE()';
+    } else {
+      updatePayload.payment_date = () => 'CURDATE()';
+    }
+ 
+    const result = await this.dataSource
+      .createQueryBuilder()
+      .update('sales_head')
+      .set(updatePayload as any)
+      .where('sales_inv_id = :salesInvId', { salesInvId })
+      .execute();
+ 
+    if (result.affected === 0) {
+      throw new InternalServerErrorException(
+        `State Synchronization Mutation Failure: No sales_head rows updated for Invoice ID: ${salesInvId}`,
+      );
+    }
+ 
+    this.logger.log(
+      `[SALES SYNC] sales_inv_id=${salesInvId} status=${paymentStatus} received=${newReceived}`,
+    );
+ 
+    return { paymentStatus, receivedAmount: newReceived };
+  }
 }
