@@ -71,15 +71,9 @@ export const BankLedgerMapping: React.FC = () => {
     setLoading(true);
     try {
       const [mappingsRes, accountsRes, banksRes] = await Promise.all([
-        api.get("/banks/bank-ledger-mapping").catch(err => {
-          throw new Error(`Failed to load bank ledger mappings: ${err.response?.data?.detail || err.message}`);
-        }),
-        api.get("/accounting/chart-of-accounts?is_active=true").catch(err => {
-          throw new Error(`Failed to load chart of accounts: ${err.response?.data?.detail || err.message}`);
-        }),
-        api.get("/banks").catch(err => {
-          throw new Error(`Failed to load banks: ${err.response?.data?.detail || err.message}`);
-        }),
+          api.get("/banks/bank-ledger-mapping"),
+          api.get("/banks/bank-accounts"),
+          api.get("/banks/with-ledger"),
       ]);
 
       setBankLedgerMappings(mappingsRes.data || []);

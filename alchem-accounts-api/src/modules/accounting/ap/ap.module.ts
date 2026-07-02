@@ -17,6 +17,11 @@ import { PostingModule } from '../posting/posting.module';
 import { FiscalPeriodModule } from '../fiscal-period/fiscal-period.module';
 import { VoucherModule } from '../voucher/voucher.module';
 import { PaymentModeModule } from '../payment-mode/payment-mode.module';
+import { CurrenciesModule } from '../currency/currency.module';
+import { BankModule } from '../bank/bank.module';
+
+// Entities
+import { ApPayment } from '../entities/ap-payment.entity';
 
 // Repositories
 // import { ApPaymentRepository } from './repositories/ap-payment.repository';
@@ -49,19 +54,14 @@ import { ApController } from './controllers/ap.controller';
 @Module({
   imports: [
     TypeOrmModule.forFeature([
-    //   ApPayment,
-    //   ApPaymentAllocation,
-    //   ApBankSlip,
-    //   ApSwiftUpload,
-    //   ApAuditLog,
-    //   ApInvoiceState,
-    //   ApSupplierAccount,
-    //   ApLedger,
+      ApPayment,
     ]),
     forwardRef(() => PostingModule),
     FiscalPeriodModule,
     VoucherModule,
     PaymentModeModule,
+    CurrenciesModule,
+    BankModule,
   ],
   controllers: [ApController],
   providers: [

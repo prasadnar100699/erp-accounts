@@ -13,6 +13,7 @@ import { SyncModule } from './sync/sync.module';
 import { ARModule } from './ar/ar.module';
 import { ApModule } from './ap/ap.module'; // 1. Added ApModule
 import { PaymentModeModule } from './payment-mode/payment-mode.module';
+import { BankModule } from './bank/bank.module';
 
 // Entity Configurations for Named Connections
 import { SalesHead } from './integration/entities/sales-head.entity';
@@ -34,6 +35,7 @@ import { CommercialInvoiceDetail } from './integration/entities/commercial-invoi
     ARModule,
     ApModule, // 3. Registered ApModule
     PaymentModeModule,
+    BankModule,
     // Explicitly inject entities into the isolated 'sales' connection space
     TypeOrmModule.forFeature([SalesHead, ClientMaster], 'sales'),
     // Explicitly inject entities into the isolated 'inventory' connection space
@@ -50,6 +52,7 @@ import { CommercialInvoiceDetail } from './integration/entities/commercial-invoi
     PostingModule,
     ARModule,
     ApModule,
+    BankModule,
   ],
 })
 export class AccountingModule {}

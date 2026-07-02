@@ -9,7 +9,7 @@ import {
 } from 'typeorm';
 
 import { ChartOfAccount } from '../entities/coa.entity';
-import { FiscalPeriod } from '../entities/fiscal-period.entity';
+import { FiscalPeriod } from '../fiscal-period/entities/fiscal-period.entity';
 
 @Entity('bank_ledger_mapping')
 export class BankLedgerMapping {

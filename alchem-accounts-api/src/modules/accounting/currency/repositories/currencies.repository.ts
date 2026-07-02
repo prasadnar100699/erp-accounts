@@ -33,4 +33,9 @@ export class CurrenciesRepository {
       },
     });
   }
+
+  async create(data: Partial<any>) {
+    const ent = this.repo.create(data as any);
+    return this.repo.save(ent);
+  }
 }
