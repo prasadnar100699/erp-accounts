@@ -153,6 +153,38 @@ export class PostingService {
     };
   }
 
+  async createDomesticPayment(
+    invoice: any,
+    config: any,
+    dto: any,
+    currentUser: any,
+  ): Promise<any> {
+    return {
+      status: 'not_implemented',
+      mode: 'domestic',
+      invoiceId: invoice.payment_waiting_id ?? null,
+      bankId: config?.bankId ?? null,
+      requestedBy: currentUser?.id ?? null,
+      details: dto,
+    };
+  }
+
+  async createInternationalPayment(
+    invoice: any,
+    config: any,
+    dto: any,
+    currentUser: any,
+  ): Promise<any> {
+    return {
+      status: 'not_implemented',
+      mode: 'international',
+      invoiceId: invoice.payment_waiting_id ?? null,
+      bankId: config?.bankId ?? null,
+      requestedBy: currentUser?.id ?? null,
+      details: dto,
+    };
+  }
+
   async checkDuplicateReference(referenceType: string, referenceId: number): Promise<boolean> {
     const existing = await this.dataSource.getRepository(JournalEntry).findOne({
       where: { reference_type: referenceType, reference_id: referenceId },

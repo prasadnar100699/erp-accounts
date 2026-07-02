@@ -343,6 +343,8 @@ const CompanyBanksSettings: React.FC = () => {
   const [bankMasters, setBankMasters] = useState<BankMaster[]>([]);
   const [currencies, setCurrencies] = useState<CurrencyMaster[]>([]);
   const [coaAccounts, setCoaAccounts] = useState<CoaAccount[]>([]);
+  const [bankLedgerMappings, setBankLedgerMappings] = useState<any[]>([]);
+  const [banksWithLedger, setBanksWithLedger] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [coaLoading, setCoaLoading] = useState(false);
 
@@ -431,6 +433,38 @@ const CompanyBanksSettings: React.FC = () => {
     if (res.ok) setBanks(await res.json().then((d: any) => Array.isArray(d) ? d : []));
   };
 
+  const refreshBankLedgerMappings = async () => {
+    try {
+      const res = await fetch(`${apiBase}/banks/bank-ledger-mapping`, { headers: authHeader() });
+      if (res.ok) {
+        const data = await res.json();
+        const mappings = Array.isArray(data) ? data : [];
+        setBankLedgerMappings(mappings);
+        return mappings;
+      }
+    } catch (err) {
+      console.error('Failed to load bank ledger mappings:', err);
+    }
+    setBankLedgerMappings([]);
+    return [];
+  };
+
+  const refreshBanksWithLedger = async () => {
+    try {
+      const res = await fetch(`${apiBase}/banks/with-ledger`, { headers: authHeader() });
+      if (res.ok) {
+        const data = await res.json();
+        const banksWithLedgerData = Array.isArray(data) ? data : [];
+        setBanksWithLedger(banksWithLedgerData);
+        return banksWithLedgerData;
+      }
+    } catch (err) {
+      console.error('Failed to load banks with ledger:', err);
+    }
+    setBanksWithLedger([]);
+    return [];
+  };
+
   // ── Auto-generate code when entering 'create' mode ──────────────────────────
   useEffect(() => {
     if (ledgerMode === 'create' && !form.getFieldValue('new_ledger_code')) {
@@ -445,22 +479,47 @@ const CompanyBanksSettings: React.FC = () => {
     }
   }, [editLedgerMode]);
 
+  const fetchBankSlipTemplates = async () => {
+    try {
+      const attemptNewRoute = await fetch(`${apiBase}/banks/bank-slip-templates`, { headers: authHeader() });
+      if (attemptNewRoute.ok) {
+        return attemptNewRoute.json();
+      }
+      if (attemptNewRoute.status === 404) {
+        const fallback = await fetch(`${apiBase}/bank-slip-templates`, { headers: authHeader() });
+        if (fallback.ok) {
+          return fallback.json();
+        }
+      }
+    } catch (err) {
+      console.warn('Primary bank slip templates route failed, trying fallback', err);
+    }
+
+    const fallback = await fetch(`${apiBase}/bank-slip-templates`, { headers: authHeader() });
+    if (fallback.ok) {
+      return fallback.json();
+    }
+
+    throw new Error('Failed to load bank slip templates');
+  };
+
   useEffect(() => {
     const load = async () => {
       setLoading(true);
       try {
-        const [bR, tR, mR, cR] = await Promise.all([
+        const [bR, tD, mR, cR] = await Promise.all([
           fetch(`${apiBase}/banks`, { headers: authHeader() }),
-          fetch(`${apiBase}/bank-slip-templates`, { headers: authHeader() }),
+          fetchBankSlipTemplates(),
           fetch(`${apiBase}/banks/master`, { headers: authHeader() }),
           fetch(`${apiBase}/banks/currencies`, { headers: authHeader() }),
         ]);
-        if (!bR.ok || !tR.ok || !mR.ok || !cR.ok) throw new Error('Failed to load data');
-        const [bD, tD, mD, cD] = await Promise.all([bR.json(), tR.json(), mR.json(), cR.json()]);
+        if (!bR.ok || !mR.ok || !cR.ok) throw new Error('Failed to load data');
+        const [bD, mD, cD] = await Promise.all([bR.json(), mR.json(), cR.json()]);
         setBanks(Array.isArray(bD) ? bD : []);
         setTemplates(Array.isArray(tD) ? tD : []);
         setBankMasters(Array.isArray(mD) ? mD : []);
         setCurrencies(Array.isArray(cD) ? cD : []);
+        await Promise.all([refreshBankLedgerMappings(), refreshBanksWithLedger()]);
       } catch (err) {
         message.error(err instanceof Error ? err.message : 'Failed to load data');
       } finally {
@@ -473,7 +532,6 @@ const CompanyBanksSettings: React.FC = () => {
   const loadCoaAccounts = async () => {
     setCoaLoading(true);
     try {
-      // Load only unmapped bank ledger accounts from the new endpoint
       const res = await fetch(`${apiBase}/banks/bank-accounts`, { headers: authHeader() });
       if (res.ok) {
         const data = await res.json();
@@ -497,6 +555,43 @@ const CompanyBanksSettings: React.FC = () => {
       setEditLedgerMode('create');
     } finally {
       setCoaLoading(false);
+    }
+  };
+
+  const createBankLedgerMapping = async (bankId: number, ledgerAccountId: number, isDefault = true) => {
+    try {
+      const res = await fetch(`${apiBase}/banks/bank-ledger-mapping`, {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify({ bank_id: bankId, ledger_account_id: ledgerAccountId, is_default: isDefault }),
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload.detail || 'Failed to map bank ledger');
+      }
+      return await res.json();
+    } catch (err) {
+      console.error('Failed to create bank ledger mapping:', err);
+      throw err;
+    }
+  };
+
+  const patchSlipTemplatesAssign = async (bankId: number, templateIds: number[]) => {
+    if (!bankId || !Array.isArray(templateIds) || templateIds.length === 0) return;
+    try {
+      const res = await fetch(`${apiBase}/banks/slip-templates/assign`, {
+        method: 'PATCH',
+        headers: jsonHeaders(),
+        body: JSON.stringify({ bank_id: bankId, template_ids: templateIds }),
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload.detail || 'Failed to assign slip templates');
+      }
+      return await res.json();
+    } catch (err) {
+      console.error('Failed to assign slip templates:', err);
+      throw err;
     }
   };
 
@@ -786,6 +881,10 @@ const CompanyBanksSettings: React.FC = () => {
   const openPreview = (module: string) => {
     const code = module.split('.').pop()?.replace('_slip', '').toUpperCase() || 'BCB';
     window.open(`${apiBase}/banks/slip/pdf?bank=${code}&empty_template=true`, '_blank');
+  };
+
+  const openDemoSlip = () => {
+    window.open(`${apiBase}/banks/slip/demo`, '_blank');
   };
 
   const bankPopupRender = (target: 'add' | 'edit') => (menu: React.ReactNode) => (
