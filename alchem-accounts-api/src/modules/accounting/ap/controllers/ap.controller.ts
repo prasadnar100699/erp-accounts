@@ -1,6 +1,6 @@
 // src/modules/accounting/ap/controllers/ap.controller.ts
-import { Controller, Get, Param, ParseIntPipe, NotFoundException, Post, Body, Req, Query } from '@nestjs/common';
-import { Request } from 'express';
+import { Controller, Get, Param, ParseIntPipe, NotFoundException, Post, Body, Req, Query, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { ApService, SupplierPaymentResponse, SupplierWithInvoicesResponse } from '../services/ap.service';
 import { SupplierResponse } from '../dto/supplier-response.dto';
 import { CreateSupplierVoucherDto } from '../dto/create-supplier-voucher.dto';
@@ -49,5 +49,37 @@ export class ApController {
     return this.apService.createVoucher(dto, request.user);
   }
 
+  @Get('supplier-payments/:paymentId')
+  async getSupplierPaymentDetails(
+    @Param('paymentId', ParseIntPipe) paymentId: number,
+  ) {
+    return this.apService.getSupplierPaymentDetails(paymentId);
+  }
+
+  @Post('payments/:paymentId/generate-slip')
+  async generateBankSlip(
+    @Param('paymentId', ParseIntPipe) paymentId: number,
+    @Req() request: UserRequest,
+  ) {
+    return this.apService.generateBankSlip(
+      paymentId,
+      request.user,
+    );
+  }
+
+  @Get('payments/:paymentId/slip')
+  async downloadBankSlip(
+    @Param('paymentId', ParseIntPipe) paymentId: number,
+    @Res() res: Response,
+  ) {
+    const buffer = await this.apService.getBankSlipBuffer(paymentId);
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="BankSlip_${paymentId}.pdf"`,
+    );
+    res.send(buffer);
+  }
   
 }

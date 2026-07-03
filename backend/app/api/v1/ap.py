@@ -1319,37 +1319,7 @@ def change_payment_bank(
         raise HTTPException(status_code=500, detail=f"Failed to change bank: {str(e)}")
 
 
-@router.post("/payments/{payment_id}/generate-slip")
-def generate_bank_slip(
-    payment_id: int,
-    db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
-):
-    """Generate bank payment slip PDF and update payment status."""
-    try:
-        logger.info(f"Generating slip for payment {payment_id} requested by user {current_user.id}")
 
-        # === DIAGNOSTIC LOGGING ===
-        logger.info(f"APService methods available: {[m for m in dir(APService) if not m.startswith('_')]}")
-        logger.info(f"Has generate_bank_slip? {hasattr(APService, 'generate_bank_slip')}")
-        logger.info(f"Has create_international_payment? {hasattr(APService, 'create_international_payment')}")
-
-        result = APService.generate_bank_slip(payment_id, current_user.id)
-        
-        logger.info(f"Slip generated successfully for payment {payment_id}: {result['slip_path']}")
-        
-        return {
-            "success": True,
-            "slip_path": result["slip_path"],
-            "payment_id": payment_id,
-            "message": "Bank slip generated successfully"
-        }
-    except Exception as e:
-        logger.error(f"Error generating slip for payment {payment_id}: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=500, 
-            detail=f"Failed to generate slip: {str(e)}. Check that the payment details and bank are properly configured."
-        )
 
 @router.get("/payments/{payment_id}/slip")
 def download_bank_slip(

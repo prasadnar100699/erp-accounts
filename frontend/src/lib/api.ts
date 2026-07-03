@@ -230,4 +230,8 @@ export const uploadSwiftFile = (paymentId: number, file: File) => {
 
 export const getAllSupplierPayments = () => api.get('/ap/supplier-payments');
 
+export const getSupplierPaymentDetails = (
+  paymentId: number,
+) => api.get(`/ap/supplier-payments/${paymentId}`);
+
 export default api;

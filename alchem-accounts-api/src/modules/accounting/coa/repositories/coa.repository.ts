@@ -161,4 +161,17 @@ export class CoaRepository {
 
     return false;
   }
+
+  async findLedgerSummary(
+    id: number,
+  ): Promise<ChartOfAccount | null> {
+    return this.repo.findOne({
+      select: {
+        id: true,
+        code: true,
+        name: true,
+      },
+      where: { id },
+    });
+  }
 }

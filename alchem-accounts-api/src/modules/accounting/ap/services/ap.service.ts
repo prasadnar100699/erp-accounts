@@ -9,6 +9,11 @@ import { ApPayment } from '../../entities/ap-payment.entity';
 import { ChartOfAccount } from '../../entities/coa.entity';
 import { BankConfigurationService } from '../../bank/services/bank-configuration.service';
 import { PostingService } from '../../voucher/services/posting.service';
+import { SupplierPaymentService } from './supplier-payment.service';
+import { ApPaymentRepository } from '../repositories/ap-payment.repository';
+import { ApAuditRepository } from '../repositories/ap-audit.repository';
+import { CoaRepository } from '../../coa/repositories/coa.repository';
+import { BankSlipGeneratorService } from '../../bank-slip/services/bank-slip-generator.service';
 
 export interface SupplierPaymentResponse {
   id: number;
@@ -93,13 +98,22 @@ export class ApService {
   constructor(
     @InjectDataSource()
     private readonly defaultDataSource: DataSource,
+
     @InjectDataSource('inventory')
     private readonly purchaseDataSource: DataSource,
+
     @InjectDataSource('users')
     private readonly userDataSource: DataSource,
+
     private readonly currenciesService: CurrenciesService,
     private readonly bankConfigurationService: BankConfigurationService,
     private readonly postingService: PostingService,
+    private readonly supplierPaymentService: SupplierPaymentService,
+
+    private readonly apPaymentRepository: ApPaymentRepository,
+    private readonly coaRepository: CoaRepository,
+    private readonly apAuditRepository: ApAuditRepository,
+    private readonly bankSlipGeneratorService: BankSlipGeneratorService,
   ) {}
 
   async getSupplierPayments(fiscalPeriodId?: number): Promise<SupplierPaymentResponse[]> {
@@ -246,16 +260,13 @@ export class ApService {
   }
 
   async getSuppliers(): Promise<SupplierResponse[]> {
-    // 3. Leverage your working connection!
     const currencyMap: Record<string, string> = {};
     const currencies = await this.currenciesService.getCurrencies();
-    
+
     for (const curr of currencies) {
-      // Your CurrenciesService maps it as currency_key and currency_code
       currencyMap[String(curr.currency_key)] = curr.currency_code;
     }
 
-    // 4. Proceed safely with your Supplier Summary Query
     const summaryQuery = `
       SELECT
         supplier_key,
@@ -272,13 +283,12 @@ export class ApService {
 
     const summaryResult = await this.purchaseDataSource.manager.query(summaryQuery);
 
-    // 3. Convert Summary Map & Collect Supplier Keys
     const supplierSummaryMap = new Map<number, { open_bills: number; outstanding: number }>();
     const activeSupplierKeys: number[] = [];
 
     for (const row of summaryResult) {
       if (row.supplier_key === null || row.supplier_key === undefined) continue;
-      
+
       const supplierKey = Number(row.supplier_key);
       activeSupplierKeys.push(supplierKey);
 
@@ -289,10 +299,9 @@ export class ApService {
     }
 
     if (activeSupplierKeys.length === 0) {
-      return []; 
+      return [];
     }
 
-    // 4. Fetch Only Relevant Suppliers via TypeORM Repository
     const suppliers = await this.purchaseDataSource.getRepository(Supplier).find({
       where: {
         is_delete: 0,
@@ -301,7 +310,6 @@ export class ApService {
       },
     });
 
-    // 5. Build & Map response models
     return suppliers.map((supplier) => {
       const supplierKey = supplier.supplier_key;
       const summary = supplierSummaryMap.get(supplierKey) || { outstanding: 0, open_bills: 0 };
@@ -326,14 +334,12 @@ export class ApService {
   }
 
   async getSupplierDetail(supplierId: number): Promise<SupplierWithInvoicesResponse> {
-    // 1. Resolve currencies via your working service layer
     const currencyMap: Record<string, string> = {};
     const currencies = await this.currenciesService.getCurrencies();
     for (const curr of currencies) {
       currencyMap[String(curr.currency_key)] = curr.currency_code;
     }
 
-    // 2. Fetch Supplier Core Info
     const supplier = await this.purchaseDataSource.getRepository(Supplier).findOne({
       where: {
         supplier_key: supplierId,
@@ -366,7 +372,6 @@ export class ApService {
       supplier_category: displayCategory as 'DOMESTIC' | 'INTERNATIONAL',
     };
 
-    // 3. Fetch Active Invoices with direct Bank Details
     const invoiceQuery = `
       SELECT pwl.*
       FROM payment_waiting_list pwl
@@ -428,21 +433,17 @@ export class ApService {
   }
 
   async createVoucher(dto: any, currentUser: any) {
-    console.log('\n================ CREATE VOUCHER =================');
-    console.log('Received DTO:', JSON.stringify(dto, null, 2));
-    console.log('Current User:', currentUser);
+    this.logger.log('================ CREATE PAYMENT VOUCHER ================');
+    this.logger.debug(dto);
 
     try {
-      // Step 1
-      console.log('\n[STEP 1] Fetching invoice...');
-      console.log('waitingId:', dto.waitingId);
-      console.log('waiting_id:', dto.waiting_id);
-
       const waitingId = dto.waitingId ?? dto.waiting_id;
 
-      console.log('Resolved Waiting ID:', waitingId);
+      if (!waitingId) {
+        throw new BadRequestException('waiting_id is required');
+      }
 
-      const invoice = await this.purchaseDataSource.manager.query(
+      const rows = await this.purchaseDataSource.manager.query(
         `
         SELECT *
         FROM payment_waiting_list
@@ -452,100 +453,182 @@ export class ApService {
         [waitingId],
       );
 
-      console.log('Invoice Query Result:', invoice);
-
-      const invoiceRow =
-        Array.isArray(invoice) && invoice.length > 0 ? invoice[0] : null;
-
-      if (!invoiceRow) {
-        console.error('[ERROR] Invoice not found.');
-        throw new NotFoundException('Invoice not found');
-      }
-
-      console.log('Invoice Row:', invoiceRow);
-
-      // Step 2
-      console.log('\n[STEP 2] Checking bank assignment...');
-      console.log('Bank Key:', invoiceRow.bank_key);
-
-      if (!invoiceRow.bank_key) {
-        console.error('[ERROR] No bank assigned to invoice.');
-        throw new BadRequestException(
-          'No bank assigned to invoice',
+      if (!rows.length) {
+        throw new NotFoundException(
+          `Payment waiting record ${waitingId} not found`,
         );
       }
 
-      // Step 3
-      console.log('\n[STEP 3] Loading bank configuration...');
+      const invoice = rows[0];
+
+      if (
+        invoice.payment_status &&
+        invoice.payment_status !== 'READY_FOR_PAYMENT'
+      ) {
+        throw new BadRequestException(
+          `Invoice is already ${invoice.payment_status}`,
+        );
+      }
+
+      if (!invoice.bank_key) {
+        throw new BadRequestException(
+          'Bank is not assigned to this invoice.',
+        );
+      }
 
       const config =
         await this.bankConfigurationService.getBankConfiguration(
-          invoiceRow.bank_key,
+          invoice.bank_key,
         );
 
-      console.log('Bank Configuration:', JSON.stringify(config, null, 2));
-
-      // Step 4
-      console.log('\n[STEP 4] Validating configuration...');
-
       if (!config) {
-        console.error('[ERROR] Bank configuration not found.');
-        throw new BadRequestException('Bank configuration not found');
+        throw new BadRequestException(
+          'Bank configuration not found.',
+        );
       }
 
       if (!config.hasLedgerMapping) {
-        console.error('[ERROR] Bank ledger mapping missing.');
         throw new BadRequestException(
-          'Bank ledger mapping missing',
+          'Bank ledger mapping is missing.',
         );
       }
 
       if (!config.hasSlipTemplate) {
-        console.error('[ERROR] Bank slip template missing.');
         throw new BadRequestException(
-          'Bank slip template missing',
+          'Bank slip template is missing.',
         );
       }
 
-      console.log('Configuration validation passed.');
+      this.logger.log(
+        `Bank Configuration Loaded :: ${config.bankName}`,
+      );
 
-      // Step 5
-      console.log('\n[STEP 5] Creating payment voucher...');
-      console.log('isInternational:', dto.isInternational);
-
-      if (dto.isInternational) {
-        console.log('Calling createInternationalPayment()');
-
-        const result =
-          await this.postingService.createInternationalPayment(
-            invoiceRow,
+      const result = dto.isInternational
+        ? await this.supplierPaymentService.createInternationalPayment(
+            invoice,
+            config,
+            dto,
+            currentUser,
+          )
+        : await this.supplierPaymentService.createDomesticPayment(
+            invoice,
             config,
             dto,
             currentUser,
           );
 
-        console.log('International Payment Result:', result);
-        return result;
-      }
-
-      console.log('Calling createDomesticPayment()');
-
-      const result =
-        await this.postingService.createDomesticPayment(
-          invoiceRow,
-          config,
-          dto,
-          currentUser,
-        );
-
-      console.log('Domestic Payment Result:', result);
-      return result;
-
+      return {
+        success: true,
+        message: 'Supplier payment voucher created successfully.',
+        data: result,
+      };
     } catch (error) {
-      console.error('\n================ CREATE VOUCHER ERROR =================');
-      console.error(error);
-      console.error('Stack:', error.stack);
+      this.logger.error(
+        'Failed to create supplier payment voucher',
+        error.stack,
+      );
+
       throw error;
     }
+  }
+
+  async getSupplierPaymentDetails(paymentId: number): Promise<any> {
+    this.logger.log(
+      `[GET PAYMENT DETAILS] Payment ID : ${paymentId}`,
+    );
+
+    const payment = await this.apPaymentRepository.findById(paymentId);
+
+    if (!payment) {
+      throw new NotFoundException('Supplier payment not found');
+    }
+
+    const waitingRows = await this.purchaseDataSource.manager.query(
+      `
+      SELECT
+          pw.*,
+          sm.supplier_name
+
+      FROM payment_waiting_list pw
+
+      LEFT JOIN supplier_master sm
+          ON pw.supplier_key = sm.supplier_key
+
+      WHERE pw.payment_waiting_id = ?
+
+      LIMIT 1
+      `,
+      [payment.source_payment_waiting_id],
+    );
+
+    const waiting =
+      waitingRows.length > 0 ? waitingRows[0] : null;
+
+    const ledger = payment.ledger_account_id
+      ? await this.coaRepository.findOne(
+          payment.ledger_account_id,
+        )
+      : null;
+
+    return {
+      paymentId: payment.id,
+      voucherNumber: payment.receipt_no,
+      paymentStatus: payment.payment_status,
+      paymentMode: payment.payment_mode,
+      paymentDate: payment.created_at,
+      invoiceNumber: payment.invoice_number,
+      invoiceDate: payment.invoice_date,
+
+      supplierKey: waiting?.supplier_key ?? payment.supplier_key,
+      supplierName: waiting?.supplier_name ?? null,
+
+      amount: payment.amount_need_to_pay,
+      totalAmount: payment.total_amount,
+      partialPaidAmount: payment.partial_paid_amount,
+      creditAmount: payment.credit_amount,
+
+      bank: {
+        bankId: payment.bank_id,
+        bankName: payment.bank_name,
+        ledgerAccountId: payment.ledger_account_id,
+        ledgerCode: ledger?.code ?? null,
+        ledgerName: ledger?.name ?? null,
+      },
+
+      paymentDetails: {
+        chequeNumber: payment.cheque_number,
+        chequeDate: payment.cheque_date,
+        ddNumber: payment.dd_number,
+        ddIssueDate: payment.dd_issue_date,
+        upiId: payment.upi_id,
+        upiTransactionId: payment.upi_transaction_id,
+        bankReference: payment.bank_reference,
+      },
+
+      invoiceDetails: {
+        againstType: waiting?.against_type,
+        paymentTerms: waiting?.payment_terms,
+        licenseNumber: waiting?.license_number,
+        orderFor: waiting?.order_for,
+        currencyKey: waiting?.currency_key,
+      },
+
+      documents: {
+        slipPath: payment.slip_path,
+      },
+
+      createdAt: payment.created_at,
+      confirmedAt: payment.confirmed_at,
+    };
+  }
+
+  async generateBankSlip(paymentId: number, currentUser: any) {
+    this.logger.log(`[GENERATE SLIP] Payment : ${paymentId}`);
+    return this.bankSlipGeneratorService.generateSlip(paymentId, currentUser);
+  }
+
+  async getBankSlipBuffer(paymentId: number) {
+    this.logger.log(`[DOWNLOAD SLIP] Payment : ${paymentId}`);
+    return this.bankSlipGeneratorService.getSlipBuffer(paymentId);
   }
 }
