@@ -12,11 +12,11 @@ import {
 export class CreateSupplierVoucherDto {
   @Expose({ name: 'waiting_id' })
   @IsNumber()
-  waitingId: number;
+  waitingId!: number;
 
   @Expose({ name: 'supplier_key' })
   @IsNumber()
-  supplierKey: number;
+  supplierKey!: number;
 
   @Expose({ name: 'supplier_id' })
   @IsOptional()
@@ -25,14 +25,14 @@ export class CreateSupplierVoucherDto {
 
   @Expose({ name: 'invoice_number' })
   @IsString()
-  invoiceNumber: string;
+  invoiceNumber!: string;
 
   @Expose({ name: 'payment_mode' })
   @IsString()
-  paymentMode: string;
+  paymentMode!: string;
 
   @IsNumber()
-  amount: number;
+  amount!: number;
 
   @IsOptional()
   @IsString()
@@ -122,4 +122,9 @@ export class CreateSupplierVoucherDto {
   @IsOptional()
   @IsString()
   bankReference?: string;
+
+  @Expose({ name: 'fiscal_period_id' })
+  @IsOptional()
+  @IsNumber()
+  fiscalPeriodId?: number;
 }

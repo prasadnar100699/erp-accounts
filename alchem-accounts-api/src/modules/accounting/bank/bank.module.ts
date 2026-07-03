@@ -6,6 +6,7 @@ import { CompanyBankDetails } from './entities/company-bank.entity';
 import { BankLedgerMapping } from '../entities/bank-ledger-mapping.entity';
 import { FiscalPeriod } from '../fiscal-period/entities/fiscal-period.entity';
 
+import { BankSlipModule } from '../bank-slip/bank-slip.module';
 import { BankMasterRepository } from './repositories/bank-master.repository';
 import { CompanyBankRepository } from './repositories/company-bank.repository';
 import { BankLedgerRepository } from './repositories/bank-ledger.repository';
@@ -31,6 +32,7 @@ import { CurrenciesModule } from '../currency/currency.module';
     TypeOrmModule.forFeature([BankMaster, CompanyBankDetails], 'users'),
     forwardRef(() => CoaModule),
     CurrenciesModule,
+    forwardRef(() => BankSlipModule),
   ],
   controllers: [
     BankMasterController,

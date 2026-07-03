@@ -229,48 +229,71 @@ export const SupplierPayments: React.FC = () => {
     setShowDetailModal(true);
     setDetailLoading(true);
     setDetailError(null);
-    try {
-      if (!payment.items[0]) throw new Error('No invoice item found');
-      const invoiceNumber = payment.items[0].invoice_number;
-      const res = await api.get('/payment-waiting-list', { params: { invoice_number: invoiceNumber } });
-      const rows = Array.isArray(res.data) ? res.data : [];
-      const pwl = rows.find((row: any) => row.invoice_number === invoiceNumber);
-      if (!pwl) throw new Error('Invoice not found in payment waiting list');
 
-      const grossAmount = Number(pwl.total_amount ?? payment.total_invoice_amount ?? 0);
+    try {
+      const res = await api.get(
+        `/ap/supplier-payments/${payment.id}`,
+      );
+
+      const data = res.data;
 
       setDetailData({
         invoice: {
-          invoice_number: pwl.invoice_number,
-          invoice_date: pwl.invoice_date,
-          bank_name: payment.bank_name || pwl.bank_name || '',
-          shipment_status: pwl.shipment_status || '',
-          linked_document: pwl.linked_document ?? false,
-          payment_type: pwl.payment_type || '',
-          against_type: pwl.against_type || '',
-          license_number: pwl.license_number || '',
-          order_for: pwl.order_for || '',
-          payment_terms: pwl.payment_terms || '',
-          remark: pwl.remark || '',
-          payment_status: pwl.payment_status || payment.status,
+          invoice_number: data.invoiceNumber,
+          invoice_date: data.invoiceDate,
+
+          bank_name: data.bank?.bankName,
+
+          against_type: data.invoiceDetails?.againstType,
+
+          license_number: data.invoiceDetails?.licenseNumber,
+
+          order_for: data.invoiceDetails?.orderFor,
+
+          payment_terms: data.invoiceDetails?.paymentTerms,
+
+          payment_status: data.paymentStatus,
+
+          remark: data.remark,
         },
+
         supplier: {
-          name: payment.supplier_name,
-          code: pwl.supplier_code || '',
-          tax_number: pwl.tax_number || '',
-          credit_days: pwl.credit_days || '',
+          name: data.supplierName,
+          code: data.supplierKey,
         },
+
         amounts: {
-          gross_amount: grossAmount,
-          total_amount: grossAmount,
-          tax_amount: Number(pwl.credit_amount ?? 0),
-          other_charges: Number(pwl.partial_paid_amount ?? 0),
+          gross_amount: data.totalAmount,
+
+          total_amount: data.totalAmount,
+
+          tax_amount: 0,
+
+          other_charges: 0,
         },
+
+        payment: {
+          voucher_number: data.voucherNumber,
+
+          payment_mode: data.paymentMode,
+
+          bank_name: data.bank?.bankName,
+
+          ledger_name: data.bank?.ledgerName,
+
+          ledger_code: data.bank?.ledgerCode,
+        },
+
         products: [],
+
         fallback: false,
       });
     } catch (err: any) {
-      setDetailError(err.response?.data?.detail || err.message || 'Failed to load invoice details');
+      setDetailError(
+        err.response?.data?.message ??
+          err.response?.data?.detail ??
+          'Failed to load payment details',
+      );
     } finally {
       setDetailLoading(false);
     }
