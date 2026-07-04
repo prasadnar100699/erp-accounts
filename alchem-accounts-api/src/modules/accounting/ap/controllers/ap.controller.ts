@@ -1,9 +1,34 @@
 // src/modules/accounting/ap/controllers/ap.controller.ts
-import { Controller, Get, Param, ParseIntPipe, NotFoundException, Post, Body, Req, Query, Res } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseIntPipe,
+  NotFoundException,
+  Post,
+  Query,
+  Req,
+  Res,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage, memoryStorage } from 'multer';
+import { extname, relative, resolve } from 'path';
 import type { Request, Response } from 'express';
-import { ApService, SupplierPaymentResponse, SupplierWithInvoicesResponse } from '../services/ap.service';
+import {
+  ApService,
+  SupplierPaymentResponse,
+  SupplierWithInvoicesResponse,
+} from '../services/ap.service';
+import * as fs from 'fs';
 import { SupplierResponse } from '../dto/supplier-response.dto';
+
 import { CreateSupplierVoucherDto } from '../dto/create-supplier-voucher.dto';
+
+import { CompletePaymentDto } from '../dto/complete-payment.dto';
 
 type UserRequest = Request & { user?: any };
 
@@ -22,8 +47,8 @@ export class ApController {
   ): Promise<SupplierWithInvoicesResponse> {
     try {
       return await this.apService.getSupplierDetail(supplierId);
-    } catch (error) {
-      if (error.message === 'Supplier not found') {
+    } catch (error: unknown) {
+      if (error instanceof Error && error.message === 'Supplier not found') {
         throw new NotFoundException(error.message);
       }
       throw error;
@@ -67,19 +92,126 @@ export class ApController {
     );
   }
 
+  @Post('payments/:paymentId/regenerate-slip')
+  async regenerateBankSlip(
+    @Param('paymentId', ParseIntPipe) paymentId: number,
+    @Req() request: UserRequest,
+  ) {
+    return this.apService.regenerateBankSlip(paymentId, request.user);
+  }
+
+  @Get('payments/:paymentId/slip-info')
+  async getBankSlipInfo(@Param('paymentId', ParseIntPipe) paymentId: number) {
+    return this.apService.getBankSlipInfo(paymentId);
+  }
+
   @Get('payments/:paymentId/slip')
   async downloadBankSlip(
     @Param('paymentId', ParseIntPipe) paymentId: number,
     @Res() res: Response,
   ) {
+    // getBankSlipBuffer already throws NotFoundException on missing file/record —
+    // let Nest's exception filter turn that into a proper 404 JSON response
+    // instead of swallowing it here.
     const buffer = await this.apService.getBankSlipBuffer(paymentId);
-
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="BankSlip_${paymentId}.pdf"`,
-    );
+    res.setHeader('Content-Disposition', `attachment; filename="BankSlip_${paymentId}.pdf"`);
     res.send(buffer);
   }
   
+  @Post('payments/:paymentId/upload-proof')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: (req, file, callback) => {
+          const uploadDir = resolve(process.cwd(), 'storage', 'payment-proofs');
+          fs.mkdirSync(uploadDir, { recursive: true });
+          callback(null, uploadDir);
+        },
+        filename: (req, file, callback) => {
+          const ext = extname(file.originalname || 'file');
+          const uniqueName = `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`;
+          callback(null, uniqueName);
+        },
+      }),
+      limits: {
+        fileSize: 10 * 1024 * 1024,
+      },
+      fileFilter(req, file, callback) {
+        const allowed = ['application/pdf', 'image/jpeg', 'image/png'];
+        if (!allowed.includes(file.mimetype)) {
+          return callback(new Error('Only PDF, JPG and PNG files are allowed'), false);
+        }
+        callback(null, true);
+      },
+    }),
+  )
+  async uploadProof(
+    @Param('paymentId', ParseIntPipe) paymentId: number,
+    @UploadedFile('file') file: any,
+  ) {
+    if (!file) {
+      throw new BadRequestException('No proof file uploaded');
+    }
+
+    const relativePath = relative(process.cwd(), file.path).split('\\').join('/');
+
+    return {
+      success: true,
+      paymentId,
+      path: relativePath,
+      filename: file.filename,
+      mimetype: file.mimetype,
+    };
+  }
+
+  @Post('payments/:paymentId/complete')
+  @UseInterceptors(
+    FileInterceptor('proof_file', {
+      storage: memoryStorage(),
+      limits: {
+        fileSize: 10 * 1024 * 1024,
+      },
+      fileFilter(req, file, callback) {
+        const allowed = [
+          'application/pdf',
+          'image/jpeg',
+          'image/png',
+        ];
+
+        if (!allowed.includes(file.mimetype)) {
+          return callback(
+            new Error('Only PDF, JPG and PNG files are allowed'),
+            false,
+          );
+        }
+
+        callback(null, true);
+      },
+    }),
+  )
+  async completePayment(
+    @Param('paymentId', ParseIntPipe)
+    paymentId: number,
+
+    @Body()
+    dto: CompletePaymentDto,
+
+    @UploadedFile('proof_file')
+    proofFile: any,
+
+    @Req()
+    request: UserRequest,
+  ) {
+    const proofPath = proofFile?.path
+      ? relative(process.cwd(), proofFile.path).split('\\').join('/')
+      : dto.proof_file_path ?? null;
+
+    return this.apService.completePayment(
+      paymentId,
+      dto,
+      proofPath,
+      request.user,
+    );
+  }
 }

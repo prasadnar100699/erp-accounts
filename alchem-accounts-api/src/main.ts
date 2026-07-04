@@ -23,6 +23,14 @@ async function bootstrap() {
   app.enableCors({ origin: '*', credentials: true });
   app.setGlobalPrefix(process.env.API_PREFIX || 'api/v1');
 
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const normalizedUrl = req.url.replace(/\/+/g, '/');
+    if (normalizedUrl !== req.url) {
+      return res.redirect(301, normalizedUrl);
+    }
+    next();
+  });
+
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

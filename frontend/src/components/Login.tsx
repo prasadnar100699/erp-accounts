@@ -30,7 +30,7 @@ export const Login: React.FC = () => {
         otp: 0,             // REQUIRED by backend
       };
 
-      const response = await fetch(`${API_BASE}/auth/signin`, {
+      const response = await fetch(`${API_BASE.replace(/\/$/, '')}/auth/signin`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

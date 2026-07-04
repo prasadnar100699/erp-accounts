@@ -37,6 +37,7 @@ interface PaymentRecord {
   ref: string;
   supplier_name: string;
   bank_name: string;
+  payment_mode: string;
   currency: string;
   requested_payment_amount: number;
   total_invoice_amount: number;
@@ -62,14 +63,35 @@ const fmtDate = (iso: string): string =>
 const fmtNum = (n: number): string =>
   (n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+// Normalizes any status/payment_status value coming from the backend (which may
+// use either "BANK_SLIP_GENERATED" or "BANK_SLIP_CREATED", upper/lower case, etc.)
+// into a single canonical value used everywhere in this component.
+const normalizeStatus = (status?: string): string => {
+  switch ((status || '').toUpperCase()) {
+    case 'BANK_SLIP_GENERATED':
+    case 'BANK_SLIP_CREATED':
+      return 'BANK_SLIP_CREATED';
+    case 'PAYMENT_CREATED':
+      return 'PAYMENT_CREATED';
+    case 'PAYMENT_SUCCESS':
+      return 'PAYMENT_SUCCESS';
+    case 'APPROVED':
+      return 'APPROVED';
+    case 'IN_PROCESS':
+      return 'IN_PROCESS';
+    default:
+      return (status || 'PENDING').toUpperCase();
+  }
+};
+
 const getStatusTag = (status: string) => {
   const s = (status || '').toUpperCase();
-  if (s === 'APPROVED')        return <Tag color="success">Approved</Tag>;
-  if (s === 'IN_PROCESS')      return <Tag color="processing">In Process</Tag>;
-  if (s === 'PAYMENT_SUCCESS') return <Tag color="cyan">Done</Tag>;
-  if (s === 'PAYMENT_CREATED') return <Tag color="blue">Created</Tag>;
-  if (s === 'BANK_SLIP_GENERATED') return <Tag color="geekblue">Slip Ready</Tag>;
-  return                              <Tag color="warning">Pending</Tag>;
+  if (s === 'APPROVED')          return <Tag color="success">Approved</Tag>;
+  if (s === 'IN_PROCESS')        return <Tag color="processing">In Process</Tag>;
+  if (s === 'PAYMENT_SUCCESS')   return <Tag color="cyan">Done</Tag>;
+  if (s === 'PAYMENT_CREATED')   return <Tag color="blue">Created</Tag>;
+  if (s === 'BANK_SLIP_CREATED') return <Tag color="geekblue">Slip Ready</Tag>;
+  return                               <Tag color="warning">Pending</Tag>;
 };
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -124,7 +146,7 @@ export const SupplierPayments: React.FC = () => {
         requested_payment_amount: Number(p.amount || 0),
         total_invoice_amount: Number(p.amount || 0),
         remaining_amount: Number(p.remaining_amount || 0),
-        status: (p.status || p.payment_status || 'pending').toUpperCase(),
+        status: normalizeStatus(p.status ?? p.payment_status),
         requested_at: p.created_at || p.date || '',
         approved_at: p.approved_at,
         items: p.invoices_count === 1 ? [{
@@ -153,7 +175,7 @@ export const SupplierPayments: React.FC = () => {
       if (statusFilter !== 'All') {
         const s = p.status.toUpperCase();
         if (statusFilter === 'approved'   && s !== 'APPROVED')        return false;
-        if (statusFilter === 'pending'    && !['PENDING', 'PAYMENT_CREATED'].includes(s)) return false;
+        if (statusFilter === 'pending' && !['PENDING', 'PAYMENT_CREATED', 'BANK_SLIP_CREATED'].includes(s)) return false;
         if (statusFilter === 'in_process' && s !== 'IN_PROCESS')      return false;
         if (statusFilter === 'done'       && s !== 'PAYMENT_SUCCESS')  return false;
       }
@@ -349,7 +371,7 @@ export const SupplierPayments: React.FC = () => {
       ),
     },
     {
-      title: 'PAYMENT MODE',           // ← NEW COLUMN
+      title: 'PAYMENT MODE',
       dataIndex: 'payment_mode',
       key: 'payment_mode',
       align: 'center',
@@ -393,7 +415,7 @@ export const SupplierPayments: React.FC = () => {
       dataIndex: 'status',
       key: 'status',
       sorter: (a: PaymentRecord, b: PaymentRecord) => a.status.localeCompare(b.status),
-      render: (v: string) => getStatusTag(v),   // ← Fixed: Now defined
+      render: (v: string) => getStatusTag(v),
     },
     {
       title: 'ACTIONS',
@@ -403,7 +425,7 @@ export const SupplierPayments: React.FC = () => {
       render: (_: unknown, record: PaymentRecord) => {
         const s = record.status.toUpperCase();
         const isDomestic = (record.supplier_category || '').toUpperCase() === 'DOMESTIC';
-        const slipStatuses = ['PAYMENT_CREATED', 'BANK_SLIP_GENERATED', 'PAYMENT_SUCCESS'];
+        const slipStatuses = ['PAYMENT_CREATED', 'BANK_SLIP_CREATED', 'PAYMENT_SUCCESS'];
         const isSlipLoading = slipLoadingId === record.id;
 
         return (
@@ -446,19 +468,19 @@ export const SupplierPayments: React.FC = () => {
 
             {/* For domestic: allow completion in PAYMENT_CREATED; for international: only in IN_PROCESS */}
             {(
-              (isDomestic && s === 'PAYMENT_CREATED') ||
-              (!isDomestic && s === 'IN_PROCESS')
-            ) && (
-              <Tooltip title="Mark as Completed">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<CheckSquareOutlined />}
-                  onClick={() => { setSelectedForCompletion(record); setShowCompleteModal(true); }}
-                  style={{ color: '#2563eb' }}
-                />
-              </Tooltip>
-            )}
+                (isDomestic && s === 'PAYMENT_CREATED') ||
+                (!isDomestic && s === 'BANK_SLIP_CREATED')
+              ) && (
+                <Tooltip title="Mark as Completed">
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<CheckSquareOutlined />}
+                    onClick={() => { setSelectedForCompletion(record); setShowCompleteModal(true); }}
+                    style={{ color: '#2563eb' }}
+                  />
+                </Tooltip>
+              )}
           </div>
         );
       },
@@ -588,8 +610,9 @@ export const SupplierPayments: React.FC = () => {
           onRow={(record) => ({
             style: {
               background:
-                record.status === 'PAYMENT_SUCCESS' ? 'rgba(240,253,244,0.4)' :
-                record.status === 'IN_PROCESS'      ? 'rgba(239,246,255,0.4)' :
+                record.status === 'PAYMENT_SUCCESS'   ? 'rgba(240,253,244,0.4)' :
+                record.status === 'BANK_SLIP_CREATED'  ? 'rgba(239,246,255,0.4)' :
+                record.status === 'IN_PROCESS'         ? 'rgba(239,246,255,0.4)' :
                 undefined,
             },
           })}

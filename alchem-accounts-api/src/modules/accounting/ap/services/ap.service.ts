@@ -14,6 +14,9 @@ import { ApPaymentRepository } from '../repositories/ap-payment.repository';
 import { ApAuditRepository } from '../repositories/ap-audit.repository';
 import { CoaRepository } from '../../coa/repositories/coa.repository';
 import { BankSlipGeneratorService } from '../../bank-slip/services/bank-slip-generator.service';
+import { BankSlipService } from './bank-slip.service';
+import { CompletePaymentDto } from '../dto/complete-payment.dto';
+
 
 export interface SupplierPaymentResponse {
   id: number;
@@ -24,6 +27,8 @@ export interface SupplierPaymentResponse {
   payment_mode: string;
   amount: number;
   currency: string;
+  hasSlip: boolean;
+  slipUrl: string | null;
   invoices_count: number;
   status: string;
   payment_status: string | null;
@@ -114,6 +119,7 @@ export class ApService {
     private readonly coaRepository: CoaRepository,
     private readonly apAuditRepository: ApAuditRepository,
     private readonly bankSlipGeneratorService: BankSlipGeneratorService,
+    private readonly bankSlipService: BankSlipService,
   ) {}
 
   async getSupplierPayments(fiscalPeriodId?: number): Promise<SupplierPaymentResponse[]> {
@@ -245,6 +251,8 @@ export class ApService {
           status: payment.payment_status ? payment.payment_status.toLowerCase() : 'unknown',
           payment_status: payment.payment_status,
           created_at: payment.created_at ? payment.created_at.toISOString() : null,
+          hasSlip: payment.payment_status === 'BANK_SLIP_CREATED' && Boolean(payment.slip_path),
+          slipUrl: payment.slip_path ? `/api/v1/ap/payments/${payment.id}/slip` : null,
           slip_path: Boolean(payment.slip_path),
           supplier_category: supplierCategory,
           ledger_account_id: payment.ledger_account_id ?? null,
@@ -614,7 +622,8 @@ export class ApService {
       },
 
       documents: {
-        slipPath: payment.slip_path,
+        hasSlip: payment.payment_status === 'BANK_SLIP_CREATED' && Boolean(payment.slip_path),
+        slipUrl: payment.slip_path ? `/api/v1/ap/payments/${payment.id}/slip` : null,
       },
 
       createdAt: payment.created_at,
@@ -622,13 +631,33 @@ export class ApService {
     };
   }
 
-  async generateBankSlip(paymentId: number, currentUser: any) {
-    this.logger.log(`[GENERATE SLIP] Payment : ${paymentId}`);
-    return this.bankSlipGeneratorService.generateSlip(paymentId, currentUser);
+   async generateBankSlip(paymentId: number, currentUser: any) {
+    return this.bankSlipService.generateSlip(paymentId, currentUser);
+  }
+
+  async regenerateBankSlip(paymentId: number, currentUser: any) {
+    return this.bankSlipService.regenerateSlip(paymentId, currentUser);
   }
 
   async getBankSlipBuffer(paymentId: number) {
-    this.logger.log(`[DOWNLOAD SLIP] Payment : ${paymentId}`);
-    return this.bankSlipGeneratorService.getSlipBuffer(paymentId);
+    return this.bankSlipService.downloadSlip(paymentId);
+  }
+
+  async getBankSlipInfo(paymentId: number) {
+    return this.bankSlipService.getSlipInfo(paymentId);
+  }
+
+  async completePayment(
+    paymentId: number,
+    dto: CompletePaymentDto,
+    proofFile: any,
+    currentUser: any,
+  ) {
+    return this.supplierPaymentService.completePayment(
+      paymentId,
+      dto,
+      proofFile,
+      currentUser,
+    );
   }
 }

@@ -133,6 +133,20 @@ export class ApPaymentRepository {
   }
 
   /**
+   * Mark payment as completed with the full completion payload.
+   */
+  async completePayment(
+    paymentId: number,
+    payload: Partial<ApPayment>,
+    manager?: EntityManager,
+  ): Promise<void> {
+    await this.getRepository(manager).update(paymentId, {
+      ...payload,
+      updated_at: new Date(),
+    });
+  }
+
+  /**
    * Confirm payment
    */
   async confirmPayment(
@@ -210,5 +224,19 @@ export class ApPaymentRepository {
     manager?: EntityManager,
   ): Promise<void> {
     await this.getRepository(manager).delete(paymentId);
+  }
+
+  /**
+   * Used by the download endpoint's existence check before hitting the filesystem.
+   */
+  async getSlipPath(
+    paymentId: number,
+    manager?: EntityManager,
+  ): Promise<string | null> {
+    const payment = await this.getRepository(manager).findOne({
+      where: { id: paymentId },
+      select: { slip_path: true },
+    });
+    return payment?.slip_path ?? null;
   }
 }

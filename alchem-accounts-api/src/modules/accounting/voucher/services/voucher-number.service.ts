@@ -12,11 +12,6 @@ export class VoucherNumberService {
     private readonly journalRepo: Repository<JournalEntry>,
   ) {}
 
-  /**
-   * IMPORTANT: callers MUST pass the active QueryRunner for the transaction
-   * that will insert the row using this number. Without it, this falls back
-   * to the unsynchronized global connection and concurrent calls can race.
-   */
   async generateVoucherNumber(
     voucherType: string,
     voucherDate: Date,
@@ -27,10 +22,7 @@ export class VoucherNumberService {
     const prefix = this.getPrefix(voucherType);
     const year = voucherDate.getFullYear();
     const likePattern = `${prefix}-%-${year}`;
-    const likePatternUnderscore = `${prefix}_%_${year}`;
 
-    // Lock matching journal rows AND matching receipt rows for this number
-    // space so a concurrent transaction blocks here until we commit/rollback.
     const journalRows: { voucher_number: string }[] = await manager
       .createQueryBuilder()
       .select('j.voucher_number', 'voucher_number')
@@ -40,12 +32,24 @@ export class VoucherNumberService {
       .setLock('pessimistic_write')
       .getRawMany();
 
-    // Receipt numbers can be reserved before any journal exists (CASH receipt
-    // inserts ar_receipts row, THEN posts GL). Must lock+scan this table too.
     let receiptRows: { receipt_no: string }[] = [];
     if (prefix === 'CR' || prefix === 'BR') {
       receiptRows = await manager.query(
         `SELECT receipt_no FROM ar_receipts
+         WHERE receipt_no LIKE ? FOR UPDATE`,
+        [likePattern],
+      );
+    }
+
+    // NEW: AP voucher numbers (BP/CP) are minted here but only ever land in
+    // ap_payments.receipt_no — journal_entries doesn't get a row until the
+    // voucher is posted separately. Without this scan, generateVoucherNumber
+    // always returns the same number for the first payment of the year,
+    // colliding forever with any payment that already used it.
+    let apPaymentRows: { receipt_no: string }[] = [];
+    if (prefix === 'BP' || prefix === 'CP') {
+      apPaymentRows = await manager.query(
+        `SELECT receipt_no FROM ap_payments
          WHERE receipt_no LIKE ? FOR UPDATE`,
         [likePattern],
       );
@@ -70,6 +74,7 @@ export class VoucherNumberService {
 
     journalRows.forEach((v) => scan(v.voucher_number));
     receiptRows.forEach((v) => scan(v.receipt_no));
+    apPaymentRows.forEach((v) => scan(v.receipt_no));
 
     const nextNumber = lastNumber + 1;
     return `${prefix}-${String(nextNumber).padStart(6, '0')}-${year}`;
