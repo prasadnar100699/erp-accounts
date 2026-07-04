@@ -109,14 +109,19 @@ export class PaymentWaitingRepository {
     waitingId: number,
     manager?: EntityManager,
   ): Promise<void> {
-    await this.getRepository(manager).update(
-      {
-        payment_waiting_id: waitingId,
-      },
-      {
-        payment_status: 'PAID',
-        updated_at: new Date(),
-      },
+    const targetRepository = manager?.getRepository(PaymentWaitingList) ?? this.dataSource.getRepository(PaymentWaitingList);
+
+    if (manager) {
+      await manager.query(
+        `UPDATE payment_waiting_list SET payment_status = ?, updated_at = ? WHERE payment_waiting_id = ?`,
+        ['PAID', new Date(), waitingId],
+      );
+      return;
+    }
+
+    await this.dataSource.query(
+      `UPDATE payment_waiting_list SET payment_status = ?, updated_at = ? WHERE payment_waiting_id = ?`,
+      ['PAID', new Date(), waitingId],
     );
   }
 

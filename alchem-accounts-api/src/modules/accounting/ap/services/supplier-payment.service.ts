@@ -2,6 +2,8 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
+import { CompletePaymentDto } from '../dto/complete-payment.dto';
+
 import { VoucherNumberService } from '../../voucher/services/voucher-number.service';
 import { ApPaymentRepository } from '../repositories/ap-payment.repository';
 import { PaymentWaitingRepository } from '../repositories/payment-waiting.repository';
@@ -11,6 +13,8 @@ import { PaymentWaitingList } from '../../integration/entities/payment-waiting-l
 import { BankConfigurationResult } from '../../bank/services/bank-configuration.service';
 import { CreateSupplierVoucherDto } from '../dto/create-supplier-voucher.dto';
 import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
+import { EventPostingService } from '../../posting/services/event-posting.service';
+import type { PostingContext } from '../../posting/interfaces/posting-context.interface';
 
 @Injectable()
 export class SupplierPaymentService {
@@ -28,6 +32,8 @@ export class SupplierPaymentService {
     private readonly apInvoiceStateRepository: ApInvoiceStateRepository,
 
     private readonly apAuditRepository: ApAuditRepository,
+
+    private readonly eventPostingService: EventPostingService,
   ) {}
 
   async createDomesticPayment(
@@ -205,5 +211,122 @@ export class SupplierPaymentService {
   ): Promise<any> {
     // For now, international flow mirrors domestic
     return this.createDomesticPayment(invoice, bankConfig, dto, currentUser);
+  }
+
+  async completePayment(
+    paymentId: number,
+    dto: CompletePaymentDto,
+    proofFile: { originalname?: string; path?: string; filename?: string; mimetype?: string } | string | undefined,
+    currentUser: any,
+  ): Promise<any> {
+    const queryRunner = this.dataSource.createQueryRunner();
+
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    try {
+      const payment = await this.apPaymentRepository.findById(paymentId, queryRunner.manager);
+
+      if (!payment) {
+        throw new BadRequestException('Payment not found.');
+      }
+
+      if (payment.payment_status === 'PAID') {
+        throw new BadRequestException('Payment is already completed.');
+      }
+
+      const allowedStatuses = ['PAYMENT_CREATED', 'BANK_SLIP_CREATED', 'BANK_SLIP_GENERATED', 'IN_PROCESS'];
+      if (!allowedStatuses.includes(payment.payment_status ?? '')) {
+        throw new BadRequestException('Only payments in a payable state can be completed.');
+      }
+
+      const referenceNo = (dto.reference_no ?? dto.referenceNo ?? '').toString().trim();
+      const proofFilePath = typeof proofFile === 'string'
+        ? proofFile
+        : proofFile?.path ?? dto.proof_file_path ?? proofFile?.filename ?? null;
+
+      if (!referenceNo) {
+        throw new BadRequestException('Reference number is required.');
+      }
+
+      if (!proofFilePath) {
+        throw new BadRequestException('Proof file path is required.');
+      }
+
+      const completedAt = new Date();
+      const oldStatus = payment.payment_status ?? 'READY_FOR_PAYMENT';
+
+      await this.apPaymentRepository.completePayment(
+        paymentId,
+        {
+          payment_status: 'PAID',
+          bank_reference: referenceNo,
+          remark: dto.remarks ?? payment.remark,
+          confirmed_by: currentUser?.id ?? null,
+          confirmed_at: completedAt,
+          slip_path: proofFilePath ?? payment.slip_path ?? null,
+        },
+        queryRunner.manager,
+      );
+
+      if (payment.source_payment_waiting_id) {
+        await this.paymentWaitingRepository.markPaid(payment.source_payment_waiting_id, queryRunner.manager);
+        await this.apInvoiceStateRepository.markClosed(
+          payment.source_payment_waiting_id,
+          completedAt,
+          queryRunner.manager,
+        );
+      }
+
+      await this.apAuditRepository.logAction(
+        paymentId,
+        'PAYMENT_COMPLETED',
+        currentUser?.id ?? 0,
+        oldStatus,
+        'PAID',
+        queryRunner.manager,
+      );
+
+      const postingContext: PostingContext = {
+        reference_id: payment.id,
+        reference_no: referenceNo,
+        invoice_number: payment.invoice_number ?? undefined,
+        invoice_date: payment.invoice_date ?? undefined,
+        company_key: payment.company_key?.toString(),
+        company_id: Number(payment.company_key ?? 1),
+        supplier_id: payment.supplier_key ?? undefined,
+        supplier_key: payment.supplier_key ?? undefined,
+        currency: payment.currency ?? 'INR',
+        fiscal_period_id: payment.fiscal_period_id ?? undefined,
+        narration: dto.remarks ?? payment.remark ?? `Supplier payment completion for ${payment.invoice_number ?? payment.id}`,
+        description: `Supplier payment completed for invoice ${payment.invoice_number ?? payment.id}`,
+        amount: Number(payment.amount_need_to_pay ?? 0),
+        net_amount: Number(payment.amount_need_to_pay ?? 0),
+        total_amount: Number(payment.total_amount ?? payment.amount_need_to_pay ?? 0),
+        payment_type: 'ON_ACCOUNT',
+        payment_mode: payment.payment_mode ?? 'BANK',
+        confirmed_by: currentUser?.id?.toString(),
+      };
+
+      try {
+        await this.eventPostingService.postEvent('SUPPLIER_PAYMENT', postingContext, queryRunner);
+      } catch (postingError) {
+        console.warn('[SUPPLIER_PAYMENT_POSTING_FAILED]', postingError);
+      }
+
+      await queryRunner.commitTransaction();
+
+      return {
+        success: true,
+        paymentId,
+        paymentStatus: 'PAID',
+        proofFilePath,
+      };
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
   }
 }

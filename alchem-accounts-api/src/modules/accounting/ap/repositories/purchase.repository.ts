@@ -97,21 +97,21 @@ export class PurchaseRepository {
   /**
    * Fetch company bank details
    */
-  async getCompanyBank(
-    bankId: number,
-  ): Promise<any | null> {
-    const rows = await this.usersDataSource.manager.query(
-      `
-      SELECT *
-      FROM company_bank_details
-      WHERE bank_key = ?
-         OR company_bank_details_key = ?
-      LIMIT 1
-      `,
-      [bankId, bankId],
+  async getCompanyBank(bankId: number): Promise<any | null> {
+    // Prefer an exact match on company_bank_details_key first (the PK),
+    // fall back to bank_key only if nothing matched — avoids two different
+    // rows silently satisfying the same OR clause.
+    const byPk = await this.usersDataSource.manager.query(
+      `SELECT * FROM company_bank_details WHERE company_bank_details_key = ? LIMIT 1`,
+      [bankId],
     );
+    if (byPk.length) return byPk[0];
 
-    return rows.length ? rows[0] : null;
+    const byBankKey = await this.usersDataSource.manager.query(
+      `SELECT * FROM company_bank_details WHERE bank_key = ? LIMIT 1`,
+      [bankId],
+    );
+    return byBankKey.length ? byBankKey[0] : null;
   }
 
   /**
