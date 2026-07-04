@@ -287,25 +287,29 @@ export class SupplierPaymentService {
         queryRunner.manager,
       );
 
+      const referenceNoForPosting = payment.receipt_no?.trim() || `AP-${payment.id}`;
+      const supplierKeyForPosting = payment.supplier_key != null ? payment.supplier_key : undefined;
+      const companyKeyForPosting = payment.company_key != null ? String(payment.company_key) : undefined;
+      const companyIdForPosting = payment.company_key != null ? Number(payment.company_key) : undefined;
+      const amountForPosting = payment.amount_need_to_pay != null ? Number(payment.amount_need_to_pay) : 0;
+      const totalAmountForPosting = payment.total_amount != null ? Number(payment.total_amount) : amountForPosting;
+      const fiscalPeriodIdForPosting = payment.fiscal_period_id != null ? payment.fiscal_period_id : undefined;
+      const narrationForPosting = payment.remark != null ? payment.remark : undefined;
+
       const postingContext: PostingContext = {
         reference_id: payment.id,
-        reference_no: referenceNo,
-        invoice_number: payment.invoice_number ?? undefined,
-        invoice_date: payment.invoice_date ?? undefined,
-        company_key: payment.company_key?.toString(),
-        company_id: Number(payment.company_key ?? 1),
-        supplier_id: payment.supplier_key ?? undefined,
-        supplier_key: payment.supplier_key ?? undefined,
-        currency: payment.currency ?? 'INR',
-        fiscal_period_id: payment.fiscal_period_id ?? undefined,
-        narration: dto.remarks ?? payment.remark ?? `Supplier payment completion for ${payment.invoice_number ?? payment.id}`,
-        description: `Supplier payment completed for invoice ${payment.invoice_number ?? payment.id}`,
-        amount: Number(payment.amount_need_to_pay ?? 0),
-        net_amount: Number(payment.amount_need_to_pay ?? 0),
-        total_amount: Number(payment.total_amount ?? payment.amount_need_to_pay ?? 0),
-        payment_type: 'ON_ACCOUNT',
+        reference_no: referenceNoForPosting,
+        supplier_key: supplierKeyForPosting,
+        company_key: companyKeyForPosting,
+        company_id: companyIdForPosting,
+        amount: amountForPosting,
+        total_amount: totalAmountForPosting,
         payment_mode: payment.payment_mode ?? 'BANK',
-        confirmed_by: currentUser?.id?.toString(),
+        bank_id: payment.bank_id ?? undefined,
+        debit_account_id: payment.ledger_account_id ?? undefined,
+        fiscal_period_id: fiscalPeriodIdForPosting,
+        narration: narrationForPosting,
+        currency: 'USD',
       };
 
       try {
