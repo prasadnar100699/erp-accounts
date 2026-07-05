@@ -93,7 +93,7 @@ const NewManualExpense: React.FC<NewManualExpenseProps> = ({ visible, onClose, o
       try {
         // Step 1: Load Expense GL Accounts
         setLoadingStep('Loading expense accounts...');
-        const coaRes = await api.get('/api/v1/accounting/coa/flat?is_active=true');
+        const coaRes = await api.get('/api/v1/general-ledger/accounts/balances?is_active=true');
         const accounts = coaRes.data?.data || coaRes.data || [];
 
         const expenseAccounts = accounts
