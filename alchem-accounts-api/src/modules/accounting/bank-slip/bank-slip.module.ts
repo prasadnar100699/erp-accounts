@@ -28,6 +28,12 @@ import { ApModule } from '../ap/ap.module';
     PdfService,
     BankSlipFactory,
   ],
-  exports: [BankSlipGeneratorService, BankSlipTemplateService, BankSlipFactory],
+  exports: [
+    BankSlipGeneratorService,
+    BankSlipTemplateService,
+    BankSlipFactory,
+    PdfService,
+    BankSlipTemplateRepository,
+  ],
 })
 export class BankSlipModule {}

@@ -1,0 +1,1 @@
+// src/modules/accounting/expenses/repositories/sti-invoice.repository.ts

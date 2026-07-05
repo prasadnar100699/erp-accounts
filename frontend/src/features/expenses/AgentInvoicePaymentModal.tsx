@@ -80,7 +80,7 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
       );
 
       const res = await api.get(
-        '/accounting/coa/flat',
+        '/general-ledger/coa/flat',
         {
           params: {
             is_active: true,
@@ -147,13 +147,15 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
 
   const createMutation = useMutation({
     mutationFn: async (values: any) => {
+      // fiscal_period_id is intentionally omitted here — the backend
+      // (AgentPaymentService) resolves the current open fiscal period
+      // itself via FiscalPeriodService when it isn't supplied.
       const payload = {
         payment_waiting_id: paymentData.payment_waiting_id,
         payment_mode: values.mode || (isInternational ? "BANK_TRANSFER" : "CASH"),
         ledger_account_id: values.accountId,
         reference_no: values.referenceNo,
         narration: values.narration,
-        fiscal_period_id: Number(localStorage.getItem("current_fiscal_period_id")),
         created_by: JSON.parse(localStorage.getItem("user") || "{}").id || 1,
       };
 

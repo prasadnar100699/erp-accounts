@@ -2,29 +2,15 @@
 
 import api from "./api";
 
-export async function createAgentExpenseVoucher(
-  paymentWaitingId: number
-) {
-  const fiscalPeriodId = localStorage.getItem(
-    "current_fiscal_period_id"
+export const createAgentExpenseVoucher = async (
+  paymentWaitingId: number,
+  fiscalPeriodId: number,
+  userId: number
+) => {
+  return api.post(
+    `/agent-invoices/${paymentWaitingId}/create-voucher?fiscal_period_id=${fiscalPeriodId}&user_id=${userId}`
   );
-  const user = JSON.parse(
-    localStorage.getItem("user") || "{}"
-  );
-
-  const response = await api.post(
-    `/agent-invoices/${paymentWaitingId}/create-voucher`,
-    {},
-    {
-      params: {
-        fiscal_period_id: fiscalPeriodId,
-        user_id: user.id,
-      },
-    }
-  );
-
-  return response.data;
-}
+};
 
 export async function getAgentExpenseAccountingPreview(
   paymentWaitingId: number

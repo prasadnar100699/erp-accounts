@@ -3,20 +3,17 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { Table, Input, Button, Tag, Typography, Space } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { SearchOutlined, ReloadOutlined, DownloadOutlined, EyeOutlined, PlusOutlined, CheckCircleOutlined, FilePdfOutlined } from '@ant-design/icons';
+import { SearchOutlined, ReloadOutlined, DownloadOutlined, EyeOutlined, PlusOutlined, CheckCircleOutlined, FilePdfOutlined, SendOutlined } from '@ant-design/icons';
 import { getAgentInvoices, AgentInvoice } from '../../lib/agentInvoiceApi';
 import AgentInvoiceDetailsModal from './AgentInvoiceDetailsModal';
 import AgentInvoicePaymentModal from './AgentInvoicePaymentModal';
-import {
-  createAgentExpenseVoucher,
-  postAgentExpenseVoucher
-} from '../../lib/agentExpenseAccountingApi';
+import { createAgentExpenseVoucher } from '../../lib/agentExpenseAccountingApi';
 import { message, Modal } from 'antd';
+import { useAuth } from '../../context/AuthContext';
 import AgentPaymentConfirmationModal from './AgentPaymentConfirmationModal';
 import api from '../../lib/api';
 
 const { Text } = Typography;
-
 
 function formatDate(val: string | null | undefined): string {
   if (!val) return '—';
@@ -29,29 +26,32 @@ function formatDate(val: string | null | undefined): string {
 
 function formatAmount(val: string | number | null | undefined): string {
   const n = Number(val ?? 0);
-  return isNaN(n)
-    ? '—'
-    : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return isNaN(n) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 const AgentInvoices: React.FC = () => {
-
-  const [confirmModalOpen, setConfirmModalOpen] = useState(false);
-  const [selectedPaymentRecord, setSelectedPaymentRecord] = useState<any>(null);
+  const { user } = useAuth();
 
   const [invoices, setInvoices] = useState<AgentInvoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [postingId, setPostingId] = useState<number | null>(null);
+  const [slipGeneratingId, setSlipGeneratingId] = useState<number | null>(null);
 
   const [accountedIds, setAccountedIds] = useState<Set<number>>(new Set());
   const [paidIds, setPaidIds] = useState<Set<number>>(new Set());
 
-  // Modals state
+  // Details modal state
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [selectedNo, setSelectedNo] = useState('');
+
+  // Payment modal state
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [selectedPaymentData, setSelectedPaymentData] = useState<any>(null);
+
+  // Payment confirmation modal state
+  const [confirmModalOpen, setConfirmModalOpen] = useState(false);
+  const [selectedPaymentRecord, setSelectedPaymentRecord] = useState<any>(null);
 
   const fetchInvoices = useCallback(async () => {
     setLoading(true);
@@ -69,6 +69,63 @@ const AgentInvoices: React.FC = () => {
   useEffect(() => {
     fetchInvoices();
   }, [fetchInvoices]);
+
+  const handleCreateVoucher = async (record: AgentInvoice) => {
+    if (!user?.id) {
+      message.error('User session not found. Please login again.');
+      return;
+    }
+
+    Modal.confirm({
+      title: 'Create Accounting Voucher?',
+      content: `Create draft accounting voucher for invoice ${record.invoice_number}?`,
+      okText: 'Create Voucher',
+      onOk: async () => {
+        try {
+          setPostingId(record.payment_waiting_id);
+
+          const response =
+            await createAgentExpenseVoucher(
+                record.payment_waiting_id,
+            );
+
+          setAccountedIds((prev) => new Set(prev).add(record.payment_waiting_id));
+          message.success(response?.message || 'Voucher created successfully');
+          fetchInvoices();
+        } catch (err: any) {
+          message.error(err?.response?.data?.message || 'Failed to create voucher');
+        } finally {
+          setPostingId(null);
+        }
+      },
+    });
+  };
+
+  const handleGenerateBankSlip = async (record: AgentInvoice) => {
+    Modal.confirm({
+      title: 'Generate Bank Slip?',
+      content: `Generate bank slip for invoice ${record.invoice_number}?`,
+      okText: 'Generate Bank Slip',
+      onOk: async () => {
+        try {
+          setSlipGeneratingId(record.payment_waiting_id);
+          const check = await api.get(`/agent-payments/check/${record.payment_waiting_id}`);
+          const paymentId = check.data.payment_id;
+          if (!paymentId) {
+            message.error('No payment record found for this invoice');
+            return;
+          }
+          await api.post(`/agent-payments/${paymentId}/generate-bank-slip`);
+          message.success('Bank slip generated successfully');
+          fetchInvoices();
+        } catch (err: any) {
+          message.error(err?.response?.data?.message || 'Failed to generate bank slip');
+        } finally {
+          setSlipGeneratingId(null);
+        }
+      },
+    });
+  };
 
   const filtered = useMemo(() => {
     if (!search.trim()) return invoices;
@@ -120,12 +177,17 @@ const AgentInvoices: React.FC = () => {
       inv.payment_status === 'PAID' ||
       inv.payment_status === 'PAYMENT_CREATED' ||
       inv.payment_status === 'BANK_SLIP_GENERATED' ||
-      (inv as any).voucher_number ||
-      (inv as any).has_voucher ||
+      !!(inv as any).voucher_number ||
+      !!(inv as any).has_voucher ||
       accountedIds.has(inv.payment_waiting_id)
     );
   };
 
+  // A payment record exists (of any post-creation status). Once true, the
+  // "Create Payment Voucher" action must stay disabled forever for this
+  // invoice — domestic payments never progress past PAYMENT_CREATED, and
+  // international ones pass through BANK_SLIP_GENERATED before PAID, so
+  // checking only for 'PAID' left the button live at every earlier stage.
   const hasPaymentMade = (inv: AgentInvoice): boolean => {
     return (
       inv.payment_status === 'PAID' ||
@@ -140,7 +202,7 @@ const AgentInvoices: React.FC = () => {
   const hasBankSlip = (inv: AgentInvoice): boolean => {
     return (
       inv.payment_status === 'BANK_SLIP_GENERATED' ||
-      (inv as any).bank_slip_generated ||
+      !!(inv as any).bank_slip_generated ||
       !!(inv as any).bank_slip_path
     );
   };
@@ -271,13 +333,23 @@ const AgentInvoices: React.FC = () => {
       title: 'Actions',
       key: 'actions',
       align: 'center',
-      width: 280, // Slightly increased for better spacing
+      width: 320,
       render: (_, record) => {
         const voucherCreated = hasAccountingVoucher(record);
         const hasOutstanding = Number(record.amount_need_to_pay ?? 0) > 0;
-        const isFullyPaid = record.payment_status === 'PAID';
+
+        // A payment already exists once payment_status leaves the pre-payment
+        // states. Domestic payments terminate at PAYMENT_CREATED (there is no
+        // confirmation step for them) — only international payments progress
+        // further to BANK_SLIP_GENERATED and eventually PAID. Checking only
+        // for 'PAID' here left "Create Payment Voucher" clickable for any
+        // invoice sitting at an earlier status, even though a payment record
+        // (and posted journal) already existed for it.
+        const paymentAlreadyMade = hasPaymentMade(record);
         const isInternational = (record.transaction_type ?? '').toLowerCase() === 'international';
-        
+
+        // International payments need an explicit "generate bank slip" step
+        // between payment creation and confirmation.
         const canGenerateBankSlip =
           isInternational &&
           record.payment_status === 'PAYMENT_CREATED';
@@ -293,8 +365,11 @@ const AgentInvoices: React.FC = () => {
           isInternational &&
           record.payment_status === 'BANK_SLIP_GENERATED';
 
+        // Domestic payments have no confirmation/PAID stage, so their
+        // voucher PDF must be downloadable as soon as PAYMENT_CREATED.
         const canDownloadPaymentVoucher =
-          record.payment_status === 'PAID';
+          record.payment_status === 'PAID' ||
+          (!isInternational && paymentAlreadyMade);
 
         return (
           <Space size="small" wrap>
@@ -316,26 +391,7 @@ const AgentInvoices: React.FC = () => {
               disabled={voucherCreated}
               className={!voucherCreated ? 'text-blue-600 hover:text-blue-700' : ''}
               title={voucherCreated ? 'Accounting voucher already created' : 'Create Accounting Voucher'}
-              onClick={() => {
-                Modal.confirm({
-                  title: 'Create Accounting Voucher?',
-                  content: `Create draft accounting voucher for invoice ${record.invoice_number}?`,
-                  okText: 'Create Voucher',
-                  onOk: async () => {
-                    try {
-                      setPostingId(record.payment_waiting_id);
-                      const response = await createAgentExpenseVoucher(record.payment_waiting_id);
-                      setAccountedIds(prev => new Set(prev).add(record.payment_waiting_id));
-                      message.success(response?.message || 'Voucher created successfully');
-                      fetchInvoices(); // Refresh to update status
-                    } catch (err: any) {
-                      message.error(err?.response?.data?.detail || 'Failed to create voucher');
-                    } finally {
-                      setPostingId(null);
-                    }
-                  },
-                });
-              }}
+              onClick={() => handleCreateVoucher(record)}
             />
 
             {/* 3. Create Payment Voucher */}
@@ -344,18 +400,58 @@ const AgentInvoices: React.FC = () => {
               icon={<PlusOutlined />}
               size="small"
               onClick={() => openPaymentModal(record)}
-              disabled={!hasOutstanding || !voucherCreated || isFullyPaid}
-              className={!hasOutstanding || !voucherCreated || isFullyPaid ? '' : 'text-emerald-600 hover:text-emerald-700'}
+              disabled={!hasOutstanding || !voucherCreated || paymentAlreadyMade}
+              className={!hasOutstanding || !voucherCreated || paymentAlreadyMade ? '' : 'text-emerald-600 hover:text-emerald-700'}
               title={
-                isFullyPaid ? 'Payment already made' :
+                paymentAlreadyMade ? 'Payment already created for this invoice' :
                 !voucherCreated ? 'Create accounting voucher first' :
                 !hasOutstanding ? 'No outstanding amount' : 'Create Payment Voucher'
               }
             />
 
+            {/* Domestic: download voucher PDF once payment exists */}
+            {!isInternational && canDownloadPaymentVoucher && (
+              <Button
+                type="text"
+                icon={<DownloadOutlined />}
+                size="small"
+                className="text-purple-600 hover:text-purple-700"
+                title="Download Payment Voucher"
+                onClick={async () => {
+                  try {
+                    const check = await api.get(`/agent-payments/check/${record.payment_waiting_id}`);
+                    const paymentId = check.data.payment_id;
+                    const res = await api.get(`/agent-payments/${paymentId}/pdf`, { responseType: 'blob' });
+                    const url = window.URL.createObjectURL(new Blob([res.data]));
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = `Agent_Payment_${record.invoice_number}.pdf`;
+                    link.click();
+                    window.URL.revokeObjectURL(url);
+                    message.success('Payment Voucher downloaded');
+                  } catch (err: any) {
+                    message.error('Failed to download payment voucher');
+                  }
+                }}
+              />
+            )}
+
             {/* International Specific Actions */}
             {isInternational && (
               <>
+                {/* Generate Bank Slip */}
+                {canGenerateBankSlip && (
+                  <Button
+                    type="text"
+                    icon={<SendOutlined />}
+                    size="small"
+                    loading={slipGeneratingId === record.payment_waiting_id}
+                    className="text-indigo-600 hover:text-indigo-700"
+                    title="Generate Bank Slip"
+                    onClick={() => handleGenerateBankSlip(record)}
+                  />
+                )}
+
                 {/* Download Bank Slip */}
                 {canDownloadBankSlip && (
                   <Button
@@ -377,7 +473,7 @@ const AgentInvoices: React.FC = () => {
                         window.URL.revokeObjectURL(url);
                         message.success("Bank Slip downloaded");
                       } catch (err: any) {
-                        message.error(err?.response?.data?.detail || "Failed to download bank slip");
+                        message.error(err?.response?.data?.message || "Failed to download bank slip");
                       }
                     }}
                   />
@@ -549,7 +645,9 @@ const AgentInvoices: React.FC = () => {
         paymentData={selectedPaymentData}
         onSuccess={() => {
           fetchInvoices();
-          setPaidIds(prev => new Set(prev).add(selectedPaymentData?.payment_waiting_id));
+          if (selectedPaymentData?.payment_waiting_id) {
+            setPaidIds((prev) => new Set(prev).add(selectedPaymentData.payment_waiting_id));
+          }
         }}
       />
       <AgentPaymentConfirmationModal
