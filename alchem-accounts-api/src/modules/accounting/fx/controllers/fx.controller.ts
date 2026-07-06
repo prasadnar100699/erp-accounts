@@ -1,0 +1,90 @@
+// src/modules/accounting/fx/controllers/fx.controller.ts
+import { Controller, Get, Post, Body, Param, ParseIntPipe, Query } from '@nestjs/common';
+import { FxInvoiceService } from '../services/fx-invoice.service';
+import { FxRateService } from '../services/fx-rate.service';
+import { FxValidationService } from '../services/fx-validation.service';
+import { FxRevaluationService } from '../services/fx-revaluation.service';
+import { FxInvoiceQueryDto } from '../dto/fx-invoice-query.dto';
+import { SaveDailyRatesBulkDto } from '../dto/save-daily-rates-bulk.dto';
+import { AddRateDto } from '../dto/add-rate.dto';
+
+@Controller('fx')
+export class FxController {
+  constructor(
+    private readonly fxInvoiceService: FxInvoiceService,
+    private readonly fxRateService: FxRateService,
+    private readonly fxValidationService: FxValidationService,
+    private readonly fxRevaluationService: FxRevaluationService,
+  ) {}
+
+  @Get('invoices')
+  async getFxInvoices(@Query() query: FxInvoiceQueryDto) {
+    return this.fxInvoiceService.getInvoices(query.module, query.skip, query.limit);
+  }
+
+  @Post('add-rate')
+  async addRate(@Body() dto: AddRateDto) {
+    return this.fxRateService.addRate(dto);
+  }
+
+  @Get('daily-rates')
+  async getDailyRates(@Query('skip') skip = '0', @Query('limit') limit = '20') {
+    return this.fxRateService.getDailyRates(Number(skip), Number(limit));
+  }
+
+  @Post('daily-rates/bulk')
+  async saveDailyRatesBulk(@Body() dto: SaveDailyRatesBulkDto) {
+    return this.fxRateService.saveDailyRatesBulk(dto.rate_date, dto.rates);
+  }
+
+  @Get('daily-rates/live')
+  async getLiveDailyRates() {
+    return this.fxRateService.getLiveDailyRates();
+  }
+
+  @Get('suggested-rate')
+  async getSuggestedRate(@Query('currency') currency: string, @Query('rate_date') rateDate: string) {
+    return this.fxRateService.getSuggestedRate(currency, rateDate);
+  }
+
+  @Get('validate')
+  async validateFx(
+    @Query('module') module: string,
+    @Query('revaluation_date') revaluationDate: string,
+  ) {
+    return this.fxValidationService.validateFx(module, revaluationDate);
+  }
+
+  @Get('revaluation/preview')
+  async getRevaluationPreview(
+    @Query('revaluation_date') revaluationDate: string,
+    @Query('module') module: string,
+  ) {
+    return this.fxRevaluationService.getRevaluationPreview(revaluationDate, module);
+  }
+
+  @Get('revaluation/accounting-preview')
+  async getAccountingPreview(@Query('revaluation_date') revaluationDate: string) {
+    return this.fxRevaluationService.getRevaluationAccountingPreview(revaluationDate);
+  }
+
+  @Post('revaluation/post')
+  async postRevaluation(@Query('revaluation_date') revaluationDate: string) {
+    return this.fxRevaluationService.postRevaluation(revaluationDate);
+  }
+
+  @Post('revaluation/reverse/:runId')
+  async reverseRevaluation(@Param('runId', ParseIntPipe) runId: number) {
+    return this.fxRevaluationService.reverseRevaluation(runId);
+  }
+
+  @Get('history')
+  async getFxHistory(@Query('skip') skip = '0', @Query('limit') limit = '20') {
+    return this.fxRevaluationService.getFxHistory(Number(skip), Number(limit));
+  }
+
+  @Get('history/:runId')
+  async getFxHistoryDetail(@Param('runId', ParseIntPipe) runId: number) {
+    return this.fxRevaluationService.getFxHistoryDetail(runId);
+  }
+}

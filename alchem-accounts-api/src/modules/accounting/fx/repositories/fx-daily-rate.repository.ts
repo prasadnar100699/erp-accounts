@@ -60,4 +60,11 @@ export class FxDailyRateRepository {
       `,
     );
   }
+
+  async findDistinctCurrenciesForDate(rateDate: string): Promise<{ currency_code: string }[]> {
+    return this.dataSource.query(
+      `SELECT DISTINCT currency_code FROM fx_daily_rates WHERE rate_date = ?`,
+      [rateDate],
+    );
+  }
 }
