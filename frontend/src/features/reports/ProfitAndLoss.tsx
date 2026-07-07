@@ -48,20 +48,21 @@ export interface PLData {
   net_profit: number;
 }
 
-export interface PLFilters {
+export interface FiscalPeriodMeta {
+  id: number;
+  name: string;
   fromDate: string;
   toDate: string;
-  fiscalPeriod: string;
+}
+
+export interface PLFilters {
+  fromDate: string;       // '' until backend resolves it
+  toDate: string;         // '' until backend resolves it
+  fiscalPeriod: string;   // display name, backend-provided
   companyId: number;
   companyLabel: string;
   search: string;
   expandAll: boolean;
-}
-
-interface FiscalPeriodData {
-  fiscal_name: string;
-  start_date: string;
-  end_date: string;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -110,10 +111,6 @@ function flattenAccounts(
   }
   return result;
 }
-
-const today = new Date();
-const defaultFrom = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`;
-const defaultTo = today.toISOString().slice(0, 10);
 
 const storedUser = (() => {
   try {
@@ -176,7 +173,6 @@ const AmountCell: React.FC<AmountCellProps> = ({
   );
 };
 
-// Section header row
 interface SectionHeaderRowProps {
   label: string;
   colSpan?: number;
@@ -217,7 +213,6 @@ const SectionHeaderRow: React.FC<SectionHeaderRowProps> = ({
   </tr>
 );
 
-// Subtotal row
 interface SubtotalRowProps {
   label: string;
   value: number;
@@ -270,10 +265,12 @@ const SubtotalRow: React.FC<SubtotalRowProps> = ({
 
 export const ProfitAndLoss: React.FC = () => {
   // ── State ──────────────────────────────────────────────────────────────────
+  // fromDate/toDate/fiscalPeriod start empty — the backend resolves the
+  // active fiscal period on the first fetch and we sync it back in.
   const [filters, setFilters] = useState<PLFilters>({
-    fromDate: defaultFrom,
-    toDate: defaultTo,
-    fiscalPeriod: `FY ${today.getFullYear()}-${String(today.getFullYear() + 1).slice(2)}`,
+    fromDate: '',
+    toDate: '',
+    fiscalPeriod: '',
     companyId: defaultCompanyId,
     companyLabel: defaultCompanyName,
     search: '',
@@ -283,9 +280,7 @@ export const ProfitAndLoss: React.FC = () => {
   const [searchRaw, setSearchRaw] = useState('');
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Collapsed sections (by section key)
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
-  // Collapsed individual account nodes (by account id)
   const [collapsedAccounts, setCollapsedAccounts] = useState<Set<number>>(new Set());
 
   const [data, setData] = useState<PLData | null>(null);
@@ -293,34 +288,7 @@ export const ProfitAndLoss: React.FC = () => {
   const [isError, setIsError] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const [fiscalOptions, setFiscalOptions] = useState<FiscalPeriodData | null>(null);
-
-  // ── Load fiscal period on mount ────────────────────────────────────────────
-  useEffect(() => {
-    const loadFiscal = async () => {
-      try {
-        const res = await axios.get(
-          `/api/v1/profit-loss/active-fiscal-period?company_id=${filters.companyId}`
-        );
-        if (res.data?.success && res.data?.data) {
-          const fd: FiscalPeriodData = res.data.data;
-          setFiscalOptions(fd);
-          setFilters(prev => ({
-            ...prev,
-            fiscalPeriod: fd.fiscal_name,
-            fromDate: fd.start_date,
-            toDate: fd.end_date,
-          }));
-        }
-      } catch {
-        // silently ignore; user can still set dates manually
-      }
-    };
-    loadFiscal();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // ── Fetch P&L data ─────────────────────────────────────────────────────────
+  // ── Fetch P&L data (backend resolves fiscal period if dates are unset) ─────
   const fetchData = useCallback(async () => {
     setIsLoading(true);
     setIsError(false);
@@ -328,13 +296,23 @@ export const ProfitAndLoss: React.FC = () => {
     try {
       const res = await axios.get('/api/v1/profit-loss/', {
         params: {
-          from_date: filters.fromDate,
-          to_date: filters.toDate,
+          ...(filters.fromDate ? { from_date: filters.fromDate } : {}),
+          ...(filters.toDate ? { to_date: filters.toDate } : {}),
           company_id: filters.companyId,
         },
       });
       if (res.data?.success) {
         setData(res.data.data);
+
+        const fp: FiscalPeriodMeta | undefined = res.data.fiscalPeriod;
+        if (fp) {
+          setFilters(prev => ({
+            ...prev,
+            fromDate: prev.fromDate || fp.fromDate,
+            toDate: prev.toDate || fp.toDate,
+            fiscalPeriod: fp.name || prev.fiscalPeriod,
+          }));
+        }
       } else {
         throw new Error(res.data?.message || 'Failed to load data');
       }
@@ -344,11 +322,25 @@ export const ProfitAndLoss: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters.fromDate, filters.toDate, filters.companyId]);
 
   useEffect(() => {
     fetchData();
-  }, [fetchData]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Refetch when the user explicitly changes dates/company (not on the
+  // fiscalPeriod sync-back above, since that would loop).
+  const isFirstRun = useRef(true);
+  useEffect(() => {
+    if (isFirstRun.current) {
+      isFirstRun.current = false;
+      return;
+    }
+    fetchData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.fromDate, filters.toDate, filters.companyId]);
 
   // ── Filter helpers ─────────────────────────────────────────────────────────
   const setFilter = useCallback(<K extends keyof PLFilters>(key: K, value: PLFilters[K]) => {
@@ -476,7 +468,6 @@ export const ProfitAndLoss: React.FC = () => {
               : 'hover:bg-blue-50/20 dark:hover:bg-blue-950/10 cursor-default'
           }`}
         >
-          {/* Toggle icon cell */}
           <td className="w-8 px-1 py-1.5 text-center">
             {hasChildren ? (
               isExpanded ? (
@@ -487,7 +478,6 @@ export const ProfitAndLoss: React.FC = () => {
             ) : null}
           </td>
 
-          {/* Code + Name */}
           <td
             className="py-1.5 text-xs"
             style={{ paddingLeft: `${depth * 16 + 12}px` }}
@@ -509,7 +499,6 @@ export const ProfitAndLoss: React.FC = () => {
             </div>
           </td>
 
-          {/* Amount */}
           <AmountCell value={acc.amount} bold={isGroup} />
         </tr>
       );
@@ -529,7 +518,6 @@ export const ProfitAndLoss: React.FC = () => {
             <h1 className="text-lg font-bold text-slate-800 dark:text-slate-100 tracking-tight">
               Profit &amp; Loss Statement
             </h1>
-            {/* Subtitle meta */}
             <div className="flex flex-wrap items-center gap-3 mt-1.5">
               <span className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
                 <Building2 className="w-3 h-3" />
@@ -538,16 +526,15 @@ export const ProfitAndLoss: React.FC = () => {
               <span className="text-slate-300 dark:text-slate-600">·</span>
               <span className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
                 <CalendarDays className="w-3 h-3" />
-                {filters.fiscalPeriod}
+                {filters.fiscalPeriod || 'Resolving fiscal period…'}
               </span>
               <span className="text-slate-300 dark:text-slate-600">·</span>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                {filters.fromDate} → {filters.toDate}
+                {filters.fromDate || '—'} → {filters.toDate || '—'}
               </span>
             </div>
           </div>
 
-          {/* ── Action Toolbar ──────────────────────────────────────────────── */}
           <div className="flex items-center gap-2 flex-wrap">
             <button
               onClick={fetchData}
@@ -584,7 +571,6 @@ export const ProfitAndLoss: React.FC = () => {
 
       {/* ── Filters ────────────────────────────────────────────────────────── */}
       <div className="border-b border-slate-200 dark:border-slate-800 px-6 py-3 bg-white dark:bg-slate-950 flex flex-wrap gap-3 items-end sticky top-0 z-10">
-        {/* From date */}
         <div className="flex flex-col gap-0.5">
           <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">From</label>
           <input
@@ -594,7 +580,6 @@ export const ProfitAndLoss: React.FC = () => {
             className="text-xs px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 h-7"
           />
         </div>
-        {/* To date */}
         <div className="flex flex-col gap-0.5">
           <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">To</label>
           <input
@@ -604,30 +589,19 @@ export const ProfitAndLoss: React.FC = () => {
             className="text-xs px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 h-7"
           />
         </div>
-        {/* Fiscal period */}
+        {/* Fiscal period — read-only badge, backend-resolved */}
         <div className="flex flex-col gap-0.5">
           <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">Fiscal Period</label>
-          <select
-            value={filters.fiscalPeriod}
-            onChange={e => setFilter('fiscalPeriod', e.target.value)}
-            className="text-xs px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 h-7"
-          >
-            {fiscalOptions && (
-              <option value={fiscalOptions.fiscal_name}>{fiscalOptions.fiscal_name}</option>
-            )}
-            {!fiscalOptions && (
-              <option value={filters.fiscalPeriod}>{filters.fiscalPeriod}</option>
-            )}
-          </select>
+          <div className="h-7 px-3 flex items-center rounded border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 min-w-[120px]">
+            {filters.fiscalPeriod || '—'}
+          </div>
         </div>
-        {/* Company */}
         <div className="flex flex-col gap-0.5">
           <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">Company</label>
           <div className="h-7 min-w-[180px] px-3 flex items-center rounded border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200">
             {filters.companyLabel}
           </div>
         </div>
-        {/* Search */}
         <div className="flex flex-col gap-0.5">
           <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">Search</label>
           <div className="relative">
@@ -641,7 +615,6 @@ export const ProfitAndLoss: React.FC = () => {
             />
           </div>
         </div>
-        {/* Expand all */}
         <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer mt-auto mb-0.5">
           <input
             type="checkbox"
@@ -652,7 +625,6 @@ export const ProfitAndLoss: React.FC = () => {
           Expand all
         </label>
 
-        {/* Right controls */}
         <div className="ml-auto flex items-center gap-2 mt-auto mb-0.5">
           {(filters.search || !filters.expandAll) && (
             <button
@@ -674,7 +646,6 @@ export const ProfitAndLoss: React.FC = () => {
       <div className="flex-1 overflow-auto relative">
         <table className="w-full table-fixed text-sm border-collapse">
 
-          {/* Sticky column header */}
           <thead className="sticky top-0 z-30 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 shadow-sm">
             <tr className="text-left">
               <th className="w-8 px-2 py-2" />
@@ -689,12 +660,10 @@ export const ProfitAndLoss: React.FC = () => {
 
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
 
-            {/* ── Loading skeleton ────────────────────────────────────────── */}
             {isLoading && Array.from({ length: 16 }).map((_, i) => (
               <SkeletonRow key={i} cols={3} />
             ))}
 
-            {/* ── Error state ─────────────────────────────────────────────── */}
             {isError && !isLoading && (
               <tr>
                 <td colSpan={3} className="px-6 py-16 text-center">
@@ -714,7 +683,6 @@ export const ProfitAndLoss: React.FC = () => {
               </tr>
             )}
 
-            {/* ── Empty state ─────────────────────────────────────────────── */}
             {isEmpty && (
               <tr>
                 <td colSpan={3} className="px-6 py-16 text-center">
@@ -734,10 +702,8 @@ export const ProfitAndLoss: React.FC = () => {
               </tr>
             )}
 
-            {/* ── Data rows ───────────────────────────────────────────────── */}
             {!isLoading && !isError && data && (
               <>
-                {/* ── 1. Revenue / Income ─────────────────────────────────── */}
                 <SectionHeaderRow
                   label="Revenue / Income"
                   isCollapsed={collapsedSections.has('income')}
@@ -753,7 +719,6 @@ export const ProfitAndLoss: React.FC = () => {
                   colored={false}
                 />
 
-                {/* ── 2. Cost of Goods Sold ───────────────────────────────── */}
                 <SectionHeaderRow
                   label="Less: Cost of Goods Sold"
                   isCollapsed={collapsedSections.has('cogs')}
@@ -769,7 +734,6 @@ export const ProfitAndLoss: React.FC = () => {
                   colored={false}
                 />
 
-                {/* ── Gross Profit ────────────────────────────────────────── */}
                 <SubtotalRow
                   label="Gross Profit"
                   value={grossProfit}
@@ -777,7 +741,6 @@ export const ProfitAndLoss: React.FC = () => {
                   highlight
                 />
 
-                {/* ── 3. Operating Expenses ───────────────────────────────── */}
                 <SectionHeaderRow
                   label="Operating Expenses"
                   isCollapsed={collapsedSections.has('opex')}
@@ -793,7 +756,6 @@ export const ProfitAndLoss: React.FC = () => {
                   colored={false}
                 />
 
-                {/* ── Operating Profit ────────────────────────────────────── */}
                 <SubtotalRow
                   label="Operating Profit"
                   value={operatingProfit}
@@ -801,7 +763,6 @@ export const ProfitAndLoss: React.FC = () => {
                   highlight
                 />
 
-                {/* ── 4. Other Income ─────────────────────────────────────── */}
                 <SectionHeaderRow
                   label="Other Income"
                   isCollapsed={collapsedSections.has('other_income')}
@@ -817,7 +778,6 @@ export const ProfitAndLoss: React.FC = () => {
                   colored={false}
                 />
 
-                {/* ── 5. Other Expenses ───────────────────────────────────── */}
                 <SectionHeaderRow
                   label="Other Expenses"
                   isCollapsed={collapsedSections.has('other_expenses')}
@@ -836,10 +796,8 @@ export const ProfitAndLoss: React.FC = () => {
             )}
           </tbody>
 
-          {/* ── Footer Totals ───────────────────────────────────────────────── */}
           {!isLoading && !isError && data && (
             <tfoot>
-              {/* Net Profit Before Tax */}
               <tr
                 className={`sticky bottom-0 font-bold border-t-2 ${
                   isNetProfitPositive

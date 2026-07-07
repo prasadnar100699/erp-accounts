@@ -1,7 +1,6 @@
-// frontend/src/services/trialBalanceApi.ts
 import api from '@/lib/api';
 
-// ─── Backend response types (snake_case as returned by API) ──────────────────
+// ─── Backend response types ──────────────────────────────────────────────────
 
 export interface TBRowRaw {
   id: number;
@@ -11,32 +10,32 @@ export interface TBRowRaw {
   level: number;
   is_group: boolean;
   allow_posting: boolean;
-  opening_debit: string;
-  opening_credit: string;
-  period_debit: string;
-  period_credit: string;
-  closing_debit: string;
-  closing_credit: string;
+  opening_debit: string | number;
+  opening_credit: string | number;
+  period_debit: string | number;
+  period_credit: string | number;
+  closing_debit: string | number;
+  closing_credit: string | number;
   children: TBRowRaw[];
 }
 
 export interface TBTotalsRaw {
-  opening_debit: string;
-  opening_credit: string;
-  period_debit: string;
-  period_credit: string;
-  closing_debit: string;
-  closing_credit: string;
+  opening_debit: string | number;
+  opening_credit: string | number;
+  period_debit: string | number;
+  period_credit: string | number;
+  closing_debit: string | number;
+  closing_credit: string | number;
 }
 
 export interface TBResponseRaw {
   success: boolean;
-  is_balanced: boolean;
+  isBalanced: boolean;        // ← Backend returns camelCase
   rows: TBRowRaw[];
   totals: TBTotalsRaw;
 }
 
-// ─── Parsed / frontend types (numeric, camelCase) ─────────────────────────────
+// ─── Frontend types ──────────────────────────────────────────────────────────
 
 export interface TBRow {
   id: number;
@@ -71,7 +70,7 @@ export interface TBResponse {
   totals: TBTotals;
 }
 
-// ─── Query params ─────────────────────────────────────────────────────────────
+// ─── Query params ────────────────────────────────────────────────────────────
 
 export interface TBQueryParams {
   from_date: string;
@@ -80,60 +79,59 @@ export interface TBQueryParams {
   include_zero_balance?: boolean;
 }
 
-// ─── Safe number parser ───────────────────────────────────────────────────────
+// ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function safeNum(value: string | number | null | undefined): number {
+function safeNum(value: any): number {
   if (value === null || value === undefined || value === '') return 0;
   const n = typeof value === 'number' ? value : parseFloat(value);
   return isNaN(n) ? 0 : n;
 }
 
-// ─── Response mappers ─────────────────────────────────────────────────────────
-
 function mapRow(raw: TBRowRaw): TBRow {
   return {
-    id:            raw.id,
-    code:          raw.code ?? '',
-    name:          raw.name ?? '',
-    parentId:      raw.parent_id,
-    level:         raw.level ?? 0,
-    isGroup:       raw.is_group ?? false,
-    allowPosting:  raw.allow_posting ?? false,
-    openingDebit:  safeNum(raw.opening_debit),
+    id: raw.id,
+    code: raw.code ?? '',
+    name: raw.name ?? '',
+    parentId: raw.parent_id,
+    level: raw.level ?? 0,
+    isGroup: Boolean(raw.is_group),
+    allowPosting: Boolean(raw.allow_posting),
+    openingDebit: safeNum(raw.opening_debit),
     openingCredit: safeNum(raw.opening_credit),
-    periodDebit:   safeNum(raw.period_debit),
-    periodCredit:  safeNum(raw.period_credit),
-    closingDebit:  safeNum(raw.closing_debit),
+    periodDebit: safeNum(raw.period_debit),
+    periodCredit: safeNum(raw.period_credit),
+    closingDebit: safeNum(raw.closing_debit),
     closingCredit: safeNum(raw.closing_credit),
-    children:      Array.isArray(raw.children) ? raw.children.map(mapRow) : [],
+    children: Array.isArray(raw.children) ? raw.children.map(mapRow) : [],
   };
 }
 
 function mapTotals(raw: TBTotalsRaw): TBTotals {
   return {
-    openingDebit:  safeNum(raw.opening_debit),
+    openingDebit: safeNum(raw.opening_debit),
     openingCredit: safeNum(raw.opening_credit),
-    periodDebit:   safeNum(raw.period_debit),
-    periodCredit:  safeNum(raw.period_credit),
-    closingDebit:  safeNum(raw.closing_debit),
+    periodDebit: safeNum(raw.period_debit),
+    periodCredit: safeNum(raw.period_credit),
+    closingDebit: safeNum(raw.closing_debit),
     closingCredit: safeNum(raw.closing_credit),
   };
 }
 
-function mapResponse(raw: TBResponseRaw): TBResponse {
+function mapResponse(raw: any): TBResponse {
   return {
-    success:    raw.success,
-    isBalanced: raw.is_balanced,
-    rows:       Array.isArray(raw.rows) ? raw.rows.map(mapRow) : [],
-    totals:     mapTotals(raw.totals),
+    success: raw.success,
+    isBalanced: Boolean(raw.isBalanced),     // ← Fixed
+    rows: Array.isArray(raw.rows) ? raw.rows.map(mapRow) : [],
+    totals: mapTotals(raw.totals || {}),
   };
 }
 
-// ─── API call ─────────────────────────────────────────────────────────────────
+// ─── API Call ────────────────────────────────────────────────────────────────
 
 export async function fetchTrialBalance(params: TBQueryParams): Promise<TBResponse> {
-  const res = await api.get<TBResponseRaw>('/trial-balance/', { 
+  const res = await api.get('/reports/trial-balance', { 
     params 
   });
+  
   return mapResponse(res.data);
 }

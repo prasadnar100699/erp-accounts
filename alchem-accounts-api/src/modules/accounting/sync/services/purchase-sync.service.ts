@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PurchaseRepository } from '../repositories/purchase.repository';
+import { ApSyncRepository } from '../repositories/ap-sync.repository';
 import { EventPostingService } from '../../posting/services/event-posting.service';
 import { SupplierLedgerService } from '../../posting/services/supplier-ledger.service';
 import { PostingContext } from '../../posting/interfaces/posting-context.interface';
@@ -12,22 +13,15 @@ export class PurchaseSyncService {
 
   constructor(
     private readonly purchaseRepository: PurchaseRepository,
+    private readonly apSyncRepository: ApSyncRepository,
     private readonly supplierLedgerService: SupplierLedgerService,
     private readonly eventPostingService: EventPostingService,
   ) {}
 
-  /**
-   * @method getPendingInvoices
-   * @description Added back to fix FullSyncService compilation error.
-   */
   public async getPendingInvoices(): Promise<PurchaseInvoiceQueueDto[]> {
     return this.purchaseRepository.getPendingInvoiceQueue();
   }
 
-  /**
-   * @method syncPendingInvoices
-   * @description Fetches pending purchase invoices and syncs them iteratively.
-   */
   public async syncPendingInvoices(): Promise<any> {
     this.logger.log('Executing pending purchase invoice synchronization sweep...');
 
@@ -64,8 +58,11 @@ export class PurchaseSyncService {
 
   /**
    * @method syncInvoice
-   * @description Syncs a single purchase invoice, generates accounting entries, and marks it posted.
-   * Always uses gross_amount as the posting amount per client requirement.
+   * @description Syncs a single purchase invoice: posts accounting entries AND
+   * performs the full downstream AP synchronization (sync log, AP invoice state,
+   * AP ledger, AP supplier account) — matching Python's full_sync AP block.
+   * All logic lives inside the sync module; ApSyncRepository only touches
+   * AP-related tables directly, without depending on the ap/ or fx/ modules.
    */
   public async syncInvoice(invoiceId: number): Promise<any> {
     this.logger.log(`Processing core ledger execution for single purchase invoice ID: ${invoiceId}`);
@@ -75,14 +72,10 @@ export class PurchaseSyncService {
       throw new NotFoundException(`Invoice with key ${invoiceId} could not be resolved.`);
     }
 
-    const lines = await this.purchaseRepository.getInvoiceLines(invoiceId);
-
-    // Always use gross_amount as the authoritative posting amount per client requirement.
-    // total_amount is unreliable — invoices may have total_amount=0 with gross_amount populated.
     const grossAmount = Number(invoice.gross_amount ?? 0);
-    const taxAmount   = Number(invoice.tax_amount   ?? 0);
-    const totalAmount = grossAmount;              // gross_amount is the posting amount
-    const netAmount   = grossAmount - taxAmount;  // net = gross minus tax
+    const taxAmount = Number(invoice.tax_amount ?? 0);
+    const totalAmount = grossAmount;
+    const netAmount = grossAmount - taxAmount;
 
     if (totalAmount <= 0) {
       this.logger.warn(
@@ -96,54 +89,127 @@ export class PurchaseSyncService {
       };
     }
 
-    await this.supplierLedgerService.ensureSupplierLedger(
-      Number(invoice.supplier_key),
-      Number(invoice.company_key),
-    );
+    const supplierKey = Number(invoice.supplier_key);
+    const companyKeyStr = invoice.company_key != null ? String(invoice.company_key) : '1';
+    const companyId = Number(invoice.company_key) || 1;
+    const invoiceDate = invoice.invoice_date ?? new Date();
+    const invoiceNo = invoice.invoice_number ?? `INV-${invoice.commercial_invoice_key}`;
+
+    await this.supplierLedgerService.ensureSupplierLedger(supplierKey, companyId);
+
+    // --- Currency + FX lookup (mirrors Python currency JOIN + fx_daily_rates) ---
+    const currencyCode = await this.purchaseRepository.getInvoiceCurrency(invoiceId);
+    const invoiceFxRate = await this.apSyncRepository.getInvoiceFxRate(currencyCode, invoiceDate);
+    const baseAmount = invoiceFxRate ? totalAmount * invoiceFxRate : totalAmount;
+
+    // --- AccountingSyncLog: PROCESSING ---
+    const syncLog = await this.apSyncRepository.createSyncLogProcessing({
+      sourceModule: 'COMMERCIAL_INVOICE',
+      sourceId: String(invoiceId),
+      eventCode: 'PURCHASE_INVOICE',
+      referenceNo: invoiceNo,
+      payloadJson: {
+        supplier_id: supplierKey,
+        total_amount: String(totalAmount),
+        tax_amount: String(taxAmount),
+        invoice_number: invoiceNo,
+      },
+    });
 
     const context: PostingContext = {
-      reference_id:   invoice.commercial_invoice_key,
-      reference_no:   invoice.invoice_number,
-      invoice_number: invoice.invoice_number,
-      invoice_date:   invoice.invoice_date ?? undefined,
+      reference_id: invoice.commercial_invoice_key,
+      reference_no: invoiceNo,
+      invoice_number: invoiceNo,
+      invoice_date: invoiceDate,
 
-      supplier_key:   invoice.supplier_key,
-      supplier_id:    invoice.supplier_key,
-      company_key: invoice.company_key != null ? String(invoice.company_key) : undefined,
-      company_id:     Number(invoice.company_key),
+      supplier_key: supplierKey,
+      supplier_id: supplierKey,
+      company_key: companyKeyStr,
+      company_id: companyId,
 
-      total_amount:   totalAmount,
-      net_amount:     netAmount,
-      tax_amount:     taxAmount,
+      total_amount: totalAmount,
+      net_amount: netAmount,
+      tax_amount: taxAmount,
 
       fiscal_period_id: undefined,
-      description:    `Purchase Invoice - ${invoice.invoice_number}`,
+      description: `Purchase Invoice - ${invoiceNo}`,
     };
 
-    this.logger.log(`Routing transaction state to posting engine for event: 'PURCHASE_INVOICE'`);
-    const postingResult = await this.eventPostingService.postPurchaseInvoice(context);
+    let postingResult;
+    try {
+      this.logger.log(`Routing transaction state to posting engine for event: 'PURCHASE_INVOICE'`);
+      postingResult = await this.eventPostingService.postPurchaseInvoice(context);
+    } catch (error) {
+      await this.apSyncRepository.markSyncLogStatus(syncLog.id, 'FAILED', {
+        errorMessage: error.message,
+      });
+      throw error;
+    }
 
     if (!postingResult || !postingResult.journalEntryId) {
+      await this.apSyncRepository.markSyncLogStatus(syncLog.id, 'FAILED', {
+        errorMessage: 'Posting engine failed to return a valid journal entry ID.',
+      });
       throw new Error(`Posting engine failed to return a valid journal entry ID for Invoice ID: ${invoiceId}`);
     }
 
-    await this.purchaseRepository.markPosted(
-      invoiceId,
-      postingResult.journalEntryId,
-    );
+    if (postingResult.status === 'duplicate') {
+      await this.apSyncRepository.markSyncLogStatus(syncLog.id, 'DUPLICATE');
+      return {
+        invoiceId,
+        invoiceNo,
+        status: 'DUPLICATE',
+      };
+    }
+
+    // --- SUCCESS: mark posted + sync log ---
+    await this.purchaseRepository.markPosted(invoiceId, postingResult.journalEntryId);
+
+    await this.apSyncRepository.markSyncLogStatus(syncLog.id, 'POSTED', {
+      journalEntryId: String(postingResult.journalEntryId),
+      responseJson: postingResult as any,
+    });
+
+    // --- AP Invoice State (idempotent create) ---
+    await this.apSyncRepository.createInvoiceStateIfNotExists({
+      source_invoice_id: invoiceId,
+      supplier_key: supplierKey,
+      invoice_number: invoiceNo,
+      invoice_date: invoiceDate,
+      currency_code: currencyCode,
+      total_amount: totalAmount,
+      outstanding_amount: totalAmount,
+      exchange_rate: invoiceFxRate,
+      invoice_fx_rate: invoiceFxRate,
+      payment_fx_rate: null,
+      payment_date: null,
+      base_outstanding: baseAmount,
+      status: 'OPEN',
+      is_closed: 'N',
+      company_key: companyId,
+    });
+
+    // --- AP Ledger (idempotent create) ---
+    await this.apSyncRepository.createLedgerEntryIfNotExists({
+      supplierKey,
+      companyKey: companyKeyStr,
+      invoiceDate,
+      invoiceNumber: invoiceNo,
+      invoiceAmount: totalAmount,
+      sourceId: invoiceId,
+    });
+
+    // --- Supplier Account outstanding balance ---
+    await this.apSyncRepository.upsertSupplierOutstanding(supplierKey, companyKeyStr, totalAmount);
 
     return {
       invoiceId,
-      invoiceNo: invoice.invoice_number,
+      invoiceNo,
       status: 'SUCCESS',
       journalEntryId: postingResult.journalEntryId,
     };
   }
 
-  /**
-   * @method getPendingCount
-   * @description Returns the real-time count of pending items waiting in the queue.
-   */
   public async getPendingCount(): Promise<number> {
     const queue = await this.purchaseRepository.getPendingInvoiceQueue();
     return queue.length;

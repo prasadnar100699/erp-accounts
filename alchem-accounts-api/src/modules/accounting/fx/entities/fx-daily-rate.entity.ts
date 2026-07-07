@@ -7,6 +7,9 @@ export class FxDailyRate {
   @PrimaryGeneratedColumn()
   rate_id: number;
 
+  @Column({ type: 'bigint' })
+  company_key: number;
+
   @Column({ type: 'date' })
   rate_date: string;
 
@@ -16,9 +19,9 @@ export class FxDailyRate {
   @Column({ type: 'decimal', precision: 18, scale: 6 })
   exchange_rate: number;
 
-  @Column({ type: 'timestamp', nullable: true })
+  @Column({ type: 'datetime', nullable: true })
   created_at: Date;
 
-  @Column({ type: 'timestamp', nullable: true })
+  @Column({ type: 'datetime', nullable: true })
   updated_at: Date;
 }
