@@ -3,12 +3,11 @@ import { Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
-// Step up two levels to leave 'sync/repositories' and reach 'accounting/integration'
 import { CommercialInvoice } from '../../integration/entities/commercial-invoice.entity';
 import { CommercialInvoiceDetail } from '../../integration/entities/commercial-invoice-detail.entity';
 import { PaymentWaitingList } from '../../integration/entities/payment-waiting-list.entity';
 import { SupplierMaster } from '../../integration/entities/supplier-master.entity';
-import {PurchaseInvoiceQueueDto } from '../dto/purchase-invoice-queue.dto'
+import { PurchaseInvoiceQueueDto } from '../dto/purchase-invoice-queue.dto';
 @Injectable()
 export class PurchaseRepository {
   private readonly logger = new Logger(PurchaseRepository.name);
@@ -16,6 +15,9 @@ export class PurchaseRepository {
   constructor(
     @InjectDataSource('inventory')
     private readonly dataSource: DataSource,
+
+    @InjectDataSource('users')
+    private readonly usersDataSource: DataSource,
   ) {}
 
   /**
@@ -149,5 +151,31 @@ export class PurchaseRepository {
           .orderBy('ci.invoice_date', 'DESC')
 
           .getRawMany();
+  }
+
+  public async getInvoiceCurrency(invoiceId: number): Promise<string> {
+    const keyRow = await this.dataSource.query(
+      `
+      SELECT po.currency_key AS currencyKey
+      FROM commercial_invoice ci
+      JOIN sup_prof_inv spi ON spi.sup_prof_inv_key = ci.sup_prof_inv_key
+      JOIN purchase_order po ON po.purchase_order_key = spi.purchase_order_key
+      WHERE ci.commercial_invoice_key = ?
+      `,
+      [invoiceId],
+    );
+
+    const currencyKey = keyRow?.[0]?.currencyKey;
+    if (!currencyKey) {
+      this.logger.warn(`No currency_key resolved for invoice ${invoiceId}; defaulting to BIF.`);
+      return 'BIF';
+    }
+
+    const currencyRow = await this.usersDataSource.query(
+      `SELECT currency_code AS currencyCode FROM currency_master WHERE currency_key = ?`,
+      [currencyKey],
+    );
+
+    return currencyRow?.[0]?.currencyCode ?? 'BIF';
   }
 }

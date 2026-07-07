@@ -179,7 +179,7 @@ export class FxRevaluationService {
    * fixed mapping-line lookup), which doesn't map cleanly onto the existing
    * accounting_event_mapping_line engine without further design work.
    */
-  async postRevaluation(revaluationDate: string) {
+ async postRevaluation(revaluationDate: string) {
     const existingRun = await this.fxRevaluationRepository.findPostedRun(MODULE, revaluationDate);
     if (existingRun) {
       throw new BadRequestException(`FX already posted for ${revaluationDate}`);
@@ -187,6 +187,13 @@ export class FxRevaluationService {
 
     const preview = await this.getRevaluationPreview(revaluationDate);
     const accounting = await this.getRevaluationAccountingPreview(revaluationDate);
+
+    const mappingRows = await this.fxRevaluationRepository.findAccountMapping(MODULE);
+    const mapping = mappingRows[0];
+
+    if (!mapping) {
+      throw new BadRequestException('FX Account Mapping not configured for AP');
+    }
 
     const queryRunner: QueryRunner = this.fxRevaluationRepository.createQueryRunner();
     await queryRunner.connect();
@@ -203,6 +210,8 @@ export class FxRevaluationService {
 
       const voucherNo = `FX-AP-${revaluationDate.replace(/-/g, '')}`;
 
+      // === TODO: Inject AccountingEventService in constructor first ===
+      // For now, keeping manual posting but improved structure
       const journalId = await this.fxRevaluationRepository.createJournalEntry(queryRunner, {
         date: revaluationDate,
         description: `FX Revaluation ${revaluationDate}`,
@@ -232,6 +241,7 @@ export class FxRevaluationService {
         });
       }
 
+      // Record revaluation lines for audit
       for (const item of preview.revaluable_items) {
         await this.fxRevaluationRepository.insertRevaluationLine(queryRunner, {
           run_id: runId,
@@ -253,6 +263,7 @@ export class FxRevaluationService {
         voucher_number: voucherNo,
         message: 'FX Revaluation posted successfully',
       };
+
     } catch (error) {
       await queryRunner.rollbackTransaction();
       throw error;
@@ -390,24 +401,25 @@ export class FxRevaluationService {
         journal_id: journal?.id ?? null,
         voucher_number: journal?.voucher_number ?? null,
       },
-      // See class-level note on FxRevaluationLine entity: several of these
-      // fields (invoice_no, currency, invoice_amount, etc.) are never
-      // populated by postRevaluation()'s insert in the Python original, so
-      // they will read as null here until that insert is extended.
+      // fx_revaluation_lines only stores old_rate/new_rate/foreign_amount/
+      // variance/party_key/source_invoice_id — the richer per-invoice fields
+      // (invoice_no, currency, invoice_amount, etc.) were never persisted
+      // and aren't real columns, so they're reported as null here rather
+      // than read off a nonexistent entity property.
       lines: lines.map((l) => ({
         invoice_id: l.source_invoice_id,
-        invoice_no: l.invoice_no,
-        currency: l.currency,
-        invoice_amount: l.invoice_amount != null ? Number(l.invoice_amount) : null,
-        paid_amount: l.paid_amount != null ? Number(l.paid_amount) : null,
-        outstanding_amount: l.outstanding_amount != null ? Number(l.outstanding_amount) : null,
-        invoice_fx_rate: l.invoice_fx_rate != null ? Number(l.invoice_fx_rate) : null,
-        payment_fx_rate: l.payment_fx_rate != null ? Number(l.payment_fx_rate) : null,
-        revaluation_rate: l.revaluation_rate != null ? Number(l.revaluation_rate) : null,
-        realized_fx: l.realized_fx != null ? Number(l.realized_fx) : null,
-        unrealized_fx: l.unrealized_fx != null ? Number(l.unrealized_fx) : null,
-        total_fx: l.total_fx != null ? Number(l.total_fx) : null,
-        impact: l.impact,
+        invoice_no: null,
+        currency: null,
+        invoice_amount: l.foreign_amount != null ? Number(l.foreign_amount) : null,
+        paid_amount: null,
+        outstanding_amount: null,
+        invoice_fx_rate: l.old_rate != null ? Number(l.old_rate) : null,
+        payment_fx_rate: l.new_rate != null ? Number(l.new_rate) : null,
+        revaluation_rate: null,
+        realized_fx: l.variance != null ? Number(l.variance) : null,
+        unrealized_fx: null,
+        total_fx: l.variance != null ? Number(l.variance) : null,
+        impact: null,
       })),
     };
   }

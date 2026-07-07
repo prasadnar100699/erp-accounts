@@ -9,6 +9,7 @@ import { PurchaseSyncService } from './services/purchase-sync.service';
 
 import { SalesRepository } from './repositories/sales.repository';
 import { PurchaseRepository } from './repositories/purchase.repository';
+import { ApSyncRepository } from './repositories/ap-sync.repository';
 
 import { PostingModule } from '../posting/posting.module';
 
@@ -23,14 +24,17 @@ import { PaymentWaitingList } from '../integration/entities/payment-waiting-list
 import { SupplierMaster } from '../integration/entities/supplier-master.entity';
 import { IntegrationModule } from '../integration/integration.module';
 
+// AP-related entities (data models only, referenced directly by ApSyncRepository)
+import { ApInvoiceState } from '../entities/ap-invoice-state.entity';
+import { ApLedger } from '../entities/ap-ledger.entity';
+import { ApSupplierAccount } from '../entities/ap-supplier-account.entity';
+import { AccountingSyncLog } from '../entities/accounting-sync-log.entity';
+import { FxDailyRate } from '../fx/entities/fx-daily-rate.entity';
+
 @Module({
   imports: [
-
     TypeOrmModule.forFeature(
-      [
-        SalesHead,
-        ClientMaster,
-      ],
+      [SalesHead, ClientMaster],
       'sales',
     ),
 
@@ -44,6 +48,17 @@ import { IntegrationModule } from '../integration/integration.module';
       'inventory',
     ),
 
+    TypeOrmModule.forFeature(
+      [
+        ApInvoiceState,
+        ApLedger,
+        ApSupplierAccount,
+        AccountingSyncLog,
+        FxDailyRate,
+      ],
+      'default',
+    ),
+
     PostingModule,
     IntegrationModule,
   ],
@@ -53,6 +68,7 @@ import { IntegrationModule } from '../integration/integration.module';
   providers: [
     SalesRepository,
     PurchaseRepository,
+    ApSyncRepository,
     SalesSyncService,
     PurchaseSyncService,
     FullSyncService,

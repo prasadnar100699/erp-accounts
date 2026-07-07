@@ -1,5 +1,6 @@
 // src/modules/accounting/fx/controllers/fx.controller.ts
 import { Controller, Get, Post, Body, Param, ParseIntPipe, Query } from '@nestjs/common';
+import { ApiQuery, ApiTags } from '@nestjs/swagger';
 import { FxInvoiceService } from '../services/fx-invoice.service';
 import { FxRateService } from '../services/fx-rate.service';
 import { FxValidationService } from '../services/fx-validation.service';
@@ -8,6 +9,7 @@ import { FxInvoiceQueryDto } from '../dto/fx-invoice-query.dto';
 import { SaveDailyRatesBulkDto } from '../dto/save-daily-rates-bulk.dto';
 import { AddRateDto } from '../dto/add-rate.dto';
 
+@ApiTags('FX')
 @Controller('fx')
 export class FxController {
   constructor(
@@ -18,6 +20,9 @@ export class FxController {
   ) {}
 
   @Get('invoices')
+  @ApiQuery({ name: 'module', enum: ['AP', 'AR'], required: true })
+  @ApiQuery({ name: 'skip', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
   async getFxInvoices(@Query() query: FxInvoiceQueryDto) {
     return this.fxInvoiceService.getInvoices(query.module, query.skip, query.limit);
   }
@@ -25,6 +30,11 @@ export class FxController {
   @Post('add-rate')
   async addRate(@Body() dto: AddRateDto) {
     return this.fxRateService.addRate(dto);
+  }
+
+  @Get('daily-rates/setup')
+  async getDailyRatesSetup(@Query('rate_date') rateDate: string) {
+    return this.fxRateService.getDailyRatesSetup(rateDate);
   }
 
   @Get('daily-rates')

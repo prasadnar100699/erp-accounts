@@ -49,12 +49,30 @@ export class FxInvoiceRepository {
     );
   }
 
+  /**
+   * ap_invoice_state.supplier_key holds two different kinds of key depending
+   * on how the invoice was created:
+   *  - regular purchase invoices → a real supplier_master.supplier_key
+   *  - agent-expense invoices (see ExpenseAccountingService.createAgentVoucher,
+   *    which writes forwarding_agent_key into this same column) → a
+   *    supporting_accounts.supporting_accounts_key
+   * Try supplier_master first; if nothing matches, fall back to
+   * supporting_accounts so agent invoices resolve a name too.
+   */
   async findSupplierName(supplierKey: number): Promise<string | null> {
-    const rows = await this.inventoryDataSource.query(
+    const supplierRows = await this.inventoryDataSource.query(
       `SELECT supplier_name FROM supplier_master WHERE supplier_key = ?`,
       [supplierKey],
     );
-    return rows[0]?.supplier_name ?? null;
+    if (supplierRows[0]?.supplier_name) {
+      return supplierRows[0].supplier_name;
+    }
+
+    const agentRows = await this.inventoryDataSource.query(
+      `SELECT name FROM supporting_accounts WHERE supporting_accounts_key = ?`,
+      [supplierKey],
+    );
+    return agentRows[0]?.name ?? null;
   }
 
   async countArInvoiceState(): Promise<number> {
@@ -105,8 +123,6 @@ export class FxInvoiceRepository {
     );
     return rows[0] ?? null;
   }
-
-  // --- used by fx-validation and fx-revaluation services ---
 
   async findAllApInvoiceStateForValidation() {
     return this.accountsDataSource.query(

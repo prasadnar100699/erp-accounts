@@ -1,5 +1,5 @@
 // frontend/src/features/reports/CashFlowStatement.tsx
-import React, { useState, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import {
   Download,
   Printer,
@@ -38,6 +38,13 @@ export interface CFNode {
   children: CFNode[];
 }
 
+export interface FiscalPeriodMeta {
+  id: number;
+  name: string;
+  fromDate: string;
+  toDate: string;
+}
+
 export interface CFData {
   success: boolean;
   opening_cash_balance: number;
@@ -49,12 +56,13 @@ export interface CFData {
   net_cash_flow: number;
   closing_cash_balance: number;
   is_balanced: boolean;
+  fiscalPeriod?: FiscalPeriodMeta;
 }
 
 export interface CFFilters {
-  fromDate: string;
-  toDate: string;
-  fiscalPeriod: string;
+  fromDate: string;      // '' until backend resolves it
+  toDate: string;        // '' until backend resolves it
+  fiscalPeriod: string;  // display name, backend-provided
   companyId: number;
   companyLabel: string;
   search: string;
@@ -140,13 +148,10 @@ function highlightText(text: string, q: string): React.ReactNode {
   );
 }
 
-const today = new Date();
 const storedUser = typeof localStorage !== 'undefined' ? localStorage.getItem('user') : null;
 const parsedUser = storedUser ? JSON.parse(storedUser) : null;
 const defaultCompanyId = parsedUser?.company?.company_key ?? 1;
 const defaultCompanyName = parsedUser?.company?.company_name ?? 'Acme Enterprises Pvt. Ltd.';
-const defaultFrom = `${today.getFullYear()}-04-01`;
-const defaultTo = today.toISOString().slice(0, 10);
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
@@ -234,7 +239,6 @@ const CFSection: React.FC<CFSectionProps> = ({ activity, nodes, collapsed, toggl
 
   return (
     <>
-      {/* Section header */}
       <tr>
         <td colSpan={6} className={`${cfg.headerBg} px-4 py-2`}>
           <div className="flex items-center justify-between">
@@ -256,10 +260,8 @@ const CFSection: React.FC<CFSectionProps> = ({ activity, nodes, collapsed, toggl
         </td>
       </tr>
 
-      {/* Loading */}
       {isLoading && Array.from({ length: 5 }).map((_, i) => <SkeletonRow key={i} />)}
 
-      {/* Data rows */}
       {!isLoading && visibleRows.map(({ node: n, depth }) => {
         const hasChildren = n.children.length > 0;
         const isExpanded = filters.expandAll || filters.search ? true : !collapsed.has(n.id);
@@ -277,7 +279,6 @@ const CFSection: React.FC<CFSectionProps> = ({ activity, nodes, collapsed, toggl
               ${depth === 0 ? cfg.borderLeft : ''}
             `}
           >
-            {/* Toggle */}
             <td className="w-6 px-1 py-2 text-center">
               {hasChildren
                 ? isExpanded
@@ -286,12 +287,10 @@ const CFSection: React.FC<CFSectionProps> = ({ activity, nodes, collapsed, toggl
                 : null}
             </td>
 
-            {/* Code */}
             <td className={`px-3 py-2 font-mono text-[11px] font-semibold whitespace-nowrap ${cfg.accentText}`}>
               {n.code}
             </td>
 
-            {/* Particulars */}
             <td
               className={`px-3 py-2 text-xs leading-snug ${
                 n.isGroup
@@ -303,19 +302,13 @@ const CFSection: React.FC<CFSectionProps> = ({ activity, nodes, collapsed, toggl
               <span className="block">{highlightText(n.name, filters.search)}</span>
             </td>
 
-            {/* Inflow */}
             <InflowCell value={n.inflow} className={n.isGroup ? 'font-semibold' : ''} />
-
-            {/* Outflow */}
             <OutflowCell value={n.outflow} className={n.isGroup ? 'font-semibold' : ''} />
-
-            {/* Net */}
             <NetCell value={n.net} className={`${n.isGroup ? 'font-bold' : ''} bg-slate-50/60 dark:bg-slate-900/30`} />
           </tr>
         );
       })}
 
-      {/* Section subtotal */}
       {!isLoading && (
         <tr className={`${cfg.totalBg} text-white`}>
           <td />
@@ -337,7 +330,6 @@ const CFSection: React.FC<CFSectionProps> = ({ activity, nodes, collapsed, toggl
         </tr>
       )}
 
-      {/* Spacer */}
       <tr><td colSpan={6} className="h-3 bg-slate-100 dark:bg-slate-900" /></tr>
     </>
   );
@@ -347,9 +339,9 @@ const CFSection: React.FC<CFSectionProps> = ({ activity, nodes, collapsed, toggl
 
 export const CashFlowStatement: React.FC = () => {
   const [filters, setFilters] = useState<CFFilters>({
-    fromDate: defaultFrom,
-    toDate: defaultTo,
-    fiscalPeriod: `FY ${today.getFullYear()}-${String(today.getFullYear() + 1).slice(2)}`,
+    fromDate: '',
+    toDate: '',
+    fiscalPeriod: '',
     companyId: defaultCompanyId,
     companyLabel: defaultCompanyName,
     search: '',
@@ -366,9 +358,12 @@ export const CashFlowStatement: React.FC = () => {
   }, []);
 
   // ── React Query ────────────────────────────────────────────────────────────
+  // Only send from_date/to_date once the user (or a prior backend response)
+  // has set them — omitting them lets the backend resolve the active
+  // fiscal period server-side.
   const queryParams = {
-    from_date: filters.fromDate,
-    to_date: filters.toDate,
+    ...(filters.fromDate ? { from_date: filters.fromDate } : {}),
+    ...(filters.toDate ? { to_date: filters.toDate } : {}),
     company_id: filters.companyId,
   };
 
@@ -389,7 +384,21 @@ export const CashFlowStatement: React.FC = () => {
     net_cash_flow = 0,
     closing_cash_balance = 0,
     is_balanced = false,
-  } = data ?? {};
+    fiscalPeriod,
+  } = (data as CFData | undefined) ?? {};
+
+  // Sync backend-resolved fiscal period into filters once available.
+  useEffect(() => {
+    if (fiscalPeriod) {
+      setFilters(prev => ({
+        ...prev,
+        fromDate: prev.fromDate || fiscalPeriod.fromDate,
+        toDate: prev.toDate || fiscalPeriod.toDate,
+        fiscalPeriod: fiscalPeriod.name || prev.fiscalPeriod,
+      }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fiscalPeriod?.fromDate, fiscalPeriod?.toDate, fiscalPeriod?.name]);
 
   // ── Handlers ───────────────────────────────────────────────────────────────
 
@@ -445,7 +454,6 @@ export const CashFlowStatement: React.FC = () => {
 
       {/* ── Header ───────────────────────────────────────────────────────── */}
       <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-6 pt-4 pb-3">
-        {/* Breadcrumb */}
         <nav className="flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500 mb-2">
           <span className="hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer transition-colors">Accounts</span>
           <ChevronRight className="w-3 h-3" />
@@ -455,7 +463,6 @@ export const CashFlowStatement: React.FC = () => {
         </nav>
 
         <div className="flex items-end justify-between gap-4 flex-wrap">
-          {/* Title */}
           <div>
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-slate-800 dark:bg-slate-700 flex items-center justify-center flex-shrink-0">
@@ -469,14 +476,13 @@ export const CashFlowStatement: React.FC = () => {
               <Building2 className="w-3 h-3 inline" />
               {filters.companyLabel}
               <span className="text-slate-300 dark:text-slate-700">·</span>
-              {filters.fiscalPeriod}
+              {filters.fiscalPeriod || 'Resolving fiscal period…'}
               <span className="text-slate-300 dark:text-slate-700">·</span>
               <Calendar className="w-3 h-3 inline" />
-              {filters.fromDate} — {filters.toDate}
+              {filters.fromDate || '—'} — {filters.toDate || '—'}
             </p>
           </div>
 
-          {/* Action toolbar */}
           <div className="flex items-center gap-2 flex-wrap">
             <button
               onClick={handleRefresh}
@@ -517,14 +523,12 @@ export const CashFlowStatement: React.FC = () => {
             className="text-xs px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 h-7" />
         </div>
 
+        {/* Fiscal period — read-only, backend-resolved */}
         <div className="flex flex-col gap-0.5">
           <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">Fiscal Period</label>
-          <select value={filters.fiscalPeriod} onChange={e => setFilter('fiscalPeriod', e.target.value)}
-            className="text-xs px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 h-7">
-            <option>FY 2024-25</option>
-            <option>FY 2025-26</option>
-            <option>FY 2023-24</option>
-          </select>
+          <div className="h-7 px-3 flex items-center rounded border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 min-w-[120px]">
+            {filters.fiscalPeriod || '—'}
+          </div>
         </div>
 
         <div className="flex flex-col gap-0.5">
@@ -582,7 +586,7 @@ export const CashFlowStatement: React.FC = () => {
             ₹ {fmt(opening_cash_balance)}
           </span>
           <span className="ml-auto text-[10px] text-slate-500 dark:text-slate-600 italic">
-            As at {filters.fromDate}
+            As at {filters.fromDate || '—'}
           </span>
         </div>
       )}
@@ -591,7 +595,6 @@ export const CashFlowStatement: React.FC = () => {
       <div className="flex-1 overflow-auto relative">
         <table className="w-full table-fixed text-sm border-collapse">
 
-          {/* Sticky column header */}
           <thead className="sticky top-0 z-10 bg-slate-800 dark:bg-slate-900 border-b border-slate-700">
             <tr className="text-left">
               <th className="w-6 px-1 py-2.5" />
@@ -614,7 +617,6 @@ export const CashFlowStatement: React.FC = () => {
           </thead>
 
           <tbody>
-            {/* Error state */}
             {isError && (
               <tr>
                 <td colSpan={6} className="px-6 py-16 text-center">
@@ -627,7 +629,6 @@ export const CashFlowStatement: React.FC = () => {
               </tr>
             )}
 
-            {/* Empty state */}
             {isEmpty && !isError && (
               <tr>
                 <td colSpan={6} className="px-6 py-16 text-center">
@@ -642,7 +643,6 @@ export const CashFlowStatement: React.FC = () => {
               </tr>
             )}
 
-            {/* Operating Activities */}
             {showOperating && (
               <CFSection
                 activity="operating"
@@ -654,7 +654,6 @@ export const CashFlowStatement: React.FC = () => {
               />
             )}
 
-            {/* Investing Activities */}
             {showInvesting && (
               <CFSection
                 activity="investing"
@@ -666,7 +665,6 @@ export const CashFlowStatement: React.FC = () => {
               />
             )}
 
-            {/* Financing Activities */}
             {showFinancing && (
               <CFSection
                 activity="financing"
@@ -679,10 +677,8 @@ export const CashFlowStatement: React.FC = () => {
             )}
           </tbody>
 
-          {/* ── Summary Footer ────────────────────────────────────────────── */}
           {!isLoading && !isError && !isEmpty && (
             <tfoot>
-              {/* Grand totals row */}
               <tr className="bg-slate-700 dark:bg-slate-800 text-white sticky bottom-9">
                 <td />
                 <td />
@@ -702,7 +698,6 @@ export const CashFlowStatement: React.FC = () => {
                 </td>
               </tr>
 
-              {/* Closing cash balance row */}
               <tr className="bg-slate-900 dark:bg-slate-950 text-white sticky bottom-0">
                 <td />
                 <td />

@@ -50,22 +50,23 @@ export interface BSData {
   is_balanced: boolean;
 }
 
-export interface BSFilters {
+export interface FiscalPeriodMeta {
+  id: number;
+  name: string;
   fromDate: string;
   toDate: string;
-  fiscalPeriod: string;
+}
+
+export interface BSFilters {
+  fromDate: string;      // '' until backend resolves it
+  toDate: string;        // '' until backend resolves it
+  fiscalPeriod: string;  // display name, backend-provided
   companyId: number;
   companyLabel: string;
   search: string;
   includeZero: boolean;
   expandAll: boolean;
   category: 'all' | 'assets' | 'liabilities' | 'equity';
-}
-
-interface FiscalPeriodData {
-  fiscal_name: string;
-  start_date: string;
-  end_date: string;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -116,10 +117,6 @@ function flattenAccounts(
   }
   return result;
 }
-
-const today = new Date();
-const defaultFrom = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`;
-const defaultTo = today.toISOString().slice(0, 10);
 
 const storedUser = (() => {
   try {
@@ -268,9 +265,9 @@ const SubtotalRow: React.FC<SubtotalRowProps> = ({ label, value, accent, isGrand
 export const BalanceSheet: React.FC = () => {
   // ── State ──────────────────────────────────────────────────────────────────
   const [filters, setFilters] = useState<BSFilters>({
-    fromDate: defaultFrom,
-    toDate: defaultTo,
-    fiscalPeriod: `FY ${today.getFullYear()}-${String(today.getFullYear() + 1).slice(2)}`,
+    fromDate: '',
+    toDate: '',
+    fiscalPeriod: '',
     companyId: defaultCompanyId,
     companyLabel: defaultCompanyName,
     search: '',
@@ -290,34 +287,7 @@ export const BalanceSheet: React.FC = () => {
   const [isError, setIsError] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const [fiscalData, setFiscalData] = useState<FiscalPeriodData | null>(null);
-
-  // ── Load fiscal period ─────────────────────────────────────────────────────
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const res = await axios.get(
-          `/api/v1/balance-sheet/active-fiscal-period?company_id=${filters.companyId}`
-        );
-        if (res.data?.success && res.data?.data) {
-          const fd: FiscalPeriodData = res.data.data;
-          setFiscalData(fd);
-          setFilters(prev => ({
-            ...prev,
-            fiscalPeriod: fd.fiscal_name,
-            fromDate: fd.start_date,
-            toDate: fd.end_date,
-          }));
-        }
-      } catch {
-        // ignore silently
-      }
-    };
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // ── Fetch Balance Sheet data ───────────────────────────────────────────────
+  // ── Fetch Balance Sheet data (backend resolves fiscal period if dates unset) ──
   const fetchData = useCallback(async () => {
     setIsLoading(true);
     setIsError(false);
@@ -325,14 +295,24 @@ export const BalanceSheet: React.FC = () => {
     try {
       const res = await axios.get('/api/v1/balance-sheet/', {
         params: {
-          from_date: filters.fromDate,
-          to_date: filters.toDate,
+          ...(filters.fromDate ? { from_date: filters.fromDate } : {}),
+          ...(filters.toDate ? { to_date: filters.toDate } : {}),
           company_id: filters.companyId,
           include_zero_balance: filters.includeZero,
         },
       });
       if (res.data?.success) {
         setData(res.data.data);
+
+        const fp: FiscalPeriodMeta | undefined = res.data.fiscalPeriod;
+        if (fp) {
+          setFilters(prev => ({
+            ...prev,
+            fromDate: prev.fromDate || fp.fromDate,
+            toDate: prev.toDate || fp.toDate,
+            fiscalPeriod: fp.name || prev.fiscalPeriod,
+          }));
+        }
       } else {
         throw new Error(res.data?.message || 'Unexpected response');
       }
@@ -344,11 +324,23 @@ export const BalanceSheet: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters.fromDate, filters.toDate, filters.companyId, filters.includeZero]);
 
   useEffect(() => {
     fetchData();
-  }, [fetchData]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const isFirstRun = useRef(true);
+  useEffect(() => {
+    if (isFirstRun.current) {
+      isFirstRun.current = false;
+      return;
+    }
+    fetchData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.fromDate, filters.toDate, filters.companyId, filters.includeZero]);
 
   // ── Helpers ────────────────────────────────────────────────────────────────
   const setFilter = useCallback(<K extends keyof BSFilters>(key: K, value: BSFilters[K]) => {
@@ -453,7 +445,6 @@ export const BalanceSheet: React.FC = () => {
               : 'hover:bg-blue-50/20 dark:hover:bg-blue-950/10 cursor-default'
           }`}
         >
-          {/* Toggle */}
           <td className="w-8 px-1 py-1.5 text-center">
             {hasChildren ? (
               isExpanded ? (
@@ -464,14 +455,12 @@ export const BalanceSheet: React.FC = () => {
             ) : null}
           </td>
 
-          {/* Code */}
           <td className="px-3 py-1.5 w-[90px]">
             <span className={`font-mono text-[10px] font-semibold whitespace-nowrap ${codeColor}`}>
               {acc.code}
             </span>
           </td>
 
-          {/* Name */}
           <td
             className="py-1.5 text-xs"
             style={{ paddingLeft: `${depth * 16 + 12}px` }}
@@ -488,7 +477,6 @@ export const BalanceSheet: React.FC = () => {
             </span>
           </td>
 
-          {/* Amount */}
           <td
             className={`px-4 py-1.5 text-right font-mono text-xs tabular-nums whitespace-nowrap ${
               isGroup ? 'font-semibold' : 'font-normal'
@@ -526,16 +514,15 @@ export const BalanceSheet: React.FC = () => {
               <span className="text-slate-300 dark:text-slate-600">·</span>
               <span className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
                 <CalendarDays className="w-3 h-3" />
-                {filters.fiscalPeriod}
+                {filters.fiscalPeriod || 'Resolving fiscal period…'}
               </span>
               <span className="text-slate-300 dark:text-slate-600">·</span>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                {filters.fromDate} → {filters.toDate}
+                {filters.fromDate || '—'} → {filters.toDate || '—'}
               </span>
             </div>
           </div>
 
-          {/* Toolbar */}
           <div className="flex items-center gap-2 flex-wrap">
             <button
               onClick={fetchData}
@@ -572,7 +559,6 @@ export const BalanceSheet: React.FC = () => {
 
       {/* ── Filters Bar ────────────────────────────────────────────────────── */}
       <div className="border-b border-slate-200 dark:border-slate-800 px-6 py-3 bg-white dark:bg-slate-950 flex flex-wrap gap-3 items-end sticky top-0 z-10">
-        {/* From */}
         <div className="flex flex-col gap-0.5">
           <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">From</label>
           <input
@@ -582,7 +568,6 @@ export const BalanceSheet: React.FC = () => {
             className="text-xs px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 h-7"
           />
         </div>
-        {/* To */}
         <div className="flex flex-col gap-0.5">
           <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">To</label>
           <input
@@ -592,29 +577,19 @@ export const BalanceSheet: React.FC = () => {
             className="text-xs px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 h-7"
           />
         </div>
-        {/* Fiscal period */}
+        {/* Fiscal period — read-only, backend-resolved */}
         <div className="flex flex-col gap-0.5">
           <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">Fiscal Period</label>
-          <select
-            value={filters.fiscalPeriod}
-            onChange={e => setFilter('fiscalPeriod', e.target.value)}
-            className="text-xs px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 h-7"
-          >
-            {fiscalData ? (
-              <option value={fiscalData.fiscal_name}>{fiscalData.fiscal_name}</option>
-            ) : (
-              <option value={filters.fiscalPeriod}>{filters.fiscalPeriod}</option>
-            )}
-          </select>
+          <div className="h-7 px-3 flex items-center rounded border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 min-w-[120px]">
+            {filters.fiscalPeriod || '—'}
+          </div>
         </div>
-        {/* Company */}
         <div className="flex flex-col gap-0.5">
           <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">Company</label>
           <div className="h-7 min-w-[180px] px-3 flex items-center rounded border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200">
             {filters.companyLabel}
           </div>
         </div>
-        {/* Category */}
         <div className="flex flex-col gap-0.5">
           <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">Category</label>
           <select
@@ -628,7 +603,6 @@ export const BalanceSheet: React.FC = () => {
             <option value="equity">Equity</option>
           </select>
         </div>
-        {/* Search */}
         <div className="flex flex-col gap-0.5">
           <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">Search</label>
           <div className="relative">
@@ -642,7 +616,6 @@ export const BalanceSheet: React.FC = () => {
             />
           </div>
         </div>
-        {/* Checkboxes */}
         <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer mt-auto mb-0.5">
           <input
             type="checkbox"
@@ -662,7 +635,6 @@ export const BalanceSheet: React.FC = () => {
           Expand all
         </label>
 
-        {/* Right controls */}
         <div className="ml-auto flex items-center gap-2 mt-auto mb-0.5">
           {(filters.search || !filters.expandAll || filters.includeZero || filters.category !== 'all') && (
             <button
@@ -684,7 +656,6 @@ export const BalanceSheet: React.FC = () => {
       <div className="flex-1 overflow-auto relative">
         <table className="w-full table-fixed text-sm border-collapse">
 
-          {/* Sticky column header */}
           <thead className="sticky top-0 z-30 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 shadow-sm">
             <tr className="text-left">
               <th className="w-8 px-2 py-2" />
@@ -702,12 +673,10 @@ export const BalanceSheet: React.FC = () => {
 
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
 
-            {/* Loading */}
             {isLoading && Array.from({ length: 18 }).map((_, i) => (
               <SkeletonRow key={i} />
             ))}
 
-            {/* Error */}
             {isError && !isLoading && (
               <tr>
                 <td colSpan={4} className="px-6 py-16 text-center">
@@ -727,7 +696,6 @@ export const BalanceSheet: React.FC = () => {
               </tr>
             )}
 
-            {/* Empty */}
             {isEmpty && (
               <tr>
                 <td colSpan={4} className="px-6 py-16 text-center">
@@ -747,10 +715,8 @@ export const BalanceSheet: React.FC = () => {
               </tr>
             )}
 
-            {/* ── Data rows ───────────────────────────────────────────────── */}
             {!isLoading && !isError && data && (
               <>
-                {/* ── ASSETS ─────────────────────────────────────────────── */}
                 {showAssets && (
                   <>
                     <SectionHeaderRow
@@ -774,7 +740,6 @@ export const BalanceSheet: React.FC = () => {
                   </>
                 )}
 
-                {/* ── LIABILITIES ─────────────────────────────────────────── */}
                 {showLiabilities && (
                   <>
                     <SectionHeaderRow
@@ -798,7 +763,6 @@ export const BalanceSheet: React.FC = () => {
                   </>
                 )}
 
-                {/* ── EQUITY ──────────────────────────────────────────────── */}
                 {showEquity && (
                   <>
                     <SectionHeaderRow
@@ -813,7 +777,6 @@ export const BalanceSheet: React.FC = () => {
                       flatEquity.map((acc, i) =>
                         renderAccountRow(acc, i, 'text-emerald-600 dark:text-emerald-400')
                       )}
-                    {/* Current Year Profit row */}
                     {!collapsedSections.has('equity') && (
                       <tr className="bg-emerald-50/30 dark:bg-emerald-950/10">
                         <td className="w-8" />
@@ -846,7 +809,6 @@ export const BalanceSheet: React.FC = () => {
             )}
           </tbody>
 
-          {/* ── Footer Totals ───────────────────────────────────────────────── */}
           {!isLoading && !isError && data && filters.category === 'all' && (
             <tfoot>
               <tr className="bg-slate-900 dark:bg-slate-800 text-white font-bold sticky bottom-0 border-t-2 border-slate-600">

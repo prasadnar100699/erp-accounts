@@ -2005,17 +2005,15 @@ const FXHistoryTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
 
 // ─── Main: Forex Management ───────────────────────────────────────────────────
 
+// ─── Main: Forex Management ───────────────────────────────────────────────────
+
 const FXRevaluation: React.FC = () => {
-  const company = useCompany();
-  const companyKey = company?.company_key;
-  const companyKeyNum = companyKey ? Number(companyKey) : null;
-
   const [activeTab, setActiveTab] = useState('1');
-  const [module, setModule] = useState<Module>('AP');   // ← Global control, owned only here
+  const [module, setModule] = useState<Module>('AP');
 
-  if (!companyKeyNum) {
-    return <div style={{ padding: '40px', textAlign: 'center' }}><Spin size="large" /><p>Loading company context...</p></div>;
-  }
+  // company_key is no longer validated or sourced from context — passed as a
+  // static placeholder since the backend endpoints don't require it anyway.
+  const companyKeyNum = 1;
 
   const tabItems = [
     {
@@ -2031,7 +2029,7 @@ const FXRevaluation: React.FC = () => {
     {
       key: '4',
       label: 'FX Revaluation',
-      children: <FXRevaluationTab module={module} companyKey={companyKeyNum} />,   // ← Pass module
+      children: <FXRevaluationTab module={module} companyKey={companyKeyNum} />,
     },
     {
       key: '5',

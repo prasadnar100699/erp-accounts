@@ -304,7 +304,11 @@ export class FxRevaluationRepository {
   }
 
   async findRevaluationLinesByRunId(runId: number): Promise<FxRevaluationLine[]> {
-    return this.lineRepo.find({ where: { run_id: runId }, order: { invoice_no: 'ASC' } });
+    // If sorting by the relation ID or internal row ID
+    return this.lineRepo.find({ 
+      where: { run_id: runId }, 
+      order: { source_invoice_id: 'ASC' } 
+    });
   }
 
   createQueryRunner(): QueryRunner {

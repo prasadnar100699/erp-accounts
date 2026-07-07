@@ -3,7 +3,6 @@ import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import {
   Download,
   Printer,
-  Calendar,
   Activity,
   CheckCircle2,
   AlertTriangle,
@@ -20,13 +19,18 @@ import { useTrialBalance, useTrialBalanceRefresh } from '@/hooks/useTrialBalance
 import type { TBRow, TBTotals } from '@/services/trialBalanceApi';
 
 // ─── Filter types ─────────────────────────────────────────────────────────────
+// NOTE: fromDate/toDate/fiscalPeriod are no longer seeded with client-side
+// guesses (no more "current month" math or localStorage reads on mount).
+// They start empty/undefined and are populated once from the backend's
+// resolved fiscal period, which comes back attached to the first report
+// response (`data.fiscalPeriod`). The user can still override the dates
+// manually afterward — once they do, the backend simply respects the
+// explicit fromDate/toDate instead of falling back to the active period.
 
 export interface TBFilters {
-  fromDate: string;
-  toDate: string;
-  fiscalPeriod: string;
-  companyId: number;
-  companyLabel: string;
+  fromDate: string;      // '' until backend resolves it
+  toDate: string;        // '' until backend resolves it
+  fiscalPeriodName: string;
   search: string;
   includeZero: boolean;
   expandAll: boolean;
@@ -36,10 +40,8 @@ export interface TBFilters {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function fmt(v: number | string | null | undefined): string {
-
   const amount = Number(v || 0);
-
-  return amount.toLocaleString("en-IN", {
+  return amount.toLocaleString('en-IN', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
@@ -71,23 +73,6 @@ function highlightText(text: string, q: string): React.ReactNode {
   );
 }
 
-const today = new Date();
-
-const storedUser = localStorage.getItem("user");
-
-const parsedUser = storedUser
-  ? JSON.parse(storedUser)
-  : null;
-
-const defaultCompanyId =
-  parsedUser?.company?.company_key ?? 1;
-
-const defaultCompanyName =
-  parsedUser?.company?.company_name ?? "Default Company";
-// Default to current month
-const defaultFrom = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`;
-const defaultTo   = today.toISOString().slice(0, 10);
-
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
 interface NumCellProps { value: number; className?: string }
@@ -114,7 +99,7 @@ const SkeletonRow: React.FC<{ cols: number }> = ({ cols }) => (
 
 interface VisibleRow {
   row: TBRow;
-  depth: number; // visual indent depth (may differ from row.level for display)
+  depth: number;
 }
 
 // ─── Main Component ───────────────────────────────────────────────────────────
@@ -122,14 +107,12 @@ interface VisibleRow {
 export const TrialBalance: React.FC = () => {
   // ── State ──────────────────────────────────────────────────────────────────
   const [filters, setFilters] = useState<TBFilters>({
-    fromDate:     defaultFrom,
-    toDate:       defaultTo,
-    fiscalPeriod: `FY ${today.getFullYear()}-${String(today.getFullYear() + 1).slice(2)}`,
-    companyId:    defaultCompanyId,
-    companyLabel: defaultCompanyName,
-    search:       '',
-    includeZero:  false,
-    expandAll:    true,
+    fromDate: '',
+    toDate: '',
+    fiscalPeriodName: '',
+    search: '',
+    includeZero: false,
+    expandAll: true,
     accountGroup: 'all',
   });
 
@@ -137,87 +120,61 @@ export const TrialBalance: React.FC = () => {
   const [searchRaw, setSearchRaw] = useState('');
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [fiscalData, setFiscalData] = useState<any>(null);
   const [groupOptions, setGroupOptions] = useState<any[]>([]);
 
+  // Only load account groups on mount — fiscal period no longer needs a
+  // separate round trip; it rides along with the trial-balance response.
   useEffect(() => {
-
-    const loadDropdowns = async () => {
-
+    const loadGroups = async () => {
       try {
-
-        // Fiscal Period
-        const fiscalRes = await fetch(
-          `/api/v1/trial-balance/active-fiscal-period?company_id=${filters.companyId}`
-        );
-
-        const fiscalJson = await fiscalRes.json();
-
-        if (fiscalJson.success) {
-
-          setFiscalData(fiscalJson.data);
-
-          const today = new Date();
-
-          const currentMonthStart = new Date(
-            today.getFullYear(),
-            today.getMonth(),
-            1
-          );
-
-          const formatDate = (date: Date) =>
-            date.toISOString().split("T")[0];
-
-          setFilters(prev => ({
-            ...prev,
-
-            fiscalPeriod: fiscalJson.data.fiscal_name,
-
-            // Current month auto selected
-            fromDate: formatDate(currentMonthStart),
-            toDate: formatDate(today),
-          }));
-        }
-
-        // Groups
-        const groupRes = await fetch(
-          `/api/v1/trial-balance/account-groups`
-        );
-
+        const groupRes = await fetch(`/api/v1/trial-balance/account-groups`);
         const groupJson = await groupRes.json();
-
-        if (groupJson.success) {
-          setGroupOptions(groupJson.data);
-        }
-
+        setGroupOptions(groupJson.success && Array.isArray(groupJson.data) ? groupJson.data : []);
       } catch (err) {
-        console.error(err);
+        console.error('Error loading account groups:', err);
+        setGroupOptions([]);
       }
     };
-
-    loadDropdowns();
-
+    loadGroups();
   }, []);
 
   // ── API ────────────────────────────────────────────────────────────────────
+  // fromDate/toDate are only sent once the user has explicitly set them
+  // (or once the backend has echoed back its resolved defaults, which we
+  // then store so subsequent refetches are pinned to the same range).
   const queryParams = useMemo(() => ({
-    from_date:            filters.fromDate,
-    to_date:              filters.toDate,
-    company_id:           filters.companyId,
+    ...(filters.fromDate ? { from_date: filters.fromDate } : {}),
+    ...(filters.toDate ? { to_date: filters.toDate } : {}),
     include_zero_balance: filters.includeZero,
-  }), [filters.fromDate, filters.toDate, filters.companyId, filters.includeZero]);
+  }), [filters.fromDate, filters.toDate, filters.includeZero]);
 
   const { data, isLoading, isError, error, refetch } = useTrialBalance({ params: queryParams });
   const invalidate = useTrialBalanceRefresh();
 
-  const rows:   TBRow[]   = data?.rows   ?? [];
-  const totals: TBTotals  = data?.totals ?? {
+  const rows: TBRow[] = data?.rows ?? [];
+  const totals: TBTotals = data?.totals ?? {
     openingDebit: 0, openingCredit: 0,
-    periodDebit:  0, periodCredit:  0,
+    periodDebit: 0, periodCredit: 0,
     closingDebit: 0, closingCredit: 0,
   };
   const isBalanced = data?.isBalanced ?? true;
   const diff = Math.abs(totals.closingDebit - totals.closingCredit);
+
+  // Backend resolved a fiscal period (either explicitly or as the active
+  // default) — sync it into filters so the date inputs reflect it and the
+  // fiscal period name displays without a second API call.
+  useEffect(() => {
+    const fp = (data as any)?.fiscalPeriod;
+    if (fp && (fp.fromDate !== filters.fromDate || fp.toDate !== filters.toDate)) {
+      setFilters(prev => ({
+        ...prev,
+        fromDate: prev.fromDate || fp.fromDate,
+        toDate: prev.toDate || fp.toDate,
+        fiscalPeriodName: fp.name || prev.fiscalPeriodName,
+      }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
 
   // ── Filter helpers ─────────────────────────────────────────────────────────
   const setFilter = useCallback(<K extends keyof TBFilters>(key: K, value: TBFilters[K]) => {
@@ -263,34 +220,30 @@ export const TrialBalance: React.FC = () => {
 
   // ── Build visible rows from nested tree ────────────────────────────────────
   const visibleRows = useMemo<VisibleRow[]>(() => {
-    const q      = filters.search.trim();
+    const q = filters.search.trim();
     const expand = filters.expandAll;
     const result: VisibleRow[] = [];
 
     function walk(nodes: TBRow[]) {
       for (const r of nodes) {
-        const matchDirect  = matchSearch(r, q);
+        const matchDirect = matchSearch(r, q);
         const matchInChild = (r.children ?? []).some(c => anyChildMatch(c, q));
         if (q && !matchDirect && !matchInChild) continue;
 
-        // Account group filter (top-level name match)
         if (filters.accountGroup !== 'all') {
-          // Find the root ancestor name by checking top-level rows
-          // Simple approach: only show rows whose top-level group name matches
           const topGroups: Record<string, string[]> = {
-            Assets:      ['Assets'],
+            Assets: ['Assets'],
             Liabilities: ['Liabilities', 'Accounts Payable'],
-            Income:      ['Income'],
-            Expenses:    ['Expenses'],
-            Equity:      ['Equity'],
+            Income: ['Income'],
+            Expenses: ['Expenses'],
+            Equity: ['Equity'],
           };
           const allowed = topGroups[filters.accountGroup] ?? [];
-          // We check this at tree level 0 only, so skip non-matching roots
           if (r.level === 0 && !allowed.some(a => r.name.toLowerCase().includes(a.toLowerCase()))) continue;
         }
 
         const hasChildren = (r.children ?? []).length > 0;
-        const isExpanded  = expand || !!q ? true : !collapsed.has(r.id);
+        const isExpanded = expand || !!q ? true : !collapsed.has(r.id);
 
         result.push({ row: r, depth: r.level });
 
@@ -310,7 +263,6 @@ export const TrialBalance: React.FC = () => {
 
       {/* ── Page Header ──────────────────────────────────────────────────── */}
       <div className="flex justify-between items-end border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-6 py-4 gap-4 flex-wrap">
-        {/* ── Action Toolbar ──────────────────────────────────────────────── */}
         <div className="flex items-center gap-2 flex-wrap">
           <button
             onClick={handleRefresh}
@@ -346,7 +298,7 @@ export const TrialBalance: React.FC = () => {
 
       {/* ── Filters ──────────────────────────────────────────────────────── */}
       <div className="border-b border-slate-200 dark:border-slate-800 px-6 py-3 bg-white dark:bg-slate-950 flex flex-wrap gap-3 items-end sticky top-0 z-10">
-        {/* From date */}
+        {/* From date — placeholder until backend resolves the active period */}
         <div className="flex flex-col gap-0.5">
           <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">From</label>
           <input
@@ -366,35 +318,11 @@ export const TrialBalance: React.FC = () => {
             className="text-xs px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 h-7"
           />
         </div>
-        {/* Fiscal period */}
-        {/* <div className="flex flex-col gap-0.5">
-          <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">Fiscal Period</label>
-          <select
-            value={filters.fiscalPeriod}
-            onChange={e => setFilter('fiscalPeriod', e.target.value)}
-            className="text-xs px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 h-7"
-          >
-          </select>
-        </div> */}
-        {/* Company */}
+        {/* Fiscal period — read-only, comes from backend */}
         <div className="flex flex-col gap-0.5">
-          <div className="flex flex-col gap-0.5">
-            <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">
-              Company
-            </label>
-
-            <div className="
-              h-7 min-w-[180px]
-              px-3
-              flex items-center
-              rounded
-              border border-slate-200 dark:border-slate-700
-              bg-slate-100 dark:bg-slate-800
-              text-xs font-medium
-              text-slate-700 dark:text-slate-200
-            ">
-              {filters.companyLabel}
-            </div>
+          <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">Fiscal Period</label>
+          <div className="h-7 px-3 flex items-center rounded border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 min-w-[120px]">
+            {filters.fiscalPeriodName || '—'}
           </div>
         </div>
         {/* Account group */}
@@ -406,13 +334,9 @@ export const TrialBalance: React.FC = () => {
             className="text-xs px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 h-7"
           >
             <option value="all">All Groups</option>
-
-            {groupOptions.map((group) => (
-              <option
-                key={group.id}
-                value={group.name}
-              >
-                {group.code} - {group.name}
+            {(groupOptions ?? []).map((group) => (
+              <option key={group?.id} value={group?.name}>
+                {group?.code} - {group?.name}
               </option>
             ))}
           </select>
@@ -473,39 +397,30 @@ export const TrialBalance: React.FC = () => {
       {/* ── Table ────────────────────────────────────────────────────────── */}
       <div className="flex-1 overflow-auto relative">
         <table className="w-full table-fixed text-sm border-collapse">
-          {/* Sticky column header */}
           <thead className="sticky top-0 z-30 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 shadow-sm">
             <tr className="text-left">
               <th className="w-6 px-2 py-2" />
-
               <th className="w-[90px] px-2 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest">
                 Code
               </th>
-
               <th className="w-[28%] px-3 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest">
                 Ledger Name
               </th>
-
               <th className="w-[12%] px-2 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right">
                 Op. Debit
               </th>
-
               <th className="w-[12%] px-2 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right">
                 Op. Credit
               </th>
-
               <th className="w-[12%] px-2 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right">
                 Pd. Debit
               </th>
-
               <th className="w-[12%] px-2 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right">
                 Pd. Credit
               </th>
-
               <th className="w-[12%] px-2 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right bg-blue-50 dark:bg-blue-950/40">
                 Cl. Debit
               </th>
-
               <th className="w-[12%] px-2 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right bg-blue-50 dark:bg-blue-950/40">
                 Cl. Credit
               </th>
@@ -514,12 +429,10 @@ export const TrialBalance: React.FC = () => {
 
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
 
-            {/* Loading skeleton */}
             {isLoading && Array.from({ length: 12 }).map((_, i) => (
               <SkeletonRow key={i} cols={9} />
             ))}
 
-            {/* Error state */}
             {isError && !isLoading && (
               <tr>
                 <td colSpan={9} className="px-6 py-16 text-center">
@@ -539,7 +452,6 @@ export const TrialBalance: React.FC = () => {
               </tr>
             )}
 
-            {/* Empty state */}
             {isEmpty && (
               <tr>
                 <td colSpan={9} className="px-6 py-16 text-center">
@@ -557,11 +469,10 @@ export const TrialBalance: React.FC = () => {
               </tr>
             )}
 
-            {/* Data rows */}
             {!isLoading && !isError && visibleRows.map(({ row: r }) => {
-              const isGroup     = r.isGroup;
+              const isGroup = r.isGroup;
               const hasChildren = (r.children ?? []).length > 0;
-              const isExpanded  = filters.expandAll || filters.search ? true : !collapsed.has(r.id);
+              const isExpanded = filters.expandAll || filters.search ? true : !collapsed.has(r.id);
 
               return (
                 <tr
@@ -575,7 +486,6 @@ export const TrialBalance: React.FC = () => {
                     ${r.level === 0 ? 'border-t-2 border-t-slate-200 dark:border-t-slate-700' : ''}
                   `}
                 >
-                  {/* Expand toggle */}
                   <td className="w-6 px-1 py-2 text-center">
                     {hasChildren ? (
                       isExpanded
@@ -584,12 +494,10 @@ export const TrialBalance: React.FC = () => {
                     ) : null}
                   </td>
 
-                  {/* Code */}
                   <td className="px-3 py-2 font-mono text-[11px] text-blue-600 dark:text-blue-400 font-semibold whitespace-nowrap">
                     {r.code}
                   </td>
 
-                  {/* Name */}
                   <td
                     className={`px-3 py-2 text-xs truncate ${
                       isGroup
@@ -601,15 +509,12 @@ export const TrialBalance: React.FC = () => {
                     {highlightText(r.name, filters.search)}
                   </td>
 
-                  {/* Opening */}
                   <NumCell value={r.openingDebit} />
                   <NumCell value={r.openingCredit} />
 
-                  {/* Period */}
                   <NumCell value={r.periodDebit} />
                   <NumCell value={r.periodCredit} />
 
-                  {/* Closing – accent (pre-computed by backend) */}
                   <NumCell value={r.closingDebit}  className="bg-blue-50/40 dark:bg-blue-950/20" />
                   <NumCell value={r.closingCredit} className="bg-blue-50/40 dark:bg-blue-950/20" />
                 </tr>
@@ -617,7 +522,6 @@ export const TrialBalance: React.FC = () => {
             })}
           </tbody>
 
-          {/* ── Grand Totals Footer ───────────────────────────────────────── */}
           {!isLoading && !isError && !isEmpty && (
             <tfoot>
               <tr className="bg-slate-900 dark:bg-slate-800 text-white font-bold sticky bottom-0">
@@ -646,7 +550,6 @@ export const TrialBalance: React.FC = () => {
                 </td>
               </tr>
 
-              {/* Difference row */}
               <tr className={`${isBalanced ? 'bg-slate-800' : 'bg-red-900'} sticky bottom-0 text-white`}>
                 <td colSpan={6} className="px-4 py-2 text-[10px] uppercase tracking-widest text-slate-400">
                   Difference (Dr – Cr)

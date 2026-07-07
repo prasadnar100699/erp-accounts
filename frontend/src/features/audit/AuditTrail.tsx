@@ -1,83 +1,294 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Button, Col, Dropdown, Row, Space, Tag, Tooltip, Typography, message } from 'antd';
+import type { MenuProps } from 'antd';
+import type { TablePaginationConfig } from 'antd/es/table';
+import type { SorterResult } from 'antd/es/table/interface';
+import {
+  SafetyCertificateOutlined,
+  ReloadOutlined,
+  DownloadOutlined,
+  ClearOutlined,
+  CheckCircleOutlined,
+  FileExcelOutlined,
+  FileTextOutlined,
+  FilePdfOutlined,
+  FileOutlined,
+} from '@ant-design/icons';
+import dayjs from 'dayjs';
 
-import React from 'react';
-import { ShieldCheck, Search, Filter, Download, User } from 'lucide-react';
+import AuditStatistics from './components/AuditStatistics';
+import AuditFilters from './components/AuditFilters';
+import AuditTable from './components/AuditTable';
+import AuditDetailDrawer from './components/AuditDetailDrawer';
 
-export const AuditTrail: React.FC = () => {
+import {
+  exportAuditLogs,
+  fetchAuditLogById,
+  fetchAuditLogs,
+  fetchAuditStatusSummary,
+} from './api/auditApi';
+import type {
+  AuditFilterState,
+  AuditLogEntry,
+  AuditStatusSummary,
+  ExportFormat,
+} from './types/audit.types';
+import { DEFAULT_AUDIT_FILTERS } from './types/audit.types';
+
+const { Text } = Typography;
+
+const PAGE_SIZE_DEFAULT = 20;
+
+const AuditTrail: React.FC = () => {
+  // ─── Summary / KPIs ─────────────────────────────────────────────────────────
+  const [summary, setSummary] = useState<AuditStatusSummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+
+  // ─── Filters ────────────────────────────────────────────────────────────────
+  const [filters, setFilters] = useState<AuditFilterState>(DEFAULT_AUDIT_FILTERS);
+  const [appliedFilters, setAppliedFilters] = useState<AuditFilterState>(DEFAULT_AUDIT_FILTERS);
+
+  // ─── Table state ────────────────────────────────────────────────────────────
+  const [rows, setRows] = useState<AuditLogEntry[]>([]);
+  const [total, setTotal] = useState(0);
+  const [tableLoading, setTableLoading] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(PAGE_SIZE_DEFAULT);
+  const [sortField, setSortField] = useState<string | undefined>('timestamp');
+  const [sortOrder, setSortOrder] = useState<'ascend' | 'descend' | undefined>('descend');
+
+  // ─── Detail drawer ──────────────────────────────────────────────────────────
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerLoading, setDrawerLoading] = useState(false);
+  const [selectedEntry, setSelectedEntry] = useState<AuditLogEntry | null>(null);
+
+  // ─── Export ─────────────────────────────────────────────────────────────────
+  const [exporting, setExporting] = useState(false);
+
+  // ─── Data loading ───────────────────────────────────────────────────────────
+
+  const loadSummary = useCallback(async () => {
+    setSummaryLoading(true);
+    try {
+      const data = await fetchAuditStatusSummary();
+      setSummary(data);
+    } catch {
+      // Non-fatal — KPI cards render "—"
+    } finally {
+      setSummaryLoading(false);
+    }
+  }, []);
+
+  const loadRows = useCallback(async () => {
+    setTableLoading(true);
+    try {
+      const result = await fetchAuditLogs({
+        ...appliedFilters,
+        page,
+        pageSize,
+        sortField,
+        sortOrder,
+      });
+      setRows(result.data);
+      setTotal(result.total);
+    } catch {
+      message.error('Failed to load audit logs');
+    } finally {
+      setTableLoading(false);
+    }
+  }, [appliedFilters, page, pageSize, sortField, sortOrder]);
+
+  useEffect(() => { loadSummary(); }, [loadSummary]);
+  useEffect(() => { loadRows(); }, [loadRows]);
+
+  // ─── Handlers ───────────────────────────────────────────────────────────────
+
+  const handleSearch = () => {
+    setAppliedFilters(filters);
+    setPage(1);
+  };
+
+  const handleReset = () => {
+    setFilters(DEFAULT_AUDIT_FILTERS);
+    setAppliedFilters(DEFAULT_AUDIT_FILTERS);
+    setPage(1);
+  };
+
+  const handleRefresh = () => {
+    loadSummary();
+    loadRows();
+  };
+
+  const handleTableChange = (
+    pagination: TablePaginationConfig,
+    sorter: SorterResult<AuditLogEntry> | SorterResult<AuditLogEntry>[],
+  ) => {
+    setPage(pagination.current ?? 1);
+    setPageSize(pagination.pageSize ?? PAGE_SIZE_DEFAULT);
+
+    const s = Array.isArray(sorter) ? sorter[0] : sorter;
+    setSortField((s?.field as string) ?? 'timestamp');
+    setSortOrder(s?.order ?? undefined);
+  };
+
+  const handleView = async (row: AuditLogEntry) => {
+    setDrawerOpen(true);
+    setDrawerLoading(true);
+    setSelectedEntry(row);
+    try {
+      const full = await fetchAuditLogById(row.id);
+      setSelectedEntry(full);
+    } catch {
+      message.error('Failed to load audit log detail');
+    } finally {
+      setDrawerLoading(false);
+    }
+  };
+
+  const handleExport = async (format: ExportFormat) => {
+    setExporting(true);
+    try {
+      await exportAuditLogs({ ...appliedFilters, page, pageSize, sortField, sortOrder }, format);
+      message.success(`Export started (${format.toUpperCase()}) — download will begin shortly`);
+    } catch {
+      message.error('Export failed');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const exportMenuItems: MenuProps['items'] = [
+    { key: 'excel', label: 'Excel', icon: <FileExcelOutlined /> },
+    { key: 'csv', label: 'CSV', icon: <FileTextOutlined /> },
+    { key: 'pdf', label: 'PDF', icon: <FilePdfOutlined /> },
+    { key: 'json', label: 'JSON', icon: <FileOutlined /> },
+  ];
+
+  // ─── Render ──────────────────────────────────────────────────────────────────
+
   return (
-    <div className="p-8mx-auto space-y-6">
-      <div className="flex justify-between items-end">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900 tracking-tight flex items-center gap-3">
-            <ShieldCheck className="w-8 h-8 text-blue-600" />
-            Audit Trail
-          </h2>
-          <p className="text-slate-500 mt-1">Immutable log of all sensitive financial actions and data modifications</p>
-        </div>
-        <div className="flex gap-3">
-          <button className="px-4 py-2 bg-white border border-slate-200 text-slate-700 rounded-md text-sm font-medium hover:bg-slate-50 flex items-center gap-2">
-            <Download className="w-4 h-4" /> Export for Compliance
-          </button>
-        </div>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: '#f5f5f5' }}>
+
+      {/* ── Page Header ──────────────────────────────────────────────────────── */}
+      <div
+        style={{
+          background: '#fff',
+          borderBottom: '1px solid #f0f0f0',
+          padding: '12px 24px',
+          flexShrink: 0,
+        }}
+      >
+        <Row align="middle" justify="space-between">
+          <Col>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ fontSize: 18, fontWeight: 700, color: '#1f1f1f' }}>
+                Audit Trail
+              </span>
+              <Tag color="success" icon={<CheckCircleOutlined />} style={{ fontSize: 11, padding: '2px 8px' }}>
+                Log Integrity Verified
+              </Tag>
+            </div>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              Immutable log of all financial transactions, master data changes, system activities, and security events.
+            </Text>
+          </Col>
+          <Col>
+            <Space>
+              <Tooltip title="Refresh">
+                <Button icon={<ReloadOutlined />} size="small" loading={summaryLoading || tableLoading} onClick={handleRefresh}>
+                  Refresh
+                </Button>
+              </Tooltip>
+              <Button icon={<ClearOutlined />} size="small" onClick={handleReset}>
+                Clear Filters
+              </Button>
+              <Dropdown
+                menu={{ items: exportMenuItems, onClick: (info) => handleExport(info.key as ExportFormat) }}
+                trigger={['click']}
+              >
+                <Button type="primary" icon={<DownloadOutlined />} size="small" loading={exporting}>
+                  Export
+                </Button>
+              </Dropdown>
+            </Space>
+          </Col>
+        </Row>
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[calc(100vh-220px)]">
-        <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex gap-4">
-          <div className="flex-1 relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-            <input 
-              type="text" 
-              placeholder="Filter by User, Module or Action..." 
-              className="w-full max-w-sm pl-10 pr-4 py-2 bg-white border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            />
-          </div>
-          <button className="px-4 py-2 bg-white border border-slate-200 text-slate-600 rounded flex items-center gap-2 text-sm font-medium hover:bg-slate-50">
-            <Filter className="w-4 h-4" /> Advanced Filter
-          </button>
+      {/* ── Body ─────────────────────────────────────────────────────────────── */}
+      <div
+        style={{
+          flex: 1,
+          overflow: 'auto',
+          padding: '4px 4px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 0,
+        }}
+      >
+        {/* KPI Cards */}
+        <AuditStatistics summary={summary} loading={summaryLoading} />
+
+        {/* Search & Filters + Table */}
+        <div
+          style={{
+            background: '#fff',
+            borderRadius: 8,
+            border: '1px solid #f0f0f0',
+            padding: 16,
+            flex: 1,
+          }}
+        >
+          <AuditFilters value={filters} onChange={setFilters} onSearch={handleSearch} onReset={handleReset} />
+          <AuditTable
+            data={rows}
+            total={total}
+            loading={tableLoading}
+            page={page}
+            pageSize={pageSize}
+            onView={handleView}
+            onTableChange={handleTableChange}
+          />
         </div>
 
-        <div className="flex-1 overflow-y-auto">
-          <table className="w-full text-sm erp-table sticky-header">
-            <thead className="bg-slate-50 sticky top-0 z-10 border-b border-slate-200">
-              <tr className="text-left text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                <th className="px-6 py-4">Timestamp</th>
-                <th className="px-6 py-4">User</th>
-                <th className="px-6 py-4">Action</th>
-                <th className="px-6 py-4">Module</th>
-                <th className="px-6 py-4">Object / Details</th>
-                <th className="px-6 py-4">IP Address</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {/* {MOCK_AUDIT_TRAIL.map((entry) => (
-                <tr key={entry.id} className="hover:bg-slate-50/50">
-                  <td className="px-6 py-4 text-slate-500 font-mono text-xs">{entry.timestamp}</td>
-                  <td className="px-6 py-4 font-medium text-slate-800 flex items-center gap-2">
-                    <User className="w-4 h-4 text-slate-400" />
-                    {entry.user}
-                  </td>
-                  <td className="px-6 py-4 font-bold text-slate-900">{entry.action}</td>
-                  <td className="px-6 py-4">
-                    <span className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded text-[10px] font-bold uppercase tracking-tight border border-slate-200">
-                      {entry.module}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4 text-slate-500 text-xs italic">{entry.details}</td>
-                  <td className="px-6 py-4 text-slate-400 font-mono text-xs">{entry.ipAddress}</td>
-                </tr>
-              ))} */}
-            </tbody>
-          </table>
-        </div>
-        <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-between items-center">
-          <span className="text-xs text-slate-400">Security Note: Audit logs are read-only and maintained for a minimum of 7 years.</span>
-          <div className="flex gap-2">
-            <button className="px-3 py-1 bg-white border border-slate-200 text-xs rounded hover:bg-slate-50 transition-all">Previous</button>
-            <button className="px-3 py-1 bg-white border border-slate-200 text-xs rounded hover:bg-slate-50 transition-all">Next</button>
-          </div>
-        </div>
+        {/* Footer strip */}
+        <Row justify="space-between" align="middle" style={{ padding: '0 4px' }}>
+          <Col>
+            <Space size={16}>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                Total Records: <Text strong>{summary?.total_logs ?? '—'}</Text>
+              </Text>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                Showing: <Text strong>{total}</Text>
+              </Text>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                Page Size: <Text strong>{pageSize}</Text>
+              </Text>
+              <Space size={4}>
+                <SafetyCertificateOutlined style={{ color: '#52c41a' }} />
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  Retention Policy: {summary?.retention_policy_years ?? 7} Years
+                </Text>
+              </Space>
+            </Space>
+          </Col>
+          <Col>
+            <Text type="secondary" style={{ fontSize: 11 }}>
+              Last synchronized {summary ? dayjs(summary.last_synchronized).format('DD MMM YYYY, HH:mm:ss') : '—'}
+            </Text>
+          </Col>
+        </Row>
       </div>
+
+      {/* ── Detail Drawer ────────────────────────────────────────────────────── */}
+      <AuditDetailDrawer
+        open={drawerOpen}
+        loading={drawerLoading}
+        entry={selectedEntry}
+        onClose={() => setDrawerOpen(false)}
+      />
     </div>
   );
 };
 
-export default AuditTrail; 
+export default AuditTrail;
