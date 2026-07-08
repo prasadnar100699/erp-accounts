@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
 
 import { BaseSeeder } from './base-seeder';
 import {
@@ -21,12 +21,11 @@ export class PaymentModeSeeder extends BaseSeeder {
   constructor(
     @InjectRepository(PaymentMode)
     private readonly paymentModeRepository: Repository<PaymentMode>,
+
+    @InjectDataSource()
+    dataSource: DataSource,
   ) {
-    // @ts-ignore
-    super(
-      paymentModeRepository.manager.connection ??
-        paymentModeRepository.manager.dataSource,
-    );
+    super(dataSource);
   }
 
   async seed(): Promise<void> {

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
 
 import { BaseSeeder } from './base-seeder';
 import {
@@ -21,9 +21,11 @@ export class MasterCoaSeeder extends BaseSeeder {
   constructor(
     @InjectRepository(ChartOfAccount)
     private readonly coaRepository: Repository<ChartOfAccount>,
+
+    @InjectDataSource()
+    dataSource: DataSource,
   ) {
-    // @ts-ignore
-    super(coaRepository.manager.connection ?? coaRepository.manager.dataSource);
+    super(dataSource);
   }
 
   async seed(): Promise<void> {

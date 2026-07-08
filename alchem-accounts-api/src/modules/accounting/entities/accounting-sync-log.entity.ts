@@ -1,10 +1,9 @@
-
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn } from 'typeorm';
 
 @Entity('accounting_sync_log')
 export class AccountingSyncLog {
   @PrimaryGeneratedColumn({ type: 'bigint' })
-  id: string; // Bigint values are handled as strings in JS/TS to avoid precision loss
+  id: string;
 
   @Column({ name: 'source_module', type: 'varchar', length: 50, nullable: true })
   sourceModule: string | null;
@@ -33,10 +32,9 @@ export class AccountingSyncLog {
   @Column({ name: 'error_message', type: 'text', nullable: true })
   errorMessage: string | null;
 
-  @CreateDateColumn({
-    name: 'created_at',
-    type: 'timestamp',
-    default: () => 'CURRENT_TIMESTAMP',
-  })
+  @CreateDateColumn({ name: 'created_at', type: 'datetime' })
   createdAt: Date;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'datetime' })
+  updatedAt: Date;
 }

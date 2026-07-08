@@ -1,12 +1,20 @@
+// src/database/seeders/bank-slip-template.seeder.ts
+
 import { Injectable } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import {
+  InjectDataSource,
+  InjectRepository,
+} from '@nestjs/typeorm';
+import {
+  DataSource,
+  Repository,
+} from 'typeorm';
 
 import { BaseSeeder } from './base-seeder';
 
 import {
-    BankSlipTemplateSeedConfig,
-    BankSlipTemplateSeed,
+  BankSlipTemplateSeedConfig,
+  BankSlipTemplateSeed,
 } from '../types/seed-config.types';
 
 import { BankSlipTemplate } from '../../modules/accounting/entities/bank-slip-template.entity';
@@ -22,12 +30,11 @@ export class BankSlipTemplateSeeder extends BaseSeeder {
   constructor(
     @InjectRepository(BankSlipTemplate)
     private readonly repository: Repository<BankSlipTemplate>,
+
+    @InjectDataSource()
+    dataSource: DataSource,
   ) {
-    // @ts-ignore
-    super(
-      repository.manager.connection ??
-        repository.manager.dataSource,
-    );
+    super(dataSource);
   }
 
   async seed(): Promise<void> {
@@ -46,22 +53,45 @@ export class BankSlipTemplateSeeder extends BaseSeeder {
     this.info(`Records  : ${config.templates.length}`);
     this.info('');
 
-    const existing =
-      await this.repository.find();
+    const existing = await this.repository.find();
 
-    const existingMap = new Map(
-      existing.map((x) => [
-        x.slip_module,
-        x,
-      ]),
-    );
+    const existingMap = new Map<
+      string,
+      BankSlipTemplate
+    >();
+
+    existing.forEach((template) => {
+      existingMap.set(
+        template.template_no.toString(),
+        template,
+      );
+
+      existingMap.set(
+        template.template_uid,
+        template,
+      );
+
+      existingMap.set(
+        template.slip_module,
+        template,
+      );
+    });
 
     let created = 0;
     let updated = 0;
+    let skipped = 0;
 
     for (const template of config.templates) {
       const entity =
-        existingMap.get(template.slip_module);
+        existingMap.get(
+          template.template_no.toString(),
+        ) ??
+        existingMap.get(
+          template.template_uid,
+        ) ??
+        existingMap.get(
+          template.slip_module,
+        );
 
       if (!entity) {
         await this.createTemplate(template);
@@ -75,6 +105,8 @@ export class BankSlipTemplateSeeder extends BaseSeeder {
 
         if (changed) {
           updated++;
+        } else {
+          skipped++;
         }
       }
     }
@@ -82,7 +114,7 @@ export class BankSlipTemplateSeeder extends BaseSeeder {
     this.printSummary({
       created,
       updated,
-      skipped: 0,
+      skipped,
       disabled: 0,
     });
 
@@ -90,12 +122,6 @@ export class BankSlipTemplateSeeder extends BaseSeeder {
       `Total Templates : ${await this.repository.count()}`,
     );
   }
-
-  /**
-   * ------------------------------------------------------
-   * Create Template
-   * ------------------------------------------------------
-   */
 
   private async createTemplate(
     template: BankSlipTemplateSeed,
@@ -111,15 +137,9 @@ export class BankSlipTemplateSeeder extends BaseSeeder {
     await this.repository.save(entity);
 
     this.info(
-      `Created ${template.bank_code} (${template.template_no})`,
+      `Created template ${template.template_uid}`,
     );
   }
-
-  /**
-   * ------------------------------------------------------
-   * Update Template
-   * ------------------------------------------------------
-   */
 
   private async updateTemplate(
     entity: BankSlipTemplate,
@@ -158,7 +178,7 @@ export class BankSlipTemplateSeeder extends BaseSeeder {
       await this.repository.save(entity);
 
       this.info(
-        `Updated ${template.bank_code}`,
+        `Updated template ${template.template_uid}`,
       );
     }
 

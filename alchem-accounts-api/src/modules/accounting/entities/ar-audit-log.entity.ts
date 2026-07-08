@@ -1,5 +1,3 @@
-// src/modules/accounting/ar/entities/ar-audit-log.entity.ts
-
 import {
   Entity,
   PrimaryGeneratedColumn,
@@ -30,6 +28,6 @@ export class ARAuditLog {
   @Column({ type: 'text', nullable: true })
   change_description?: string;
 
-  @Column({ type: 'datetime', default: () => 'CURRENT_TIMESTAMP' })
+  @CreateDateColumn({ type: 'datetime', name: 'performed_at' })
   performed_at: Date;
 }

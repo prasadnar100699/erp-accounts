@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
 
 import { BaseSeeder } from './base-seeder';
 import {
@@ -21,14 +21,13 @@ export class AccountingEventsSeeder extends BaseSeeder {
   constructor(
     @InjectRepository(AccountingEvent)
     private readonly eventRepository: Repository<AccountingEvent>,
-  ) {
-    // @ts-ignore
-    super(
-      eventRepository.manager.connection ??
-      eventRepository.manager.dataSource,
-    );
-  }
 
+    @InjectDataSource()
+    dataSource: DataSource,
+  ) {
+    super(dataSource);
+  }
+  
   async seed(): Promise<void> {
     const config = this.loadJson<AccountingEventsSeedConfig>(this.JSON_PATH);
 
