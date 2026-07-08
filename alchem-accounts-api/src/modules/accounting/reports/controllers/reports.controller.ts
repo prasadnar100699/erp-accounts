@@ -37,9 +37,15 @@ export class ReportsController {
   // ─────────────────────────────────────────────
   @Get('trial-balance')
   async getTrialBalance(@Query() query: TrialBalanceQueryDto) {
-    return await this.trialBalanceService.getTrialBalance(
+    const range = await this.reportsService.resolveDateRange(
       query.fromDate,
       query.toDate,
+      query.fiscalPeriodId,
+    );
+
+    return await this.trialBalanceService.getTrialBalance(
+      range.fromDate,
+      range.toDate,
       query.includeZeroBalance,
     );
   }
@@ -54,12 +60,17 @@ export class ReportsController {
   // ─────────────────────────────────────────────
   @Get('profit-loss')
   async getProfitLoss(@Query() query: ProfitLossQueryDto) {
-    this.assertDateRange(query.fromDate, query.toDate);
+    const range = await this.reportsService.resolveDateRange(
+      query.fromDate,
+      query.toDate,
+      query.fiscalPeriodId,
+    );
+    this.assertDateRange(range.fromDate, range.toDate);
 
     try {
       const data = await this.profitLossService.getProfitLoss(
-        query.fromDate,
-        query.toDate,
+        range.fromDate,
+        range.toDate,
       );
       return { success: true, data };
     } catch (err) {
@@ -72,12 +83,17 @@ export class ReportsController {
   // ─────────────────────────────────────────────
   @Get('cash-flow')
   async getCashFlow(@Query() query: CashFlowQueryDto) {
-    this.assertDateRange(query.fromDate, query.toDate);
+    const range = await this.reportsService.resolveDateRange(
+      query.fromDate,
+      query.toDate,
+      query.fiscalPeriodId,
+    );
+    this.assertDateRange(range.fromDate, range.toDate);
 
     try {
       return await this.cashFlowService.generateCashFlow(
-        query.fromDate,
-        query.toDate,
+        range.fromDate,
+        range.toDate,
       );
     } catch (err) {
       throw new InternalServerErrorException((err as Error).message);
@@ -89,12 +105,17 @@ export class ReportsController {
   // ─────────────────────────────────────────────
   @Get('balance-sheet')
   async getBalanceSheet(@Query() query: BalanceSheetQueryDto) {
-    this.assertDateRange(query.fromDate, query.toDate);
+    const range = await this.reportsService.resolveDateRange(
+      query.fromDate,
+      query.toDate,
+      query.fiscalPeriodId,
+    );
+    this.assertDateRange(range.fromDate, range.toDate);
 
     try {
       return await this.balanceSheetService.getBalanceSheet(
-        query.fromDate,
-        query.toDate,
+        range.fromDate,
+        range.toDate,
       );
     } catch (err) {
       throw new InternalServerErrorException((err as Error).message);

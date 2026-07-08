@@ -16,6 +16,8 @@ import { BankModule } from './bank/bank.module';
 import { ExpensesModule } from './expenses/expenses.module';
 import { FxModule } from './fx/fx.module';
 import { ReportsModule } from './reports/reports.module';
+import { AuditModule } from './audit/audit.module';
+
 
 // Entity Configurations for Named Connections
 import { SalesHead } from './integration/entities/sales-head.entity';
@@ -42,6 +44,7 @@ import { CommercialInvoiceDetail } from './integration/entities/commercial-invoi
     ExpensesModule,
     FxModule,
     ReportsModule,
+    AuditModule,
 
     // Multi-database feature modules
     TypeOrmModule.forFeature([SalesHead, ClientMaster], 'sales'),
@@ -65,6 +68,7 @@ import { CommercialInvoiceDetail } from './integration/entities/commercial-invoi
     ExpensesModule,
     FxModule,
     ReportsModule,
+    AuditModule,
   ],
 })
 export class AccountingModule {}

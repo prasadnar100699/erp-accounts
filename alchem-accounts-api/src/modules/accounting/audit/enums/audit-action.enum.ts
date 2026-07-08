@@ -1,0 +1,25 @@
+export enum AuditAction {
+  CREATE = 'CREATE',
+  UPDATE = 'UPDATE',
+  DELETE = 'DELETE',
+
+  APPROVE = 'APPROVE',
+  REJECT = 'REJECT',
+
+  POST = 'POST',
+  UNPOST = 'UNPOST',
+  REVERSE = 'REVERSE',
+
+  CONFIRM = 'CONFIRM',
+  CANCEL = 'CANCEL',
+
+  LOGIN = 'LOGIN',
+  LOGOUT = 'LOGOUT',
+
+  EXPORT = 'EXPORT',
+  DOWNLOAD = 'DOWNLOAD',
+  PRINT = 'PRINT',
+
+  IMPORT = 'IMPORT',
+  SYNC = 'SYNC',
+}
