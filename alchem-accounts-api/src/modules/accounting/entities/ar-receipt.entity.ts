@@ -1,5 +1,4 @@
-// src/modules/accounting/entities/ar-receipt.entity.ts
-import { Entity, PrimaryGeneratedColumn, Column, OneToMany } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, OneToMany, CreateDateColumn, UpdateDateColumn } from 'typeorm';
 import { ARReceiptAllocation } from './ar-receipt-allocation.entity';
 import { ARReceiptPaymentDetail } from './ar-receipt-payment-detail.entity';
 
@@ -118,10 +117,10 @@ export class ARReceipt {
   @Column({ name: 'remarks', type: 'text', nullable: true })
   remarks?: string;
 
-  @Column({ name: 'created_at', type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
+  @CreateDateColumn({ name: 'created_at', type: 'timestamp' })
   created_at: Date;
 
-  @Column({ name: 'updated_at', type: 'timestamp', default: () => 'CURRENT_TIMESTAMP', onUpdate: 'CURRENT_TIMESTAMP' })
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamp' })
   updated_at: Date;
 
   // Relations

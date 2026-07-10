@@ -254,6 +254,7 @@ export class ARService {
       payment_type: allocationResult.balanceType ?? undefined,
       invoice_ids: allocationResult.lines.map((l) => l.invoiceStateId),
       confirmed_by: dto.created_by || 'system',
+      authToken: dto.auth_token,
     };
 
     return this.eventPostingService.postEvent('CUSTOMER_PAYMENT', context, qr);
@@ -435,10 +436,10 @@ export class ARService {
     );
     await this.debtorRepository.recomputeSummary(
       Number(receipt.client_id),
-      receipt.company_key, // never cast — string or undefined, passed through
+      receipt.company_key,
       queryRunner,
     );
-    this.logger.log(`[AR WORKFLOW] Debtor summary updated for client ${receipt.client_id} (${adjustmentType})`);
+    this.logger.log(`[AR WORKFLOW] Debtor summary re-confirmed for client ${receipt.client_id}`);
 
     // 4. AR Ledger — one row per payment with running balance
     const debtorAfter = await this.debtorRepository.findByClient(Number(receipt.client_id), queryRunner);
@@ -645,160 +646,6 @@ export class ARService {
     };
   }
 
-  async manualAdjustOnAccountToInvoice(
-    dto: ManualAdjustmentDto,
-    performedBy: string,
-  ): Promise<any> {
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-
-    try {
-      const adjustAmount = Number(dto.amount);
-      if (adjustAmount <= 0) {
-        throw new BadRequestException('Adjustment amount must be positive');
-      }
-
-      const debtor = await queryRunner.manager
-        .createQueryBuilder(ARDebtorAccount, 'd')
-        .setLock('pessimistic_write')
-        .where('d.client_id = :clientId', { clientId: dto.client_id })
-        .getOne();
-
-      if (!debtor) {
-        throw new NotFoundException(`Debtor account for client ${dto.client_id} not found`);
-      }
-
-      const available =
-        dto.from_type === AdjustmentFromType.ADVANCE
-          ? Number(debtor.advance_amount)
-          : Number(debtor.on_account_amount);
-
-      if (adjustAmount > available) {
-        throw new BadRequestException(
-          `Insufficient balance. Only ${available.toFixed(2)} available in ${dto.from_type}`,
-        );
-      }
-
-      const invoice = await queryRunner.manager
-        .createQueryBuilder(ARInvoiceState, 'inv')
-        .setLock('pessimistic_write')
-        .where('inv.invoice_state_id = :id', { id: dto.invoice_state_id })
-        .andWhere('inv.client_id = :clientId', { clientId: dto.client_id })
-        .getOne();
-
-      if (!invoice) {
-        throw new NotFoundException(`Invoice ${dto.invoice_state_id} not found`);
-      }
-      if (Number(invoice.outstanding_amount) <= 0) {
-        throw new BadRequestException('Invoice is already fully paid');
-      }
-
-      const applyAmount = Math.min(adjustAmount, Number(invoice.outstanding_amount));
-
-      // Update invoice state
-      invoice.received_amount = Number(invoice.received_amount || 0) + applyAmount;
-      invoice.outstanding_amount = Math.max(0, Number(invoice.outstanding_amount) - applyAmount);
-      invoice.payment_status =
-        invoice.outstanding_amount <= 0.01
-          ? 'PAID'
-          : invoice.received_amount > 0
-          ? 'PARTIALLY_PAID'
-          : 'UNPAID';
-      (invoice as any).last_receipt_date = new Date();
-
-      await queryRunner.manager.save(ARInvoiceState, invoice);
-
-      // Sync sales_head payment status (cross-DB write — same dedicated
-      // 'sales' datasource path as SalesRepository.markPosted)
-      if ((invoice as any).source_invoice_id) {
-        await this.syncSalesHeadForInvoiceState(dto.invoice_state_id, applyAmount, queryRunner);
-      }
-
-      // Reduce parked balance — uses debtor.company_key exactly as stored,
-      // never a hardcoded default, never Number()-cast.
-      if (dto.from_type === AdjustmentFromType.ADVANCE) {
-        debtor.advance_amount = Math.max(0, Number(debtor.advance_amount) - applyAmount);
-      } else {
-        debtor.on_account_amount = Math.max(0, Number(debtor.on_account_amount) - applyAmount);
-      }
-      await queryRunner.manager.save(ARDebtorAccount, debtor);
-
-      // Reverse unallocated balance entry — company_key propagated from the
-      // debtor row (or the DTO if explicitly supplied), never hardcoded.
-      const effectiveCompanyKey = dto.company_key ?? debtor.company_key;
-
-      await queryRunner.manager.save(
-        ARUnallocatedBalance,
-        queryRunner.manager.create(ARUnallocatedBalance, {
-          client_id: dto.client_id,
-          company_key: effectiveCompanyKey,
-          amount: -applyAmount,
-          balance_type: dto.from_type,
-          source_receipt_id: null,
-        } as any),
-      );
-
-      // Manual adjustment record
-      await this.manualAdjustmentRepo.create(
-        {
-          client_id: dto.client_id,
-          company_key: effectiveCompanyKey,
-          adjusted_amount: applyAmount,
-          from_type: dto.from_type,
-          to_invoice_state_id: dto.invoice_state_id,
-          adjustment_date: new Date(),
-          remarks: dto.remarks || '',
-          created_by: performedBy,
-        },
-        queryRunner,
-      );
-
-      // AR Ledger entry
-      await this.ledgerRepo.createEntry(
-        {
-          client_id: dto.client_id,
-          company_key: effectiveCompanyKey,
-          entry_date: new Date(),
-          debit: 0,
-          credit: applyAmount,
-          source_type: 'ADJUSTMENT' as any,
-          source_id: dto.invoice_state_id,
-          particulars: `Adj from ${dto.from_type} to invoice`,
-          description: dto.remarks || `Adjusted ${applyAmount} from ${dto.from_type}`,
-        },
-        queryRunner,
-      );
-
-      await this.receiptAuditService.logAllocation(
-        dto.invoice_state_id,
-        performedBy,
-        `Manual adjustment of ${applyAmount} from ${dto.from_type} applied to invoice`,
-        queryRunner,
-      );
-
-      await queryRunner.commitTransaction();
-
-      return {
-        status: 'success',
-        adjusted_amount: applyAmount,
-        invoice_no: (invoice as any).invoice_no,
-        invoice_payment_status: invoice.payment_status,
-        invoice_received_amount: Number(invoice.received_amount),
-        new_outstanding: Number(invoice.outstanding_amount),
-        new_on_account_amount: Number(debtor.on_account_amount),
-        new_advance_amount: Number(debtor.advance_amount),
-        message: `Successfully adjusted ${applyAmount.toFixed(2)} from ${dto.from_type} to invoice`,
-      };
-    } catch (error) {
-      await queryRunner.rollbackTransaction();
-      this.logger.error(`Manual adjustment failed: ${error.message}`, error.stack);
-      throw error;
-    } finally {
-      await queryRunner.release();
-    }
-  }
-
   async approveReceipt(receiptId: number, approvedBy: string): Promise<any> {
     const result = await this.confirmReceipt(receiptId, {} as ConfirmReceiptDto, approvedBy);
     return {
@@ -848,5 +695,175 @@ export class ARService {
     }
 
     return mapping.ledger_account_id;
+  }
+
+  async manualAdjustOnAccountToInvoice(
+    dto: ManualAdjustmentDto,
+    performedBy: string = 'system',
+  ): Promise<any> {
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    try {
+      const { client_id, invoice_state_id, amount, from_type, company_key, remarks } = dto;
+      const adjustAmount = Number(amount);
+
+      if (adjustAmount <= 0) {
+        throw new BadRequestException('Adjustment amount must be positive');
+      }
+
+      // ── Flexible lookup: support both invoice_state_id and source_invoice_id ──
+      let invoice = await queryRunner.manager.findOne(ARInvoiceState, {
+        where: [
+          { invoice_state_id: invoice_state_id },
+          { source_invoice_id: invoice_state_id },   // ← NEW: fallback
+        ],
+      });
+
+      if (!invoice) {
+        throw new NotFoundException(`Invoice state or source invoice ${invoice_state_id} not found`);
+      }
+
+      if (Number(invoice.client_id) !== client_id) {
+        throw new BadRequestException('Invoice does not belong to this client');
+      }
+
+      // 2. Fetch Debtor Account
+      let debtor = await queryRunner.manager.findOne(ARDebtorAccount, {
+        where: { client_id, company_key: company_key || 'ABC' },
+      });
+
+      if (!debtor) {
+        debtor = queryRunner.manager.create(ARDebtorAccount, {
+          client_id,
+          company_key: company_key || 'ABC',
+          advance_amount: 0,
+          on_account_amount: 0,
+          total_debit: 0,
+          total_credit: 0,
+          outstanding_amount: 0,
+        });
+        await queryRunner.manager.save(debtor);
+      }
+
+      // 3. Validate available balance
+      const available =
+        from_type === AdjustmentFromType.ADVANCE
+          ? Number(debtor.advance_amount || 0)
+          : Number(debtor.on_account_amount || 0);
+
+      if (available < adjustAmount) {
+        throw new BadRequestException(
+          `Insufficient ${from_type} balance. Available: ${available}, Requested: ${adjustAmount}`,
+        );
+      }
+
+      const applyAmount = Math.min(adjustAmount, Number(invoice.outstanding_amount || 0));
+
+      // 4. Update Invoice
+      invoice.received_amount = Number(invoice.received_amount || 0) + applyAmount;
+      invoice.outstanding_amount = Math.max(0, Number(invoice.outstanding_amount) - applyAmount);
+      invoice.payment_status =
+        invoice.outstanding_amount <= 0.01 ? 'PAID' : invoice.received_amount > 0 ? 'PARTIALLY_PAID' : 'UNPAID';
+      invoice.last_receipt_date = new Date();
+
+      await queryRunner.manager.save(invoice);
+
+      // 5. Sync to sales_head
+      if (invoice.source_invoice_id) {
+        try {
+          await this.salesRepository.updatePaymentStatus(
+            Number(invoice.source_invoice_id),
+            applyAmount,
+          );
+        } catch (e: any) {
+          this.logger.warn(`[SALES SYNC FAILED] manual adjust: ${e.message}`);
+        }
+      }
+
+      // 6. Reduce debtor parked balance
+      if (from_type === AdjustmentFromType.ADVANCE) {
+        debtor.advance_amount = Math.max(0, Number(debtor.advance_amount) - applyAmount);
+      } else {
+        debtor.on_account_amount = Math.max(0, Number(debtor.on_account_amount) - applyAmount);
+      }
+      await queryRunner.manager.save(debtor);
+
+      const effectiveCompanyKey = company_key || debtor.company_key || 'ABC';
+
+      // 7. Reverse unallocated balance
+      await queryRunner.manager.save(
+        ARUnallocatedBalance,
+        queryRunner.manager.create(ARUnallocatedBalance, {
+          client_id,
+          company_key: effectiveCompanyKey,
+          amount: -applyAmount,
+          balance_type: from_type,
+          source_receipt_id: null,
+        } as any),
+      );
+
+      // 8. Manual Adjustment Record
+      await this.manualAdjustmentRepo.create(
+        {
+          client_id,
+          company_key: effectiveCompanyKey,
+          adjusted_amount: applyAmount,
+          from_type,
+          to_invoice_state_id: invoice.invoice_state_id,
+          adjustment_date: new Date(),
+          remarks: remarks || '',
+          created_by: performedBy,
+        },
+        queryRunner,
+      );
+
+      // 9. AR Ledger Entry
+      await this.ledgerRepo.createEntry(
+        {
+          client_id,
+          company_key: effectiveCompanyKey,
+          entry_date: new Date(),
+          debit: 0,
+          credit: applyAmount,
+          source_type: 'ADJUSTMENT' as any,
+          source_id: invoice.invoice_state_id,
+          particulars: `Adj from ${from_type} to invoice`,
+          description: remarks || `Adjusted ${applyAmount} from ${from_type}`,
+        },
+        queryRunner,
+      );
+
+      // 10. Audit
+      await this.receiptAuditService.logAllocation(
+        invoice.invoice_state_id,
+        performedBy,
+        `Manual adjustment of ${applyAmount} from ${from_type}`,
+        queryRunner,
+      );
+
+      await queryRunner.commitTransaction();
+
+      return {
+        status: 'success',
+        adjusted_amount: applyAmount,
+        invoice_state_id: invoice.invoice_state_id,
+        source_invoice_id: invoice.source_invoice_id,
+        invoice_no: invoice.invoice_no,
+        invoice_payment_status: invoice.payment_status,
+        new_received: Number(invoice.received_amount),
+        new_outstanding: Number(invoice.outstanding_amount),
+        new_on_account: Number(debtor.on_account_amount),
+        new_advance: Number(debtor.advance_amount),
+        message: `Successfully adjusted ${applyAmount.toFixed(2)} from ${from_type}`,
+      };
+    } catch (error: any) {
+      await queryRunner.rollbackTransaction();
+      this.logger.error(`Manual adjustment failed: ${error.message}`, error.stack);
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
   }
 }

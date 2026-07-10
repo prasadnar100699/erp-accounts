@@ -4,6 +4,9 @@ import { Injectable, Logger, InternalServerErrorException } from '@nestjs/common
 import { DataSource, Repository, QueryRunner } from 'typeorm';
 import { ARDebtorAccount } from '../../entities/ar-debtor-account.entity';
 import { PostingContext } from '../../posting/interfaces/posting-context.interface';
+import { ARInvoiceState } from '../../entities/ar-invoice-state.entity';
+import { ARReceipt } from '../../entities/ar-receipt.entity';
+import { ARReceiptAllocation } from '../../entities/ar-receipt-allocation.entity';
 
 export type PaymentAdjustmentType = 'AGAINST_INVOICE' | 'ON_ACCOUNT' | 'ADVANCE';
 
@@ -138,16 +141,31 @@ export class ARDebtorAccountRepository {
   }
 
   /**
-   * Recomputes unallocated/advance/on-account roll-up totals for a client.
-   * company_key is used purely as an optional equality filter — passed
-   * through with a bound parameter, never cast, never defaulted to 0/number.
-   * If company_key is omitted, the filter is skipped entirely (matches
-   * Python behavior where company_key is optional).
+   * Full recompute of debtor summary, matching Python's _recompute_debtor_summary:
+   *   - total_debit / outstanding_amount  <- SUM from ar_invoice_state (source of truth)
+   *   - total_credit                      <- SUM of confirmed allocations for this client
+   *   - unallocated / advance / on_account <- SUM from ar_unallocated_balance
+   * Idempotent: safe to call multiple times (e.g. at creation AND again after GL posting).
    */
   async recomputeSummary(clientId: number, companyKey: string | undefined, queryRunner?: QueryRunner): Promise<void> {
     const manager = this.getManager(queryRunner);
-
     const hasCompanyKey = companyKey !== undefined && companyKey !== null && companyKey !== '';
+
+    const invoiceQb = manager
+      .createQueryBuilder(ARInvoiceState, 'inv')
+      .select('COALESCE(SUM(inv.invoice_amount), 0)', 'totalDebit')
+      .addSelect('COALESCE(SUM(inv.outstanding_amount), 0)', 'totalOutstanding')
+      .where('inv.client_id = :clientId', { clientId });
+    if (hasCompanyKey) invoiceQb.andWhere('inv.company_key = :companyKey', { companyKey });
+    const invoiceAgg = await invoiceQb.getRawOne();
+
+    const creditQb = manager
+      .createQueryBuilder(ARReceiptAllocation, 'alloc')
+      .innerJoin(ARReceipt, 'r', 'r.receipt_id = alloc.receipt_id')
+      .select('COALESCE(SUM(alloc.allocated_amount), 0)', 'totalCredit')
+      .where('r.client_id = :clientId', { clientId });
+    if (hasCompanyKey) creditQb.andWhere('r.company_key = :companyKey', { companyKey });
+    const creditAgg = await creditQb.getRawOne();
 
     const unallocatedSubquery = hasCompanyKey
       ? `COALESCE((SELECT SUM(amount) FROM ar_unallocated_balance WHERE client_id = :clientId AND company_key = :companyKey), 0)`
@@ -165,13 +183,21 @@ export class ARDebtorAccountRepository {
       .createQueryBuilder()
       .update(ARDebtorAccount)
       .set({
+        total_debit: () => `:totalDebit`,
+        outstanding_amount: () => `:totalOutstanding`,
+        total_credit: () => `:totalCredit`,
         unallocated_amount: () => unallocatedSubquery,
         advance_amount: () => advanceSubquery,
         on_account_amount: () => onAccountSubquery,
       } as any)
       .where('client_id = :clientId', { clientId });
 
-    const params: Record<string, any> = { clientId };
+    const params: Record<string, any> = {
+      clientId,
+      totalDebit: Number(invoiceAgg.totalDebit),
+      totalOutstanding: Number(invoiceAgg.totalOutstanding),
+      totalCredit: Number(creditAgg.totalCredit),
+    };
     if (hasCompanyKey) params.companyKey = companyKey;
     qb.setParameters(params);
 

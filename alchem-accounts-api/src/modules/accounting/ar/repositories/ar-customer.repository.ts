@@ -307,8 +307,7 @@ export class ARCustomerRepository {
         approve_date,
         COALESCE(final_total, final_amount, 0) AS final_amount,
         COALESCE(received_amount, 0) AS received_amount,
-        COALESCE(payment_status, 'UNPAID') AS payment_status,
-        COALESCE(accounting_posted, 0) AS accounting_posted
+        COALESCE(payment_status, 'UNPAID') AS payment_status
       FROM sales_head 
       WHERE client_id = ?
         AND approval_status IN ('Approved', 'APPROVED')
@@ -324,6 +323,24 @@ export class ARCustomerRepository {
     invoiceSql += ` ORDER BY COALESCE(invoice_date, entry_date) DESC, sales_inv_id DESC`;
 
     const invoiceRows = await this.salesDataSource.query(invoiceSql, params);
+
+    // Fetch gl_posted flags from ar_invoice_state on the Accounts DB instead —
+    // sales_head does not reliably have an `accounting_posted` column across
+    // environments, but ar_invoice_state.gl_posted is our own table and is
+    // always guaranteed to exist.
+    let glPostedMap = new Map<number, boolean>();
+    try {
+      const sourceIds = invoiceRows.map((r: any) => r.sales_inv_id);
+      if (sourceIds.length > 0) {
+        const glRows = await this.accountsDataSource.query(
+          `SELECT source_invoice_id, gl_posted FROM ar_invoice_state WHERE source_invoice_id IN (?)`,
+          [sourceIds],
+        );
+        glRows.forEach((r: any) => glPostedMap.set(Number(r.source_invoice_id), Number(r.gl_posted) === 1));
+      }
+    } catch (e) {
+      this.logger.warn(`Could not load gl_posted flags for client ${clientId}: ${e.message}`);
+    }
 
     let totalOutstanding = 0;
     let totalDebit = 0;
@@ -363,7 +380,7 @@ export class ARCustomerRepository {
         outstanding_amount: outstanding,
         payment_status: status,
         currency: 'USD',
-        is_gl_posted: Number(inv.accounting_posted) === 1,
+        is_gl_posted: glPostedMap.get(Number(inv.sales_inv_id)) ?? false,
       };
     });
 

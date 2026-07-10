@@ -13,6 +13,7 @@ import {
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
+import { Headers } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { ARService } from '../services/ar.service';
 import { ARCustomerQueryDto } from '../dto/ar-customer-query.dto';
@@ -22,6 +23,7 @@ import { CreateReceiptDto } from '../dto/create-receipt.dto';
 import { ConfirmReceiptDto } from '../dto/confirm-receipt.dto';
 import { ReceiptAllocateDto } from '../dto/receipt-allocation.dto';
 import { ReceiptResponseDto } from '../dto/receipt-response.dto';
+import { ManualAdjustmentDto } from '../dto/manual-adjustment.dto';
 
 @ApiTags('Accounts Receivable')
 @Controller('ar')
@@ -63,11 +65,11 @@ export class ARController {
   async createReceipt(
     @Body() dto: CreateReceiptDto,
     @Query('fiscal_period_id') fiscalPeriodId?: number,
+    @Headers('authorization') authorization?: string,
   ) {
-    // NOTE: ARService.createReceipt() currently only accepts the dto.
-    // fiscal_period_id from the query string is captured here but not yet
-    // forwarded into the service — fold it into the dto or service signature
-    // if/when fiscal-period-aware receipt creation is implemented.
+    if (authorization?.startsWith('Bearer ')) {
+      dto.auth_token = authorization.slice('Bearer '.length).trim();
+    }
     return this.arService.createReceipt(dto);
   }
 
@@ -112,5 +114,15 @@ export class ARController {
   ) {
     // TODO: replace with authenticated user once a guard is wired in
     return this.arService.approveReceipt(receiptId, 'system');
+  }
+
+    @Post('manual-adjust')
+  @ApiOperation({ summary: 'Manual adjustment from ADVANCE/ON_ACCOUNT to invoice' })
+  async manualAdjust(
+    @Body() dto: ManualAdjustmentDto,
+    @Headers('authorization') authorization?: string,
+  ) {
+    const performedBy = 'system'; // TODO: extract from JWT later
+    return this.arService.manualAdjustOnAccountToInvoice(dto, performedBy);
   }
 }

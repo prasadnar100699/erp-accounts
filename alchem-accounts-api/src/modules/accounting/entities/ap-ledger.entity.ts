@@ -3,7 +3,7 @@ import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn } from 'typeor
 @Entity('ap_ledger')
 export class ApLedger {
   @PrimaryGeneratedColumn({ type: 'bigint' })
-  id: string; // Bigint values are handled as strings in JS/TS to avoid precision loss
+  id: string;
 
   @Column({ name: 'supplier_key', type: 'int' })
   supplierKey: number;
@@ -21,7 +21,7 @@ export class ApLedger {
   description: string | null;
 
   @Column({ type: 'decimal', precision: 19, scale: 4, default: '0.0000' })
-  debit: string; // TypeORM maps decimals to strings to preserve floating-point accuracy
+  debit: string;
 
   @Column({ type: 'decimal', precision: 19, scale: 4, default: '0.0000' })
   credit: string;
@@ -45,7 +45,6 @@ export class ApLedger {
   @CreateDateColumn({
     name: 'created_at',
     type: 'datetime',
-    default: () => 'CURRENT_TIMESTAMP',
   })
   createdAt: Date;
 }

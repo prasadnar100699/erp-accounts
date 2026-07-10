@@ -195,4 +195,8 @@ export class CreateReceiptDto {
   @IsOptional()
   @IsNumber()
   ledger_account_id?: number;
+
+  @IsOptional()
+  @IsString()
+  auth_token?: string;
 }

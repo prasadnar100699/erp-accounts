@@ -6,7 +6,7 @@ import {
   CreateDateColumn,
 } from 'typeorm';
 
-@Entity('ar_manual_adjustmentss')
+@Entity('ar_manual_adjustments')
 export class ARManualAdjustment {
   @PrimaryGeneratedColumn({ type: 'bigint' })
   id: number;
