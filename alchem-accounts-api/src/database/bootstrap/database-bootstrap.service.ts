@@ -182,6 +182,11 @@ export class DatabaseBootstrapService
     this.logger.log(
       'Synchronizing Accounts database schema...',
     );
+    // this.logger.log('Registered entities');
+
+    // for (const entity of this.dataSource.entityMetadatas) {
+    //   this.logger.log(entity.tableName);
+    // }
 
     await this.dataSource.synchronize(false);
 
