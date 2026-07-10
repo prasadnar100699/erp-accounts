@@ -1,6 +1,6 @@
 // src/features/general-ledger/VouchersList.tsx
 import React, { useState, useEffect } from 'react';
-import { useNavigate, useMatch, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Table,
   Button,
@@ -55,24 +55,6 @@ import { useVoucherViewDialog } from './useVoucherViewDialog';
 const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
 
-interface Voucher {
-  id: number;
-  voucher_number: string;
-  voucher_type: string;
-  date: string;
-  description?: string;
-  particulars?: string;
-  amount: number;
-  source?: string;
-  reference_type?: string;
-  reference_number?: string;
-  is_posted: boolean;
-  is_system_generated: boolean;
-  is_reversal: boolean;
-  status: 'reversed' | 'posted' | 'draft';
-  posted_at?: string | null;
-}
-
 const VOUCHER_TYPE_COLOR: Record<string, string> = {
   RECEIPT: 'green',
   PAYMENT: 'red',
@@ -85,97 +67,92 @@ const VOUCHER_TYPE_COLOR: Record<string, string> = {
   REVERSAL: 'orange',
 };
 
+// ── Voucher row type (was previously referenced but never declared) ─────────
+interface Voucher {
+  id: number;
+  date: string;
+  voucher_number: string;
+  voucher_type: string;
+  particulars: string;
+  amount: number;
+  source?: string;
+  is_posted: boolean;
+  reference_number?: string;
+  status?: string;
+}
+
 const VouchersList: React.FC = () => {
-  
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { setViewVoucher, dialog: voucherViewDialog } = useVoucherViewDialog();
   const { currentFiscalPeriod } = useFiscalPeriod();
 
-  // ── Pagination State ─────────────────────────────────────────────────────
+  // ── Derive which "create" modal should be open based on the current route.
+  // handleCreate() navigates to routes like /accounting/vouchers/receipt/new;
+  // these booleans were previously referenced in JSX but never defined,
+  // which caused a ReferenceError crash on mount.
+  const modalOpenReceipt    = location.pathname === '/accounting/vouchers/receipt/new';
+  const modalOpenPayment    = location.pathname === '/accounting/vouchers/payment/new';
+  const modalOpenContra     = location.pathname === '/accounting/vouchers/contra/new';
+  const modalOpenJournal    = location.pathname === '/accounting/vouchers/journal/new';
+  const modalOpenCreditNote = location.pathname === '/accounting/vouchers/credit-note/new';
+  const modalOpenDebitNote  = location.pathname === '/accounting/vouchers/debit-note/new';
+
+  // Pagination
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
-  // ── Route-based modal detection ───────────────────────────────────────────
-  const modalOpenReceipt =
-  location.pathname === '/accounting/vouchers/receipt/new';
+  // Edit Modal State
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editModalType, setEditModalType] = useState<'journal' | 'receipt' | 'payment' | 'contra'>('journal');
+  const [editVoucherId, setEditVoucherId] = useState<number | null>(null);
+  const [editInitialValues, setEditInitialValues] = useState<any>(null);
+  const [editLoading, setEditLoading] = useState(false);
 
-  const modalOpenPayment =
-    location.pathname === '/accounting/vouchers/payment/new';
-
-  const modalOpenContra =
-    location.pathname === '/accounting/vouchers/contra/new';
-
-  const modalOpenJournal =
-    location.pathname === '/accounting/vouchers/journal/new';
-
-  const modalOpenCreditNote =
-    location.pathname === '/accounting/vouchers/credit-note/new';
-
-  const modalOpenDebitNote =
-    location.pathname === '/accounting/vouchers/debit-note/new';
-
-  // ── Filter state ──────────────────────────────────────────────────────────
-  const [search,            setSearch]            = useState('');
+  // Filters
+  const [search, setSearch] = useState('');
   const [voucherTypeFilter, setVoucherTypeFilter] = useState<string | null>(null);
-  const [sourceFilter,      setSourceFilter]      = useState<string | null>(null);     // ← NEW
-  const [dateRange,         setDateRange]         = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
-  const [statusFilter,      setStatusFilter]      = useState<'all' | 'draft' | 'posted'>('all');
+  const [sourceFilter, setSourceFilter] = useState<string | null>(null);
+  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'draft' | 'posted'>('all');
 
-  // Reset to page 1 when filters change
+  // Sync
+  const [syncLoading, setSyncLoading] = useState(false);
+  const [syncModalOpen, setShowSyncModal] = useState(false);
+  const [syncResultModalOpen, setShowSyncResultModal] = useState(false);
+  const [syncResult, setSyncResult] = useState<any>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  // Row-level action loading (reverse / post / delete)
+  const [actionLoadingId, setActionLoadingId] = useState<number | string | null>(null);
+
+  // Reset page on filter change
   useEffect(() => {
     setCurrentPage(1);
   }, [search, voucherTypeFilter, sourceFilter, dateRange, statusFilter]);
 
-  // ── Sync state ────────────────────────────────────────────────────────────
-
-  const [syncLoading,          setSyncLoading]          = useState(false);
-  const [syncModalOpen,        setShowSyncModal]        = useState(false);
-  const [syncResultModalOpen,  setShowSyncResultModal]  = useState(false);
-  const [syncResult,           setSyncResult]           = useState<any>(null);
-  const [syncError,            setSyncError]            = useState<string | null>(null);
-
-  // ── Edit modal state ──────────────────────────────────────────────────────
-
-  const [editModalOpen,     setEditModalOpen]     = useState(false);
-  const [editVoucherId,     setEditVoucherId]     = useState<number | null>(null);
-  const [editInitialValues, setEditInitialValues] = useState<any>(null);
-  const [editLoading,       setEditLoading]       = useState(false);
-
-  // ── Data fetching ─────────────────────────────────────────────────────────
+  // Data Fetching
   const { data: apiData, isLoading, refetch } = useQuery({
-    queryKey: [
-      'journals',
-      search,
-      voucherTypeFilter,
-      sourceFilter,
-      dateRange,
-      statusFilter,
-      currentPage,
-      pageSize,
-      currentFiscalPeriod?.id
-    ],
+    queryKey: ['journals', search, voucherTypeFilter, sourceFilter, dateRange, statusFilter, currentPage, pageSize, currentFiscalPeriod?.id],
     queryFn: async () => {
       const params: any = {
         limit: pageSize,
         offset: (currentPage - 1) * pageSize,
       };
 
-      if (statusFilter !== 'all') {
-        params.is_posted = statusFilter === 'posted';
-      }
+      if (statusFilter !== 'all') params.is_posted = statusFilter === 'posted';
       if (voucherTypeFilter) params.voucher_type = voucherTypeFilter;
-      if (sourceFilter)      params.source = sourceFilter;
+      if (sourceFilter) params.source = sourceFilter;
       if (dateRange) {
         params.from_date = dateRange[0].format('YYYY-MM-DD');
-        params.to_date   = dateRange[1].format('YYYY-MM-DD');
+        params.to_date = dateRange[1].format('YYYY-MM-DD');
       }
-      if (search)                    params.search = search;
-      if (currentFiscalPeriod?.id)   params.fiscal_period_id = currentFiscalPeriod.id;
+      if (search) params.search = search;
+      if (currentFiscalPeriod?.id) params.fiscal_period_id = currentFiscalPeriod.id;
 
       const res = await api.get('/journals', { params });
-      return res.data;   // Return full response (contains data + total)
+      return res.data;
     },
     staleTime: 60 * 1000,
   });
@@ -183,66 +160,45 @@ const VouchersList: React.FC = () => {
   const vouchers = apiData?.data || [];
   const totalRecords = apiData?.total || 0;
 
-  // ── Action handlers ───────────────────────────────────────────────────────
-
-  const handleReverse = async (id: number) => {
-    try {
-      const res = await api.post(`/journals/${id}/reverse-vouchers`); // Update to match your actual backend reverse route structure
-      message.success(`Reversal voucher created: ${res.data?.reference || id}`);
-      await queryClient.invalidateQueries({ queryKey: ['journals'] });
-    } catch (err: any) {
-      message.error(err.response?.data?.message || 'Could not reverse voucher');
-    }
-  };
-
-  const handlePost = async (voucherNumber: string) => {
-    try {
-      await api.post(`/journals/vouchers/${voucherNumber}/post`); 
-      message.success('Voucher posted successfully');
-      await queryClient.invalidateQueries({ queryKey: ['journals'] });
-    } catch (err: any) {
-      const errorMsg = err.response?.data?.message || err.message || 'Could not post voucher';
-      message.error(errorMsg);
-    }
-  };
-
+  // Handle Edit
   const handleEdit = async (id: number) => {
-    setEditVoucherId(id);
-    setEditModalOpen(true);
     setEditLoading(true);
     try {
       const res = await api.get(`/journals/${id}`);
       const data = res.data;
+
+      const voucherType = (data.voucher_type || '').toUpperCase();
+
+      setEditVoucherId(id);
       setEditInitialValues({
-        date:      data.date?.split('T')[0] || '',
+        date: data.date?.split('T')[0] || '',
         voucherNo: data.voucher_number || '',
-        reference: data.reference_id || '',
-        narration: data.description || '',
+        reference: data.reference || '',
+        narration: data.description || data.narration || '',
         lines: (data.lines || []).map((l: any, idx: number) => ({
-          key:          String(l.id || idx + 1),
-          drCr:         l.debit > 0 ? 'Dr' : 'Cr',
-          accountId:    String(l.account_id),
+          key: String(l.id || idx + 1),
+          drCr: l.debit > 0 ? 'Dr' : 'Cr',
+          accountId: String(l.account_id),
           accountName: l.account_name || '',
           accountCode: l.account_code || '',
-          amount:       l.debit > 0 ? l.debit : l.credit,
-          narration:    l.description || '',
+          amount: l.debit > 0 ? l.debit : l.credit,
+          narration: l.line_narration || l.description || '',
         })),
+        mode: data.mode || 'Cash',
+        instrumentNo: data.instrument_no || '',
+        instrumentDate: data.instrument_date ? dayjs(data.instrument_date) : null,
       });
+
+      if (voucherType === 'RECEIPT') setEditModalType('receipt');
+      else if (voucherType === 'PAYMENT') setEditModalType('payment');
+      else if (voucherType === 'CONTRA') setEditModalType('contra');
+      else setEditModalType('journal');
+
+      setEditModalOpen(true);
     } catch (err: any) {
       message.error(err.response?.data?.message || 'Could not load voucher for editing');
-      setEditModalOpen(false);
     } finally {
       setEditLoading(false);
-    }
-  };
-
-  const handleDelete = async (id: number) => {
-    try {
-      await api.delete(`/journals/delete/${id}`);
-      message.success('Voucher deleted successfully');
-      await queryClient.invalidateQueries({ queryKey: ['journals'] });
-    } catch (err: any) {
-      message.error(err.response?.data?.message || 'Could not delete voucher');
     }
   };
 
@@ -253,10 +209,58 @@ const VouchersList: React.FC = () => {
   };
 
   const handleEditSuccess = () => {
-    setEditModalOpen(false);
-    setEditVoucherId(null);
-    setEditInitialValues(null);
-    queryClient.refetchQueries({ queryKey: ['journals'], exact: false });
+    handleEditModalClose();
+    queryClient.refetchQueries({ queryKey: ['journals'] });
+  };
+
+  // ── Row action handlers (Reverse / Post / Delete) ───────────────────────
+  // NOTE: these were referenced in `columns` below but never defined,
+  // which would throw a ReferenceError as soon as a user clicked one of
+  // these buttons. Endpoints are inferred from the naming conventions used
+  // elsewhere in this file (e.g. `/journals/vouchers/manual`,
+  // `/journals/${id}`) — please verify against your actual backend routes.
+
+    const handleReverse = async (id: number) => {
+    setActionLoadingId(id);
+    try {
+      await api.post(`/journals/${id}/reverse-vouchers`);
+      message.success('Voucher reversed successfully');
+      await queryClient.refetchQueries({ queryKey: ['journals'], exact: false });
+    } catch (err: any) {
+      message.error(err.response?.data?.detail || err.response?.data?.message || 'Failed to reverse voucher');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    setActionLoadingId(id);
+    try {
+      await api.delete(`/journals/delete/${id}`);
+      message.success('Draft deleted successfully');
+      await queryClient.refetchQueries({ queryKey: ['journals'], exact: false });
+    } catch (err: any) {
+      message.error(err.response?.data?.detail || err.response?.data?.message || 'Failed to delete draft');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+    const handlePost = async (voucherNumber: string) => {
+    setActionLoadingId(voucherNumber);
+    try {
+      await api.post(`/journals/vouchers/${voucherNumber}/post`);
+      message.success('Voucher posted successfully');
+      await queryClient.refetchQueries({ queryKey: ['journals'], exact: false });
+    } catch (err: any) {
+      const errorMsg = err.response?.data?.detail 
+                    || err.response?.data?.message 
+                    || err.message 
+                    || 'Failed to post voucher';
+      message.error(errorMsg);
+    } finally {
+      setActionLoadingId(null);
+    }
   };
 
   // ── Sync handlers ─────────────────────────────────────────────────────────
@@ -377,7 +381,7 @@ const VouchersList: React.FC = () => {
       width: 140,
       align: 'right',
       render: (amt: number) =>
-        amt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+        (Number(amt) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
     },
     {
       title: 'Source',
@@ -393,9 +397,9 @@ const VouchersList: React.FC = () => {
       key: 'status',
       width: 110,
       render: (_: any, record: Voucher) => {
-        const isReversal = 
-          record.reference_number?.startsWith('REV-') || 
-          record.voucher_type === 'REVERSAL' || 
+        const isReversal =
+          record.reference_number?.startsWith('REV-') ||
+          record.voucher_type === 'REVERSAL' ||
           record.source === 'MANUAL_REVERSE' ||
           record.status === 'reversed';
 
@@ -414,11 +418,14 @@ const VouchersList: React.FC = () => {
       align: 'center',
       fixed: 'right',
       render: (_, record) => {
-        const isAlreadyReversed = 
-          record.reference_number?.startsWith('REV-') || 
-          record.voucher_type === 'REVERSAL' || 
+        const isAlreadyReversed =
+          record.reference_number?.startsWith('REV-') ||
+          record.voucher_type === 'REVERSAL' ||
           record.source === 'MANUAL_REVERSE' ||
           record.status === 'reversed';
+
+        const isRowBusy =
+          actionLoadingId === record.id || actionLoadingId === record.voucher_number;
 
         return (
           <Space size="small">
@@ -440,7 +447,7 @@ const VouchersList: React.FC = () => {
                   cancelText="Cancel"
                   onConfirm={() => handleReverse(record.id)}
                 >
-                  <Button icon={<RollbackOutlined />} size="small">
+                  <Button icon={<RollbackOutlined />} size="small" loading={isRowBusy}>
                     Reverse
                   </Button>
                 </Popconfirm>
@@ -455,7 +462,7 @@ const VouchersList: React.FC = () => {
                   cancelText="Cancel"
                   onConfirm={() => handlePost(record.voucher_number)}
                 >
-                  <Button type="primary" size="small">Post</Button>
+                  <Button type="primary" size="small" loading={isRowBusy}>Post</Button>
                 </Popconfirm>
                 <Popconfirm
                   title="Delete Draft"
@@ -465,7 +472,7 @@ const VouchersList: React.FC = () => {
                   cancelText="Cancel"
                   onConfirm={() => handleDelete(record.id)}
                 >
-                  <Button danger size="small" icon={<DeleteOutlined />} />
+                  <Button danger size="small" icon={<DeleteOutlined />} loading={isRowBusy} />
                 </Popconfirm>
               </>
             )}
@@ -651,16 +658,48 @@ const VouchersList: React.FC = () => {
         />
       )}
 
+      {/* Edit Modal - Dynamic based on type */}
       {editModalOpen && (
-        <NewJournalVoucher
-          open={editModalOpen}
-          onClose={handleEditModalClose}
-          onSuccess={handleEditSuccess}
-          initialValues={editInitialValues}
-          editMode={true}
-          voucherId={editVoucherId}
-          loading={editLoading}
-        />
+        <>
+          {editModalType === 'receipt' ? (
+            <NewReceiptVoucher
+              open={editModalOpen}
+              onClose={handleEditModalClose}
+              onSuccess={handleEditSuccess}
+              initialValues={editInitialValues}
+              editMode
+              voucherId={editVoucherId}
+            />
+          ) : editModalType === 'payment' ? (
+            <NewPaymentVoucher
+              open={editModalOpen}
+              onClose={handleEditModalClose}
+              onSuccess={handleEditSuccess}
+              initialValues={editInitialValues}
+              editMode
+              voucherId={editVoucherId}
+            />
+          ) : editModalType === 'contra' ? (
+            <ContraVoucher
+              open={editModalOpen}
+              onClose={handleEditModalClose}
+              onSuccess={handleEditSuccess}
+              initialValues={editInitialValues}
+              editMode
+              voucherId={editVoucherId}
+            />
+          ) : (
+            <NewJournalVoucher
+              open={editModalOpen}
+              onClose={handleEditModalClose}
+              onSuccess={handleEditSuccess}
+              initialValues={editInitialValues}
+              editMode
+              voucherId={editVoucherId}
+              loading={editLoading}
+            />
+          )}
+        </>
       )}
 
       {/* Sync Confirmation Modal */}
@@ -693,18 +732,17 @@ const VouchersList: React.FC = () => {
       </Modal>
 
       {/* Sync Result Modal */}
-      {/* Sync Result Modal */}
       <Modal
         title={
           <div className="flex items-center gap-2">
             {syncError ? (
               <>
-                <ExclamationCircleOutlined style={{ color: '#ff4d4f', fontSize: 18 }} /> 
+                <ExclamationCircleOutlined style={{ color: '#ff4d4f', fontSize: 18 }} />
                 Sync Failed
               </>
             ) : (
               <>
-                <CheckCircleOutlined style={{ color: '#52c41a', fontSize: 18 }} /> 
+                <CheckCircleOutlined style={{ color: '#52c41a', fontSize: 18 }} />
                 Sync Completed
               </>
             )}

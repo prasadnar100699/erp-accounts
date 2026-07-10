@@ -113,12 +113,14 @@ export interface PostingDetails {
 export interface PostingStatusSummary {
   pending_purchase_count: number;
   pending_sales_count: number;
-  posted_today: number;
-  failed_count: number;
-  total_pending: number;
-  last_posting_time?: string;
-  system_status: 'HEALTHY' | 'DEGRADED' | 'ERROR';
+  posted_today?: number;
+  failed_count?: number;
+  total_pending?: number;
+  last_posting_time?: string | null;
+  system_status?: 'HEALTHY' | 'DEGRADED' | 'ERROR';
 }
+
+
 
 // ─── Sync Responses ──────────────────────────────────────────────────────────
 //

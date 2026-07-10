@@ -1626,18 +1626,17 @@ export class VoucherService {
       throw new BadRequestException('Cannot reverse system-generated journals');
     }
 
-    if (original.reference_number && original.reference_number.startsWith('REV-')) {
+    if (original.reference_number?.startsWith('REV-')) {
       throw new BadRequestException('Cannot reverse an already reversed entry');
     }
 
-    if (!original.lines || original.lines.length === 0) {
+    if (!original.lines?.length) {
       throw new BadRequestException(`Journal ${journalId} has no lines to reverse`);
     }
 
     const randomSuffix = crypto.randomBytes(2).toString('hex').toUpperCase();
     const today = new Date();
 
-    // Fixed: Passing 'REVERSAL' to generate an 'RV' prefixed voucher code string sequence
     const generatedVoucherNo = await this.voucherNumService.generateVoucherNumber(
       'REVERSAL',
       today
@@ -1652,12 +1651,13 @@ export class VoucherService {
     try {
       const reversalJournal = queryRunner.manager.create(JournalEntry, {
         date: today.toISOString().split('T')[0],
-        voucher_number: generatedVoucherNo, 
-        voucher_type: 'REVERSAL', // Updated type context to keep sequences separate from JV
+        voucher_number: generatedVoucherNo,
+        voucher_type: 'REVERSAL',
         description: `Reversal of journal #${original.id}`,
-        reference_type: 'MANUAL',
+        reference_type: 'MANUAL_REVERSE',
+        reference_id: original.id,                    // ← FIXED: Set reference_id
         reference_number: `REV-${original.id}-${randomSuffix}`,
-        source: 'MANUAL_REVERSE', 
+        source: 'MANUAL_REVERSE',
         is_system_generated: false,
         is_posted: false,
         fiscal_period_id: original.fiscal_period_id,
@@ -1669,8 +1669,8 @@ export class VoucherService {
         return queryRunner.manager.create(JournalLine, {
           journal_id: savedReversal.id,
           account_id: origLine.account_id,
-          debit: origLine.credit, 
-          credit: origLine.debit, 
+          debit: origLine.credit,
+          credit: origLine.debit,
           line_description: `Rev - ${origLine.line_description || 'Line'}`,
         });
       });

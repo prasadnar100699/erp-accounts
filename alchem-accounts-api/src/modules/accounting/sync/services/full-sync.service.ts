@@ -23,10 +23,13 @@ export interface ComprehensiveSyncSummary {
 }
 
 export interface EngineStatusSummary {
-  pendingPurchaseCount: number;
-  pendingSalesCount: number;
-  lastExecutionTime: Date | null;
-  systemStatus: 'IDLE' | 'MAINTENANCE' | 'HEALTHY';
+  pending_purchase_count: number;
+  pending_sales_count: number;
+  posted_today?: number;
+  failed_count?: number;
+  total_pending?: number;
+  last_posting_time?: Date | null;
+  system_status: 'HEALTHY' | 'DEGRADED' | 'ERROR';
 }
 
 /**
@@ -151,37 +154,6 @@ export class FullSyncService {
     }
   }
 
-  /**
-   * @method getStatus
-   * @description High-speed operational metadata retrieval method providing real-time visibility into engine queues.
-   */
-  public async getStatus(): Promise<EngineStatusSummary> {
-    this.logger.debug('Aggregating low-latency metric snapshots across downstream ledger storage boundaries...');
-
-    let pendingPurchaseCount = 0;
-    let pendingSalesCount = 0;
-
-    try {
-      // Handles fallbacks dynamically if purchase counter signature diverges slightly
-      pendingPurchaseCount = await (this.purchaseSyncService as any).getPendingCount();
-    } catch (error) {
-      this.logger.warn('Unable to pull accurate queue tracking numbers from the Purchase module register context.', error.message);
-    }
-
-    try {
-      pendingSalesCount = await this.salesSyncService.getPendingCount();
-    } catch (error) {
-      this.logger.warn('Unable to pull accurate queue tracking numbers from the Sales module register context.', error.message);
-    }
-
-    return {
-      pendingPurchaseCount,
-      pendingSalesCount,
-      lastExecutionTime: this.lastGlobalExecutionTimestamp,
-      systemStatus: 'HEALTHY',
-    };
-  }
-
   public async getPendingSalesInvoices(params: any = {}) {
     return this.salesSyncService.getPendingInvoices(params);
   }
@@ -194,5 +166,39 @@ export class FullSyncService {
 
   public async getSalesInvoiceDetails(invoiceId: number) {
     return this.salesSyncService.getInvoiceDetails(invoiceId);
+  }
+
+  /**
+   * @method getStatus
+   * @description High-speed operational metadata retrieval method providing real-time visibility into engine queues.
+   * Matches frontend PostingStatusSummary expectations.
+   */
+  public async getStatus(): Promise<EngineStatusSummary> {
+    this.logger.debug('Aggregating low-latency metric snapshots across downstream ledger storage boundaries...');
+
+    let pendingPurchaseCount = 0;
+    let pendingSalesCount = 0;
+
+    try {
+      pendingPurchaseCount = await (this.purchaseSyncService as any).getPendingCount();
+    } catch (error) {
+      this.logger.warn('Unable to pull accurate queue tracking numbers from the Purchase module.', error.message);
+    }
+
+    try {
+      pendingSalesCount = await this.salesSyncService.getPendingCount();
+    } catch (error) {
+      this.logger.warn('Unable to pull accurate queue tracking numbers from the Sales module.', error.message);
+    }
+
+    return {
+      pending_purchase_count: pendingPurchaseCount,
+      pending_sales_count: pendingSalesCount,
+      posted_today: 0,                    // TODO: Add daily posted count later
+      failed_count: 0,                    // TODO: Add failed count tracking later
+      total_pending: pendingPurchaseCount + pendingSalesCount,
+      last_posting_time: this.lastGlobalExecutionTimestamp,
+      system_status: 'HEALTHY' as const,
+    };
   }
 }

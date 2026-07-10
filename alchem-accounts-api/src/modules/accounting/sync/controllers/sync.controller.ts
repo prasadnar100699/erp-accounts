@@ -17,9 +17,11 @@ import {
   ApiResponse,
   ApiParam,
   ApiBody,
+  ApiQuery,
 } from '@nestjs/swagger';
 import { IsEnum, IsInt, IsNotEmpty } from 'class-validator';
 import { FullSyncService, SyncReferenceType } from '../services/full-sync.service';
+import { PostingHistoryService } from '../services/posting-history.service';
 
 export class SyncReferenceDto {
   @IsEnum(SyncReferenceType)
@@ -37,6 +39,7 @@ export class SyncReferenceDto {
 export class SyncController {
   constructor(
     private readonly fullSyncService: FullSyncService,
+    private readonly postingHistoryService: PostingHistoryService,
   ) {}
 
   // ============================================================
@@ -106,7 +109,7 @@ export class SyncController {
     const status = await this.fullSyncService.getStatus();
 
     return {
-      count: status.pendingPurchaseCount,
+      count: status.pending_purchase_count,   // ← Fixed
     };
   }
 
@@ -114,7 +117,7 @@ export class SyncController {
   // SALES
   // ============================================================
 
-  @Post('sales/post/pending')
+@Post('sales/post/pending')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Synchronize all pending Sales Invoices',
@@ -148,7 +151,7 @@ export class SyncController {
     const status = await this.fullSyncService.getStatus();
 
     return {
-      count: status.pendingSalesCount,
+      count: status.pending_sales_count,   // ← Fixed
     };
   }
 
@@ -157,9 +160,7 @@ export class SyncController {
   @ApiOperation({
     summary: 'Get Pending Sales Invoices',
   })
-  public async getPendingSalesInvoices(
-    @Query() query: any   // or create a proper DTO
-  ) {
+  public async getPendingSalesInvoices(@Query() query: any) {
     return this.fullSyncService.getPendingSalesInvoices(query);
   }
 
@@ -224,5 +225,103 @@ export class SyncController {
   })
   public async getEngineStatus(): Promise<any> {
     return this.fullSyncService.getStatus();
+  }
+
+  // ============================================================
+  // POSTING HISTORY
+  // ============================================================
+
+  /**
+   * Get Posting History with filters and pagination
+   */
+  @Get('postings')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Get Posting History',
+    description: 'Retrieve paginated list of posted journal entries with filtering support',
+  })
+  @ApiQuery({ name: 'skip', type: Number, required: false })
+  @ApiQuery({ name: 'limit', type: Number, required: false })
+  @ApiQuery({ name: 'search', type: String, required: false })
+  @ApiQuery({ name: 'referenceType', type: String, required: false })
+  @ApiQuery({ name: 'voucherType', type: String, required: false })
+  @ApiQuery({ name: 'status', type: String, required: false, enum: ['POSTED', 'DRAFT'] })
+  @ApiQuery({ name: 'companyId', type: Number, required: false })
+  @ApiQuery({ name: 'branchId', type: Number, required: false })
+  @ApiQuery({ name: 'fromDate', type: String, required: false })
+  @ApiQuery({ name: 'toDate', type: String, required: false })
+  public async getPostingHistory(@Query() query: any) {
+    return this.postingHistoryService.getPostingHistory(query);
+  }
+
+  /**
+   * Get Single Journal Entry Details
+   */
+  @Get('postings/:journalId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Get Journal Entry Details',
+  })
+  @ApiParam({
+    name: 'journalId',
+    type: Number,
+  })
+  public async getPostingDetails(
+    @Param('journalId', ParseIntPipe) journalId: number,
+  ) {
+    return this.postingHistoryService.getPostingDetails(journalId);
+  }
+
+  /**
+   * Get Posting Summary Statistics
+   */
+  @Get('postings/summary')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Get Posting Summary Statistics',
+  })
+  public async getPostingSummary() {
+    return this.postingHistoryService.getPostingSummary();
+  }
+
+  /**
+   * Get Voucher by Voucher Number
+   */
+  @Get('postings/voucher/:voucherNumber')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Get Voucher by Voucher Number',
+  })
+  @ApiParam({
+    name: 'voucherNumber',
+    type: String,
+  })
+  public async getVoucher(
+    @Param('voucherNumber') voucherNumber: string,
+  ) {
+    return this.postingHistoryService.getVoucher(voucherNumber);
+  }
+
+  /**
+   * Get Posting History by Reference
+   */
+  @Get('postings/reference/:referenceType/:referenceId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Get Posting History by Reference',
+  })
+  @ApiParam({
+    name: 'referenceType',
+    type: String,
+  })
+  @ApiParam({
+    name: 'referenceId',
+    type: Number,
+  })
+  public async getReferenceHistory(
+    @Param('referenceType') referenceType: string,
+    @Param('referenceId', ParseIntPipe) referenceId: number,
+  ) {
+    return this.postingHistoryService.getReferenceHistory(referenceType, referenceId);
   }
 }
