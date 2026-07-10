@@ -141,7 +141,9 @@ export class JournalBuilderService {
       : context.invoice_date instanceof Date ? context.invoice_date
       : new Date();
 
-    const computedVoucherType = this.mapEventCodeToVoucherType(eventCode);
+    const computedVoucherType =
+      context.voucher_type ??
+      this.mapEventCodeToVoucherType(eventCode);
     const assignedVoucherNumber = context.voucher_number
       ? context.voucher_number
       : await this.voucherNumberService.generateVoucherNumber(computedVoucherType, transactionDate, queryRunner);
@@ -176,18 +178,21 @@ export class JournalBuilderService {
 
   private mapEventCodeToVoucherType(eventCode: string): string {
     const lookupMap: Record<string, string> = {
-      'PURCHASE_INVOICE': 'PURCHASE',
-      'SALES_INVOICE':    'SALES',
-      'MANUAL_JOURNAL':   'JOURNAL',
-      'CASH_RECEIPT':     'RECEIPT',
-      'BANK_RECEIPT':     'RECEIPT',
-      'SUPPLIER_PAYMENT': 'PAYMENT',
-      'CUSTOMER_REFUND':  'PAYMENT',
-      'CONTRA_ENTRY':     'CONTRA',
-      'CREDIT_NOTE':      'CREDIT_NOTE',
-      'DEBIT_NOTE':       'DEBIT_NOTE',
-      'CUSTOMER_PAYMENT': 'RECEIPT',
+      PURCHASE_INVOICE: 'PURCHASE',
+      SALES_INVOICE: 'SALES',
+      CASH_RECEIPT: 'CASH_RECEIPT',
+      BANK_RECEIPT: 'BANK_RECEIPT',
+      SUPPLIER_PAYMENT: 'BANK_PAYMENT',
+      CUSTOMER_REFUND: 'BANK_PAYMENT',
+      MANUAL_JOURNAL: 'JOURNAL',
+      CONTRA_ENTRY: 'CONTRA',
+      CREDIT_NOTE: 'JOURNAL',
+      DEBIT_NOTE: 'JOURNAL',
+      CUSTOMER_PAYMENT:
+        (eventCode === 'CUSTOMER_PAYMENT'
+          ? 'BANK_RECEIPT'
+          : 'BANK_RECEIPT'),
     };
-    return lookupMap[eventCode.toUpperCase().trim()] || eventCode.substring(0, 10);
+    return lookupMap[eventCode.toUpperCase()] ?? 'JOURNAL';
   }
 }

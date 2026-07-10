@@ -57,11 +57,11 @@ export class FiscalPeriodService {
     return this.fiscalRepo.findById(id);
   }
 
-  async getAllByCompany(companyKey: number) {
-    return this.fiscalRepo.getAllByCompany(companyKey);
-  }
+  // async getAllByCompany(companyKey: number) {
+  //   return this.fiscalRepo.getAllByCompany(companyKey);
+  // }
 
-  async getAll() {
-    return this.fiscalRepo.getAll();
-  }
+  // async getAll() {
+  //   return this.fiscalRepo.getAll();
+  // }
 }

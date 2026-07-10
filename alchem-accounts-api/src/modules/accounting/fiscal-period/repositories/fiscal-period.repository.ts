@@ -47,16 +47,16 @@ export class FiscalPeriodRepository {
       .getOne();
   }
 
-  async getAllByCompany(companyKey: number) {
-    return this.fiscalRepo.find({
-      where: { company_key: companyKey },
-      order: { year: 'DESC' }
-    });
-  }
+  // async getAllByCompany(companyKey: number) {
+  //   return this.fiscalRepo.find({
+  //     where: { company_key: companyKey },
+  //     order: { year: 'DESC' }
+  //   });
+  // }
 
-  async getAll() {
-    return this.fiscalRepo.find({
-      order: { year: 'DESC' }
-    });
-  }
+  // async getAll() {
+  //   return this.fiscalRepo.find({
+  //     order: { year: 'DESC' }
+  //   });
+  // }
 }

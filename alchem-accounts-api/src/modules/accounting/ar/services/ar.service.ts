@@ -131,13 +131,21 @@ export class ARService {
 
     try {
       const receiptDate = new Date(dto.receipt_date);
-      const voucherType = dto.receipt_mode === 'CASH' ? 'CASH_RECEIPT' : 'BANK_RECEIPT';
 
+      // ── Single source of truth for CASH vs BANK classification.
+      // Everything that isn't literally CASH (BANK, BANK_TRANSFER, UPI,
+      // CHEQUE, DD, TRANSFER, etc.) is treated as a bank receipt.
+      const isCash = dto.receipt_mode?.toUpperCase().trim() === 'CASH';
+      const voucherType = isCash ? 'CASH_RECEIPT' : 'BANK_RECEIPT';
+
+      // Use the SAME voucherType for number generation, so the prefix
+      // (CR/BR) always matches journal_entries.voucher_type.
       const receiptNo = await this.voucherNumberService.generateVoucherNumber(
         voucherType,
         receiptDate,
         queryRunner,
       );
+
       const isImmediate = ARService.IMMEDIATE_POST_MODES.has(
         dto.receipt_mode.toUpperCase().trim(),
       );
@@ -213,6 +221,7 @@ export class ARService {
         success: true,
         receipt_id: receipt.receipt_id,
         receipt_no: receiptNo,
+        voucher_type: voucherType,
         status: receipt.receipt_status,
         allocated: allocationResult.allocated,
         unallocated: allocationResult.unallocated,
@@ -257,7 +266,18 @@ export class ARService {
       authToken: dto.auth_token,
     };
 
-    return this.eventPostingService.postEvent('CUSTOMER_PAYMENT', context, qr);
+    context.voucher_type =
+      receipt.receipt_mode?.toUpperCase() === 'CASH'
+        ? 'CASH_RECEIPT'
+        : 'BANK_RECEIPT';
+
+    context.voucher_number = receipt.receipt_no;
+
+    return this.eventPostingService.postEvent(
+        'CUSTOMER_PAYMENT',
+        context,
+        qr,
+    );
   }
 
   async markReceiptPosted(
