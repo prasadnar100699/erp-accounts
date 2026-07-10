@@ -44,16 +44,19 @@ const PostingHistoryTable: React.FC<PostingHistoryTableProps> = ({
     async (page = pagination.current, pageSize = pagination.pageSize) => {
       setLoading(true);
       try {
-        const data = await fetchPostingHistory({
+        const response = await fetchPostingHistory({
           skip: (page - 1) * pageSize,
           limit: pageSize,
           date_from: dateRange?.[0]?.format('YYYY-MM-DD'),
           date_to: dateRange?.[1]?.format('YYYY-MM-DD'),
-          reference_type: typeFilter,
+          referenceType: typeFilter,           // ← Match backend field
         });
-        setRecords(data.data ?? []);
-        setTotal(data.total ?? 0);
-      } catch {
+
+        // API returns { success, total, skip, limit, rows }
+        setRecords(response.rows ?? []);
+        setTotal(response.total ?? 0);
+      } catch (err) {
+        console.error(err);
         message.error('Failed to load posting history');
       } finally {
         setLoading(false);
@@ -63,108 +66,98 @@ const PostingHistoryTable: React.FC<PostingHistoryTableProps> = ({
   );
 
   useEffect(() => {
-    fetchData(pagination.current, pagination.pageSize);
+    fetchData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pagination.current, pagination.pageSize, refreshTrigger]);
+  }, [refreshTrigger]);
 
+  // Reset to page 1 when filters change
   useEffect(() => {
-    setPagination((p) => ({ ...p, current: 1 }));
+    setPagination((prev) => ({ ...prev, current: 1 }));
   }, [dateRange, typeFilter]);
 
-  const columns: ColumnsType<PostingHistoryRecord> = [
+  const columns: ColumnsType<any> = [
     {
       title: 'Posting Date',
-      dataIndex: 'posting_date',
-      key: 'posting_date',
+      dataIndex: 'postingDate',
+      key: 'postingDate',
       width: 140,
-      sorter: (a, b) => dayjs(a.posting_date).unix() - dayjs(b.posting_date).unix(),
-      render: (v: string) => <Text strong>{dayjs(v).format('DD-MMM-YYYY')}</Text>,
+      render: (v: string) => (
+        <Text strong>{dayjs(v).format('DD-MMM-YYYY HH:mm')}</Text>
+      ),
+      sorter: true,
     },
     {
       title: 'Reference Type',
-      dataIndex: 'reference_type',
-      key: 'reference_type',
-      width: 130,
-      render: (v: ReferenceType) => (
-        <Tag color={v === 'PURCHASE' ? 'blue' : 'purple'} style={{ fontWeight: 600 }}>
+      dataIndex: 'referenceType',
+      key: 'referenceType',
+      width: 140,
+      render: (v: string) => (
+        <Tag color={v?.includes('PURCHASE') ? 'blue' : 'purple'} style={{ fontWeight: 600 }}>
           {v}
         </Tag>
       ),
     },
     {
       title: 'Reference No',
-      dataIndex: 'reference_no',
-      key: 'reference_no',
+      dataIndex: 'referenceNumber',
+      key: 'referenceNumber',
       width: 160,
-      render: (v: string) => <Text code style={{ fontSize: 12 }}>{v}</Text>,
+      render: (v: string) => <Text code>{v || '—'}</Text>,
     },
     {
       title: 'Voucher Number',
-      dataIndex: 'voucher_number',
-      key: 'voucher_number',
+      dataIndex: 'voucherNumber',
+      key: 'voucherNumber',
       width: 160,
-      render: (v: string) =>
-        v ? (
-          <Text code style={{ color: '#1677ff' }}>{v}</Text>
-        ) : (
-          <Text type="secondary">—</Text>
-        ),
+      render: (v: string) => (v ? <Text code style={{ color: '#1677ff' }}>{v}</Text> : '—'),
     },
     {
-      title: 'Journal Number',
-      dataIndex: 'journal_number',
-      key: 'journal_number',
-      width: 160,
-      render: (v: string) =>
-        v ? <Text code>{v}</Text> : <Text type="secondary">—</Text>,
+      title: 'Journal ID',
+      dataIndex: 'journalId',
+      key: 'journalId',
+      width: 100,
+      render: (v: number) => <Text code>#{v}</Text>,
     },
     {
       title: 'Posted By',
-      dataIndex: 'posted_by',
-      key: 'posted_by',
-      width: 130,
-      render: (v: string) => <Text type="secondary">{v}</Text>,
-    },
-    {
-      title: 'Duration',
-      dataIndex: 'duration_ms',
-      key: 'duration_ms',
-      width: 100,
-      align: 'right',
-      render: (v: number) =>
-        v != null ? (
-          <Text type="secondary" style={{ fontFamily: 'monospace' }}>
-            {v < 1000 ? `${v}ms` : `${(v / 1000).toFixed(2)}s`}
-          </Text>
-        ) : (
-          <Text type="secondary">—</Text>
-        ),
+      dataIndex: 'postedBy',
+      key: 'postedBy',
+      width: 120,
+      render: (v: any) => v || '—',
     },
     {
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
-      width: 120,
-      render: (v: any) => postingStatusTag(v),
+      width: 100,
+      render: (v: string) => postingStatusTag(v),
+    },
+    {
+      title: 'Balanced',
+      dataIndex: 'balanced',
+      key: 'balanced',
+      width: 90,
+      render: (balanced: boolean) => (
+        <Tag color={balanced ? 'success' : 'error'}>
+          {balanced ? 'Balanced' : 'Unbalanced'}
+        </Tag>
+      ),
     },
     {
       title: 'Action',
       key: 'action',
       fixed: 'right',
-      width: 160,
-      render: (_: any, row: PostingHistoryRecord) => (
+      width: 140,
+      render: (_: any, row: any) => (
         <Space size={4}>
           <Tooltip title="View Posting Details">
             <Button
               size="small"
               icon={<EyeOutlined />}
-              onClick={() => onViewDetails(row.posting_id, row.reference_type)}
+              onClick={() => onViewDetails(row.journalId, row.referenceType as ReferenceType)}
             >
-              View Posting
+              View
             </Button>
-          </Tooltip>
-          <Tooltip title="View Voucher">
-            <Button size="small" icon={<FileTextOutlined />} />
           </Tooltip>
         </Space>
       ),
@@ -189,11 +182,12 @@ const PostingHistoryTable: React.FC<PostingHistoryTableProps> = ({
               value={typeFilter}
               onChange={setTypeFilter}
               allowClear
-              style={{ width: 160 }}
+              style={{ width: 180 }}
               size="small"
             >
-              <Option value="PURCHASE">Purchase</Option>
+              <Option value="PURCHASE_INVOICE">Purchase Invoice</Option>
               <Option value="SALES">Sales</Option>
+              <Option value="CUSTOMER_PAYMENT">Customer Payment</Option>
             </Select>
           </Col>
           <Col>
@@ -201,10 +195,8 @@ const PostingHistoryTable: React.FC<PostingHistoryTableProps> = ({
               size="small"
               format="DD-MMM-YYYY"
               value={dateRange}
-              onChange={(dates) =>
-                setDateRange(dates as [dayjs.Dayjs, dayjs.Dayjs] | null)
-              }
-              style={{ width: 240 }}
+              onChange={(dates) => setDateRange(dates as [dayjs.Dayjs, dayjs.Dayjs] | null)}
+              style={{ width: 260 }}
             />
           </Col>
           <Col style={{ marginLeft: 'auto' }}>
@@ -225,10 +217,10 @@ const PostingHistoryTable: React.FC<PostingHistoryTableProps> = ({
       </div>
 
       <Card size="small" bodyStyle={{ padding: 0 }}>
-        <Table<PostingHistoryRecord>
+        <Table
           columns={columns}
           dataSource={records}
-          rowKey="posting_id"
+          rowKey="journalId"
           loading={loading}
           size="small"
           scroll={{ x: 'max-content' }}
@@ -238,8 +230,7 @@ const PostingHistoryTable: React.FC<PostingHistoryTableProps> = ({
             total,
             showSizeChanger: true,
             pageSizeOptions: ['10', '20', '50', '100'],
-            onChange: (page, pageSize) =>
-              setPagination({ current: page, pageSize: pageSize ?? 20 }),
+            onChange: (page, pageSize) => setPagination({ current: page, pageSize: pageSize ?? 20 }),
             showTotal: (t) => `${t} records`,
           }}
         />

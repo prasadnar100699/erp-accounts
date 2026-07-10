@@ -88,21 +88,72 @@ export const syncPendingSales = (): Promise<BatchSyncResult> =>
     .then((r) => r.data);
 
 // ---------------------------------------------------------------------
-// FULL SYNC + HISTORY
+// FULL SYNC
 // ---------------------------------------------------------------------
 
 export const syncEverything = (): Promise<FullSyncResult> =>
   axios.post(`${BASE}/accounting/sync/full`).then((r) => r.data);
 
-// History / Failed / Details (assuming these are in another controller)
-export const fetchPostingHistory = (params?: any) =>
-  axios.get(`${BASE}/journals`, { params }).then((r) => r.data);
+// ---------------------------------------------------------------------
+// POSTING HISTORY (Updated)
+// ---------------------------------------------------------------------
 
-export const fetchFailedPostings = (params?: any) =>
-  axios.get(`${BASE}/journals`, { params: { ...params, status: 'FAILED' } }).then((r) => r.data);
+/**
+ * Get Paginated Posting History with filters
+ */
+export const fetchPostingHistory = (params: any = {}): Promise<PaginatedResponse<PostingHistoryRecord>> =>
+  axios
+    .get(`${BASE}/accounting/sync/postings`, { params })
+    .then((r) => r.data);
 
-export const fetchPostingDetails = (referenceId: number) =>
-  axios.get(`${BASE}/journals/${referenceId}`).then((r) => r.data);
+/**
+ * Get Single Journal / Posting Details
+ */
+export const fetchPostingDetails = (journalId: number): Promise<PostingDetails> =>
+  axios
+    .get(`${BASE}/accounting/sync/postings/${journalId}`)
+    .then((r) => r.data);
+
+/**
+ * Get Posting Summary Statistics
+ */
+export const fetchPostingSummary = (): Promise<any> =>
+  axios
+    .get(`${BASE}/accounting/sync/postings/summary`)
+    .then((r) => r.data);
+
+/**
+ * Get Voucher by Voucher Number
+ */
+export const fetchVoucherByNumber = (voucherNumber: string): Promise<any> =>
+  axios
+    .get(`${BASE}/accounting/sync/postings/voucher/${voucherNumber}`)
+    .then((r) => r.data);
+
+/**
+ * Get Posting History by Reference (e.g., PURCHASE/123 or SALES/456)
+ */
+export const fetchReferenceHistory = (
+  referenceType: string,
+  referenceId: number
+): Promise<PostingHistoryRecord[]> =>
+  axios
+    .get(`${BASE}/accounting/sync/postings/reference/${referenceType}/${referenceId}`)
+    .then((r) => r.data);
+
+/**
+ * Get Failed Postings (filter history by status=FAILED)
+ */
+export const fetchFailedPostings = (params: any = {}): Promise<PaginatedResponse<FailedPosting>> =>
+  axios
+    .get(`${BASE}/accounting/sync/postings`, {
+      params: { ...params, status: 'FAILED' },
+    })
+    .then((r) => r.data);
+
+// ---------------------------------------------------------------------
+// SALES INVOICE DETAILS (for preview)
+// ---------------------------------------------------------------------
 
 export const fetchSalesInvoiceDetails = (invoiceId: number) =>
   axios.get(`${BASE}/accounting/sync/sales/${invoiceId}/details`).then(r => r.data);

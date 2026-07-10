@@ -413,24 +413,24 @@ const AccountingPostingCenter: React.FC = () => {
         <PostingHistoryTable onViewDetails={openDrawer} refreshTrigger={refreshTrigger} />
       ),
     },
-    {
-      key: 'failed',
-      label: (
-        <Space size={6}>
-          Failed Postings
-          {(statusSummary?.failed_count ?? 0) > 0 && (
-            <Badge
-              count={statusSummary?.failed_count}
-              size="small"
-              style={{ backgroundColor: '#cf1322' }}
-            />
-          )}
-        </Space>
-      ),
-      children: (
-        <FailedPostingTable onViewDetails={openDrawer} refreshTrigger={refreshTrigger} />
-      ),
-    },
+    // {
+    //   key: 'failed',
+    //   label: (
+    //     <Space size={6}>
+    //       Failed Postings
+    //       {(statusSummary?.failed_count ?? 0) > 0 && (
+    //         <Badge
+    //           count={statusSummary?.failed_count}
+    //           size="small"
+    //           style={{ backgroundColor: '#cf1322' }}
+    //         />
+    //       )}
+    //     </Space>
+    //   ),
+    //   children: (
+    //     <FailedPostingTable onViewDetails={openDrawer} refreshTrigger={refreshTrigger} />
+    //   ),
+    // },
   ];
 
   const tabBarExtra = () => {

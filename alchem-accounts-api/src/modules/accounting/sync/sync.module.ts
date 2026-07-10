@@ -6,10 +6,12 @@ import { SyncController } from './controllers/sync.controller';
 import { FullSyncService } from './services/full-sync.service';
 import { SalesSyncService } from './services/sales-sync.service';
 import { PurchaseSyncService } from './services/purchase-sync.service';
+import { PostingHistoryService } from './services/posting-history.service';
 
 import { SalesRepository } from './repositories/sales.repository';
 import { PurchaseRepository } from './repositories/purchase.repository';
 import { ApSyncRepository } from './repositories/ap-sync.repository';
+import { PostingHistoryRepository } from './repositories/posting-history.repository';
 
 import { PostingModule } from '../posting/posting.module';
 
@@ -69,9 +71,11 @@ import { FxDailyRate } from '../fx/entities/fx-daily-rate.entity';
     SalesRepository,
     PurchaseRepository,
     ApSyncRepository,
+    PostingHistoryRepository,
     SalesSyncService,
     PurchaseSyncService,
     FullSyncService,
+    PostingHistoryService,
   ],
 
   exports: [FullSyncService],

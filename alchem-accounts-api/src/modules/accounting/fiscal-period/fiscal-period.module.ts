@@ -9,7 +9,7 @@ import { CompanyFiscalSettings } from './entities/company-fiscal-settings.entity
 
 import { FiscalPeriodService } from './services/fiscal-period.service';
 import { FiscalPeriodRepository } from './repositories/fiscal-period.repository';
-
+import { FiscalPeriodController } from './controllers/fiscal-period.controller';
 @Module({
   imports: [
     TypeOrmModule.forFeature([
@@ -17,6 +17,7 @@ import { FiscalPeriodRepository } from './repositories/fiscal-period.repository'
       CompanyFiscalSettings,
     ]),
   ],
+  controllers: [FiscalPeriodController],
 
   providers: [
     FiscalPeriodRepository,
