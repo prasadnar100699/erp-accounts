@@ -36,6 +36,9 @@ export class PostingEngineService {
     );
 
     const eventExists = await this.eventRepository.exists(eventCode);
+    this.logger.log(
+      `[STEP 1] Event exists = ${eventExists}`,
+    );
     if (!eventExists) {
       throw new BadRequestException(
         `Posting aborted: Target Accounting Event '${eventCode}' is missing or inactive.`,
@@ -43,6 +46,9 @@ export class PostingEngineService {
     }
 
     const existingJournal = await this.validateDuplicate(eventCode, context.reference_id);
+    this.logger.log(
+      `[STEP 2] Duplicate check completed`,
+    );
     if (existingJournal) {
       this.logger.warn(
         `Duplicate operation intercepted. Event '${eventCode}' and Reference ID ${context.reference_id} already contains Journal Entry ID: ${existingJournal.id}.`,
@@ -71,11 +77,20 @@ export class PostingEngineService {
 
       // 2. Persist Structural Voucher Records
       const persistedJournal = await this.saveJournal(queryRunner, journal);
+      this.logger.log(
+        `[STEP 3] Journal saved ID = ${persistedJournal.id}`,
+      );
       await this.saveJournalLines(queryRunner, persistedJournal.id, lines);
+      this.logger.log(
+        `[STEP 4] Journal lines saved`,
+      );
       this.logger.log(`Ledger entry headers and lines created for ID: ${persistedJournal.id}`);
 
       // 3. Process Ledger Post Mutations (Writes GL entries)
       await this.postingService.postJournalWithManager(persistedJournal.id, queryRunner.manager);
+      this.logger.log(
+         `[STEP 5] Starting GL Posting`,
+      );
       this.logger.log(`General Ledger records successfully posted for Journal ID: ${persistedJournal.id}`);
 
       // 4. Post-Posting Database Synchronizations

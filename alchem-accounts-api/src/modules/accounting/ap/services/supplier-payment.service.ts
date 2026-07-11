@@ -79,82 +79,56 @@ export class SupplierPaymentService {
           queryRunner,
         );
 
-        // Verify uniqueness
         const existing = await queryRunner.manager.query(
           `SELECT 1 FROM ap_payments WHERE receipt_no = ? LIMIT 1`,
           [voucherNo]
         );
 
-        if (existing.length === 0) {
-          break; // Unique voucher found
-        }
+        if (existing.length === 0) break;
 
         attempts++;
         console.warn(`[VOUCHER COLLISION] ${voucherNo} already exists. Retrying... (${attempts}/${maxAttempts})`);
       }
 
       if (!voucherNo || attempts >= maxAttempts) {
-        throw new BadRequestException(
-          'Could not generate a unique voucher number after multiple attempts. Please try again.'
-        );
+        throw new BadRequestException('Could not generate a unique voucher number after multiple attempts.');
       }
 
       // === Get Fiscal Period ===
       const fiscalPeriod = await this.fiscalPeriodService.getFiscalPeriodForDate(paymentDate);
       const fiscalPeriodId = fiscalPeriod?.id ?? null;
 
+      // Use camelCase as defined in CreateSupplierVoucherDto
+      const finalBankId = dto.bankId ?? bankConfig.bankId;
+      const finalBankName = dto.bankName ?? bankConfig.bankName;
+
       // === Create Payment Record ===
       const payment = await this.apPaymentRepository.createPayment(
         {
           source_payment_waiting_id: invoice.payment_waiting_id,
-
           supplier_key: invoice.supplier_key ?? dto.supplierKey,
-
           invoice_number: invoice.invoice_number ?? dto.invoiceNumber,
-
-          invoice_date:
-            invoice.invoice_date ?? (dto.invoiceDate ? new Date(dto.invoiceDate) : null),
-
+          invoice_date: invoice.invoice_date ?? (dto.invoiceDate ? new Date(dto.invoiceDate) : null),
           company_key: invoice.company_key ?? dto.companyKey ?? null,
-
           ledger_account_id: bankConfig.ledgerAccountId,
-
           total_amount: invoice.total_amount ?? dto.amount,
-
           amount_need_to_pay: dto.amount,
-
           partial_paid_amount: invoice.partial_paid_amount ?? 0,
-
           credit_amount: invoice.credit_amount ?? 0,
-
-          payment_mode: dto.paymentMode,
-
+          payment_mode: dto.paymentMode ?? (bankConfig?.ledgerAccountId ? 'BANK_TRANSFER' : 'CASH'),
           remark: dto.narration,
-
           cheque_number: dto.chequeNumber,
-
           cheque_date: dto.chequeDate ? new Date(dto.chequeDate) : null,
-
           dd_number: dto.ddNumber,
-
           dd_issue_date: dto.ddIssueDate ? new Date(dto.ddIssueDate) : null,
-
           upi_id: dto.upiId,
-
           upi_transaction_id: dto.upiTransactionId,
-
           bank_reference: dto.bankReference,
-
           payment_status: 'PAYMENT_CREATED',
-
-          bank_id: bankConfig.bankId,
-
-          bank_name: bankConfig.bankName,
-
-          receipt_no: voucherNo!,           // Non-null assertion (safe after check)
-
+          bank_id: finalBankId,
+          bank_name: finalBankName,
+          receipt_no: voucherNo!,
           fiscal_period_id: fiscalPeriodId,
-
           created_by: currentUser?.id ?? null,
         },
         queryRunner.manager,
@@ -167,12 +141,41 @@ export class SupplierPaymentService {
 
       const sourceInvoiceId = (invoice as any).source_invoice_id ?? invoice.payment_waiting_id;
 
-      await this.apInvoiceStateRepository.updatePaymentStatus(
+      const existing = await this.apInvoiceStateRepository.findBySourceInvoiceId(
         sourceInvoiceId,
-        'PAYMENT_CREATED',
-        paymentDate,
         queryRunner.manager,
       );
+
+      if (existing) {
+        await this.apInvoiceStateRepository.updateState(
+          existing.id,
+          {
+            status: 'PAYMENT_CREATED',
+            payment_date: paymentDate,
+            outstanding_amount: Number(dto.amount),
+            updated_at: new Date(),
+          },
+          queryRunner.manager,
+        );
+      } else {
+        await this.apInvoiceStateRepository.createState(
+          {
+            source_invoice_id: sourceInvoiceId,
+            supplier_key: invoice.supplier_key ?? dto.supplierKey,
+            invoice_number: invoice.invoice_number ?? dto.invoiceNumber ?? undefined,
+            invoice_date: invoice.invoice_date ?? (dto.invoiceDate ? new Date(dto.invoiceDate) : undefined),
+            currency_code: dto.currency ?? 'USD',
+            total_amount: Number(dto.amount),
+            outstanding_amount: Number(dto.amount),
+            exchange_rate: 1,
+            invoice_fx_rate: 1,
+            company_key: invoice.company_key ?? dto.companyKey ?? undefined,
+            status: 'PAYMENT_CREATED',
+            is_closed: 'N',
+          },
+          queryRunner.manager,
+        );
+      }
 
       // === Audit Log ===
       await this.apAuditRepository.logAction(
@@ -256,6 +259,50 @@ export class SupplierPaymentService {
       const completedAt = new Date();
       const oldStatus = payment.payment_status ?? 'READY_FOR_PAYMENT';
 
+      // Get payment FX rate based on payment date
+      // Resolve invoice state first
+      const invoiceState = payment.source_payment_waiting_id
+        ? await this.apInvoiceStateRepository.findBySourceInvoiceId(
+            payment.source_payment_waiting_id,
+            queryRunner.manager,
+          )
+        : null;
+
+      const paymentCurrency =
+        invoiceState?.currency_code ??
+        payment.currency ??
+        'BIF';
+
+      // Payment FX rate (payment date).
+      // If no FX rate exists for this currency/date, persist NULL instead of failing the payment.
+      let paymentFxRate: number | null = 1;
+
+      if (paymentCurrency.toUpperCase() !== 'BIF') {
+        const rate = await this.dataSource.query(
+          `
+          SELECT exchange_rate
+          FROM fx_daily_rates
+          WHERE currency_code = ?
+            AND rate_date = DATE(?)
+          ORDER BY rate_id DESC
+          LIMIT 1
+          `,
+          [
+            paymentCurrency,
+            completedAt,
+          ],
+        );
+
+        if (!rate.length) {
+          console.warn(
+            `[SUPPLIER_PAYMENT] No FX rate found for ${paymentCurrency} on ${completedAt.toISOString().substring(0, 10)}. Persisting null exchange rate.`,
+          );
+          paymentFxRate = null;
+        } else {
+          paymentFxRate = Number(rate[0].exchange_rate);
+        }
+      }
+
       await this.apPaymentRepository.completePayment(
         paymentId,
         {
@@ -272,9 +319,10 @@ export class SupplierPaymentService {
       if (payment.source_payment_waiting_id) {
         await this.paymentWaitingRepository.markPaid(payment.source_payment_waiting_id, queryRunner.manager);
         await this.apInvoiceStateRepository.markClosed(
-          payment.source_payment_waiting_id,
-          completedAt,
-          queryRunner.manager,
+            payment.source_payment_waiting_id,
+            completedAt,
+            paymentFxRate,
+            queryRunner.manager,
         );
       }
 
@@ -299,26 +347,45 @@ export class SupplierPaymentService {
       const postingContext: PostingContext = {
         reference_id: payment.id,
         reference_no: referenceNoForPosting,
+
         supplier_key: supplierKeyForPosting,
         company_key: companyKeyForPosting,
         company_id: companyIdForPosting,
+
         amount: amountForPosting,
         total_amount: totalAmountForPosting,
+
         payment_mode: payment.payment_mode ?? 'BANK',
+
         bank_id: payment.bank_id ?? undefined,
         debit_account_id: payment.ledger_account_id ?? undefined,
+
         fiscal_period_id: fiscalPeriodIdForPosting,
+
         narration: narrationForPosting,
-        currency: 'USD',
-      };
 
-      try {
-        await this.eventPostingService.postEvent('SUPPLIER_PAYMENT', postingContext, queryRunner);
-      } catch (postingError) {
-        console.warn('[SUPPLIER_PAYMENT_POSTING_FAILED]', postingError);
-      }
+        currency: paymentCurrency,
+        exchange_rate: paymentFxRate ?? undefined,
 
-      await queryRunner.commitTransaction();
+        date: completedAt,
+    };
+
+    try {
+      await this.eventPostingService.postEvent(
+        'SUPPLIER_PAYMENT',
+        postingContext,
+        queryRunner,
+      );
+    } catch (error) {
+      console.error(
+        '[SUPPLIER_PAYMENT_POSTING_FAILED]',
+        error,
+      );
+
+      throw error;
+    }
+
+    await queryRunner.commitTransaction();
 
       return {
         success: true,

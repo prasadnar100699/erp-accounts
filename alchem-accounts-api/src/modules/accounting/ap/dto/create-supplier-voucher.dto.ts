@@ -28,8 +28,9 @@ export class CreateSupplierVoucherDto {
   invoiceNumber!: string;
 
   @Expose({ name: 'payment_mode' })
+  @IsOptional()
   @IsString()
-  paymentMode!: string;
+  paymentMode?: string;
 
   @IsNumber()
   amount!: number;

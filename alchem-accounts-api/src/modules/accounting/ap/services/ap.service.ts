@@ -446,70 +446,59 @@ export class ApService {
 
     try {
       const waitingId = dto.waitingId ?? dto.waiting_id;
-
       if (!waitingId) {
         throw new BadRequestException('waiting_id is required');
       }
 
       const rows = await this.purchaseDataSource.manager.query(
-        `
-        SELECT *
-        FROM payment_waiting_list
-        WHERE payment_waiting_id = ?
-        LIMIT 1
-        `,
-        [waitingId],
+        `SELECT * FROM payment_waiting_list WHERE payment_waiting_id = ? LIMIT 1`,
+        [waitingId]
       );
 
       if (!rows.length) {
-        throw new NotFoundException(
-          `Payment waiting record ${waitingId} not found`,
-        );
+        throw new NotFoundException(`Payment waiting record ${waitingId} not found`);
       }
 
       const invoice = rows[0];
 
-      if (
-        invoice.payment_status &&
-        invoice.payment_status !== 'READY_FOR_PAYMENT'
-      ) {
-        throw new BadRequestException(
-          `Invoice is already ${invoice.payment_status}`,
-        );
+      if (invoice.payment_status && invoice.payment_status !== 'READY_FOR_PAYMENT') {
+        throw new BadRequestException(`Invoice is already ${invoice.payment_status}`);
       }
 
-      if (!invoice.bank_key) {
-        throw new BadRequestException(
-          'Bank is not assigned to this invoice.',
-        );
+      // === Support on-the-fly bank assignment ===
+      let effectiveBankKey = invoice.bank_key;
+      if (!effectiveBankKey) {
+        effectiveBankKey = dto.bankId ?? dto.bank_id;
       }
 
-      const config =
-        await this.bankConfigurationService.getBankConfiguration(
-          invoice.bank_key,
+      if (!effectiveBankKey) {
+        throw new BadRequestException('Bank is not assigned to this invoice. Please assign a bank.');
+      }
+
+      // Update invoice with bank if it was missing
+      if (!invoice.bank_key && effectiveBankKey) {
+        await this.purchaseDataSource.manager.query(
+          `UPDATE payment_waiting_list SET bank_key = ? WHERE payment_waiting_id = ?`,
+          [effectiveBankKey, waitingId]
         );
+        this.logger.log(`Assigned bank ${effectiveBankKey} to invoice ${waitingId}`);
+      }
+
+      const config = await this.bankConfigurationService.getBankConfiguration(effectiveBankKey);
 
       if (!config) {
-        throw new BadRequestException(
-          'Bank configuration not found.',
-        );
+        throw new BadRequestException('Bank configuration not found.');
       }
 
       if (!config.hasLedgerMapping) {
-        throw new BadRequestException(
-          'Bank ledger mapping is missing.',
-        );
+        throw new BadRequestException('Bank ledger mapping is missing.');
       }
 
       if (!config.hasSlipTemplate) {
-        throw new BadRequestException(
-          'Bank slip template is missing.',
-        );
+        throw new BadRequestException('Bank slip template is missing.');
       }
 
-      this.logger.log(
-        `Bank Configuration Loaded :: ${config.bankName}`,
-      );
+      this.logger.log(`Bank Configuration Loaded :: ${config.bankName}`);
 
       const result = dto.isInternational
         ? await this.supplierPaymentService.createInternationalPayment(
@@ -531,11 +520,7 @@ export class ApService {
         data: result,
       };
     } catch (error) {
-      this.logger.error(
-        'Failed to create supplier payment voucher',
-        error.stack,
-      );
-
+      this.logger.error('Failed to create supplier payment voucher', error.stack);
       throw error;
     }
   }

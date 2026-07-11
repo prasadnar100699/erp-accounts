@@ -1,5 +1,5 @@
 // src/modules/accounting/voucher/services/voucher-number.service.ts
-import { Injectable } from '@nestjs/common';
+import { Injectable, BadRequestException } from '@nestjs/common';
 import { EntityManager, QueryRunner, Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 
@@ -14,10 +14,23 @@ export class VoucherNumberService {
 
   async generateVoucherNumber(
     voucherType: string,
-    voucherDate: Date,
+    voucherDate: Date | string,
     qr?: QueryRunner,
   ): Promise<string> {
-    const manager: EntityManager = qr ? qr.manager : this.journalRepo.manager;
+
+    if (!(voucherDate instanceof Date)) {
+      voucherDate = new Date(voucherDate);
+    }
+
+    if (isNaN(voucherDate.getTime())) {
+      throw new BadRequestException(
+        `Invalid voucher date: ${voucherDate}`,
+      );
+    }
+
+    const manager: EntityManager = qr
+      ? qr.manager
+      : this.journalRepo.manager;
 
     const prefix = this.getPrefix(voucherType);
     const year = voucherDate.getFullYear();

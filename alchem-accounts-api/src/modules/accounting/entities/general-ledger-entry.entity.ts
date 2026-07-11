@@ -1,4 +1,4 @@
-// src/modules/accounting/general-ledger/entities/general-ledger-entry.entity.ts
+// src/modules/accounting/entities/general-ledger-entry.entity.ts
 import {
   Entity,
   PrimaryGeneratedColumn,
@@ -25,8 +25,11 @@ export class GeneralLedgerEntry {
   @Column({ type: 'decimal', precision: 15, scale: 2, default: 0 })
   credit: number;
 
-  @Column({ name: 'posting_date', type: 'datetime' })
-  posting_date: string;
+  @Column({
+    name: 'posting_date',
+    type: 'datetime',
+  })
+  posting_date: Date;
 
   @Column({ name: 'fiscal_period_id', type: 'int', nullable: true })
   fiscal_period_id: number | null;

@@ -89,7 +89,7 @@ interface BankSlipTemplate {
   slip_module: string;
   template_no: number;
   template_uid: string;
-  bank_id: number | null;
+  bank_id: number | null; // NOTE: this is company_bank_details_key (unique account id), NOT bank_master.bank_key
 }
 
 interface BankMaster {
@@ -480,26 +480,17 @@ const CompanyBanksSettings: React.FC = () => {
   }, [editLedgerMode]);
 
   const fetchBankSlipTemplates = async () => {
-    try {
-      const attemptNewRoute = await fetch(`${apiBase}/banks/bank-slip-templates`, { headers: authHeader() });
-      if (attemptNewRoute.ok) {
-        return attemptNewRoute.json();
-      }
-      if (attemptNewRoute.status === 404) {
-        const fallback = await fetch(`${apiBase}/bank-slip-templates`, { headers: authHeader() });
-        if (fallback.ok) {
-          return fallback.json();
-        }
-      }
-    } catch (err) {
-      console.warn('Primary bank slip templates route failed, trying fallback', err);
+    // Canonical route — see BankSlipController in bank-slip.module
+    // (@Controller() @Get('bank-slip-templates')).
+    // IMPORTANT: do NOT call `${apiBase}/bank-slip/bank-slip-templates` —
+    // that path is swallowed by the unrelated
+    // `@Controller('bank-slip') @Get(':paymentId')` route in the bank
+    // module, which tries to ParseIntPipe "bank-slip-templates" as a
+    // number and throws "Validation failed (numeric string is expected)".
+    const res = await fetch(`${apiBase}/bank-slip-templates`, { headers: authHeader() });
+    if (res.ok) {
+      return res.json();
     }
-
-    const fallback = await fetch(`${apiBase}/bank-slip-templates`, { headers: authHeader() });
-    if (fallback.ok) {
-      return fallback.json();
-    }
-
     throw new Error('Failed to load bank slip templates');
   };
 
@@ -1241,7 +1232,10 @@ const CompanyBanksSettings: React.FC = () => {
                         <Checkbox.Group className="w-full">
                           <div className="space-y-1.5">
                             {templates.map(tpl => {
-                              const assignedBank = banks.find(b => b.bank_key === tpl.bank_id || b.bank_id === tpl.bank_id);
+                              // templates[].bank_id stores company_bank_details_key (the unique
+                              // company bank account id), NOT bank_master.bank_key — so match
+                              // against banks[].bank_id only.
+                              const assignedBank = banks.find(b => b.bank_id === tpl.bank_id);
                               return (
                                 <div key={tpl.id}
                                   className="flex items-center justify-between bg-white border border-gray-200 rounded px-2.5 py-1.5 hover:border-blue-300 transition-colors">
@@ -1317,7 +1311,9 @@ const CompanyBanksSettings: React.FC = () => {
             <BankOutlined style={{ fontSize: 56 }} className="text-slate-300 mb-4 block" />
             <div className="text-lg font-semibold text-slate-700 mb-2">No Company Bank Accounts Configured</div>
             <div className="text-sm text-slate-500 mb-6">
-              Create a company bank account and configure ledger mapping to enable supplier payments.
+              {bankMasters.length > 0
+                ? "No bank accounts were returned by the API, even though bank master data exists. If you've already added accounts, this usually means the /banks endpoint is filtering them out on the backend."
+                : 'Create a company bank account and configure ledger mapping to enable supplier payments.'}
             </div>
             <Button type="primary" size="large" icon={<PlusOutlined />} onClick={handleOpenAdd}>
               Add First Bank Account
@@ -1538,9 +1534,9 @@ const CompanyBanksSettings: React.FC = () => {
               </div>
 
               {(() => {
-                const assigned = templates.filter(
-                  t => t.bank_id === viewBank.bank_id || t.bank_id === viewBank.bank_key
-                );
+                // templates[].bank_id stores company_bank_details_key, matching
+                // viewBank.bank_id — bank_key must NOT be used here.
+                const assigned = templates.filter(t => t.bank_id === viewBank.bank_id);
                 return assigned.length > 0 ? (
                   <div>
                     <div className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">

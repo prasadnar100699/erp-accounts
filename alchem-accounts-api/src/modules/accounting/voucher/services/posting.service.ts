@@ -1,5 +1,5 @@
 // src/modules/accounting/voucher/services/posting.service.ts
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException, Logger  } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 
 import { JournalEntry } from '../../entities/journal-entry.entity';
@@ -17,6 +17,7 @@ interface PostJournalResult {
 
 @Injectable()
 export class PostingService {
+  private readonly logger = new Logger(PostingService.name);
   constructor(private readonly dataSource: DataSource) {}
 
   /**
@@ -83,10 +84,18 @@ export class PostingService {
       };
     }
 
+    this.logger.log(
+      `Posting Journal ${journal.id}`,
+    );
+
     const lines = await lineRepo.find({ where: { journal_id: journal.id } });
     if (!lines || lines.length === 0) {
       throw new BadRequestException(`Journal ${journalId} has no lines`);
     }
+
+    this.logger.log(
+      `Loaded ${lines.length} journal lines`,
+    );
 
     let totalDebit = 0;
     let totalCredit = 0;
@@ -105,11 +114,23 @@ export class PostingService {
         );
       }
     }
+    
+    const diff = Math.abs(totalDebit - totalCredit);
 
-    const skipBalanceCheck = ['SUPPLIER_INVOICE', 'SALES_INVOICE'].includes(journal.reference_type || '');
-    if (!skipBalanceCheck && Math.abs(totalDebit - totalCredit) > 0.01) {
-      throw new BadRequestException(`Unbalanced journal ${journalId}: Debit ${totalDebit} ≠ Credit ${totalCredit}`);
+    if (
+        !['PURCHASE_INVOICE', 'SALES_INVOICE'].includes(
+            String(journal.reference_type).toUpperCase(),
+        ) &&
+        diff > 0.01
+    ) {
+        throw new BadRequestException(
+            `Unbalanced journal ${journalId}. Debit=${totalDebit} Credit=${totalCredit}`,
+        );
     }
+
+    this.logger.log(
+        `Journal ${journalId} validated. Dr=${totalDebit} Cr=${totalCredit}`,
+    );
 
     let glCount = 0;
     const postingDate = new Date();
@@ -120,20 +141,46 @@ export class PostingService {
 
       if (debit > 0 || credit > 0) {
         const gl = glRepo.create({
-          posting_date: postingDate.toISOString(),
+          posting_date: postingDate,
+
           account_id: line.account_id,
+
           debit,
           credit,
+
           description: line.line_description || journal.description,
-          reference_type: journal.reference_type || 'MANUAL',
+
+          reference_type: journal.reference_type,
           reference_id: journal.reference_id,
-          reference_number: `JRN-${String(journal.id).padStart(6, '0')}`,
+          reference_number: `JRN-${String(journal.id).padStart(6,'0')}`,
+
           journal_entry_id: journal.id,
-          posted_by: userId || null,
+
+          company_id: journal.company_id,
+          branch_id: journal.branch_id,
+          currency: journal.currency,
+          exchange_rate: journal.exchange_rate,
+
           fiscal_period_id: journal.fiscal_period_id,
-        });
+
+          posted_by: userId,
+      });
+
+      this.logger.log(
+        `Saving GL
+
+      Account=${line.account_id}
+
+      Debit=${debit}
+
+      Credit=${credit}`,
+      );
 
         await glRepo.save(gl);
+
+        this.logger.log(
+          `GL Saved`,
+        );
         glCount += 1;
       }
     }

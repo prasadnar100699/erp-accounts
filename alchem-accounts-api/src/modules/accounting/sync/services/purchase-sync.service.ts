@@ -92,7 +92,12 @@ export class PurchaseSyncService {
     const supplierKey = Number(invoice.supplier_key);
     const companyKeyStr = invoice.company_key != null ? String(invoice.company_key) : '1';
     const companyId = Number(invoice.company_key) || 1;
-    const invoiceDate = invoice.invoice_date ?? new Date();
+    const invoiceDate =
+      invoice.invoice_date instanceof Date
+        ? invoice.invoice_date
+        : invoice.invoice_date
+          ? new Date(invoice.invoice_date)
+          : new Date();
     const invoiceNo = invoice.invoice_number ?? `INV-${invoice.commercial_invoice_key}`;
 
     await this.supplierLedgerService.ensureSupplierLedger(supplierKey, companyId);

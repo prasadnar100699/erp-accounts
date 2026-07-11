@@ -21,23 +21,16 @@ import api from '@/lib/api';
 
 const { TextArea } = Input;
 
-interface Ledger {
-  id: number;
-  code: string;
-  name: string;
-  type: string;
-  balance: number;
+// Shape returned by GET /ar/banks/mapped?fiscal_period_id={id}
+interface MappedBank {
+  bank_id: number;
+  bank_name: string;
+  swift_code: string | null;
+  ledger_account_id: number;
+  ledger_code: string;
+  ledger_name: string;
   currency: string;
-  allow_posting: boolean;
-  is_group: boolean;
-  bank_id?: number;
-  bank_name?: string;
-}
-
-interface PaymentMode {
-  id: number;
-  name: string;
-  description?: string;
+  balance: number;
 }
 
 interface SupplierPaymentData {
@@ -57,6 +50,7 @@ interface SupplierPaymentData {
   ledger_account_id?: number;
   ledger_name?: string;
   ledger_code?: string;
+  fiscal_period_id?: number;
 
   bank_mapping_exists?: boolean;
   slip_template_exists?: boolean;
@@ -69,23 +63,6 @@ interface Props {
   paymentData: SupplierPaymentData | null;
 }
 
-const formatBalance = (
-  balance: number,
-  currency: string
-) => {
-  const absValue =
-    Math.abs(balance);
-
-  return `${
-    balance < 0 ? '-' : ''
-  }${currency} ${absValue.toLocaleString(
-    'en-IN',
-    {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }
-  )}`;
-};
 const AddPaymentModal: React.FC<Props> = ({
   open,
   onClose,
@@ -94,212 +71,153 @@ const AddPaymentModal: React.FC<Props> = ({
 }) => {
   const [form] = Form.useForm();
 
-  const [paymentModes, setPaymentModes] = useState<PaymentMode[]>([]);
-
-  // Watch form values
-  const selectedMode = Form.useWatch('mode', form);
-  const selectedDate = Form.useWatch('date', form);
-
   const isInternational = paymentData?.supplier_category === 'INTERNATIONAL';
 
-  // Fetch Cash & Bank Ledgers (Chart of Accounts)
-  // NOTE: endpoint/shape below is inferred from the `Ledger` interface and the
-  // existing `/payment-modes` query pattern in this file. Adjust the URL and
-  // any query params to match your actual backend route for cash/bank ledgers.
-  const ledgersLoading = false;
-  const coaError = null;
+  const hasNoBankAssigned =
+    !paymentData?.bank_key &&
+    (!paymentData?.bank_name || paymentData.bank_name === 'N/A');
 
-  const cashBankLedgers: Ledger[] = useMemo(() => {
-    if (
-      !paymentData?.ledger_account_id ||
-      !paymentData?.ledger_name
-    ) {
-      return [];
-    }
-
-    return [
-      {
-        id: paymentData.ledger_account_id,
-        code: paymentData.ledger_code || '',
-        name: paymentData.ledger_name,
-        type: 'BANK',
-        balance: 0,
-        currency: paymentData.currency || 'USD',
-        allow_posting: true,
-        is_group: false,
-        bank_id: Number(paymentData.bank_key),
-        bank_name: paymentData.bank_name,
-      },
-    ];
-  }, [paymentData]);
-
-  // Only postable, non-group ledgers are selectable as a "from" account.
-  // For international payments, only Bank ledgers are valid (no cash wires).
-
-  const selectedAccountObj =
-    cashBankLedgers.length > 0
-      ? cashBankLedgers[0]
-      : null;
-
-  const isSelectedAccountCash = useMemo(() => {
-    if (!selectedAccountObj) return false;
-    return (
-      selectedAccountObj.type?.toLowerCase().includes('cash') ||
-      selectedAccountObj.name?.toLowerCase().includes('cash')
-    );
-  }, [selectedAccountObj]);
-
-  // Fetch Payment Modes - ONLY for Domestic
-  const { data: modesData, isLoading: modesLoading } = useQuery({
-    queryKey: ['payment-modes'],
-    queryFn: async () => {
-      const res = await api.get('/payment-modes');
-      return res.data || [];
-    },
-    enabled: open && !isInternational,
-  });
+  // The ledger_account_id the user picked in the "Account (From)" field
+  // when the invoice itself has no bank assigned.
+  const [selectedAccountId, setSelectedAccountId] = useState<number | null>(null);
 
   useEffect(() => {
-    if (modesData) setPaymentModes(modesData);
-  }, [modesData]);
-
-  useEffect(() => {
-    if (
-      open &&
-      paymentData?.ledger_account_id
-    ) {
-      form.setFieldValue(
-        'accountId',
-        paymentData.ledger_account_id
-      );
+    if (open) {
+      setSelectedAccountId(null);
     }
   }, [open, paymentData]);
 
-  // Available payment modes based on account selection
-  const availablePaymentModes = useMemo(() => {
-    if (isInternational) return [];
-    if (isSelectedAccountCash) {
-      return paymentModes.filter((m) => m.name.toLowerCase().includes('cash'));
+  const fiscalPeriodId = paymentData?.fiscal_period_id ?? 1;
+
+  const {
+    data: mappedBanksData,
+    isLoading: banksLoading,
+    isError: banksError,
+  } = useQuery<MappedBank[]>({
+    queryKey: ['ar-banks-mapped', fiscalPeriodId],
+    queryFn: async () => {
+      const res = await api.get('/ar/banks/mapped', {
+        params: { fiscal_period_id: fiscalPeriodId },
+      });
+      return res.data || [];
+    },
+    enabled: open && hasNoBankAssigned,
+  });
+
+  const banks: MappedBank[] = mappedBanksData || [];
+
+  const canProceed = !hasNoBankAssigned || selectedAccountId !== null;
+
+  const selectedDate = Form.useWatch('date', form);
+
+  // The account actually being credited — either the bank already assigned
+  // to the invoice, or the one the user picked in the Account (From) field.
+  const selectedAccountObj: MappedBank | null = useMemo(() => {
+    if (hasNoBankAssigned) {
+      if (!selectedAccountId) return null;
+      return banks.find((b) => Number(b.ledger_account_id) === selectedAccountId) || null;
     }
-    return paymentModes.filter((m) => !m.name.toLowerCase().includes('cash'));
-  }, [paymentModes, isSelectedAccountCash, isInternational]);
+
+    if (!paymentData?.ledger_account_id || !paymentData?.ledger_name) {
+      return null;
+    }
+
+    return {
+      bank_id: Number(paymentData.bank_key),
+      bank_name: paymentData.bank_name || '',
+      swift_code: null,
+      ledger_account_id: paymentData.ledger_account_id,
+      ledger_code: paymentData.ledger_code || '',
+      ledger_name: paymentData.ledger_name,
+      currency: paymentData.currency || 'INR',
+      balance: 0,
+    };
+  }, [hasNoBankAssigned, selectedAccountId, banks, paymentData]);
+
+  useEffect(() => {
+    if (open && paymentData?.ledger_account_id) {
+      form.setFieldValue('accountId', paymentData.ledger_account_id);
+    }
+  }, [open, paymentData]);
 
   // Auto-fill initial values
   useEffect(() => {
     if (!open || !paymentData) return;
 
-    const defaultMode = isInternational
-      ? 'NEFT/RTGS'
-      : isSelectedAccountCash
-      ? 'Cash'
-      : paymentModes[0]?.name || 'Cash';
-
     form.setFieldsValue({
       date: dayjs(),
       amount: paymentData.remaining_amount,
       narration: `Being amount paid towards ${paymentData.supplier_name} - Invoice ${paymentData.invoice_number}`,
-      mode: defaultMode,
     });
-  }, [open, paymentData, isInternational, paymentModes, isSelectedAccountCash]);
+  }, [open, paymentData]);
 
   const voucherNumber = useMemo(() => {
     if (!selectedDate) return 'PV/YYYY/XXXX';
     return `PV/${dayjs(selectedDate).format('YYYY')}/XXXX`;
   }, [selectedDate]);
 
-  // Payment mode type detection
-  const modeLower = (selectedMode || '').toLowerCase().trim();
-
-  const isCashLike = modeLower === 'cash' || modeLower === 'by cash';
-  const isChequeLike = modeLower.includes('cheque') || modeLower.includes('check') || modeLower.includes('chq');
-  const isDDLike = modeLower.includes('demand draft') || modeLower === 'dd';
-  const isUPILike = modeLower === 'upi' || modeLower.includes('upi');
-  const isBankTransferLike =
-    modeLower.includes('bank transfer') ||
-    modeLower === 'neft' ||
-    modeLower === 'rtgs' ||
-    modeLower === 'imps' ||
-    modeLower.includes('transfer');
-
   const createMutation = useMutation({
     mutationFn: async (values: any) => {
       const waitingId =
-        paymentData?.payment_waiting_id ||
-        paymentData?.id ||
-        paymentData?.waiting_id;
+        paymentData?.payment_waiting_id || paymentData?.id || paymentData?.waiting_id;
 
       if (!waitingId) {
         throw new Error('waiting_id is missing from paymentData');
       }
 
-
-      // For international: use selected account's mapped bank_id/bank_name if available
-      let bank_id: number | undefined = undefined;
-      let bank_name: string | undefined = undefined;
-      if (isInternational && selectedAccountObj) {
-        bank_id = selectedAccountObj.bank_id;
-        bank_name = selectedAccountObj.bank_name;
-      } else {
-        bank_id = paymentData?.bank_key ? Number(paymentData.bank_key) : undefined;
-        bank_name = paymentData?.bank_name || undefined;
+      if (hasNoBankAssigned && !selectedAccountObj) {
+        throw new Error('Please assign a bank to this invoice before proceeding');
       }
+
+      const bank_id = selectedAccountObj?.bank_id;
+      const bank_name = selectedAccountObj?.bank_name;
+      const account_id = selectedAccountObj?.ledger_account_id ?? paymentData?.ledger_account_id;
 
       const payload: any = {
         waiting_id: Number(waitingId),
         supplier_key: paymentData?.supplier_key || paymentData?.supplier_id,
         supplier_id: paymentData?.supplier_id,
         invoice_number: paymentData?.invoice_number,
-        account_id: paymentData?.ledger_account_id,
-        payment_mode: values.mode || (isInternational ? 'BANK_TRANSFER' : 'Cash'),
+        account_id,
         amount: Number(values.amount || 0),
         narration: values.narration,
         is_international: isInternational,
         company_id: 1,
         branch_id: 1,
-        currency: paymentData?.currency || 'INR',
+        currency: selectedAccountObj?.currency || paymentData?.currency || 'INR',
         date: values.date?.format('YYYY-MM-DD'),
 
         // Bank information
         bank_id,
         bank_name,
-
-        // Mode-specific fields
-        bank_reference: values.referenceNo || values.instrumentNo || undefined,
-        cheque_number: isChequeLike ? values.chequeNo : undefined,
-        cheque_date: isChequeLike ? values.chequeDate?.format('YYYY-MM-DD') : undefined,
-        dd_number: isDDLike ? values.ddNo : undefined,
-        dd_issue_date: isDDLike ? values.ddDate?.format('YYYY-MM-DD') : undefined,
-        upi_id: isUPILike ? values.upiId : undefined,
-        upi_transaction_id: isUPILike ? values.upiTransactionId : undefined,
       };
 
       const res = await api.post('/ap/supplier-payments/create-voucher', payload);
       return res.data;
     },
     onSuccess: (data) => {
-      message.success(`Payment Voucher ${data.voucher_number} created using ledger ${selectedAccountObj?.name}`);
+      message.success(
+        `Payment Voucher ${data.voucher_number} created using ledger ${selectedAccountObj?.ledger_name}`
+      );
       form.resetFields();
+      setSelectedAccountId(null);
       onSuccess?.();
       onClose();
     },
     onError: (err: any) => {
-      const detail = err?.response?.data?.detail || '';
+      const detail = err?.response?.data?.detail || err?.message || '';
 
-      if (
-        detail.includes('No bank assigned to invoice')
-      ) {
+      if (detail.includes('assign a bank') || detail.includes('No bank assigned to invoice')) {
         Modal.error({
           title: 'Bank Not Assigned',
           content:
-            'This invoice does not have a bank assigned. Please assign a bank in the Purchase/Commercial Invoice system before creating a payment voucher.',
+            'This invoice does not have a bank assigned. Please select an account above before creating the payment voucher.',
           okText: 'OK',
         });
         return;
       }
 
-      if (
-        detail.includes('Bank ledger mapping')
-      ) {
+      if (detail.includes('Bank ledger mapping')) {
         Modal.error({
           title: 'Bank Ledger Mapping Missing',
           content:
@@ -309,13 +227,10 @@ const AddPaymentModal: React.FC<Props> = ({
         return;
       }
 
-      if (
-        detail.includes('Bank slip template')
-      ) {
+      if (detail.includes('Bank slip template')) {
         Modal.error({
           title: 'Bank Slip Template Missing',
-          content:
-            'No Bank Slip Template is configured for this bank. Please configure a template before creating the voucher.',
+          content: 'No Bank Slip Template is configured for this bank. Please configure a template before creating the voucher.',
           okText: 'OK',
         });
         return;
@@ -323,16 +238,18 @@ const AddPaymentModal: React.FC<Props> = ({
 
       Modal.error({
         title: 'Voucher Creation Failed',
-        content:
-          detail ||
-          'Failed to create supplier payment voucher.',
+        content: detail || 'Failed to create supplier payment voucher.',
         okText: 'OK',
       });
-    }
+    },
   });
 
   const handleSubmit = () => {
     form.validateFields().then((values) => {
+      if (hasNoBankAssigned && !selectedAccountId) {
+        message.error('Please select an account before creating voucher');
+        return;
+      }
       if (!values.amount || Number(values.amount) <= 0) {
         form.setFields([{ name: 'amount', errors: ['Amount must be greater than 0'] }]);
         return;
@@ -350,15 +267,26 @@ const AddPaymentModal: React.FC<Props> = ({
       onCancel={onClose}
       onOk={handleSubmit}
       okText="Create Voucher"
-      okButtonProps={{ icon: <ArrowRightOutlined />, loading: createMutation.isPending }}
+      okButtonProps={{
+        icon: <ArrowRightOutlined />,
+        loading: createMutation.isPending,
+        disabled: !canProceed,
+      }}
       width={1100}
       styles={{ body: { maxHeight: '82vh', overflowY: 'auto', padding: 24 } }}
       centered
       maskClosable={false}
       destroyOnClose
     >
-      <Spin spinning={ledgersLoading} tip="Loading accounts...">
-        {coaError && <Alert type="error" message="Failed to load chart of accounts" showIcon style={{ marginBottom: 16 }} />}
+      <Spin spinning={banksLoading && hasNoBankAssigned} tip="Loading accounts...">
+        {banksError && hasNoBankAssigned && (
+          <Alert
+            type="error"
+            message="Failed to load mapped banks"
+            showIcon
+            style={{ marginBottom: 16 }}
+          />
+        )}
 
         <Form form={form} layout="vertical">
           {/* Header */}
@@ -382,18 +310,38 @@ const AddPaymentModal: React.FC<Props> = ({
 
           <Row gutter={16}>
             <Col span={12}>
-              <Form.Item label="Account (From)">
-                <Input
-                  disabled
-                  value={
-                    paymentData?.bank_name &&
-                    paymentData?.ledger_code &&
-                    paymentData?.ledger_name
-                      ? `${paymentData.bank_name} (${paymentData.ledger_code} - ${paymentData.ledger_name})`
-                      : paymentData?.bank_name || 'Bank Mapping Missing'
-                  }
-                />
-              </Form.Item>
+              {hasNoBankAssigned ? (
+                <Form.Item
+                  name="accountId"
+                  label="Account (From) *"
+                  rules={[{ required: true, message: 'Please select an account' }]}
+                  extra="No bank is assigned to this invoice — select the account to pay from."
+                >
+                  <Select
+                    placeholder="Select account"
+                    loading={banksLoading}
+                    onChange={(value) => setSelectedAccountId(value)}
+                    options={banks.map((bank) => ({
+                      value: bank.ledger_account_id,
+                      label: `${bank.bank_name} (${bank.ledger_code} - ${bank.ledger_name}) · ${bank.currency} ${bank.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+                    }))}
+                    notFoundContent={
+                      banksLoading ? 'Loading...' : 'No mapped banks found for this fiscal period'
+                    }
+                  />
+                </Form.Item>
+              ) : (
+                <Form.Item label="Account (From)">
+                  <Input
+                    disabled
+                    value={
+                      selectedAccountObj
+                        ? `${selectedAccountObj.bank_name} (${selectedAccountObj.ledger_code} - ${selectedAccountObj.ledger_name})`
+                        : 'Bank Mapping Missing'
+                    }
+                  />
+                </Form.Item>
+              )}
             </Col>
 
             <Col span={12}>
@@ -409,117 +357,17 @@ const AddPaymentModal: React.FC<Props> = ({
                 <InputNumber
                   style={{ width: '100%' }}
                   disabled
-                  formatter={(value) => (value ? `₹ ${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',') : '')}
+                  formatter={(value) =>
+                    value ? `₹ ${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',') : ''
+                  }
                 />
               </Form.Item>
             </Col>
-
-            {!isInternational && (
-              <Col span={12}>
-                <Form.Item
-                  name="mode"
-                  label="Payment Mode *"
-                  rules={[{ required: true, message: 'Please select payment mode' }]}
-                >
-                  <Select
-                    placeholder="Select payment mode"
-                    loading={modesLoading}
-                    disabled={isSelectedAccountCash}
-                    options={availablePaymentModes.map((m) => ({
-                      value: m.name,
-                      label: m.name,
-                    }))}
-                  />
-                </Form.Item>
-              </Col>
-            )}
           </Row>
 
-          {/* ==================== CONDITIONAL FIELDS ==================== */}
-
-          {/* Cheque */}
-          {isChequeLike && (
-            <Row gutter={16}>
-              <Col span={12}>
-                <Form.Item name="chequeNo" label="Cheque No *" rules={[{ required: true }]}>
-                  <Input placeholder="Enter cheque number" />
-                </Form.Item>
-              </Col>
-              <Col span={12}>
-                <Form.Item name="chequeDate" label="Cheque Date *" rules={[{ required: true }]}>
-                  <DatePicker format="DD-MMM-YYYY" style={{ width: '100%' }} />
-                </Form.Item>
-              </Col>
-            </Row>
-          )}
-
-          {/* Demand Draft */}
-          {isDDLike && (
-            <Row gutter={16}>
-              <Col span={12}>
-                <Form.Item name="ddNo" label="DD No *" rules={[{ required: true }]}>
-                  <Input placeholder="Demand Draft number" />
-                </Form.Item>
-              </Col>
-              <Col span={12}>
-                <Form.Item name="ddDate" label="DD Date *" rules={[{ required: true }]}>
-                  <DatePicker format="DD-MMM-YYYY" style={{ width: '100%' }} />
-                </Form.Item>
-              </Col>
-            </Row>
-          )}
-
-          {/* UPI - Both ID and Transaction ID */}
-          {isUPILike && (
-            <Row gutter={16}>
-              <Col span={12}>
-                <Form.Item
-                  name="upiId"
-                  label="UPI ID *"
-                  rules={[{ required: true, message: 'UPI ID is required' }]}
-                >
-                  <Input placeholder="example@upi" />
-                </Form.Item>
-              </Col>
-              <Col span={12}>
-                <Form.Item
-                  name="upiTransactionId"
-                  label="UPI Transaction ID *"
-                  rules={[{ required: true, message: 'UPI Transaction ID is required' }]}
-                >
-                  <Input placeholder="UPI transaction reference / ID" />
-                </Form.Item>
-              </Col>
-            </Row>
-          )}
-
-          {/* Bank Transfer / NEFT / RTGS / IMPS */}
-          {isBankTransferLike && !isChequeLike && !isDDLike && !isUPILike && (
-            <Row gutter={16}>
-              <Col span={12}>
-                <Form.Item
-                  name="referenceNo"
-                  label="UTR / Reference No *"
-                  rules={[{ required: true, message: 'UTR / Reference number is required' }]}
-                >
-                  <Input placeholder="Enter UTR or transaction reference" />
-                </Form.Item>
-              </Col>
-            </Row>
-          )}
-
           {/* Narration */}
-          <Form.Item
-            name="narration"
-            label="Narration"
-            rules={[{ required: true, max: 500 }]}
-          >
-            <TextArea
-              rows={3}
-              placeholder="Being amount paid towards ..."
-              maxLength={500}
-              showCount
-            />
+          <Form.Item name="narration" label="Narration" rules={[{ required: true, max: 500 }]}>
+            <TextArea rows={3} placeholder="Being amount paid towards ..." maxLength={500} showCount />
           </Form.Item>
 
           <Divider />
@@ -532,14 +380,7 @@ const AddPaymentModal: React.FC<Props> = ({
               padding: 16,
             }}
           >
-            <div
-              style={{
-                fontWeight: 600,
-                marginBottom: 16,
-              }}
-            >
-              Accounting Preview
-            </div>
+            <div style={{ fontWeight: 600, marginBottom: 16 }}>Accounting Preview</div>
 
             {/* Debit */}
             <div
@@ -553,14 +394,10 @@ const AddPaymentModal: React.FC<Props> = ({
                 <strong>Debit</strong>
               </span>
 
-              <span>
-                {paymentData.supplier_name}
-              </span>
+              <span>{paymentData.supplier_name}</span>
 
               <span>
-                {Number(
-                  paymentData.remaining_amount
-                ).toLocaleString('en-IN', {
+                {Number(paymentData.remaining_amount).toLocaleString('en-IN', {
                   minimumFractionDigits: 2,
                 })}
               </span>
@@ -580,14 +417,12 @@ const AddPaymentModal: React.FC<Props> = ({
 
               <span>
                 {selectedAccountObj
-                  ? `${selectedAccountObj.bank_name} (${selectedAccountObj.code} - ${selectedAccountObj.name})`
+                  ? `${selectedAccountObj.bank_name} (${selectedAccountObj.ledger_code} - ${selectedAccountObj.ledger_name})`
                   : 'Bank Not Selected'}
               </span>
 
               <span>
-                {Number(
-                  paymentData.remaining_amount
-                ).toLocaleString('en-IN', {
+                {Number(paymentData.remaining_amount).toLocaleString('en-IN', {
                   minimumFractionDigits: 2,
                 })}
               </span>
@@ -602,7 +437,7 @@ const AddPaymentModal: React.FC<Props> = ({
                 color: '#666',
               }}
             >
-              Currency: {paymentData.currency}
+              Currency: {selectedAccountObj?.currency || paymentData.currency}
             </div>
           </div>
         </Form>

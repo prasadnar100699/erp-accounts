@@ -85,21 +85,15 @@ export class ApInvoiceStateRepository {
 
   async markClosed(
     sourceInvoiceId: number,
-    paymentDate: Date,
-    manager?: EntityManager,
+    closedAt: Date,
+    fxRate: number | null,
+    manager: EntityManager,
   ): Promise<void> {
-    await this.getRepository(manager).update(
-      {
-        source_invoice_id: sourceInvoiceId,
-      },
-      {
-        status: 'PAID',
-        is_closed: 'Y',
-        outstanding_amount: 0,
-        payment_date: paymentDate,
-        updated_at: new Date(),
-      },
-    );
+    await manager.update(ApInvoiceState, { source_invoice_id: sourceInvoiceId }, {
+      is_closed: 'Y',
+      invoice_fx_rate: fxRate,
+      updated_at: new Date(),
+    });
   }
 
   async updateFxRate(

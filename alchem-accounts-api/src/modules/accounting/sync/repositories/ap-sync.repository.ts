@@ -54,15 +54,29 @@ export class ApSyncRepository {
     currencyCode: string,
     invoiceDate: Date,
   ): Promise<number | null> {
+
+    if (!currencyCode) {
+      return null;
+    }
+
     if (currencyCode.toUpperCase() === 'BIF') {
       return 1;
     }
 
+    const date =
+      invoiceDate instanceof Date
+        ? invoiceDate.toISOString().split('T')[0]
+        : String(invoiceDate).substring(0, 10);
+
     const row = await this.dataSource
       .createQueryBuilder(FxDailyRate, 'rate')
-      .where('rate.currency_code = :currencyCode', { currencyCode })
-      .andWhere('rate.rate_date = :invoiceDate', { invoiceDate })
-      .orderBy('rate.rate_id', 'DESC')
+      .where('UPPER(rate.currency_code)=UPPER(:currencyCode)', {
+        currencyCode,
+      })
+      .andWhere('DATE(rate.rate_date) <= :date', {
+        date,
+      })
+      .orderBy('rate.rate_date', 'DESC')
       .limit(1)
       .getOne();
 

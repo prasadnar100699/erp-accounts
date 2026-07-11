@@ -45,25 +45,21 @@ export class CustomerLedgerService {
   public async ensureCustomerLedger(
     clientId: number,
     companyKey: string,
-    queryRunner: QueryRunner,   // ← REQUIRED: caller must provide active transaction
+    queryRunner: QueryRunner,
   ): Promise<number> {
-    this.logger.log(`Starting customer lookup workflow. Client ID: ${clientId}, Company Key: ${companyKey}`);
+    this.logger.log(`Customer ledger assurance - Client: ${clientId}`);
 
     if (!clientId) {
-      throw new BadRequestException('Invariant Violation: Client identifier parameter must be provided.');
+      throw new BadRequestException('Client ID is required');
     }
 
-    // Use the SAME queryRunner/manager for the lookup so we see in-flight
-    // changes from this transaction and don't open a second connection
-    // that can deadlock against it.
+    // Single quick check
     const existingLedgerId = await this.findExistingLedger(clientId, companyKey, queryRunner);
     if (existingLedgerId) {
-      this.logger.log(`Ledger exists validation hit: Reusing existing mapping ledger ID: ${existingLedgerId}`);
       return existingLedgerId;
     }
 
-    // No more independent queryRunner.connect()/startTransaction() here —
-    // everything below runs inside the caller's existing transaction.
+    // Create if not exists (no long retry loop)
     try {
       const customer = await this.loadCustomer(clientId);
       const parentGroup = await this.findAccountsReceivableParent(queryRunner);
@@ -72,25 +68,12 @@ export class CustomerLedgerService {
 
       await this.createOrUpdateDebtorAccount(queryRunner, clientId, String(companyKey), coaAccount.id);
 
-      this.logger.log(`Finished successfully: Provisioned AR Ledger for Client ${clientId}. Ledger ID: ${coaAccount.id}`);
+      this.logger.log(`✅ Provisioned AR Ledger for Client ${clientId} → ID: ${coaAccount.id}`);
       return coaAccount.id;
     } catch (error) {
-      this.logger.error(
-        `Critical Exception raised during customer ledger initialization for Client: ${clientId}.`,
-        error.stack,
-      );
-      if (
-        error instanceof NotFoundException ||
-        error instanceof ConflictException ||
-        error instanceof BadRequestException ||
-        error instanceof InternalServerErrorException
-      ) {
-        throw error;
-      }
-      throw new InternalServerErrorException(`AR Subledger Provisioning Fault: ${error.message}`);
+      this.logger.error(`Customer ledger creation failed for client ${clientId}`, error);
+      throw error;
     }
-    // No commit/rollback/release here — the outer caller (PostingEngineService.post)
-    // owns the transaction lifecycle.
   }
 
   /**
@@ -106,10 +89,16 @@ export class CustomerLedgerService {
     companyKey: string,
     queryRunner: QueryRunner,
   ): Promise<number | null> {
-    const debtorAccount = await queryRunner.manager.findOne(ARDebtorAccount, {
-      where: { client_id: clientId },
-      select: { ledger_account_id: true },
-    });
+
+    const debtorAccount = await queryRunner.manager
+      .createQueryBuilder(ARDebtorAccount, 'd')
+      .where('d.client_id = :clientId', { clientId })
+      .andWhere('d.company_key = :companyKey', {
+        companyKey: String(companyKey),
+      })
+      .andWhere('d.ledger_account_id IS NOT NULL')
+      .orderBy('d.id', 'ASC')
+      .getOne();
 
     return debtorAccount?.ledger_account_id ?? null;
   }
@@ -260,29 +249,25 @@ export class CustomerLedgerService {
     ledgerAccountId: number,
   ): Promise<void> {
     try {
-      // Step 1: Try to find and lock existing debtor account
-      //         This uses pessimistic locking (FOR UPDATE) which is transaction-safe
-      const existing = await queryRunner.manager
-        .createQueryBuilder(ARDebtorAccount, 'debtor')
-        .setLock('pessimistic_write')  // ← Lock row if it exists
-        .where('debtor.client_id = :clientId', { clientId })
+      let existing = await queryRunner.manager
+        .createQueryBuilder(ARDebtorAccount, 'd')
+        .where('d.client_id = :clientId', { clientId })
+        .andWhere('d.company_key = :companyKey', {
+            companyKey: String(companyKey),
+        })
+        .orderBy('d.id', 'ASC')
         .getOne();
 
       if (existing) {
-        // Row exists — update it if needed
         if (!existing.ledger_account_id) {
           existing.ledger_account_id = ledgerAccountId;
           existing.company_key = String(companyKey);
-          await queryRunner.manager.save(ARDebtorAccount, existing);
-          this.logger.log(`Debtor account updated for client ${clientId} → ledger ${ledgerAccountId}`);
-        } else {
-          this.logger.log(`Debtor account already exists for client ${clientId} with ledger ${existing.ledger_account_id}`);
+          await queryRunner.manager.save(existing);
+          this.logger.log(`Updated debtor account for client ${clientId}`);
         }
         return;
       }
 
-      // Step 2: Row doesn't exist — create it
-      //         No need for advisory locks; transaction isolation handles concurrency
       const newDebtor = queryRunner.manager.create(ARDebtorAccount, {
         client_id: clientId,
         company_key: String(companyKey),
@@ -296,25 +281,23 @@ export class CustomerLedgerService {
         unallocated_amount: 0,
       });
 
-      await queryRunner.manager.save(ARDebtorAccount, newDebtor);
-      this.logger.log(`Debtor account created for client ${clientId} → ledger ${ledgerAccountId}`);
+      await queryRunner.manager.save(newDebtor);
+      this.logger.log(`Created debtor account for client ${clientId}`);
+
     } catch (err: any) {
-      // If we get a unique constraint violation (race condition with another transaction),
-      // retry the lookup to reuse the other transaction's debtor record
       const msg = String(err?.message || '').toLowerCase();
       if (msg.includes('duplicate') || msg.includes('unique')) {
-        this.logger.log(`Concurrent debtor creation detected. Rechecking and reusing existing record.`);
-        const existing = await queryRunner.manager.findOne(ARDebtorAccount, { where: { client_id: clientId } });
-        if (existing) {
-          if (!existing.ledger_account_id) {
-            existing.ledger_account_id = ledgerAccountId;
-            existing.company_key = String(companyKey);
-            await queryRunner.manager.save(ARDebtorAccount, existing);
-          }
-          return;
+        this.logger.log(`Race condition detected. Reusing existing debtor record.`);
+        const existing = await queryRunner.manager.findOne(ARDebtorAccount, {
+          where: { client_id: clientId }
+        });
+        if (existing && !existing.ledger_account_id) {
+          existing.ledger_account_id = ledgerAccountId;
+          existing.company_key = String(companyKey);
+          await queryRunner.manager.save(existing);
         }
+        return;
       }
-      // Non-recoverable error
       throw err;
     }
   }
