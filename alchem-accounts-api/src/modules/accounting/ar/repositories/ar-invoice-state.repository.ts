@@ -43,6 +43,12 @@ export class ARInvoiceStateRepository {
     try {
       const manager = this.getManager(queryRunner);
 
+      const existing = await manager.findOne(ARInvoiceState, {
+        where: {
+          source_invoice_id: Number(context.reference_id),
+        } as any,
+      });
+
       const rawAmount = context.invoice_amount ?? context.grand_total ?? context.amount ?? 0;
       const parsedAmount = Number(rawAmount);
       const invoiceAmount = Number.isNaN(parsedAmount) ? 0 : parsedAmount;
@@ -52,6 +58,59 @@ export class ARInvoiceStateRepository {
       const exchangeRate = Number.isNaN(parsedRate) || parsedRate <= 0 ? 1.0 : parsedRate;
 
       const baseAmount = invoiceAmount * exchangeRate;
+
+      if (existing) {
+        existing.invoice_no =
+          context.reference_no ?? existing.invoice_no;
+
+        existing.invoice_date =
+          context.invoice_date
+            ? new Date(context.invoice_date)
+            : existing.invoice_date;
+
+        existing.due_date =
+          context.due_date
+            ? new Date(context.due_date)
+            : existing.due_date;
+
+        existing.client_id =
+          Number(context.client_id);
+
+        existing.invoice_amount =
+          invoiceAmount;
+
+        // Preserve payments already received
+        existing.outstanding_amount =
+          Math.max(
+            invoiceAmount - Number(existing.received_amount || 0),
+            0,
+          );
+
+        existing.payment_status =
+          existing.received_amount > 0
+            ? existing.outstanding_amount <= 0
+              ? 'PAID'
+              : 'PARTIAL'
+            : 'UNPAID';
+
+        existing.currency_code =
+          context.currency ?? existing.currency_code;
+
+        existing.exchange_rate =
+          exchangeRate;
+
+        existing.base_amount =
+          baseAmount;
+
+        existing.base_outstanding =
+          existing.outstanding_amount * exchangeRate;
+
+        existing.gl_posted = true;
+
+        existing.book_value = invoiceAmount;
+
+        return await manager.save(existing);
+      }
 
       const invoiceState = manager.create(ARInvoiceState, {
         source_invoice_id: Number(context.reference_id),

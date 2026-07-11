@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger, InternalServerErrorException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, QueryRunner } from 'typeorm';   // ← add QueryRunner here
 import { ChartOfAccount } from '../../entities/coa.entity';
@@ -22,16 +22,34 @@ export class AccountResolverService {
 
   public async resolveCustomerOrCash(
     context: PostingContext,
-    queryRunner: QueryRunner,   // ← add this; it calls resolveCustomerLedger
-  ): Promise<ChartOfAccount | null> {
-    if (context.client_id || context.customer_id || context.customer_key) {
-      try {
-        return await this.resolveCustomerLedger(context, queryRunner);
-      } catch (e) {
-        this.logger.warn(`Customer resolution failed, falling back to cash: ${e.message}`);
-      }
+    queryRunner: QueryRunner,
+  ): Promise<ChartOfAccount> {
+
+    const isSalesInvoice =
+      context.reference_type === 'SALES_INVOICE' ||
+      context.event_code === 'SALES_INVOICE';
+
+    if (isSalesInvoice) {
+      return this.resolveCustomerLedger(context, queryRunner);
     }
-    return await this.resolveCashAccount(context);
+
+    try {
+      return await this.resolveCustomerLedger(context, queryRunner);
+    } catch (e) {
+      this.logger.warn(
+        `Customer ledger failed. Falling back to Cash account. ${e.message}`,
+      );
+
+      const cash = await this.resolveCashAccount(context);
+
+      if (!cash) {
+        throw new BadRequestException(
+          'Cash account could not be resolved.',
+        );
+      }
+
+      return cash;
+    }
   }
 
   public async resolveAccount(
@@ -49,7 +67,7 @@ export class AccountResolverService {
       switch (rawSource) {
         case 'SUPPLIER_LEDGER':
         case 'SUPPLIER':
-          account = await this.resolveSupplierLedger(context);
+          account = await this.resolveSupplierLedger(context, queryRunner);
           break;
 
         case 'CUSTOMER_LEDGER':
@@ -75,30 +93,21 @@ export class AccountResolverService {
           account = await this.resolveBankAccount(context);
           break;
 
-        case 'INVENTORY_ACCOUNT':
-        case 'INVENTORY':
-          account = await this.resolveInventoryAccount(context);
-          break;
-
-        case 'EXPENSE_ACCOUNT':
-        case 'EXPENSE':
-          account = await this.resolveExpenseAccount(context);
-          break;
-
-        case 'REVENUE_ACCOUNT':
-        case 'REVENUE':
-          account = await this.resolveRevenueAccount(context);
-          break;
-
-        case 'TAX_ACCOUNT':
-        case 'TAX':
-          account = await this.resolveTaxAccount(context);
+        // Add more explicit fallbacks
+        case 'CUSTOMER':
+        case 'DEBTOR':
+          try {
+            account = await this.resolveCustomerLedger(context, queryRunner);
+          } catch (e) {
+            this.logger.warn(`Customer resolution failed for seq ${mappingLine.sequence}, falling back to cash: ${e.message}`);
+            account = await this.resolveCashAccount(context);
+          }
           break;
 
         default:
-          throw new BadRequestException(
-            `Unsupported dynamic account source strategy: '${mappingLine.dynamicSource}' (seq ${mappingLine.sequence})`,
-          );
+          this.logger.warn(`Unknown dynamic source '${rawSource}' for seq ${mappingLine.sequence}. Falling back to cash account.`);
+          account = await this.resolveCashAccount(context);
+          break;
       }
     }
 
@@ -124,30 +133,40 @@ export class AccountResolverService {
    * Delegates provisioning to SupplierLedgerService and guards against orphaned mappings
    * (where supplier_coa_mapping references a COA ID that no longer exists in chart_of_accounts).
    */
-  public async resolveSupplierLedger(context: PostingContext): Promise<ChartOfAccount> {
+  public async resolveSupplierLedger(
+    context: PostingContext,
+    queryRunner: QueryRunner,
+  ): Promise<ChartOfAccount> {
     const supplierKey = context.supplier_key || context.supplier_id;
     const companyKey = context.company_key || context.company_id || 0;
 
     if (!supplierKey) {
-      throw new BadRequestException(
-        'Dynamic account configuration requires a valid supplier identifier in context.',
-      );
+      throw new BadRequestException('Supplier identifier required for supplier_ledger');
     }
 
-    const accountId = await this.supplierLedgerService.ensureSupplierLedger(
-      Number(supplierKey),
+    const supplierKeyNum = Number(supplierKey);
+
+    let accountId = await this.supplierLedgerService.ensureSupplierLedger(
+      supplierKeyNum,
       Number(companyKey),
+      queryRunner,
     );
 
-    const account = await this.coaRepository.findOne({ where: { id: accountId } });
-
-    if (!account) {
-      throw new BadRequestException(
-        `Supplier ledger mapping for supplier key ${supplierKey} resolved to COA ID ${accountId}, ` +
-        `but no matching account exists in chart_of_accounts. ` +
-        `The supplier_coa_mapping entry may be orphaned. ` +
-        `Delete the stale mapping for supplier_key=${supplierKey} and retry to trigger re-provisioning.`,
+    let account = await queryRunner.manager.findOne(ChartOfAccount, { where: { id: accountId } });
+    if (!account || account.is_group) {
+      this.logger.warn(`Supplier ledger resolved to group/invalid account. Forcing re-provisioning.`);
+      await this.supplierLedgerService.cleanupOrphanedMapping(supplierKeyNum, Number(companyKey));
+      accountId = await this.supplierLedgerService.ensureSupplierLedger(
+        supplierKeyNum,
+        Number(companyKey),
+        queryRunner,
       );
+      account = await queryRunner.manager.findOne(ChartOfAccount, { where: { id: accountId } });
+
+    }
+
+    if (!account || account.is_group) {
+      throw new BadRequestException(`Supplier ledger for key ${supplierKeyNum} resolved to invalid group account.`);
     }
 
     return account;
@@ -210,24 +229,16 @@ export class AccountResolverService {
 
   public validatePostingAccount(account: ChartOfAccount): void {
     if (!account) {
-      throw new BadRequestException(
-        'Posting operation aborted: Target Chart of Account does not exist.',
-      );
+      throw new BadRequestException('Target Chart of Account does not exist.');
     }
     if (!account.is_active) {
-      throw new BadRequestException(
-        `Posting operation aborted: Account [${account.code}] '${account.name}' is inactive.`,
-      );
-    }
-    if (!account.allow_posting) {
-      throw new BadRequestException(
-        `Posting operation aborted: Direct journals are forbidden on control account [${account.code}].`,
-      );
+      throw new BadRequestException(`Account [${account.code}] '${account.name}' is inactive.`);
     }
     if (account.is_group) {
-      throw new BadRequestException(
-        `Posting operation aborted: Account [${account.code}] is a summary group node.`,
-      );
+      throw new BadRequestException(`Account [${account.code}] '${account.name}' is a summary group node.`);
+    }
+    if (!account.allow_posting) {
+      throw new BadRequestException(`Direct journals are forbidden on control/group account [${account.code}].`);
     }
   }
 
@@ -236,20 +247,26 @@ export class AccountResolverService {
     fieldKey: string,
   ): Promise<ChartOfAccount | null> {
     const targetAccountId = context[fieldKey];
-    if (!targetAccountId) {
-      this.logger.debug(
-        `Dynamic path requested parameter field '${fieldKey}' but it was omitted from context.`,
-      );
-      return null;
+    
+    if (targetAccountId) {
+      return this.coaRepository.findOne({ where: { id: Number(targetAccountId) } });
     }
-    return this.coaRepository.findOne({ where: { id: Number(targetAccountId) } });
+
+    // Default fallback for cash when field is missing
+    if (fieldKey === 'cash_account_id') {
+      this.logger.debug('cash_account_id missing in context → using default Cash-in-Hand (ID 6)');
+      return this.coaRepository.findOne({ where: { id: 6 } });
+    }
+
+    this.logger.debug(`Dynamic path requested parameter field '${fieldKey}' but it was omitted from context.`);
+    return null;
   }
 
   public async resolveReceiptDebitAccount(context: PostingContext): Promise<ChartOfAccount> {
     // Priority 1: debit_account_id (pre-resolved in ARService)
     if (context.debit_account_id) {
-      const acc = await this.coaRepository.findOne({ 
-        where: { id: Number(context.debit_account_id) } 
+      const acc = await this.coaRepository.findOne({
+        where: { id: Number(context.debit_account_id) }
       });
       if (acc) return acc;
     }
@@ -258,8 +275,8 @@ export class AccountResolverService {
     if (context.bank_id) {
       const mapping = await this.bankRepository.getLedgerByBankId(Number(context.bank_id));
       if (mapping?.ledger_account_id) {
-        const acc = await this.coaRepository.findOne({ 
-          where: { id: mapping.ledger_account_id } 
+        const acc = await this.coaRepository.findOne({
+          where: { id: mapping.ledger_account_id }
         });
         if (acc) return acc;
       }

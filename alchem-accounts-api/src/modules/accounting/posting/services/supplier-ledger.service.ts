@@ -1,4 +1,5 @@
 // src/modules/accounting/posting/services/supplier-ledger.service.ts
+import { EntityManager } from 'typeorm';
 import {
   Injectable,
   Logger,
@@ -44,54 +45,75 @@ export class SupplierLedgerService {
   public async ensureSupplierLedger(
     supplierKey: number,
     companyKey: number,
+    queryRunner?: QueryRunner,
   ): Promise<number> {
     this.logger.log(
       `Executing supplier ledger assurance pipeline for Supplier Key: ${supplierKey}, Company: ${companyKey}`,
     );
 
+    const manager: EntityManager = queryRunner ? queryRunner.manager : this.defaultDataSource.manager;
+
     // Step 1: High-performance bypass check outside of active transaction lock contexts
-    const existingLedgerId = await this.findExistingLedger(supplierKey, companyKey);
+    const existingLedgerId = await this.findExistingLedger(supplierKey, companyKey, manager);
     if (existingLedgerId) {
-      this.logger.debug(`Idempotency hit: Ledger found via active mapping for Supplier Key: ${supplierKey}`);
-      return existingLedgerId;
+      const accountExists = await manager
+        .getRepository(ChartOfAccount)
+        .findOne({ where: { id: existingLedgerId } });
+
+      if (accountExists && !accountExists.is_group) {
+        return existingLedgerId;
+      }
+
+      if (!accountExists) {
+        this.logger.warn(`Detected orphaned ledger ID ${existingLedgerId} for supplier ${supplierKey}. Cleaning up...`);
+        await this.cleanupOrphanedMapping(supplierKey, companyKey);
+      }
     }
 
-    // Initialize transactional scope across the default database engine
-    const queryRunner: QueryRunner = this.defaultDataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-
-    try {
-      // Step 2: Validate external source integrity definitions
+    // === Path A: Caller already has an open transaction — join it, do NOT open a second connection ===
+    if (queryRunner) {
       const supplier = await this.validateInventorySupplier(supplierKey);
-
-      // Step 3: Extract structured control parameters
       const parentGroup = await this.findAccountsPayableParent(queryRunner);
-
-      // Step 4: Structurally derive localized nomenclature configurations
       const ledgerCode = this.buildLedgerCode(supplierKey);
 
-      // Step 5: Assert or create structural instance representations inside the ledger registry
+      const coaAccount = await this.createLedger(queryRunner, ledgerCode, supplier, parentGroup.id);
+      await this.createSupplierMapping(queryRunner, supplierKey, coaAccount.id, companyKey);
+      await this.createSupplierAccount(queryRunner, supplierKey, companyKey);
+
+      this.logger.log(
+        `Successfully completed ledger initialization (joined caller transaction) for Supplier Key: ${supplierKey}. Ledger ID: ${coaAccount.id}`,
+      );
+
+      return coaAccount.id;
+    }
+
+    // === Path B: No transaction supplied — open our own isolated one (original standalone behavior) ===
+    const ownQueryRunner: QueryRunner = this.defaultDataSource.createQueryRunner();
+    await ownQueryRunner.connect();
+    await ownQueryRunner.startTransaction();
+
+    try {
+      const supplier = await this.validateInventorySupplier(supplierKey);
+      const parentGroup = await this.findAccountsPayableParent(ownQueryRunner);
+      const ledgerCode = this.buildLedgerCode(supplierKey);
+
       const coaAccount = await this.createLedger(
-        queryRunner,
+        ownQueryRunner,
         ledgerCode,
         supplier,
         parentGroup.id,
       );
 
-      // Step 6: Formulate link contexts across accounting namespaces
       await this.createSupplierMapping(
-        queryRunner,
+        ownQueryRunner,
         supplierKey,
         coaAccount.id,
         companyKey,
       );
 
-      // Step 7: Guarantee supplemental balancing ledger summaries are provisioned
-      await this.createSupplierAccount(queryRunner, supplierKey, companyKey);
+      await this.createSupplierAccount(ownQueryRunner, supplierKey, companyKey);
 
-      // Commit changes following atomic assertions
-      await queryRunner.commitTransaction();
+      await ownQueryRunner.commitTransaction();
       this.logger.log(`Successfully completed ledger initialization for Supplier Key: ${supplierKey}. Ledger ID: ${coaAccount.id}`);
 
       return coaAccount.id;
@@ -100,7 +122,7 @@ export class SupplierLedgerService {
         `Failed executing transactional ledger assurance for Supplier Key: ${supplierKey}. Initiating rollback.`,
         error.stack,
       );
-      await queryRunner.rollbackTransaction();
+      await ownQueryRunner.rollbackTransaction();
 
       if (
         error instanceof NotFoundException ||
@@ -111,7 +133,7 @@ export class SupplierLedgerService {
       }
       throw new InternalServerErrorException(`Ledger synchronization engine failed: ${error.message}`);
     } finally {
-      await queryRunner.release();
+      await ownQueryRunner.release();
     }
   }
 
@@ -120,18 +142,20 @@ export class SupplierLedgerService {
    * @description Inspects the domain maps for an active relationship matching the query matrix.
    * @param supplierKey Foreign entity reference key
    * @param companyKey Multi-tenant isolation anchor (Passed as string to entity matching rules)
+   * @param manager Optional EntityManager to read on — pass the caller's queryRunner.manager
+   *                to keep this read on the same connection/transaction as the caller.
    * @returns Promise<number | null> The ledger identifier or null if unmapped
    */
   public async findExistingLedger(
     supplierKey: number,
     companyKey: number,
+    manager?: EntityManager,
   ): Promise<number | null> {
-    const mappingRepository = this.defaultDataSource.getRepository(SupplierCoaMapping);
-    
+    const mappingRepository = (manager ?? this.defaultDataSource.manager).getRepository(SupplierCoaMapping);
+
     const mapping = await mappingRepository.findOne({
       where: {
         supplierKey: supplierKey,
-        companyKey: String(companyKey),
       },
       select: {
         coaAccountId: true,
@@ -287,7 +311,6 @@ export class SupplierLedgerService {
     const checkMapping = await mappingRepository.findOne({
       where: {
         supplierKey: supplierKey,
-        companyKey: String(companyKey),
       },
     });
 
@@ -345,5 +368,26 @@ export class SupplierLedgerService {
     } as any);
 
     await apAccountRepository.save(newApAccount);
+  }
+
+
+  /**
+   * Cleans up orphaned supplier_coa_mapping entries that point to deleted/missing COA records.
+   */
+  public async cleanupOrphanedMapping(supplierKey: number, companyKey: number): Promise<void> {
+    this.logger.warn(`Cleaning up orphaned mapping for supplier_key=${supplierKey}`);
+
+    await this.defaultDataSource.manager.query(
+      `DELETE FROM supplier_coa_mapping 
+      WHERE supplier_key = ?`,
+      [supplierKey]
+    );
+
+    // Also clean up any stale AP supplier account if needed
+    await this.defaultDataSource.manager.query(
+      `DELETE FROM ap_supplier_account 
+      WHERE supplier_key = ? AND company_key = ?`,
+      [supplierKey, String(companyKey)]
+    );
   }
 }

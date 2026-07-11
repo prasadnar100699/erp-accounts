@@ -61,6 +61,7 @@ TRUNCATE TABLE agent_payments;
 TRUNCATE TABLE expense_claims;
 TRUNCATE TABLE expense_vouchers;
 TRUNCATE TABLE payment_waiting_list;
+TRUNCATE TABLE supplier_coa_mapping;
 
 -- FX Related
 TRUNCATE TABLE fx_revaluation_lines;

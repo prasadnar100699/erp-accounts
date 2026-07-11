@@ -73,7 +73,11 @@ export class SalesSyncService {
 
       const postingContext = this.buildPostingContext(invoice, lines);
 
-      const operationalPostingResult = await this.eventPostingService.postSalesInvoice(postingContext);
+      const operationalPostingResult =
+        await this.eventPostingService.postSalesInvoice(
+          postingContext,
+          queryRunner,
+        );
 
       if (!operationalPostingResult?.journalEntryId) {
         throw new Error(`Accounting Core Engine Error: No journal entry id returned for invoice ${invoiceId}`);
@@ -215,7 +219,7 @@ export class SalesSyncService {
       reference_id: Number(invoice.salesInvId),
       reference_no: invoice.salesInvNo || '',
       invoice_number: invoice.salesInvNo,
-      
+
       // Explicit AR Phase 1 parameters
       invoice_date: invoice.invoiceDate ? new Date(invoice.invoiceDate) : new Date(),
       due_date: (invoice as any).due_date || (invoice as any).dueDate 
@@ -225,7 +229,7 @@ export class SalesSyncService {
       company_key: invoice.companyKey != null ? String(invoice.companyKey) : undefined,
       grand_total: totalAmount,
       invoice_amount: totalAmount,
-      
+
       // Structural properties for legacy engine systems
       company_id: Number(invoice.companyKey || 0),
       branch_id: invoice.warehouseId ? Number(invoice.warehouseId) : undefined,
@@ -234,6 +238,10 @@ export class SalesSyncService {
       total_amount: totalAmount,
       net_amount: netAmount,
       tax_amount: taxAmount,
+
+      // 🔥 IMPORTANT: Add these for fallback resolution
+      cash_account_id: 1,                    // Default cash account (adjust ID if needed)
+      debit_account_id: undefined,           // Will be resolved dynamically
 
       fiscal_period_id: undefined,
       currency: 'USD',

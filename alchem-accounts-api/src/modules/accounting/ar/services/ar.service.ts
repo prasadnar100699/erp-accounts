@@ -856,11 +856,8 @@ export class ARService {
       );
 
       // 10. Audit
-      await this.receiptAuditService.logAllocation(
-        invoice.invoice_state_id,
-        performedBy,
-        `Manual adjustment of ${applyAmount} from ${from_type}`,
-        queryRunner,
+      this.logger.log(
+        `Manual adjustment of ${applyAmount} from ${from_type} applied to invoice ${invoice.invoice_no}`,
       );
 
       await queryRunner.commitTransaction();

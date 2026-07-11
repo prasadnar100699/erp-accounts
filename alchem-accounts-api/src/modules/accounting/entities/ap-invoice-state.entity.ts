@@ -36,7 +36,7 @@ export class ApInvoiceState {
   exchange_rate?: number;
 
   @Column('decimal', { precision: 18, scale: 6, nullable: true })
-  invoice_fx_rate?: number;
+  invoice_fx_rate?: number | null;
 
   @Column('decimal', { precision: 18, scale: 6, nullable: true })
   payment_fx_rate?: number;
