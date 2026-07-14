@@ -37,34 +37,34 @@ interface ChartOfAccount {
   id: number;
   code: string;
   name: string;
-  account_type: string;
-  allow_posting?: boolean;
-  is_group?: boolean;
+  accountType: string;
+  allowPosting?: boolean;
+  isGroup?: boolean;
 }
 
 interface MappingLine {
   id: number;
-  event_id: number;
-  account_id?: number;
-  entry_type: "DEBIT" | "CREDIT";
+  eventId: number;
+  accountId?: number | null;
+  entryType: "DEBIT" | "CREDIT";
   sequence: number;
-  source_field?: string;
-  is_dynamic?: boolean;
-  dynamic_source?: string;
-  description?: string;
-  account?: ChartOfAccount;
+  sourceField?: string | null;
+  isDynamic?: boolean;
+  dynamicSource?: string | null;
+  description?: string | null;
+  account?: ChartOfAccount | null;
 }
 
 interface AccountingEvent {
   id: number;
-  event_code: string;
-  event_name: string;
-  description?: string;
-  is_active: boolean;
-  created_at?: string;
-  updated_at?: string;
-  mapping_lines?: MappingLine[];
-  mapping_count?: number;
+  eventCode: string;
+  eventName: string;
+  description?: string | null;
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+  mappingLines?: MappingLine[];
+  mappingCount?: number;
 }
 
 export const AccountingEvents: React.FC = () => {
@@ -89,19 +89,14 @@ export const AccountingEvents: React.FC = () => {
     try {
       const [eventsRes, accountsRes] = await Promise.all([
         api.get("/accounting/events").catch(err => {
-          throw new Error(`Failed to load accounting events: ${err.response?.data?.detail || err.message}`);
+          throw new Error(`Failed to load accounting events: ${err.response?.data?.message || err.message}`);
         }),
         api.get("/accounting/chart-of-accounts?is_active=true").catch(err => {
-          throw new Error(`Failed to load chart of accounts: ${err.response?.data?.detail || err.message}`);
+          throw new Error(`Failed to load chart of accounts: ${err.response?.data?.message || err.message}`);
         }),
       ]);
 
-      const enriched = eventsRes.data.map((ev: AccountingEvent) => ({
-        ...ev,
-        mapping_count: ev.mapping_lines?.length || 0,
-      }));
-
-      setEvents(enriched);
+      setEvents(eventsRes.data || []);
       setAccounts(accountsRes.data.data || accountsRes.data || []);
     } catch (err: any) {
       message.error(err.message || "Failed to load data");
@@ -134,7 +129,7 @@ export const AccountingEvents: React.FC = () => {
       setEventDrawerVisible(false);
       loadData();
     } catch (err: any) {
-      message.error(err.response?.data?.detail || "Failed to save event");
+      message.error(err.response?.data?.message || "Failed to save event");
     } finally {
       setLoading(false);
     }
@@ -160,7 +155,7 @@ export const AccountingEvents: React.FC = () => {
     setEditingMapping(line);
     mappingForm.setFieldsValue({
       ...line,
-      account_id: line.account_id || undefined,
+      accountId: line.accountId || undefined,
     });
   };
 
@@ -171,16 +166,11 @@ export const AccountingEvents: React.FC = () => {
       const values = await mappingForm.validateFields();
       setLoading(true);
 
-      const payload = {
-        ...values,
-        event_id: selectedEvent.id,
-      };
-
       if (editingMapping) {
-        await api.put(`/accounting/mapping-lines/${editingMapping.id}`, payload);
+        await api.put(`/accounting/mapping-lines/${editingMapping.id}`, values);
         message.success("Mapping line updated");
       } else {
-        await api.post(`/accounting/events/${selectedEvent.id}/mapping-lines`, payload);
+        await api.post(`/accounting/events/${selectedEvent.id}/mapping-lines`, values);
         message.success("Mapping line added");
       }
 
@@ -191,7 +181,7 @@ export const AccountingEvents: React.FC = () => {
       mappingForm.resetFields();
       mappingForm.setFieldsValue({ sequence: suggestNextSequence() });
     } catch (err: any) {
-      message.error(err.response?.data?.detail || "Failed to save mapping line");
+      message.error(err.response?.data?.message || "Failed to save mapping line");
     } finally {
       setLoading(false);
     }
@@ -215,23 +205,23 @@ export const AccountingEvents: React.FC = () => {
   };
 
   const suggestNextSequence = () => {
-    if (!selectedEvent?.mapping_lines?.length) return 10;
-    const maxSeq = Math.max(...selectedEvent.mapping_lines.map(l => l.sequence || 0));
+    if (!selectedEvent?.mappingLines?.length) return 10;
+    const maxSeq = Math.max(...selectedEvent.mappingLines.map(l => l.sequence || 0));
     return maxSeq + 10;
   };
 
   const eventColumns: ColumnsType<AccountingEvent> = [
     {
       title: "Event Code",
-      dataIndex: "event_code",
-      key: "event_code",
+      dataIndex: "eventCode",
+      key: "eventCode",
       width: 160,
       render: (text) => <Tag color="blue">{text}</Tag>,
     },
     {
       title: "Event Name",
-      dataIndex: "event_name",
-      key: "event_name",
+      dataIndex: "eventName",
+      key: "eventName",
       width: 220,
     },
     {
@@ -242,20 +232,20 @@ export const AccountingEvents: React.FC = () => {
     },
     {
       title: "Mappings",
-      key: "mapping_count",
+      key: "mappingCount",
       width: 100,
       render: (_, record) => (
         <Badge
-          count={record.mapping_lines?.length || record.mapping_count || 0}
+          count={record.mappingLines?.length ?? record.mappingCount ?? 0}
           showZero
-          color={(record.mapping_lines?.length || 0) > 0 ? "green" : "default"}
+          color={(record.mappingLines?.length ?? record.mappingCount ?? 0) > 0 ? "green" : "default"}
         />
       ),
     },
     {
       title: "Status",
-      dataIndex: "is_active",
-      key: "is_active",
+      dataIndex: "isActive",
+      key: "isActive",
       width: 100,
       render: (active: boolean) => (
         <Tag color={active ? "success" : "default"}>{active ? "Active" : "Inactive"}</Tag>
@@ -296,8 +286,8 @@ export const AccountingEvents: React.FC = () => {
       key: "account",
       width: 220,
       render: (_, record) =>
-        record.is_dynamic ? (
-          <Tag color="purple">{record.dynamic_source?.replace(/_/g, " ") || "Dynamic"}</Tag>
+        record.isDynamic ? (
+          <Tag color="purple">{record.dynamicSource?.replace(/_/g, " ") || "Dynamic"}</Tag>
         ) : record.account ? (
           `${record.account.code} - ${record.account.name}`
         ) : (
@@ -306,8 +296,8 @@ export const AccountingEvents: React.FC = () => {
     },
     {
       title: "Type",
-      dataIndex: "entry_type",
-      key: "entry_type",
+      dataIndex: "entryType",
+      key: "entryType",
       width: 90,
       render: (type: string) => (
         <Tag color={type === "DEBIT" ? "error" : "success"}>{type}</Tag>
@@ -315,8 +305,8 @@ export const AccountingEvents: React.FC = () => {
     },
     {
       title: "Source Field",
-      dataIndex: "source_field",
-      key: "source_field",
+      dataIndex: "sourceField",
+      key: "sourceField",
       width: 140,
       render: (text) => text || <Text type="secondary">-</Text>,
     },
@@ -379,7 +369,7 @@ export const AccountingEvents: React.FC = () => {
       </Spin>
 
       <Drawer
-        title={selectedEvent ? `Edit Event: ${selectedEvent.event_name}` : "Create New Accounting Event"}
+        title={selectedEvent ? `Edit Event: ${selectedEvent.eventName}` : "Create New Accounting Event"}
         width="default"
         open={eventDrawerVisible}
         onClose={() => setEventDrawerVisible(false)}
@@ -395,13 +385,13 @@ export const AccountingEvents: React.FC = () => {
         <Form form={form} layout="vertical">
           <Form.Item
             label="Event Code"
-            name="event_code"
+            name="eventCode"
             rules={[{ required: !selectedEvent, message: "Event code is required" }]}
           >
             <Input disabled={!!selectedEvent} placeholder="e.g. SALES_INVOICE" />
           </Form.Item>
 
-          <Form.Item label="Event Name" name="event_name" rules={[{ required: true }]}>
+          <Form.Item label="Event Name" name="eventName" rules={[{ required: true }]}>
             <Input placeholder="e.g. Sales Invoice" />
           </Form.Item>
 
@@ -409,14 +399,14 @@ export const AccountingEvents: React.FC = () => {
             <Input.TextArea rows={3} placeholder="When this event triggers..." />
           </Form.Item>
 
-          <Form.Item name="is_active" valuePropName="checked">
+          <Form.Item name="isActive" valuePropName="checked">
             <Checkbox>Active / Enabled</Checkbox>
           </Form.Item>
         </Form>
       </Drawer>
 
       <Drawer
-        title={`Mappings for: ${selectedEvent?.event_name || "Event"}`}
+        title={`Mappings for: ${selectedEvent?.eventName || "Event"}`}
         width="large"
         open={mappingDrawerVisible}
         onClose={() => setMappingDrawerVisible(false)}
@@ -454,23 +444,23 @@ export const AccountingEvents: React.FC = () => {
                         </Form.Item>
                       </Col>
                       <Col span={10}>
-                        <Form.Item label="Account" name="account_id">
+                        <Form.Item label="Account" name="accountId">
                           <Select
                             placeholder="Select GL account"
                             showSearch
                             optionFilterProp="children"
-                            disabled={mappingForm.getFieldValue("is_dynamic")}
+                            disabled={mappingForm.getFieldValue("isDynamic")}
                           >
                             {accounts.map((acc) => (
                               <Select.Option key={acc.id} value={acc.id}>
-                                {acc.code} - {acc.name} ({acc.account_type})
+                                {acc.code} - {acc.name} ({acc.accountType})
                               </Select.Option>
                             ))}
                           </Select>
                         </Form.Item>
                       </Col>
                       <Col span={5}>
-                        <Form.Item label="Type" name="entry_type" rules={[{ required: true }]}>
+                        <Form.Item label="Type" name="entryType" rules={[{ required: true }]}>
                           <Select>
                             <Select.Option value="DEBIT">Debit</Select.Option>
                             <Select.Option value="CREDIT">Credit</Select.Option>
@@ -478,15 +468,20 @@ export const AccountingEvents: React.FC = () => {
                         </Form.Item>
                       </Col>
                       <Col span={5}>
-                        <Form.Item label="Source Field" name="source_field">
+                        <Form.Item label="Source Field" name="sourceField">
                           <Input placeholder="e.g. total_amount" />
                         </Form.Item>
                       </Col>
                     </Row>
 
                     <Row gutter={16}>
+                      <Col span={4}>
+                        <Form.Item name="isDynamic" valuePropName="checked" label=" ">
+                          <Checkbox>Dynamic (resolved at posting time)</Checkbox>
+                        </Form.Item>
+                      </Col>
                       <Col span={8}>
-                        <Form.Item label="Dynamic Source" name="dynamic_source">
+                        <Form.Item label="Dynamic Source" name="dynamicSource">
                           <Select allowClear placeholder="None (static)">
                             <Select.Option value="payment_mode_ledger">Payment Mode Ledger</Select.Option>
                             <Select.Option value="customer_ledger">Customer Ledger</Select.Option>
@@ -495,7 +490,7 @@ export const AccountingEvents: React.FC = () => {
                           </Select>
                         </Form.Item>
                       </Col>
-                      <Col span={16}>
+                      <Col span={12}>
                         <Form.Item label="Description" name="description">
                           <Input placeholder="What this line represents" />
                         </Form.Item>
@@ -523,7 +518,7 @@ export const AccountingEvents: React.FC = () => {
 
               <Table
                 columns={mappingColumns}
-                dataSource={selectedEvent.mapping_lines || []}
+                dataSource={selectedEvent.mappingLines || []}
                 rowKey="id"
                 pagination={false}
                 size="small"

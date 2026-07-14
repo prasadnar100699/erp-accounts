@@ -27,6 +27,7 @@ import { Supplier } from './integration/entities/supplier.entity';
 import { PaymentWaiting } from './integration/entities/payment-waiting.entity';
 import { CommercialInvoice } from './integration/entities/commercial-invoice.entity';
 import { CommercialInvoiceDetail } from './integration/entities/commercial-invoice-detail.entity';
+import { AccountingEventsModule } from './events/events.module';
 
 @Module({
   imports: [
@@ -47,6 +48,7 @@ import { CommercialInvoiceDetail } from './integration/entities/commercial-invoi
     ReportsModule,
     AuditModule,
     CompanyModule,
+    AccountingEventsModule,
 
     // Multi-database feature modules
     TypeOrmModule.forFeature([SalesHead, ClientMaster], 'sales'),
@@ -72,6 +74,7 @@ import { CommercialInvoiceDetail } from './integration/entities/commercial-invoi
     ReportsModule,
     AuditModule,
     CompanyModule,
+    AccountingEventsModule,
   ],
 })
 export class AccountingModule {}
