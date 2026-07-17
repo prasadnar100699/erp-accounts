@@ -1,22 +1,32 @@
-// src/modules/accounting/fx/services/fx-mapping.service.ts
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { FxAccountMappingRepository } from '../repositories/fx-account-mapping.repository';
-import { SaveFxMappingDto } from '../dto/fx-mapping.dto';
+import { SaveFxMappingDto, GetFxMappingQueryDto } from '../dto/fx-mapping.dto';
+import { FxAccountMapping } from '../entities/fx-account-mapping.entity';
 
 @Injectable()
 export class FxMappingService {
-  constructor(private readonly fxAccountMappingRepository: FxAccountMappingRepository) {}
+  constructor(
+    private readonly fxAccountMappingRepository: FxAccountMappingRepository,
+  ) {}
 
-  async getMapping(companyKey: number, module: string) {
-    return this.fxAccountMappingRepository.getByModule(companyKey, module.toUpperCase());
+  async getMapping(companyKey: number, module: string): Promise<FxAccountMapping | null> {
+    const mapping = await this.fxAccountMappingRepository.getByModule(companyKey, module);
+
+    if (!mapping) {
+      return null; // Python returns None when not found
+    }
+
+    return mapping;
   }
 
-  async saveMapping(dto: SaveFxMappingDto) {
-    return this.fxAccountMappingRepository.upsert({
+  async saveMapping(dto: SaveFxMappingDto): Promise<FxAccountMapping> {
+    const data = {
       company_key: dto.company_key,
-      module: dto.module.toUpperCase(),
+      module: dto.module,
       gain_account_id: dto.gain_account_id,
       loss_account_id: dto.loss_account_id,
-    });
+    };
+
+    return this.fxAccountMappingRepository.upsert(data);
   }
 }

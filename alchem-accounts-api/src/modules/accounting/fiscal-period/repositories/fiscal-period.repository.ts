@@ -46,17 +46,59 @@ export class FiscalPeriodRepository {
       .andWhere('fp.end_date >= :targetDate', { targetDate })
       .getOne();
   }
+  
+  async findAll() {
+    return this.fiscalRepo.find({
+      order: {
+        year: 'DESC',
+      },
+    });
+  }
 
-  // async getAllByCompany(companyKey: number) {
-  //   return this.fiscalRepo.find({
-  //     where: { company_key: companyKey },
-  //     order: { year: 'DESC' }
-  //   });
-  // }
+  async create(data: Partial<FiscalPeriod>) {
+    const period = this.fiscalRepo.create(data);
+    return this.fiscalRepo.save(period);
+  }
 
-  // async getAll() {
-  //   return this.fiscalRepo.find({
-  //     order: { year: 'DESC' }
-  //   });
-  // }
+  async close(id: number) {
+    await this.fiscalRepo.update(
+      id,
+      {
+        status: 'CLOSED',
+        locked: true,
+        updated_at: new Date(),
+      },
+    );
+  }
+
+  async reopen(id:number){
+  await this.fiscalRepo.update(id,{
+  status:'OPEN',
+  locked:false,
+  updated_at:new Date()
+  });
+
+  }
+
+  async setCurrentFiscalPeriod(fiscalPeriodId: number) {
+    const settings = await this.settingsRepo.findOne({
+      where: {},
+    });
+
+    if (settings) {
+      settings.current_fiscal_period_id = fiscalPeriodId;
+      settings.updated_at = new Date();
+      return this.settingsRepo.save(settings);
+    }
+
+    const newSettings = this.settingsRepo.create({
+      company_key: 1,
+      current_fiscal_period_id: fiscalPeriodId,
+      fiscal_year_start_month: 1,
+      fiscal_year_end_month: 12,
+      created_at: new Date(),
+    });
+
+    return this.settingsRepo.save(newSettings);
+  }
 }

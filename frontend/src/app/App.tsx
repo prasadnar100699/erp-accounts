@@ -68,18 +68,13 @@ const Suppliers                 = lazy(() => import('../features/ap/Suppliers'))
 const SupplierDetail            = lazy(() => import('../features/ap/SupplierDetail'));
 const APAging                   = lazy(() => import('../features/ap/APAging'));
 const TrialBalance              = lazy(() => import('../features/reports/TrialBalance'));
-const SyncActions               = lazy(() => import('../features/integrations/SyncActions'));
-const SyncLogs                  = lazy(() => import('../features/integrations/SyncLogs'));
 const AuditTrail                = lazy(() => import('../features/audit/AuditTrail'));
 const Settings                  = lazy(() => import('../features/settings/Settings'));
 const AccountingEventConfig     = lazy(() => import('../features/accounting/AccountingEventConfig'));
 const SupplierPayments          = lazy(() => import('../features/ap/SupplierPayments'));
 const AddPayment                = lazy(() => import('../features/ap/AddPayment'));
-const SuppliersPaymentRequest   = lazy(() => import('../features/approval-request/SuppliersPaymentRequest'));
-const ExpensePaymentRequest     = lazy(() => import('../features/approval-request/ExpensePaymentRequest'));
 const AgentInvoices             = lazy(() => import('../features/expenses/AgentInvoices'));
 const STIInvoices               = lazy(() => import('../features/expenses/STIInvoices'));
-const EmployeePaymentRequest    = lazy(() => import('../features/approval-request/EmployeePaymentRequest'));
 const ProfitAndLoss             = lazy(() => import('../features/reports/ProfitAndLoss'));
 const BalanceSheet              = lazy(() => import('../features/reports/BalanceSheet'));
 const CashFlowStatement         = lazy(() => import('../features/reports/CashFlowStatement'));
@@ -174,20 +169,6 @@ const App: React.FC = () => {
               <Route path="profit-loss"      element={<ProfitAndLoss />} />
               <Route path="balance-sheet"    element={<BalanceSheet />} />
               <Route path="cash-flow"        element={<CashFlowStatement />} />
-            </Route>
-
-            {/* ── Integrations ────────────────────────────────────────────── */}
-            <Route path="/integrations">
-              <Route path="sync-sales"       element={<SyncActions module="Sales Invoices" />} />
-              <Route path="sync-purchase"    element={<SyncActions module="Purchase Bills" />} />
-              <Route path="sync/logs"        element={<SyncLogs />} />
-            </Route>
-
-            {/* ── Approval Requests ───────────────────────────────────────── */}
-            <Route path="/approval-requests">
-              <Route path="suppliers"        element={<SuppliersPaymentRequest />} />
-              <Route path="expenses"         element={<ExpensePaymentRequest />} />
-              <Route path="employees"        element={<EmployeePaymentRequest />} />
             </Route>
 
             {/* ── Expenses ────────────────────────────────────────────────── */}

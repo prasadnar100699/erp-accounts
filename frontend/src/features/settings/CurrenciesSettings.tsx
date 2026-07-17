@@ -1,15 +1,5 @@
-import React from 'react';
-import { Loader, Globe } from 'lucide-react';
-
-interface ForexRate {
-  forex_rate_key: number;
-  company_key: number;
-  currency_key: number;
-  forex_rate_avg: number;
-  market_rate: number;
-  forex_rate_date: string;
-  active_status: number;
-}
+import React, { useState } from 'react';
+import { Globe, Plus, Edit2, Trash2 } from 'lucide-react';
 
 interface CurrencyMaster {
   currency_key: number;
@@ -22,77 +12,262 @@ interface CurrencyMaster {
 }
 
 interface Props {
-  forexRates: ForexRate[];
   currencies: CurrencyMaster[];
-  loadingForex: boolean;
-  forexError: string | null;
+  onCurrencyCreate?: (data: any) => Promise<void>;
+  onCurrencyUpdate?: (currency_key: number, data: any) => Promise<void>;
+  onCurrencyDelete?: (currency_key: number) => Promise<void>;
 }
 
-const CurrenciesSettings: React.FC<Props> = ({ forexRates, currencies, loadingForex, forexError }) => (
-  <div className="space-y-6">
-    <div className="flex justify-between items-center border-b pb-4">
-      <h3 className="text-lg font-bold text-slate-900">Forex Rates & Exchange</h3>
-      <button className="px-3 py-1.5 bg-slate-100 text-slate-600 rounded text-xs font-bold hover:bg-slate-200 transition-all">+ Add Rate</button>
-    </div>
+const CurrenciesSettings: React.FC<Props> = ({
+  currencies,
+  onCurrencyCreate,
+  onCurrencyUpdate,
+  onCurrencyDelete,
+}) => {
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingCurrency, setEditingCurrency] = useState<CurrencyMaster | null>(null);
 
-    {loadingForex && (
-      <div className="flex items-center justify-center py-8">
-        <Loader className="w-6 h-6 text-blue-600 animate-spin" />
-        <span className="ml-2 text-slate-600">Loading forex rates...</span>
+  const [formData, setFormData] = useState({
+    currency_name: '',
+    currency_code: '',
+    symbol: '',
+  });
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const resetForm = () => {
+    setFormData({
+      currency_name: '',
+      currency_code: '',
+      symbol: '',
+    });
+    setEditingCurrency(null);
+  };
+
+  const openCreateModal = () => {
+    resetForm();
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (currency: CurrencyMaster) => {
+    setEditingCurrency(currency);
+    setFormData({
+      currency_name: currency.currency_name || '',
+      currency_code: currency.currency_code || '',
+      symbol: currency.symbol || '',
+    });
+    setIsModalOpen(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!formData.currency_name || !formData.currency_code) {
+      return;
+    }
+
+    setIsSubmitting(true);
+
+    try {
+      if (editingCurrency && onCurrencyUpdate) {
+        await onCurrencyUpdate(editingCurrency.currency_key, formData);
+      } else if (onCurrencyCreate) {
+        await onCurrencyCreate(formData);
+      }
+
+      setIsModalOpen(false);
+      resetForm();
+    } catch (err) {
+      alert('Operation failed. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDelete = async (currency_key: number) => {
+    if (!window.confirm('Are you sure you want to delete this currency?')) {
+      return;
+    }
+
+    if (onCurrencyDelete) {
+      await onCurrencyDelete(currency_key);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+        <h3 className="text-xl font-bold text-slate-900">
+          Currency Management
+        </h3>
+
+        <button
+          onClick={openCreateModal}
+          className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700"
+        >
+          <Plus className="h-4 w-4" />
+          Add Currency
+        </button>
       </div>
-    )}
 
-    {forexError && (
-      <div className="p-4 bg-red-50 border border-red-200 rounded-lg">
-        <p className="text-sm text-red-700">Error loading forex rates: {forexError}</p>
-      </div>
-    )}
-
-    {!loadingForex && forexRates.length === 0 && !forexError && (
-      <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
-        <p className="text-sm text-yellow-700">No forex rates found. Start by adding a new rate.</p>
-      </div>
-    )}
-
-    {!loadingForex && currencies.length > 0 && (
+      {/* Currency List */}
       <div className="space-y-3">
-        {currencies.map(currency => {
-          // Find the latest forex rate for this currency
-          const rate = forexRates.find(r => r.currency_key === currency.currency_key);
-          return (
-            <div key={currency.currency_key} className="flex items-center justify-between p-4 bg-slate-50 rounded-lg border border-slate-200 group">
-              <div className="flex items-center gap-4 flex-1">
-                <div className="w-12 h-12 bg-blue-100 rounded-lg flex items-center justify-center">
-                  <Globe className="w-6 h-6 text-blue-600" />
+        {currencies.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-300 bg-white py-16 text-center">
+            <Globe className="mx-auto mb-4 h-12 w-12 text-slate-300" />
+            <p className="text-slate-500">No currencies available.</p>
+          </div>
+        ) : (
+          currencies.map((currency) => (
+            <div
+              key={currency.currency_key}
+              className="group flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:shadow-md"
+            >
+              <div className="flex items-center gap-4">
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-100">
+                  <Globe className="h-6 w-6 text-blue-600" />
                 </div>
+
                 <div>
-                  <p className="text-sm font-bold text-slate-800">
-                    {`${currency.currency_name || ''} (${currency.currency_code || ''})${currency.symbol ? ` - ${currency.symbol}` : ''}`}
+                  <h4 className="font-semibold text-slate-900">
+                    {currency.currency_name}
+                  </h4>
+
+                  <p className="text-sm text-slate-500">
+                    {currency.currency_code}
+                    {currency.symbol ? ` • ${currency.symbol}` : ''}
                   </p>
-                  <p className="text-xs text-slate-500">
-                    {rate && rate.forex_rate_date ? `Last Updated: ${new Date(rate.forex_rate_date).toLocaleDateString()}` : 'No forex rate available'}
-                  </p>
+
+                  <span
+                    className={`mt-1 inline-flex rounded-full px-2 py-1 text-xs font-medium ${
+                      currency.active_status
+                        ? 'bg-green-100 text-green-700'
+                        : 'bg-red-100 text-red-700'
+                    }`}
+                  >
+                    {currency.active_status ? 'Active' : 'Inactive'}
+                  </span>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4 flex-1">
-                <div className="text-center">
-                  <p className="text-[10px] font-bold text-slate-400 uppercase">Average Rate</p>
-                  <p className="text-sm font-mono font-bold text-slate-900">{rate ? parseFloat(rate.forex_rate_avg?.toString() || '0').toFixed(4) : '-'}</p>
-                </div>
-                <div className="text-center">
-                  <p className="text-[10px] font-bold text-slate-400 uppercase">Market Rate</p>
-                  <p className="text-sm font-mono font-bold text-slate-900">{rate ? parseFloat(rate.market_rate?.toString() || '0').toFixed(4) : '-'}</p>
-                </div>
-              </div>
+              <div className="flex items-center gap-2 opacity-0 transition group-hover:opacity-100">
+                <button
+                  onClick={() => openEditModal(currency)}
+                  className="rounded-lg p-2 text-blue-600 transition hover:bg-blue-50"
+                >
+                  <Edit2 className="h-4 w-4" />
+                </button>
 
-              <button className="text-xs font-bold text-blue-600 opacity-0 group-hover:opacity-100 transition-opacity ml-4">Edit</button>
+                <button
+                  onClick={() => handleDelete(currency.currency_key)}
+                  className="rounded-lg p-2 text-red-600 transition hover:bg-red-50"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
             </div>
-          );
-        })}
+          ))
+        )}
       </div>
-    )}
-  </div>
-);
+
+      {/* Create / Edit Modal */}
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div className="mx-4 w-full max-w-md rounded-2xl bg-white p-6">
+            <h3 className="mb-5 text-xl font-bold">
+              {editingCurrency ? 'Edit Currency' : 'Add Currency'}
+            </h3>
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label className="mb-1 block text-sm font-medium text-slate-700">
+                  Currency Name
+                </label>
+
+                <input
+                  type="text"
+                  value={formData.currency_name}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      currency_name: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-4 py-3 focus:border-blue-500 focus:outline-none"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-sm font-medium text-slate-700">
+                  Currency Code
+                </label>
+
+                <input
+                  type="text"
+                  maxLength={3}
+                  value={formData.currency_code}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      currency_code: e.target.value.toUpperCase(),
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-4 py-3 focus:border-blue-500 focus:outline-none"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-sm font-medium text-slate-700">
+                  Symbol
+                </label>
+
+                <input
+                  type="text"
+                  value={formData.symbol}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      symbol: e.target.value,
+                    })
+                  }
+                  placeholder="₹, $, €, £"
+                  className="w-full rounded-xl border border-slate-300 px-4 py-3 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex gap-3 pt-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsModalOpen(false);
+                    resetForm();
+                  }}
+                  className="flex-1 rounded-xl border border-slate-300 py-3 font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="flex-1 rounded-xl bg-blue-600 py-3 font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isSubmitting
+                    ? 'Saving...'
+                    : editingCurrency
+                    ? 'Update'
+                    : 'Create'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
 
 export default CurrenciesSettings;

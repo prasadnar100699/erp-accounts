@@ -36,10 +36,7 @@ interface CurrencyMaster {
 export const Settings: React.FC = () => {
   const location = useLocation();
   const [activeTab, setActiveTab] = useState<'general' | 'currencies' | 'fiscal' | 'payment_modes' | 'company_banks' | 'accounting_events' | 'payment_mode_ledgers' | 'bank_ledger_mapping' | 'fx_mapping'>('general');
-  const [forexRates, setForexRates] = useState<ForexRate[]>([]);
   const [currencies, setCurrencies] = useState<CurrencyMaster[]>([]);
-  const [loadingForex, setLoadingForex] = useState(false);
-  const [forexError, setForexError] = useState<string | null>(null);
 
   // Set active tab based on route
   useEffect(() => {
@@ -53,43 +50,17 @@ export const Settings: React.FC = () => {
 
   // Fetch forex rates and currencies on component mount
   useEffect(() => {
-    const fetchData = async () => {
-      setLoadingForex(true);
-      setForexError(null);
+    const fetchCurrencies = async () => {
       try {
-        const token = localStorage.getItem('access_token');
-        const forexRes = await fetch('/api/v1/forex/rates', {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-        });
-        const currencyRes = await fetch('/api/v1/banks/currencies', {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-        });
-
-        if (!forexRes.ok) {
-          throw new Error('Failed to fetch forex rates');
-        }
-        if (!currencyRes.ok) {
-          throw new Error('Failed to fetch currencies');
-        }
-
-        const forexData = await forexRes.json();
-        const currencyData = await currencyRes.json();
-        setForexRates(forexData);
-        setCurrencies(currencyData);
-      } catch (error) {
-        console.error('Error fetching forex/currency:', error);
-        setForexError(error instanceof Error ? error.message : 'Unknown error');
-      } finally {
-        setLoadingForex(false);
+        const res = await fetch('/api/v1/accounting/currencies');
+        const data = await res.json();
+        setCurrencies(data);
+      } catch (err) {
+        console.error(err);
       }
     };
-    fetchData();
+
+    fetchCurrencies();
   }, []);
 
   return (
@@ -98,7 +69,7 @@ export const Settings: React.FC = () => {
       <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-4 pt-4 overflow-x-auto">
         {[
           { id: 'general', label: 'General Info', icon: <SettingsIcon className="w-4 h-4" /> },
-          { id: 'currencies', label: 'Currencies & FX', icon: <Globe className="w-4 h-4" /> },
+          { id: 'currencies', label: 'Currencies', icon: <Globe className="w-4 h-4" /> },
           { id: 'fiscal', label: 'Fiscal Periods', icon: <Calendar className="w-4 h-4" /> },
           { id: 'payment_modes', label: 'Payment Modes', icon: <Database className="w-4 h-4" /> },
           { id: 'company_banks', label: 'Company Banks', icon: <Building2 className="w-4 h-4" /> },
@@ -129,7 +100,7 @@ export const Settings: React.FC = () => {
           <GeneralInfoSettings />
         )}
         {activeTab === 'currencies' && (
-          <CurrenciesSettings forexRates={forexRates} currencies={currencies} loadingForex={loadingForex} forexError={forexError} />
+          <CurrenciesSettings currencies={currencies} />
         )}
         {activeTab === 'fiscal' && (
           <FiscalPeriodsSettings />

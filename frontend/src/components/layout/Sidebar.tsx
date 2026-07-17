@@ -140,11 +140,6 @@ export const Sidebar: React.FC = () => {
 
           <NavSection label="Expenses" icon={<Wallet className="w-5 h-5" />}>
             <NavItem
-              to={AppRoute.EXPENSE_CLAIMS}
-              icon={<FileText className="w-4 h-4" />}
-              label="Expense Claims"
-            />
-            <NavItem
               to="/expenses/agent-invoices"
               icon={<Truck className="w-4 h-4" />}
               label="Agent Invoices"
@@ -177,18 +172,6 @@ export const Sidebar: React.FC = () => {
               icon={<Repeat className="w-4 h-4" />}
               label="Cash Flow Statement"
             />
-          </NavSection>
-
-          <NavSection label="Integrations" icon={<RefreshCcw className="w-5 h-5" />}>
-            <NavItem to={AppRoute.SYNC_SALES} icon={<ArrowUpRight className="w-4 h-4" />} label="Sync Sales" />
-            <NavItem to={AppRoute.SYNC_PURCHASE} icon={<ArrowDownLeft className="w-4 h-4" />} label="Sync Purchase" />
-            <NavItem to={AppRoute.SYNC_LOGS} icon={<History className="w-4 h-4" />} label="Sync Logs" />
-          </NavSection>
-
-          <NavSection label="Approval Request" icon={<CheckCircle2 className="w-5 h-5" />}>
-            <NavItem to={AppRoute.SUPPLIERS_PAYMENT_REQUEST} icon={<DollarSign className="w-4 h-4" />} label="Suppliers Payment Request" />
-            <NavItem to={AppRoute.EXPENSE_PAYMENT_REQUEST} icon={<Wallet className="w-4 h-4" />} label="Expense Payment Request" />
-            <NavItem to={AppRoute.EMPLOYEE_PAYMENT_REQUEST} icon={<Users className="w-4 h-4" />} label="Employee Payment Request" />
           </NavSection>
         </div>
 
