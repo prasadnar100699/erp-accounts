@@ -192,40 +192,62 @@ export class ARAuditProvider implements AuditProvider {
     const conditions: string[] = [];
     const params: any[] = [];
 
-    AuditQueryUtil.dateRange('a.created_at', filters, conditions, params);
+    // Use created_at instead of updated_at
+    AuditQueryUtil.dateRange(
+        'r.created_at',
+        filters,
+        conditions,
+        params,
+    );
     AuditQueryUtil.equals('a.fiscal_period_id', filters.fiscalPeriodId, conditions, params);
 
     const where = AuditQueryUtil.buildWhere(conditions);
 
     const rows = await this.dataSource.query(
-      `SELECT a.id, a.receipt_id, a.invoice_state_id, a.allocated_amount,
-              a.created_at, a.fiscal_period_id,
-              r.receipt_no, r.company_key
-       FROM ar_receipt_allocation a
-       LEFT JOIN ar_receipts r ON r.receipt_id = a.receipt_id
-       ${where}
-       ORDER BY a.created_at DESC
-       LIMIT 5000`,
+      `SELECT
+          a.id,
+          a.receipt_id,
+          a.invoice_state_id,
+          a.allocated_amount,
+          r.created_at,
+          r.receipt_no,
+          r.company_key,
+          r.fiscal_period_id
+      FROM ar_receipt_allocation a
+      LEFT JOIN ar_receipts r
+        ON r.receipt_id = a.receipt_id
+      ${where}
+      ORDER BY r.created_at DESC
+      LIMIT 5000`,
       params,
     );
 
-    return rows.map(
-      (row: any): AuditEvent => ({
-        id: `${AuditSourceTable.AR_RECEIPT_ALLOCATION}:${row.id}:CREATE`,
+    const events: AuditEvent[] = [];
+
+    for (const row of rows) {
+      events.push({
+        id: `${AuditSourceTable.AR_RECEIPT_ALLOCATION}:${row.id}:ALLOCATE`,
         sourceTable: AuditSourceTable.AR_RECEIPT_ALLOCATION,
         sourceId: row.id,
         timestamp: row.created_at,
         module: AuditModule.AR,
-        entityType: AuditEntity.AR_RECEIPT,
-        entityId: String(row.receipt_id),
-        action: AuditAction.CREATE,
+        entityType: AuditEntity.AR_ADJUSTMENT,
+        entityId: String(row.id),
+        action: AuditAction.UPDATE,
         status: AuditStatus.SUCCESS,
         referenceNumber: row.receipt_no ?? undefined,
         companyKey: row.company_key ?? undefined,
         fiscalPeriodId: row.fiscal_period_id ?? undefined,
-        remarks: `Allocated ${row.allocated_amount} to invoice state #${row.invoice_state_id}`,
-      }),
-    );
+        remarks: `Allocated ${row.allocated_amount} to invoice`,
+        metadata: {
+          receiptId: row.receipt_id,
+          invoiceStateId: row.invoice_state_id,
+          allocatedAmount: row.allocated_amount,
+        },
+      });
+    }
+
+    return events;
   }
 
   private async getAdjustmentEvents(filters: AuditFilterDto): Promise<AuditEvent[]> {

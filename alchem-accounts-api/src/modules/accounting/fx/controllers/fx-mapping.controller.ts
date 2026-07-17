@@ -1,5 +1,4 @@
-// src/modules/accounting/fx/controllers/fx-mapping.controller.ts
-import { Controller, Get, Post, Body, Query } from '@nestjs/common';
+import { Controller, Get, Post, Body, Query, Param } from '@nestjs/common';
 import { FxMappingService } from '../services/fx-mapping.service';
 import { SaveFxMappingDto, GetFxMappingQueryDto } from '../dto/fx-mapping.dto';
 

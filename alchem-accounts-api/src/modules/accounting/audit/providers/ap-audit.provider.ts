@@ -74,7 +74,6 @@ export class APAuditProvider implements AuditProvider {
         status: AuditStatus.SUCCESS,
         referenceNumber: row.invoice_number ?? undefined,
         companyKey: row.company_key ?? undefined,
-        userId: undefined,
         remarks: `Invoice ${row.invoice_number ?? ''} (${row.currency_code} ${row.total_amount})`,
         metadata: {
           supplierKey: row.supplier_key,
@@ -83,9 +82,6 @@ export class APAuditProvider implements AuditProvider {
         },
       });
 
-      // ap_invoice_state has no dedicated audit trail of its own; an
-      // updated_at that has moved past created_at is our only signal that
-      // the outstanding balance / status changed after creation.
       if (row.updated_at && row.updated_at.getTime?.() !== row.created_at.getTime?.()) {
         events.push({
           id: `${AuditSourceTable.AP_INVOICE_STATE}:${row.id}:UPDATE`,
@@ -113,33 +109,42 @@ export class APAuditProvider implements AuditProvider {
 
     AuditQueryUtil.dateRange('ap.created_at', filters, conditions, params);
     AuditQueryUtil.search(
-      ['ap.invoice_number', 'ap.reference_no', 'ap.receipt_no', 'ap.cheque_number'],
+      ['ap.invoice_number', 'ap.receipt_no', 'ap.cheque_number'],  // removed non-existent reference_no
       filters,
       conditions,
       params,
     );
-    AuditQueryUtil.equals('ap.fiscal_period_id', filters.fiscalPeriodId, conditions, params);
-    AuditQueryUtil.equals('ap.created_by', filters.userId, conditions, params);
 
     const where = AuditQueryUtil.buildWhere(conditions);
 
     const rows = await this.dataSource.query(
-      `SELECT ap.id, ap.invoice_number, ap.supplier_key, ap.company_key,
-              ap.total_amount, ap.amount_need_to_pay, ap.payment_mode,
-              ap.payment_status, ap.reference_no, ap.receipt_no,
-              ap.confirmed_by, ap.confirmed_at, ap.created_by, ap.created_at,
-              ap.fiscal_period_id, ap.remarks
-       FROM ap_payments ap
-       ${where}
-       ORDER BY ap.created_at DESC
-       LIMIT 5000`,
+      `SELECT 
+        ap.id, 
+        ap.invoice_number, 
+        ap.supplier_key, 
+        ap.company_key,
+        ap.total_amount, 
+        ap.amount_need_to_pay, 
+        ap.payment_mode,
+        ap.payment_status, 
+        ap.receipt_no,
+        ap.confirmed_by, 
+        ap.confirmed_at, 
+        ap.created_by, 
+        ap.created_at,
+        ap.fiscal_period_id, 
+        ap.remark AS remarks   -- alias to keep code consistent
+      FROM ap_payments ap
+      ${where}
+      ORDER BY ap.created_at DESC
+      LIMIT 5000`,
       params,
     );
 
     const events: AuditEvent[] = [];
 
     for (const row of rows) {
-      const referenceNumber = row.receipt_no || row.reference_no || row.invoice_number;
+      const referenceNumber = row.receipt_no || row.invoice_number;
 
       events.push({
         id: `${AuditSourceTable.AP_PAYMENTS}:${row.id}:CREATE`,
@@ -198,13 +203,13 @@ export class APAuditProvider implements AuditProvider {
     const rows = await this.dataSource.query(
       `SELECT apa.id, apa.payment_id, apa.action, apa.old_status,
               apa.new_status, apa.performed_by, apa.performed_at,
-              ap.invoice_number, ap.receipt_no, ap.reference_no, ap.company_key,
+              ap.invoice_number, ap.receipt_no, ap.company_key,
               ap.fiscal_period_id
-       FROM ap_payment_audit apa
-       LEFT JOIN ap_payments ap ON ap.id = apa.payment_id
-       ${where}
-       ORDER BY apa.performed_at DESC
-       LIMIT 5000`,
+      FROM ap_payment_audit apa
+      LEFT JOIN ap_payments ap ON ap.id = apa.payment_id
+      ${where}
+      ORDER BY apa.performed_at DESC
+      LIMIT 5000`,
       params,
     );
 
@@ -219,7 +224,7 @@ export class APAuditProvider implements AuditProvider {
         entityId: String(row.payment_id),
         action: this.mapAuditAction(row.action),
         status: AuditStatus.SUCCESS,
-        referenceNumber: row.receipt_no || row.reference_no || row.invoice_number || undefined,
+        referenceNumber: row.receipt_no || row.invoice_number || undefined,
         companyKey: row.company_key ?? undefined,
         fiscalPeriodId: row.fiscal_period_id ?? undefined,
         userId: row.performed_by,
@@ -228,6 +233,7 @@ export class APAuditProvider implements AuditProvider {
       }),
     );
   }
+
 
   private mapPaymentStatus(status: string): AuditStatus {
     if (!status) return AuditStatus.PENDING;
@@ -247,10 +253,7 @@ export class APAuditProvider implements AuditProvider {
 
   async getDetail(sourceTable: string, sourceId: number): Promise<Record<string, any> | null> {
     if (sourceTable === AuditSourceTable.AP_PAYMENTS) {
-      const [payment] = await this.dataSource.query(`SELECT * FROM ap_payments WHERE id = ?`, [
-        sourceId,
-      ]);
-
+      const [payment] = await this.dataSource.query(`SELECT * FROM ap_payments WHERE id = ?`, [sourceId]);
       if (!payment) return null;
 
       const auditTrail = await this.dataSource.query(
@@ -266,7 +269,6 @@ export class APAuditProvider implements AuditProvider {
         `SELECT * FROM ap_invoice_state WHERE id = ?`,
         [sourceId],
       );
-
       return invoiceState ? { invoiceState } : null;
     }
 
@@ -275,7 +277,6 @@ export class APAuditProvider implements AuditProvider {
         `SELECT * FROM ap_payment_audit WHERE id = ?`,
         [sourceId],
       );
-
       if (!auditRow) return null;
 
       const [payment] = await this.dataSource.query(`SELECT * FROM ap_payments WHERE id = ?`, [

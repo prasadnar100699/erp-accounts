@@ -57,11 +57,62 @@ export class FiscalPeriodService {
     return this.fiscalRepo.findById(id);
   }
 
-  // async getAllByCompany(companyKey: number) {
-  //   return this.fiscalRepo.getAllByCompany(companyKey);
-  // }
+  async getAllFiscalPeriods() {
+    return this.fiscalRepo.findAll();
+  }
 
-  // async getAll() {
-  //   return this.fiscalRepo.getAll();
-  // }
+  async closeFiscalPeriod(id:number){
+  const fp=await this.validateFiscalPeriod(id);
+  await this.fiscalRepo.close(id);
+  }
+
+  async createFiscalPeriod(data: {
+    company_key: number;
+    year: number;
+    start_date: string;
+    end_date: string;
+    period_name: string;
+  }) {
+    return this.fiscalRepo.create({
+      company_key: data.company_key,
+      year: data.year,
+      start_date: new Date(data.start_date),
+      end_date: new Date(data.end_date),
+      period_name: data.period_name,
+      status: 'OPEN',
+      locked: false,
+      created_at: new Date(),
+    });
+  }
+
+  async reopenFiscalPeriod(id: number) {
+    const period = await this.fiscalRepo.findById(id);
+
+    if (!period) {
+      throw new BadRequestException('Fiscal period not found');
+    }
+
+    await this.fiscalRepo.reopen(id);
+  }
+
+  async setCurrentFiscalPeriod(
+    fiscalPeriodId: number,
+  ) {
+    const period =
+      await this.fiscalRepo.findById(
+        fiscalPeriodId,
+      );
+
+    if (!period) {
+      throw new BadRequestException(
+        'Fiscal period not found',
+      );
+    }
+
+    await this.fiscalRepo.setCurrentFiscalPeriod(
+      fiscalPeriodId,
+    );
+
+    return this.getCurrentFiscalPeriod();
+  }
 }

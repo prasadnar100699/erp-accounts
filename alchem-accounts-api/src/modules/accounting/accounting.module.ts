@@ -3,7 +3,6 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 
 // Existing Modules
 import { CoaModule } from './coa/coa.module';
-import { CurrenciesModule } from './currency/currency.module';
 import { GeneralLedgerModule } from './general-ledger/general-ledger.module';
 import { VoucherModule } from './voucher/voucher.module';
 import { FiscalPeriodModule } from './fiscal-period/fiscal-period.module';
@@ -28,6 +27,7 @@ import { PaymentWaiting } from './integration/entities/payment-waiting.entity';
 import { CommercialInvoice } from './integration/entities/commercial-invoice.entity';
 import { CommercialInvoiceDetail } from './integration/entities/commercial-invoice-detail.entity';
 import { AccountingEventsModule } from './events/events.module';
+import { CurrenciesModule } from './currency/currency.module';
 
 @Module({
   imports: [
@@ -49,6 +49,7 @@ import { AccountingEventsModule } from './events/events.module';
     AuditModule,
     CompanyModule,
     AccountingEventsModule,
+    CurrenciesModule,
 
     // Multi-database feature modules
     TypeOrmModule.forFeature([SalesHead, ClientMaster], 'sales'),
@@ -75,6 +76,7 @@ import { AccountingEventsModule } from './events/events.module';
     AuditModule,
     CompanyModule,
     AccountingEventsModule,
+    CurrenciesModule,
   ],
 })
 export class AccountingModule {}

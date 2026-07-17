@@ -38,4 +38,21 @@ export class CurrenciesRepository {
     const ent = this.repo.create(data as any);
     return this.repo.save(ent);
   }
+
+    async update(currency_key: number, data: Partial<any>) {
+    await this.repo.update({ currency_key }, data);
+    return this.repo.findOne({ where: { currency_key } });
+  }
+
+  async softDelete(currency_key: number) {
+    await this.repo.update({ currency_key }, { 
+      delete_flag: true, 
+      active_status: false 
+    });
+    return { affected: 1 };
+  }
+
+  async findById(currency_key: number) {
+    return this.repo.findOne({ where: { currency_key } });
+  }
 }
