@@ -19,6 +19,8 @@ export interface AgentInvoice {
     currency_key: number;
     created_at: string;
     updated_at?: string;
+    bank_key?: number | null;
+    bank_name?: string | null;
 }
 
 export interface AgentInvoiceDetail {

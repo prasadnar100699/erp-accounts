@@ -8,7 +8,7 @@ export type PostingStatus =
   | 'SKIPPED'
   | 'ALREADY_POSTED';
 
-export type ReferenceType = 'PURCHASE' | 'SALES';
+export type ReferenceType = 'PURCHASE' | 'SALES' | 'AGENT_INVOICE';
 
 // ─── Purchase Invoice ───────────────────────────────────────────────────────
 
@@ -108,11 +108,29 @@ export interface PostingDetails {
   credit_total: number;
 }
 
+// ─── Agent Invoice ──────────────────────────────────────────────────────────
+
+export interface AgentInvoice {
+  payment_waiting_id: number;
+  invoiceId: number;           // alias of payment_waiting_id for table rowKey/actions
+  invoiceNumber: string;
+  invoiceDate: string;
+  supplierName?: string;       // agent_name
+  agentKey: number;
+  grossAmount: number | string;
+  totalAmount: number | string;
+  companyKey: number;
+  currencyCode?: string;
+  paymentStatus: string;       // READY_FOR_PAYMENT | ACCOUNTED | ...
+  accountingPosted: number | null; // derived: 1 if ACCOUNTED
+}
+
 // ─── KPI / Status ───────────────────────────────────────────────────────────
 
 export interface PostingStatusSummary {
   pending_purchase_count: number;
   pending_sales_count: number;
+  pending_agent_count: number;
   posted_today?: number;
   failed_count?: number;
   total_pending?: number;

@@ -8,7 +8,6 @@ import {
   Select,
   Input,
   InputNumber,
-  Divider,
   message,
   Spin,
   Row,
@@ -25,8 +24,7 @@ const formatBalance = (
   balance: number,
   currency: string
 ) => {
-  const absValue =
-    Math.abs(balance);
+  const absValue = Math.abs(balance);
 
   return `${
     balance < 0 ? '-' : ''
@@ -73,22 +71,12 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
   const { data: rawLedgers = [], isLoading: ledgersLoading } = useQuery({
     queryKey: ['active-coa-for-payment'],
     queryFn: async () => {
-      const fiscalPeriodId = Number(
-        localStorage.getItem(
-          'current_fiscal_period_id'
-        )
-      );
 
-      const res = await api.get(
-        '/general-ledger/coa/flat',
-        {
-          params: {
-            is_active: true,
-            fiscal_period_id:
-              fiscalPeriodId,
-          },
-        }
-      );
+      const res = await api.get('/general-ledger/coa/flat', {
+        params: {
+          is_active: true,
+        },
+      });
       return (res.data?.data || res.data || []).map((item: any) => ({
         id: Number(item.id),
         code: String(item.code || ''),
@@ -98,8 +86,8 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
         balance: Number(item.balance || 0),
         allow_posting: Boolean(item.allow_posting),
         is_group: Boolean(item.is_group),
-        bank_id: item.bank_id,
-        bank_name: item.bank_name,
+        bank_id: item.bank_id != null ? Number(item.bank_id) : undefined,
+        bank_name: item.bank_name ? String(item.bank_name) : undefined,
       }));
     },
     enabled: open,
@@ -110,7 +98,10 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
       if (!l.allow_posting || l.is_group) return false;
       const nameLower = l.name.toLowerCase();
       const isAsset = l.type.toUpperCase() === 'ASSET';
-      const isBank = nameLower.includes('bank') || l.code.startsWith('111') || l.code.startsWith('112');
+      const isBank =
+        nameLower.includes('bank') ||
+        l.code.startsWith('111') ||
+        l.code.startsWith('112');
       const isCash = nameLower.includes('cash');
 
       if (isInternational) {
@@ -121,45 +112,78 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
   }, [rawLedgers, isInternational]);
 
   const selectedAccountId = Form.useWatch('accountId', form);
-  const selectedAccountObj = cashBankLedgers.find((l) => l.id === selectedAccountId);
+  const selectedAccountObj = cashBankLedgers.find(
+    (l) => l.id === selectedAccountId
+  );
 
   // Pre-fill form and check for existing payment on open
   useEffect(() => {
     if (!open || !paymentData) return;
 
-    form.setFieldsValue({
+    const values: any = {
       amount: paymentData.remaining_amount,
       date: dayjs(),
       narration: `Agent payment for invoice ${paymentData.invoice_number || ''}`,
-    });
+    };
 
-    api.get(`/agent-payments/check/${paymentData.payment_waiting_id}`)
-      .then(res => {
+    // Resolve bank/cash ledger once the COA list is ready
+    if (cashBankLedgers.length > 0) {
+      let matchedLedger: Ledger | undefined;
+
+      // 1. Prefer exact bank_id match
+      if (paymentData.bank_key != null && paymentData.bank_key !== '') {
+        matchedLedger = cashBankLedgers.find(
+          (l) =>
+            l.bank_id != null &&
+            Number(l.bank_id) === Number(paymentData.bank_key)
+        );
+      }
+
+      // 2. Fallback: match by bank_name (case-insensitive partial)
+      if (!matchedLedger && paymentData.bank_name) {
+        const target = String(paymentData.bank_name).toLowerCase().trim();
+        matchedLedger = cashBankLedgers.find((l) => {
+          const ledgerBank = (l.bank_name || l.name || '').toLowerCase();
+          return (
+            ledgerBank === target ||
+            ledgerBank.includes(target) ||
+            target.includes(ledgerBank)
+          );
+        });
+      }
+
+      if (matchedLedger) {
+        values.accountId = matchedLedger.id;
+      }
+    }
+
+    form.setFieldsValue(values);
+
+    api
+      .get(`/agent-payments/check/${paymentData.payment_waiting_id}`)
+      .then((res) => {
         if (res.data?.exists) {
-          message.info("Payment already exists for this invoice");
+          message.info('Payment already exists for this invoice');
           onClose();
         }
       })
-      .catch(() => {
-        // ignore
-      });
-  }, [open, paymentData]);
+      .catch(() => {});
+  }, [open, paymentData, cashBankLedgers]);
 
   const createMutation = useMutation({
     mutationFn: async (values: any) => {
-      // fiscal_period_id is intentionally omitted here — the backend
-      // (AgentPaymentService) resolves the current open fiscal period
-      // itself via FiscalPeriodService when it isn't supplied.
       const payload = {
         payment_waiting_id: paymentData.payment_waiting_id,
-        payment_mode: values.mode || (isInternational ? "BANK_TRANSFER" : "CASH"),
+        payment_mode:
+          values.mode || (isInternational ? 'BANK_TRANSFER' : 'CASH'),
         ledger_account_id: values.accountId,
         reference_no: values.referenceNo,
         narration: values.narration,
-        created_by: JSON.parse(localStorage.getItem("user") || "{}").id || 1,
+        created_by:
+          JSON.parse(localStorage.getItem('user') || '{}').id || 1,
       };
 
-      const res = await api.post("/agent-payments/create-voucher", payload);
+      const res = await api.post('/agent-payments', payload);
       return res.data;
     },
 
@@ -168,7 +192,7 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
         if (data.already_exists) {
           message.warning(`Payment already exists! ID: ${data.payment_id}`);
         } else {
-          message.warning(data.message || "Payment already processed");
+          message.warning(data.message || 'Payment already processed');
         }
         onSuccess?.();
         onClose();
@@ -177,61 +201,45 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
 
       form.resetFields();
       onSuccess?.();
+      onClose(); // always close the payment modal after a successful create
 
       if (isInternational) {
-        // International flow: offer to generate bank slip immediately
+        // Do NOT generate / download bank slip here.
+        // User generates it later from the list via "Generate Bank Slip".
+        message.success(
+          data.message ||
+            'International Agent Payment created successfully. Generate bank slip from the list when ready.'
+        );
+      } else {
+        // Domestic: payment is fully done at PAYMENT_CREATED.
+        // Offer PDF download as a separate, non-blocking prompt.
+        message.success('Agent Payment Voucher created successfully!');
         Modal.confirm({
-          title: 'Generate Bank Slip?',
-          content: 'International payment created successfully. Generate bank slip now?',
-          okText: 'Generate Bank Slip',
+          title: 'Download Payment Voucher?',
+          content: 'Would you like to download the payment voucher PDF now?',
+          okText: 'Download PDF',
           cancelText: 'Later',
           onOk: async () => {
             try {
-              await api.post(`/agent-payments/${data.payment_id}/generate-bank-slip`);
-              message.success("Bank Slip generated successfully");
-              // Open the slip in a new tab so the user can review/print immediately
-              window.open(`/api/v1/agent-payments/${data.payment_id}/bank-slip`, '_blank');
-            } catch (err: any) {
-              message.error(err?.response?.data?.detail || "Failed to generate bank slip");
-            }
-          },
-          onCancel: () => {
-            onClose();
-          },
-        });
-      } else {
-        // Domestic flow: offer to download payment voucher PDF
-        message.success("Agent Payment Voucher created successfully!");
-        Modal.success({
-          title: 'Payment Voucher Created Successfully',
-          content: (
-            <div>
-              <p>Payment voucher has been generated.</p>
-              <p>Would you like to download the PDF now?</p>
-            </div>
-          ),
-          okText: 'Download PDF',
-          cancelText: 'Close',
-          onOk: async () => {
-            try {
-              const res = await api.get(`/agent-payments/${data.payment_id}/pdf`, {
-                responseType: 'blob',
-              });
+              const res = await api.get(
+                `/agent-payments/${data.payment_id}/pdf`,
+                { responseType: 'blob' }
+              );
               const url = window.URL.createObjectURL(new Blob([res.data]));
               const link = document.createElement('a');
               link.href = url;
-              link.setAttribute('download', `Agent_Payment_${data.voucher_number || data.payment_id}.pdf`);
+              link.setAttribute(
+                'download',
+                `Agent_Payment_${data.voucher_number || data.payment_id}.pdf`
+              );
               document.body.appendChild(link);
               link.click();
               document.body.removeChild(link);
               window.URL.revokeObjectURL(url);
-              message.success("PDF downloaded successfully!");
-            } catch (err) {
-              message.error("Failed to download PDF");
+              message.success('PDF downloaded successfully!');
+            } catch {
+              message.error('Failed to download PDF');
             }
-          },
-          onCancel: () => {
-            onClose();
           },
         });
       }
@@ -247,7 +255,8 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
   });
 
   const handleSubmit = () => {
-    form.validateFields()
+    form
+      .validateFields()
       .then((values) => createMutation.mutate(values))
       .catch(() => {
         // Validation failed — Ant Design highlights fields automatically
@@ -258,19 +267,28 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
 
   return (
     <Modal
-      title={`Agent Payment Voucher ${isInternational ? '(International)' : '(Domestic)'}`}
+      title={`Agent Payment Voucher ${
+        isInternational ? '(International)' : '(Domestic)'
+      }`}
       open={open}
       onCancel={onClose}
       onOk={handleSubmit}
       okText="Create Voucher"
-      okButtonProps={{ icon: <ArrowRightOutlined />, loading: createMutation.isPending }}
-      width={1100}
+      okButtonProps={{
+        icon: <ArrowRightOutlined />,
+        loading: createMutation.isPending,
+      }}
+      width={800}
       centered
       maskClosable={false}
       destroyOnClose
     >
       <Spin spinning={ledgersLoading}>
-        <Form form={form} layout="vertical" onFinish={(values) => createMutation.mutate(values)}>
+        <Form
+          form={form}
+          layout="vertical"
+          onFinish={(values) => createMutation.mutate(values)}
+        >
           <Row gutter={16}>
             <Col span={8}>
               <Form.Item label="Voucher Type">
@@ -283,8 +301,15 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
               </Form.Item>
             </Col>
             <Col span={8}>
-              <Form.Item name="date" label="Date" rules={[{ required: true }]}>
-                <DatePicker format="DD-MMM-YYYY" style={{ width: '100%' }} />
+              <Form.Item
+                name="date"
+                label="Date"
+                rules={[{ required: true }]}
+              >
+                <DatePicker
+                  format="DD-MMM-YYYY"
+                  style={{ width: '100%' }}
+                />
               </Form.Item>
             </Col>
           </Row>
@@ -294,67 +319,78 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
               <Form.Item
                 name="accountId"
                 label="Pay From"
-                rules={[{ required: true }]}
+                rules={[{ required: true, message: 'Please select an account' }]}
               >
-                {selectedAccountObj && (
-                  <div
-                    style={{
-                      marginTop: -12,
-                      marginBottom: 16,
-                      fontSize: 13,
-                      fontWeight: 600,
-                      color:
-                        selectedAccountObj.balance < 0
-                          ? '#ff4d4f'
-                          : '#52c41a',
-                    }}
-                  >
-                    Current Balance:{' '}
-                    {formatBalance(
-                      selectedAccountObj.balance,
-                      selectedAccountObj.currency
-                    )}
-                  </div>
-                )}
                 <Select
                   showSearch
                   placeholder="Select Cash / Bank Account"
+                  optionFilterProp="label"
+                  filterOption={(input, option) =>
+                    String(option?.label ?? '')
+                      .toLowerCase()
+                      .includes(input.toLowerCase())
+                  }
                   options={cashBankLedgers.map((l) => ({
                     value: l.id,
-                    label: (
+                    // plain string for search + selected display
+                    label: `${l.name} (${l.code})`,
+                    // rich option UI
+                    title: formatBalance(l.balance, l.currency),
+                  }))}
+                  optionRender={(option) => {
+                    const ledger = cashBankLedgers.find(
+                      (l) => l.id === option.value
+                    );
+                    if (!ledger) return option.label;
+                    return (
                       <div
                         style={{
                           display: 'flex',
                           justifyContent: 'space-between',
                           width: '100%',
                           alignItems: 'center',
+                          gap: 12,
                         }}
                       >
                         <span>
-                          {l.name} ({l.code})
+                          {ledger.name} ({ledger.code})
                         </span>
-
                         <span
                           style={{
                             color:
-                              l.balance < 0
-                                ? '#ff4d4f'
-                                : '#52c41a',
+                              ledger.balance < 0 ? '#ff4d4f' : '#52c41a',
                             fontWeight: 600,
-                            minWidth: 180,
-                            textAlign: 'right',
+                            whiteSpace: 'nowrap',
                           }}
                         >
-                          {formatBalance(
-                            l.balance,
-                            l.currency
-                          )}
+                          {formatBalance(ledger.balance, ledger.currency)}
                         </span>
                       </div>
-                    ),
-                  }))}
+                    );
+                  }}
                 />
               </Form.Item>
+
+              {selectedAccountObj && (
+                <div
+                  style={{
+                    marginTop: -12,
+                    marginBottom: 8,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color:
+                      selectedAccountObj.balance < 0
+                        ? '#ff4d4f'
+                        : '#52c41a',
+                  }}
+                >
+                  Current Balance:{' '}
+                  {formatBalance(
+                    selectedAccountObj.balance,
+                    selectedAccountObj.currency
+                  )}
+                </div>
+              )}
             </Col>
             <Col span={12}>
               <Form.Item label="Pay To">
@@ -365,7 +401,11 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
 
           <Row gutter={16}>
             <Col span={12}>
-              <Form.Item name="amount" label="Amount" rules={[{ required: true }]}>
+              <Form.Item
+                name="amount"
+                label="Amount"
+                rules={[{ required: true }]}
+              >
                 <InputNumber style={{ width: '100%' }} disabled />
               </Form.Item>
             </Col>
@@ -378,46 +418,6 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
           >
             <TextArea rows={3} />
           </Form.Item>
-
-          <Divider />
-
-          <div style={{ background: '#f6f8fa', padding: 16, borderRadius: 8 }}>
-            <div style={{ fontWeight: 600, marginBottom: 12 }}>Accounting Preview</div>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span>Debit (Agent):</span>
-              <span>{paymentData.supplier_name}</span>
-              <span>{Number(paymentData.remaining_amount).toLocaleString('en-IN')}</span>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8 }}>
-              <span>Credit (From):</span>
-              <div style={{ textAlign: 'right' }}>
-                <div>
-                  {selectedAccountObj
-                    ? `${selectedAccountObj.name} (${selectedAccountObj.code})`
-                    : '—'}
-                </div>
-
-                {selectedAccountObj && (
-                  <div
-                    style={{
-                      fontSize: 12,
-                      fontWeight: 600,
-                      color:
-                        selectedAccountObj.balance < 0
-                          ? '#ff4d4f'
-                          : '#52c41a',
-                    }}
-                  >
-                    {formatBalance(
-                      selectedAccountObj.balance,
-                      selectedAccountObj.currency
-                    )}
-                  </div>
-                )}
-              </div>
-              <span>{Number(paymentData.remaining_amount).toLocaleString('en-IN')}</span>
-            </div>
-          </div>
         </Form>
       </Spin>
     </Modal>

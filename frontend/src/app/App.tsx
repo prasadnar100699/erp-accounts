@@ -60,6 +60,10 @@ const FXRevaluation             = lazy(() => import('../features/fx-revaluation/
 // ── NEW ──
 const AccountingPostingCenter   = lazy(() => import('../features/accounting-posting/AccountingPostingCenter'));
 
+// ── NEW: Cashier ──
+const SIExpenses                = lazy(() => import('../features/cashier/SIExpenses'));
+const PaymentHistory            = lazy(() => import('../features/cashier/PaymentHistory'));
+
 const ARReceipts                = lazy(() => import('../features/ar/Receipts'));
 const ARClientsPage             = lazy(() => import('../features/ar/ARClientsPage'));
 const ARCustomerDetails         = lazy(() => import('../features/ar/ARCustomerDetails'));
@@ -73,8 +77,8 @@ const Settings                  = lazy(() => import('../features/settings/Settin
 const AccountingEventConfig     = lazy(() => import('../features/accounting/AccountingEventConfig'));
 const SupplierPayments          = lazy(() => import('../features/ap/SupplierPayments'));
 const AddPayment                = lazy(() => import('../features/ap/AddPayment'));
-const AgentInvoices             = lazy(() => import('../features/expenses/AgentInvoices'));
-const STIInvoices               = lazy(() => import('../features/expenses/STIInvoices'));
+const AgentInvoices             = lazy(() => import('../features/payables/AgentInvoices'));
+const STIExpensesPage = lazy(() => import('../features/expenses/sti-expense/STIExpenses'));
 const ProfitAndLoss             = lazy(() => import('../features/reports/ProfitAndLoss'));
 const BalanceSheet              = lazy(() => import('../features/reports/BalanceSheet'));
 const CashFlowStatement         = lazy(() => import('../features/reports/CashFlowStatement'));
@@ -144,6 +148,10 @@ const App: React.FC = () => {
 
               {/* ── NEW: Accounting Posting Center ── */}
               <Route path="posting-center"   element={<AccountingPostingCenter />} />
+
+              {/* ── NEW: Cashier ── */}
+              <Route path="cashier/si-expenses"      element={<SIExpenses />} />
+              <Route path="cashier/payment-history"  element={<PaymentHistory />} />
             </Route>
 
             {/* ── Receivables ─────────────────────────────────────────────── */}
@@ -173,8 +181,7 @@ const App: React.FC = () => {
 
             {/* ── Expenses ────────────────────────────────────────────────── */}
             <Route path="/expenses">
-              <Route path="agent-invoices"   element={<AgentInvoices />} />
-              <Route path="sti-invoices"     element={<STIInvoices />} />
+              <Route path="sti-expenses"   element={<STIExpensesPage />} />  {/* ← add this */}
             </Route>
 
             {/* ── System ──────────────────────────────────────────────────── */}
