@@ -25,7 +25,8 @@ import {
   Users,
   CheckCircle2,
   Truck,
-  ServerCog,          // ← Accounting Posting Center icon
+  ServerCog,
+  Banknote,          // ← Accounting Posting Center icon
 } from 'lucide-react';
 import { AppRoute } from '@/types/types';
 
@@ -136,21 +137,27 @@ export const Sidebar: React.FC = () => {
             <NavItem to={AppRoute.SUPPLIERS} icon={<Users className="w-4 h-4" />} label="Suppliers" />
             <NavItem to={AppRoute.SUPPLIER_PAYMENTS} icon={<CreditCard className="w-4 h-4" />} label="Supplier Payments" />
             <NavItem to={AppRoute.AP_AGING} icon={<History className="w-4 h-4" />} label="AP Aging" />
-          </NavSection>
-
-          <NavSection label="Expenses" icon={<Wallet className="w-5 h-5" />}>
             <NavItem
-              to="/expenses/agent-invoices"
+              to="/payables/agent-invoices"
               icon={<Truck className="w-4 h-4" />}
               label="Agent Invoices"
             />
             <NavItem
-              to="/expenses/sti-invoices"
+              to="/payables/sti-invoices"
               icon={<Truck className="w-4 h-4" />}
               label="STI Invoices"
             />
           </NavSection>
 
+          <NavSection label="Expenses" icon={<Banknote className="w-5 h-5" />}>
+            <NavItem
+              to="/expenses/sti-expenses"
+              icon={<Receipt className="w-4 h-4" />}
+              label="STI Expenses"
+            />
+          </NavSection>
+
+          
           <NavSection label="Reports" icon={<PieChart className="w-5 h-5" />} defaultOpen>
             <NavItem
               to={AppRoute.TRIAL_BALANCE}
@@ -173,6 +180,20 @@ export const Sidebar: React.FC = () => {
               label="Cash Flow Statement"
             />
           </NavSection>
+
+          {/* ── NEW: Cashier ── */}
+            <NavSection label="Cashier" icon={<Wallet className="w-4 h-4" />}>
+              <NavItem
+                to="/accounting/cashier/si-expenses"
+                icon={<Receipt className="w-4 h-4" />}
+                label="SI Expenses"
+              />
+              <NavItem
+                to="/accounting/cashier/payment-history"
+                icon={<CheckCircle2 className="w-4 h-4" />}
+                label="Payment History"
+              />
+            </NavSection>
         </div>
 
         {/* System Section */}

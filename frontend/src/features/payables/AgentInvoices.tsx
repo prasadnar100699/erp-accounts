@@ -1,19 +1,31 @@
 // frontend/src/features/expenses/AgentInvoices.tsx
 
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { Table, Input, Button, Tag, Typography, Space } from 'antd';
+import { Table, Input, Button, Tag, Typography, Space, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { SearchOutlined, ReloadOutlined, DownloadOutlined, EyeOutlined, PlusOutlined, CheckCircleOutlined, FilePdfOutlined, SendOutlined } from '@ant-design/icons';
+import {
+  SearchOutlined,
+  ReloadOutlined,
+  DownloadOutlined,
+  EyeOutlined,
+  PlusOutlined,
+  BankOutlined,
+  FilePdfOutlined,
+  CheckCircleOutlined,
+  FileDoneOutlined,
+} from '@ant-design/icons';
 import { getAgentInvoices, AgentInvoice } from '../../lib/agentInvoiceApi';
 import AgentInvoiceDetailsModal from './AgentInvoiceDetailsModal';
 import AgentInvoicePaymentModal from './AgentInvoicePaymentModal';
-import { createAgentExpenseVoucher } from '../../lib/agentExpenseAccountingApi';
 import { message, Modal } from 'antd';
-import { useAuth } from '../../context/AuthContext';
 import AgentPaymentConfirmationModal from './AgentPaymentConfirmationModal';
 import api from '../../lib/api';
 
 const { Text } = Typography;
+
+// Uniform action-button styling. Icon color + tooltip carry the meaning,
+// so every action button shares the same compact circular shape.
+const actionBtnStyle = (color: string): React.CSSProperties => ({ color });
 
 function formatDate(val: string | null | undefined): string {
   if (!val) return '—';
@@ -30,15 +42,11 @@ function formatAmount(val: string | number | null | undefined): string {
 }
 
 const AgentInvoices: React.FC = () => {
-  const { user } = useAuth();
-
   const [invoices, setInvoices] = useState<AgentInvoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [postingId, setPostingId] = useState<number | null>(null);
   const [slipGeneratingId, setSlipGeneratingId] = useState<number | null>(null);
 
-  const [accountedIds, setAccountedIds] = useState<Set<number>>(new Set());
   const [paidIds, setPaidIds] = useState<Set<number>>(new Set());
 
   // Details modal state
@@ -69,37 +77,6 @@ const AgentInvoices: React.FC = () => {
   useEffect(() => {
     fetchInvoices();
   }, [fetchInvoices]);
-
-  const handleCreateVoucher = async (record: AgentInvoice) => {
-    if (!user?.id) {
-      message.error('User session not found. Please login again.');
-      return;
-    }
-
-    Modal.confirm({
-      title: 'Create Accounting Voucher?',
-      content: `Create draft accounting voucher for invoice ${record.invoice_number}?`,
-      okText: 'Create Voucher',
-      onOk: async () => {
-        try {
-          setPostingId(record.payment_waiting_id);
-
-          const response =
-            await createAgentExpenseVoucher(
-                record.payment_waiting_id,
-            );
-
-          setAccountedIds((prev) => new Set(prev).add(record.payment_waiting_id));
-          message.success(response?.message || 'Voucher created successfully');
-          fetchInvoices();
-        } catch (err: any) {
-          message.error(err?.response?.data?.message || 'Failed to create voucher');
-        } finally {
-          setPostingId(null);
-        }
-      },
-    });
-  };
 
   const handleGenerateBankSlip = async (record: AgentInvoice) => {
     Modal.confirm({
@@ -162,6 +139,8 @@ const AgentInvoices: React.FC = () => {
       total_amount: inv.total_amount,
       remaining_amount: inv.amount_need_to_pay,
       currency: 'INR',
+      bank_key: (inv as any).bank_key ?? null,
+      bank_name: inv.bank_name ?? null,
     });
     setPaymentModalOpen(true);
   };
@@ -171,20 +150,8 @@ const AgentInvoices: React.FC = () => {
     setSelectedPaymentData(null);
   };
 
-  const hasAccountingVoucher = (inv: AgentInvoice): boolean => {
-    return (
-      inv.payment_status === 'ACCOUNTED' ||
-      inv.payment_status === 'PAID' ||
-      inv.payment_status === 'PAYMENT_CREATED' ||
-      inv.payment_status === 'BANK_SLIP_GENERATED' ||
-      !!(inv as any).voucher_number ||
-      !!(inv as any).has_voucher ||
-      accountedIds.has(inv.payment_waiting_id)
-    );
-  };
-
   // A payment record exists (of any post-creation status). Once true, the
-  // "Create Payment Voucher" action must stay disabled forever for this
+  // "Create Payment" action must stay disabled forever for this
   // invoice — domestic payments never progress past PAYMENT_CREATED, and
   // international ones pass through BANK_SLIP_GENERATED before PAID, so
   // checking only for 'PAID' left the button live at every earlier stage.
@@ -199,16 +166,8 @@ const AgentInvoices: React.FC = () => {
     );
   };
 
-  const hasBankSlip = (inv: AgentInvoice): boolean => {
-    return (
-      inv.payment_status === 'BANK_SLIP_GENERATED' ||
-      !!(inv as any).bank_slip_generated ||
-      !!(inv as any).bank_slip_path
-    );
-  };
-
   const exportCSV = () => {
-    const headers = ['Invoice No', 'Date', 'Total Amount', 'Outstanding', 'Agent Name', 'Transaction', 'Order For', 'Remark'];
+    const headers = ['Invoice No', 'Date', 'Total Amount', 'Outstanding', 'Agent Name', 'Transaction', 'Bank', 'Order For', 'Remark'];
     const rows = filtered.map((inv) => [
       inv.invoice_number || '',
       formatDate(inv.invoice_date),
@@ -216,6 +175,7 @@ const AgentInvoices: React.FC = () => {
       Number(inv.amount_need_to_pay ?? 0).toFixed(2),
       inv.agent_name || inv.supplier_name || '—',
       inv.transaction_type ?? '',
+      inv.bank_name ?? '',
       inv.order_for ?? '',
       inv.remark ?? '',
     ]);
@@ -323,6 +283,17 @@ const AgentInvoices: React.FC = () => {
       ),
     },
     {
+      title: 'Bank',
+      dataIndex: 'bank_name',
+      key: 'bank_name',
+      ellipsis: true,
+      render: (val: string | null, record) => (
+        <span style={{ fontSize: 12 }} className="text-slate-600">
+          {val || ((record as any).bank_key ? `#${(record as any).bank_key}` : '—')}
+        </span>
+      ),
+    },
+    {
       title: 'Remark',
       dataIndex: 'remark',
       key: 'remark',
@@ -333,16 +304,15 @@ const AgentInvoices: React.FC = () => {
       title: 'Actions',
       key: 'actions',
       align: 'center',
-      width: 320,
+      width: 200,
       render: (_, record) => {
-        const voucherCreated = hasAccountingVoucher(record);
         const hasOutstanding = Number(record.amount_need_to_pay ?? 0) > 0;
 
         // A payment already exists once payment_status leaves the pre-payment
         // states. Domestic payments terminate at PAYMENT_CREATED (there is no
         // confirmation step for them) — only international payments progress
         // further to BANK_SLIP_GENERATED and eventually PAID. Checking only
-        // for 'PAID' here left "Create Payment Voucher" clickable for any
+        // for 'PAID' here left "Create Payment" clickable for any
         // invoice sitting at an earlier status, even though a payment record
         // (and posted journal) already existed for it.
         const paymentAlreadyMade = hasPaymentMade(record);
@@ -372,68 +342,61 @@ const AgentInvoices: React.FC = () => {
           (!isInternational && paymentAlreadyMade);
 
         return (
-          <Space size="small" wrap>
-            {/* 1. View Button */}
-            <Button
-              type="text"
-              icon={<EyeOutlined />}
-              size="small"
-              onClick={() => openDetailsModal(record)}
-              title="View Invoice Details"
-            />
-
-            {/* 2. Create Accounting Voucher */}
-            <Button
-              type="text"
-              icon={<CheckCircleOutlined />}
-              size="small"
-              loading={postingId === record.payment_waiting_id}
-              disabled={voucherCreated}
-              className={!voucherCreated ? 'text-blue-600 hover:text-blue-700' : ''}
-              title={voucherCreated ? 'Accounting voucher already created' : 'Create Accounting Voucher'}
-              onClick={() => handleCreateVoucher(record)}
-            />
-
-            {/* 3. Create Payment Voucher */}
-            <Button
-              type="text"
-              icon={<PlusOutlined />}
-              size="small"
-              onClick={() => openPaymentModal(record)}
-              disabled={!hasOutstanding || !voucherCreated || paymentAlreadyMade}
-              className={!hasOutstanding || !voucherCreated || paymentAlreadyMade ? '' : 'text-emerald-600 hover:text-emerald-700'}
-              title={
-                paymentAlreadyMade ? 'Payment already created for this invoice' :
-                !voucherCreated ? 'Create accounting voucher first' :
-                !hasOutstanding ? 'No outstanding amount' : 'Create Payment Voucher'
-              }
-            />
-
-            {/* Domestic: download voucher PDF once payment exists */}
-            {!isInternational && canDownloadPaymentVoucher && (
+          <Space size={4}>
+            {/* 1. View Invoice Details */}
+            <Tooltip title="View Invoice Details">
               <Button
                 type="text"
-                icon={<DownloadOutlined />}
+                shape="circle"
                 size="small"
-                className="text-purple-600 hover:text-purple-700"
-                title="Download Payment Voucher"
-                onClick={async () => {
-                  try {
-                    const check = await api.get(`/agent-payments/check/${record.payment_waiting_id}`);
-                    const paymentId = check.data.payment_id;
-                    const res = await api.get(`/agent-payments/${paymentId}/pdf`, { responseType: 'blob' });
-                    const url = window.URL.createObjectURL(new Blob([res.data]));
-                    const link = document.createElement('a');
-                    link.href = url;
-                    link.download = `Agent_Payment_${record.invoice_number}.pdf`;
-                    link.click();
-                    window.URL.revokeObjectURL(url);
-                    message.success('Payment Voucher downloaded');
-                  } catch (err: any) {
-                    message.error('Failed to download payment voucher');
-                  }
-                }}
+                icon={<EyeOutlined />}
+                style={actionBtnStyle('#64748B')}
+                onClick={() => openDetailsModal(record)}
               />
+            </Tooltip>
+
+            {/* 2. Create Payment Voucher */}
+            {!paymentAlreadyMade && (
+              <Tooltip title={!hasOutstanding ? 'No outstanding amount' : 'Create Payment Voucher'}>
+                <Button
+                  type="text"
+                  shape="circle"
+                  size="small"
+                  icon={<PlusOutlined />}
+                  disabled={!hasOutstanding}
+                  style={hasOutstanding ? actionBtnStyle('#1677FF') : undefined}
+                  onClick={() => openPaymentModal(record)}
+                />
+              </Tooltip>
+            )}
+
+            {/* Domestic: download voucher once payment exists */}
+            {!isInternational && canDownloadPaymentVoucher && (
+              <Tooltip title="Download Payment Voucher">
+                <Button
+                  type="text"
+                  shape="circle"
+                  size="small"
+                  icon={<FileDoneOutlined />}
+                  style={actionBtnStyle('#13C2C2')}
+                  onClick={async () => {
+                    try {
+                      const check = await api.get(`/agent-payments/check/${record.payment_waiting_id}`);
+                      const paymentId = check.data.payment_id;
+                      const res = await api.get(`/agent-payments/${paymentId}/pdf`, { responseType: 'blob' });
+                      const url = window.URL.createObjectURL(new Blob([res.data]));
+                      const link = document.createElement('a');
+                      link.href = url;
+                      link.download = `Agent_Payment_${record.invoice_number}.pdf`;
+                      link.click();
+                      window.URL.revokeObjectURL(url);
+                      message.success('Payment Voucher downloaded');
+                    } catch (err: any) {
+                      message.error('Failed to download payment voucher');
+                    }
+                  }}
+                />
+              </Tooltip>
             )}
 
             {/* International Specific Actions */}
@@ -441,96 +404,104 @@ const AgentInvoices: React.FC = () => {
               <>
                 {/* Generate Bank Slip */}
                 {canGenerateBankSlip && (
-                  <Button
-                    type="text"
-                    icon={<SendOutlined />}
-                    size="small"
-                    loading={slipGeneratingId === record.payment_waiting_id}
-                    className="text-indigo-600 hover:text-indigo-700"
-                    title="Generate Bank Slip"
-                    onClick={() => handleGenerateBankSlip(record)}
-                  />
+                  <Tooltip title="Generate Bank Slip">
+                    <Button
+                      type="text"
+                      shape="circle"
+                      size="small"
+                      icon={<BankOutlined />}
+                      loading={slipGeneratingId === record.payment_waiting_id}
+                      style={actionBtnStyle('#FA8C16')}
+                      onClick={() => handleGenerateBankSlip(record)}
+                    />
+                  </Tooltip>
                 )}
 
                 {/* Download Bank Slip */}
                 {canDownloadBankSlip && (
-                  <Button
-                    type="text"
-                    icon={<FilePdfOutlined />}
-                    size="small"
-                    className="text-amber-600 hover:text-amber-700"
-                    title="Download Bank Slip"
-                    onClick={async () => {
-                      try {
-                        const check = await api.get(`/agent-payments/check/${record.payment_waiting_id}`);
-                        const paymentId = check.data.payment_id;
-                        const res = await api.get(`/agent-payments/${paymentId}/bank-slip`, { responseType: 'blob' });
-                        const url = window.URL.createObjectURL(new Blob([res.data]));
-                        const link = document.createElement('a');
-                        link.href = url;
-                        link.download = `Agent_Bank_Slip_${record.invoice_number}.pdf`;
-                        link.click();
-                        window.URL.revokeObjectURL(url);
-                        message.success("Bank Slip downloaded");
-                      } catch (err: any) {
-                        message.error(err?.response?.data?.message || "Failed to download bank slip");
-                      }
-                    }}
-                  />
+                  <Tooltip title="Download Bank Slip (PDF)">
+                    <Button
+                      type="text"
+                      shape="circle"
+                      size="small"
+                      icon={<FilePdfOutlined />}
+                      style={actionBtnStyle('#722ED1')}
+                      onClick={async () => {
+                        try {
+                          const check = await api.get(`/agent-payments/check/${record.payment_waiting_id}`);
+                          const paymentId = check.data.payment_id;
+                          const res = await api.get(`/agent-payments/${paymentId}/bank-slip`, { responseType: 'blob' });
+                          const url = window.URL.createObjectURL(new Blob([res.data]));
+                          const link = document.createElement('a');
+                          link.href = url;
+                          link.download = `Agent_Bank_Slip_${record.invoice_number}.pdf`;
+                          link.click();
+                          window.URL.revokeObjectURL(url);
+                          message.success('Bank Slip downloaded');
+                        } catch (err: any) {
+                          message.error(err?.response?.data?.message || 'Failed to download bank slip');
+                        }
+                      }}
+                    />
+                  </Tooltip>
                 )}
 
-                {/* Payment Confirmation Button */}
+                {/* Confirm Payment */}
                 {canConfirmPayment && (
-                  <Button
-                    type="text"
-                    icon={<CheckCircleOutlined />}
-                    size="small"
-                    className="text-green-600 hover:text-green-700"
-                    title="Confirm Payment"
-                    onClick={async () => {
-                      try {
-                        const check = await api.get(
-                          `/agent-payments/check/${record.payment_waiting_id}`
-                        );
+                  <Tooltip title="Confirm Payment">
+                    <Button
+                      type="text"
+                      shape="circle"
+                      size="small"
+                      icon={<CheckCircleOutlined />}
+                      style={actionBtnStyle('#52C41A')}
+                      onClick={async () => {
+                        try {
+                          const check = await api.get(
+                            `/agent-payments/check/${record.payment_waiting_id}`
+                          );
 
-                        setSelectedPaymentRecord({
-                          ...record,
-                          payment_id: check.data.payment_id,
-                        });
+                          setSelectedPaymentRecord({
+                            ...record,
+                            payment_id: check.data.payment_id,
+                          });
 
-                        setConfirmModalOpen(true);
-                      } catch {
-                        message.error("Payment record not found");
-                      }
-                    }}
-                  />
+                          setConfirmModalOpen(true);
+                        } catch {
+                          message.error('Payment record not found');
+                        }
+                      }}
+                    />
+                  </Tooltip>
                 )}
 
                 {/* Download Final Payment Voucher */}
                 {canDownloadPaymentVoucher && (
-                  <Button
-                    type="text"
-                    icon={<DownloadOutlined />}
-                    size="small"
-                    className="text-purple-600 hover:text-purple-700"
-                    title="Download Final Payment Voucher"
-                    onClick={async () => {
-                      try {
-                        const check = await api.get(`/agent-payments/check/${record.payment_waiting_id}`);
-                        const paymentId = check.data.payment_id;
-                        const res = await api.get(`/agent-payments/${paymentId}/pdf`, { responseType: 'blob' });
-                        const url = window.URL.createObjectURL(new Blob([res.data]));
-                        const link = document.createElement('a');
-                        link.href = url;
-                        link.download = `Agent_Payment_${record.invoice_number}.pdf`;
-                        link.click();
-                        window.URL.revokeObjectURL(url);
-                        message.success("Payment Voucher downloaded");
-                      } catch (err: any) {
-                        message.error("Failed to download payment voucher");
-                      }
-                    }}
-                  />
+                  <Tooltip title="Download Payment Voucher">
+                    <Button
+                      type="text"
+                      shape="circle"
+                      size="small"
+                      icon={<FileDoneOutlined />}
+                      style={actionBtnStyle('#13C2C2')}
+                      onClick={async () => {
+                        try {
+                          const check = await api.get(`/agent-payments/check/${record.payment_waiting_id}`);
+                          const paymentId = check.data.payment_id;
+                          const res = await api.get(`/agent-payments/${paymentId}/pdf`, { responseType: 'blob' });
+                          const url = window.URL.createObjectURL(new Blob([res.data]));
+                          const link = document.createElement('a');
+                          link.href = url;
+                          link.download = `Agent_Payment_${record.invoice_number}.pdf`;
+                          link.click();
+                          window.URL.revokeObjectURL(url);
+                          message.success('Payment Voucher downloaded');
+                        } catch (err: any) {
+                          message.error('Failed to download payment voucher');
+                        }
+                      }}
+                    />
+                  </Tooltip>
                 )}
               </>
             )}
@@ -581,6 +552,23 @@ const AgentInvoices: React.FC = () => {
         <Text type="secondary" style={{ marginLeft: 'auto', fontSize: 12 }}>
           Showing {filtered.length} of {invoices.length}
         </Text>
+      </div>
+
+      {/* Action Icon Legend — explains what each icon in the Actions column does */}
+      <div className="bg-white border-b border-slate-200 px-5 py-1.5 flex items-center flex-wrap gap-x-5 gap-y-1 flex-shrink-0">
+        {[
+          { icon: <EyeOutlined />, label: 'View Details', color: '#64748B' },
+          { icon: <PlusOutlined />, label: 'Create Payment', color: '#1677FF' },
+          { icon: <BankOutlined />, label: 'Generate Bank Slip', color: '#FA8C16' },
+          { icon: <FilePdfOutlined />, label: 'Download Bank Slip', color: '#722ED1' },
+          { icon: <CheckCircleOutlined />, label: 'Confirm Payment', color: '#52C41A' },
+          { icon: <FileDoneOutlined />, label: 'Download Voucher', color: '#13C2C2' },
+        ].map((item) => (
+          <span key={item.label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11 }}>
+            <span style={{ color: item.color, fontSize: 13, display: 'inline-flex' }}>{item.icon}</span>
+            <Text type="secondary" style={{ fontSize: 11 }}>{item.label}</Text>
+          </span>
+        ))}
       </div>
 
       {/* Table */}

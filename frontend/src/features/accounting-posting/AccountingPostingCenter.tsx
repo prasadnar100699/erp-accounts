@@ -30,7 +30,7 @@ import PostingStatistics from './components/PostingStatistics';
 import PurchasePostingTable from './components/PurchasePostingTable';
 import SalesPostingTable from './components/SalesPostingTable';
 import PostingHistoryTable from './components/PostingHistoryTable';
-import FailedPostingTable from './components/FailedPostingTable';
+import AgentInvoicePostingTable from './components/AgentInvoicePostingTable';
 import PostingDetailsDrawer from './components/PostingDetailsDrawer';
 
 import {
@@ -38,6 +38,7 @@ import {
   syncEverything,
   syncPendingPurchases,
   syncPendingSales,
+  syncPendingAgentInvoices,
 } from './api/accountingPostingApi';
 import type {
   BatchSyncResult,
@@ -253,6 +254,7 @@ const AccountingPostingCenter: React.FC = () => {
   const [fullSyncLoading, setFullSyncLoading] = useState(false);
   const [purchaseSyncLoading, setPurchaseSyncLoading] = useState(false);
   const [salesSyncLoading, setSalesSyncLoading] = useState(false);
+  const [agentSyncLoading, setAgentSyncLoading] = useState(false);
 
   // Batch result modal
   const [batchModalOpen, setBatchModalOpen] = useState(false);
@@ -323,6 +325,26 @@ const AccountingPostingCenter: React.FC = () => {
       message.error(err?.response?.data?.detail ?? 'Sales posting failed');
     } finally {
       setSalesSyncLoading(false);
+    }
+  };
+
+  const handleAgentSync = async () => {
+    setAgentSyncLoading(true);
+
+    try {
+        const result = await syncPendingAgentInvoices();
+
+        showBatchResult(
+            'Agent Invoice Posting Complete',
+            result,
+        );
+    } catch (err: any) {
+        message.error(
+            err?.response?.data?.detail ??
+            'Agent invoice posting failed',
+        );
+    } finally {
+        setAgentSyncLoading(false);
     }
   };
 
@@ -407,30 +429,38 @@ const AccountingPostingCenter: React.FC = () => {
       ),
     },
     {
+      key: 'agent',
+
+      label: (
+          <Space size={6}>
+              Agent Invoices
+
+              {(statusSummary?.pending_agent_count ?? 0) > 0 && (
+                  <Badge
+                      count={statusSummary.pending_agent_count}
+                      size="small"
+                      style={{
+                          backgroundColor: '#13c2c2',
+                      }}
+                  />
+              )}
+          </Space>
+      ),
+
+      children: (
+          <AgentInvoicePostingTable
+              onViewDetails={openDrawer}
+              refreshTrigger={refreshTrigger}
+          />
+      ),
+    },
+    {
       key: 'history',
       label: 'Posting History',
       children: (
         <PostingHistoryTable onViewDetails={openDrawer} refreshTrigger={refreshTrigger} />
       ),
     },
-    // {
-    //   key: 'failed',
-    //   label: (
-    //     <Space size={6}>
-    //       Failed Postings
-    //       {(statusSummary?.failed_count ?? 0) > 0 && (
-    //         <Badge
-    //           count={statusSummary?.failed_count}
-    //           size="small"
-    //           style={{ backgroundColor: '#cf1322' }}
-    //         />
-    //       )}
-    //     </Space>
-    //   ),
-    //   children: (
-    //     <FailedPostingTable onViewDetails={openDrawer} refreshTrigger={refreshTrigger} />
-    //   ),
-    // },
   ];
 
   const tabBarExtra = () => {
@@ -460,6 +490,20 @@ const AccountingPostingCenter: React.FC = () => {
         >
           Run Sales Posting
         </Button>
+      );
+    }
+    if (activeTab === 'agent') {
+      return (
+          <Button
+              size="small"
+              type="primary"
+              icon={<ThunderboltOutlined />}
+              loading={agentSyncLoading}
+              onClick={handleAgentSync}
+              style={{ marginRight: 8 }}
+          >
+              Run Agent Posting
+          </Button>
       );
     }
     return null;

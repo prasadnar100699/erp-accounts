@@ -2,6 +2,7 @@ import axios from 'axios';
 import type {
   PurchaseInvoice,
   SalesInvoice,
+  AgentInvoice,
   PostingHistoryRecord,
   FailedPosting,
   PostingDetails,
@@ -13,6 +14,18 @@ import type {
 } from '../types/posting.types';
 
 const BASE = '/api/v1';
+
+// ---------------------------------------------------------------------
+// AGENT INVOICES
+// ---------------------------------------------------------------------
+
+export interface FetchAgentParams {
+  search_invoice?: string;
+  search_supplier?: string;
+  status?: string;
+  date_from?: string;
+  date_to?: string;
+}
 
 // ---------------------------------------------------------------------
 // Dashboard Status
@@ -157,3 +170,49 @@ export const fetchFailedPostings = (params: any = {}): Promise<PaginatedResponse
 
 export const fetchSalesInvoiceDetails = (invoiceId: number) =>
   axios.get(`${BASE}/accounting/sync/sales/${invoiceId}/details`).then(r => r.data);
+
+
+
+export const fetchAgentInvoices = (
+  params: FetchAgentParams = {},
+): Promise<AgentInvoice[]> =>
+  axios
+    .get(`${BASE}/accounting/sync/agent/pending`, { params })
+    .then((r) =>
+      (r.data ?? []).map((row: any) => ({
+        payment_waiting_id: row.payment_waiting_id,
+        invoiceId: row.payment_waiting_id,
+        invoiceNumber: row.invoice_number,
+        invoiceDate: row.invoice_date,
+        supplierName: row.agent_name,
+        agentKey: row.forwarding_agent_key,
+        grossAmount: row.invoice_amount ?? row.total_amount,
+        totalAmount: row.total_amount,
+        companyKey: row.company_key,
+        currencyCode: row.currency_code,
+        paymentStatus: row.payment_status,
+        accountingPosted: row.payment_status === 'ACCOUNTED' ? 1 : 0,
+      })),
+    );
+
+export const fetchAgentInvoiceAccountingPreview = (paymentWaitingId: number) =>
+  axios
+    .get(`${BASE}/accounting/sync/agent/${paymentWaitingId}/accounting-preview`)
+    .then((r) => r.data);
+
+export const syncAgentInvoice = (
+  paymentWaitingId: number,
+): Promise<SingleSyncResult> =>
+  axios
+    .post(`${BASE}/accounting/sync/agent/${paymentWaitingId}`)
+    .then((r) => r.data);
+
+export const syncPendingAgentInvoices = (): Promise<BatchSyncResult> =>
+  axios
+    .post(`${BASE}/accounting/sync/agent/post/pending`)
+    .then((r) => r.data);
+
+export const fetchPendingAgentCount = (): Promise<{ count: number }> =>
+  axios
+    .get(`${BASE}/accounting/sync/agent/pending/count`)
+    .then((r) => r.data);
