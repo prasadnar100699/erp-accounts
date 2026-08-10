@@ -49,4 +49,8 @@ export class CreateJournalVoucherDto {
   @ValidateNested({ each: true })
   @Type(() => ManualJournalLineDto)
   lines: ManualJournalLineDto[];
+
+  @IsOptional()
+  @IsString()
+  voucher_type?: string;
 }

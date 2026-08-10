@@ -41,7 +41,6 @@ export class FxRevaluationService {
 
       const supplierAccountId = await this.supplierLedgerService.ensureSupplierLedger(
         Number(row.supplier_key),
-        COMPANY_ID,
       );
 
       const realizedFx = invoiceAmount * (paymentRate - invoiceRate);

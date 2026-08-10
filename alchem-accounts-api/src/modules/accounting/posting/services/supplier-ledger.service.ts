@@ -17,6 +17,7 @@ import { ApSupplierAccount } from '../../entities/ap-supplier-account.entity';
 
 // Inventory Domain Entities (Named 'inventory' Database Connection)
 import { SupplierMaster as Supplier } from '../../integration/entities/supplier-master.entity';
+import { SupportingAccounts } from '../../integration/entities/supporting-accounts.entity';
 
 /**
  * @class SupplierLedgerService
@@ -44,97 +45,153 @@ export class SupplierLedgerService {
    */
   public async ensureSupplierLedger(
     supplierKey: number,
-    companyKey: number,
     queryRunner?: QueryRunner,
   ): Promise<number> {
+
     this.logger.log(
-      `Executing supplier ledger assurance pipeline for Supplier Key: ${supplierKey}, Company: ${companyKey}`,
+      `Executing supplier ledger assurance pipeline for Supplier Key: ${supplierKey}`,
     );
 
-    const manager: EntityManager = queryRunner ? queryRunner.manager : this.defaultDataSource.manager;
+    const manager =
+      queryRunner
+        ? queryRunner.manager
+        : this.defaultDataSource.manager;
 
-    // Step 1: High-performance bypass check outside of active transaction lock contexts
-    const existingLedgerId = await this.findExistingLedger(supplierKey, companyKey, manager);
+    // Step 1 : Check existing mapping
+    const existingLedgerId =
+      await this.findExistingLedger(
+        supplierKey,
+        manager,
+      );
+
     if (existingLedgerId) {
-      const accountExists = await manager
-        .getRepository(ChartOfAccount)
-        .findOne({ where: { id: existingLedgerId } });
 
-      if (accountExists && !accountExists.is_group) {
+      const account =
+        await manager.getRepository(ChartOfAccount).findOne({
+          where: {
+            id: existingLedgerId,
+          },
+        });
+
+      if (account && !account.is_group) {
         return existingLedgerId;
       }
 
-      if (!accountExists) {
-        this.logger.warn(`Detected orphaned ledger ID ${existingLedgerId} for supplier ${supplierKey}. Cleaning up...`);
-        await this.cleanupOrphanedMapping(supplierKey, companyKey);
+      if (!account) {
+
+        this.logger.warn(
+          `Detected orphaned mapping for supplier ${supplierKey}`,
+        );
+
+        await this.cleanupOrphanedMapping(
+          supplierKey,
+        );
+
       }
+
     }
 
-    // === Path A: Caller already has an open transaction — join it, do NOT open a second connection ===
+    // Use caller transaction
     if (queryRunner) {
-      const supplier = await this.validateInventorySupplier(supplierKey);
-      const parentGroup = await this.findAccountsPayableParent(queryRunner);
-      const ledgerCode = this.buildLedgerCode(supplierKey);
 
-      const coaAccount = await this.createLedger(queryRunner, ledgerCode, supplier, parentGroup.id);
-      await this.createSupplierMapping(queryRunner, supplierKey, coaAccount.id, companyKey);
-      await this.createSupplierAccount(queryRunner, supplierKey, companyKey);
+      const supplier =
+        await this.validateInventorySupplier(
+          supplierKey,
+        );
 
-      this.logger.log(
-        `Successfully completed ledger initialization (joined caller transaction) for Supplier Key: ${supplierKey}. Ledger ID: ${coaAccount.id}`,
-      );
+      const parent =
+        await this.findAccountsPayableParent(
+          queryRunner,
+        );
 
-      return coaAccount.id;
-    }
+      const ledgerCode =
+        this.buildLedgerCode(
+          supplierKey,
+        );
 
-    // === Path B: No transaction supplied — open our own isolated one (original standalone behavior) ===
-    const ownQueryRunner: QueryRunner = this.defaultDataSource.createQueryRunner();
-    await ownQueryRunner.connect();
-    await ownQueryRunner.startTransaction();
-
-    try {
-      const supplier = await this.validateInventorySupplier(supplierKey);
-      const parentGroup = await this.findAccountsPayableParent(ownQueryRunner);
-      const ledgerCode = this.buildLedgerCode(supplierKey);
-
-      const coaAccount = await this.createLedger(
-        ownQueryRunner,
-        ledgerCode,
-        supplier,
-        parentGroup.id,
-      );
+      const coa =
+        await this.createLedger(
+          queryRunner,
+          ledgerCode,
+          supplier,
+          parent.id,
+        );
 
       await this.createSupplierMapping(
-        ownQueryRunner,
+        queryRunner,
         supplierKey,
-        coaAccount.id,
-        companyKey,
+        coa.id,
       );
 
-      await this.createSupplierAccount(ownQueryRunner, supplierKey, companyKey);
-
-      await ownQueryRunner.commitTransaction();
-      this.logger.log(`Successfully completed ledger initialization for Supplier Key: ${supplierKey}. Ledger ID: ${coaAccount.id}`);
-
-      return coaAccount.id;
-    } catch (error) {
-      this.logger.error(
-        `Failed executing transactional ledger assurance for Supplier Key: ${supplierKey}. Initiating rollback.`,
-        error.stack,
+      await this.createSupplierAccount(
+        queryRunner,
+        supplierKey,
       );
-      await ownQueryRunner.rollbackTransaction();
 
-      if (
-        error instanceof NotFoundException ||
-        error instanceof ConflictException ||
-        error instanceof InternalServerErrorException
-      ) {
-        throw error;
-      }
-      throw new InternalServerErrorException(`Ledger synchronization engine failed: ${error.message}`);
-    } finally {
-      await ownQueryRunner.release();
+      return coa.id;
+
     }
+
+    // Standalone transaction
+
+    const qr =
+      this.defaultDataSource.createQueryRunner();
+
+    await qr.connect();
+    await qr.startTransaction();
+
+    try {
+
+      const supplier =
+        await this.validateInventorySupplier(
+          supplierKey,
+        );
+
+      const parent =
+        await this.findAccountsPayableParent(
+          qr,
+        );
+
+      const ledgerCode =
+        this.buildLedgerCode(
+          supplierKey,
+        );
+
+      const coa =
+        await this.createLedger(
+          qr,
+          ledgerCode,
+          supplier,
+          parent.id,
+        );
+
+      await this.createSupplierMapping(
+        qr,
+        supplierKey,
+        coa.id,
+      );
+
+      await this.createSupplierAccount(
+        qr,
+        supplierKey,
+      );
+
+      await qr.commitTransaction();
+
+      return coa.id;
+
+    } catch (e) {
+
+      await qr.rollbackTransaction();
+
+      throw e;
+
+    } finally {
+
+      await qr.release();
+
+    }
+
   }
 
   /**
@@ -148,21 +205,30 @@ export class SupplierLedgerService {
    */
   public async findExistingLedger(
     supplierKey: number,
-    companyKey: number,
     manager?: EntityManager,
   ): Promise<number | null> {
-    const mappingRepository = (manager ?? this.defaultDataSource.manager).getRepository(SupplierCoaMapping);
 
-    const mapping = await mappingRepository.findOne({
-      where: {
-        supplierKey: supplierKey,
-      },
-      select: {
-        coaAccountId: true,
-      },
-    });
+    const repo =
+      (manager ?? this.defaultDataSource.manager)
+        .getRepository(SupplierCoaMapping);
 
-    return mapping ? mapping.coaAccountId : null;
+    const mapping =
+      await repo.findOne({
+
+        where: {
+          supplierKey,
+        },
+
+        select: {
+          coaAccountId: true,
+        },
+
+      });
+
+    return mapping
+      ? mapping.coaAccountId
+      : null;
+
   }
 
   /**
@@ -304,32 +370,41 @@ export class SupplierLedgerService {
     queryRunner: QueryRunner,
     supplierKey: number,
     coaAccountId: number,
-    companyKey: number,
   ): Promise<void> {
-    const mappingRepository = queryRunner.manager.getRepository(SupplierCoaMapping);
 
-    const checkMapping = await mappingRepository.findOne({
-      where: {
-        supplierKey: supplierKey,
-      },
-    });
+    const repo =
+      queryRunner.manager.getRepository(
+        SupplierCoaMapping,
+      );
 
-    if (checkMapping) {
-      if (checkMapping.coaAccountId !== coaAccountId) {
-        throw new ConflictException(
-          `Inconsistent Mapping Matrix: Supplier ${supplierKey} is already linked to alternative Ledger: ${checkMapping.coaAccountId}`,
-        );
-      }
+    const existing =
+      await repo.findOne({
+
+        where: {
+          supplierKey,
+        },
+
+      });
+
+    if (existing) {
+
       return;
+
     }
 
-    const newMapping = mappingRepository.create({
-      supplierKey: supplierKey,
-      coaAccountId: coaAccountId,
-      companyKey: String(companyKey),
-    });
+    const mapping =
+      repo.create({
 
-    await mappingRepository.save(newMapping);
+        supplierKey,
+
+        coaAccountId,
+
+      });
+
+    await repo.save(
+      mapping,
+    );
+
   }
 
   /**
@@ -342,52 +417,205 @@ export class SupplierLedgerService {
   public async createSupplierAccount(
     queryRunner: QueryRunner,
     supplierKey: number,
-    companyKey: number,
   ): Promise<void> {
-    const apAccountRepository = queryRunner.manager.getRepository(ApSupplierAccount);
 
-    const existingAccount = await apAccountRepository.findOne({
-      where: {
-        supplierKey: supplierKey,
-        companyKey: String(companyKey) as any,
-      },
-    });
+    const repo =
+      queryRunner.manager.getRepository(
+        ApSupplierAccount,
+      );
 
-    if (existingAccount) {
-      this.logger.debug(`Supplier sub-ledger balancing account already exists for Key: ${supplierKey}`);
+    const existing =
+      await repo.findOne({
+
+        where: {
+          supplierKey,
+        },
+
+      });
+
+    if (existing) {
+
       return;
+
     }
 
-    const newApAccount = apAccountRepository.create({
-      supplierKey: supplierKey,
-      companyKey: String(companyKey),
-      outstanding_amount: 0.0000,
-      advance_amount: 0.0000,
-      on_account_amount: 0.0000,
-      unallocated_amount: 0.0000,
-    } as any);
+    const account =
+      repo.create({
 
-    await apAccountRepository.save(newApAccount);
+        supplierKey,
+
+        outstanding_amount: 0,
+
+        advance_amount: 0,
+
+        on_account_amount: 0,
+
+        unallocated_amount: 0,
+
+      } as any);
+
+    await repo.save(
+      account,
+    );
+
   }
 
 
   /**
    * Cleans up orphaned supplier_coa_mapping entries that point to deleted/missing COA records.
    */
-  public async cleanupOrphanedMapping(supplierKey: number, companyKey: number): Promise<void> {
-    this.logger.warn(`Cleaning up orphaned mapping for supplier_key=${supplierKey}`);
+  public async cleanupOrphanedMapping(
+    supplierKey: number,
+  ): Promise<void> {
 
     await this.defaultDataSource.manager.query(
-      `DELETE FROM supplier_coa_mapping 
-      WHERE supplier_key = ?`,
-      [supplierKey]
+
+      `
+      DELETE
+      FROM supplier_coa_mapping
+      WHERE supplier_key = ?
+      `,
+
+      [
+        supplierKey,
+      ],
+
     );
 
-    // Also clean up any stale AP supplier account if needed
     await this.defaultDataSource.manager.query(
-      `DELETE FROM ap_supplier_account 
-      WHERE supplier_key = ? AND company_key = ?`,
-      [supplierKey, String(companyKey)]
+
+      `
+      DELETE
+      FROM ap_supplier_account
+      WHERE supplier_key = ?
+      `,
+
+      [
+        supplierKey,
+      ],
+
     );
+
+  }
+
+  private async validateSupportingAccount(
+      supportingAccountKey: number,
+  ): Promise<SupportingAccounts> {
+
+      const repo =
+          this.inventoryDataSource.getRepository(SupportingAccounts);
+
+      const account = await repo.findOne({
+          where: {
+              supporting_accounts_key: supportingAccountKey,
+          },
+      });
+
+      if (!account) {
+          throw new NotFoundException(
+              `Supporting Account ${supportingAccountKey} not found`,
+          );
+      }
+
+      return account;
+  }
+
+  public async ensureSupportingAccountLedger(
+      supportingAccountKey: number,
+      queryRunner?: QueryRunner,
+  ): Promise<number> {
+
+      const manager =
+          queryRunner
+              ? queryRunner.manager
+              : this.defaultDataSource.manager;
+
+      const existing =
+          await this.findExistingLedger(
+              supportingAccountKey,
+              manager,
+          );
+
+      if (existing) {
+          return existing;
+      }
+
+      const qr =
+          queryRunner ??
+          this.defaultDataSource.createQueryRunner();
+
+      if (!queryRunner) {
+          await qr.connect();
+          await qr.startTransaction();
+      }
+
+      try {
+
+          const supportingAccount =
+              await this.validateSupportingAccount(
+                  supportingAccountKey,
+              );
+
+          const parent =
+              await this.findAccountsPayableParent(qr);
+
+          const code =
+              this.buildLedgerCode(
+                  supportingAccountKey,
+              );
+
+          const coaRepo =
+              qr.manager.getRepository(ChartOfAccount);
+
+          const ledger =
+              await coaRepo.save(
+                  coaRepo.create({
+                      code,
+                      name: `Creditors - ${supportingAccount.name}`,
+                      description: 'Auto-created Agent Ledger',
+                      account_type: 'LIABILITY',
+                      normal_balance: 'CREDIT',
+                      allow_posting: true,
+                      is_group: false,
+                      is_locked: false,
+                      system_account: false,
+                      is_active: true,
+                      currency: 'USD',
+                      parent_id: parent.id,
+                  }),
+              );
+
+          await this.createSupplierMapping(
+              qr,
+              supportingAccountKey,
+              ledger.id,
+          );
+
+          await this.createSupplierAccount(
+              qr,
+              supportingAccountKey,
+          );
+
+          if (!queryRunner) {
+              await qr.commitTransaction();
+          }
+
+          return ledger.id;
+
+      } catch (e) {
+
+          if (!queryRunner) {
+              await qr.rollbackTransaction();
+          }
+
+          throw e;
+
+      } finally {
+
+          if (!queryRunner) {
+              await qr.release();
+          }
+
+      }
   }
 }

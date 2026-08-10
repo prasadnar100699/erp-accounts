@@ -66,7 +66,7 @@ const PaymentHistory: React.FC = () => {
       key: 'amount',
       width: 130,
       align: 'right',
-      render: (v: number) => `AED ${currency(v)}`,
+      render: (v: number) => ` ${currency(v)}`,
     },
     {
       title: 'Paid Date',

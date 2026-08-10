@@ -159,4 +159,29 @@ export class PurchaseRepository {
 
     return rows.length ? rows[0] : null;
   }
+
+  /**
+   * Soft-update commercial_invoice when a bank slip is generated.
+   * Match is done on the natural key (invoice_number + supplier_key).
+   * Best-effort — does nothing if no matching row exists.
+   */
+  async markBankSlipGeneratedOnCommercialInvoice(
+    invoiceNumber: string | null | undefined,
+    supplierKey: number | null | undefined,
+  ): Promise<void> {
+    if (!invoiceNumber || supplierKey == null) {
+      return;
+    }
+
+    await this.inventoryDataSource.manager.query(
+      `
+      UPDATE commercial_invoice
+      SET payment_approval_status = ?
+      WHERE invoice_number = ?
+        AND supplier_key = ?
+      LIMIT 1
+      `,
+      ['BANK_SLIP_CREATED', invoiceNumber, supplierKey],
+    );
+  }
 }

@@ -1,0 +1,315 @@
+// src/modules/accounting/cashier/services/cashier.service.ts
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+
+import { CashierRepository } from '../repositories/cashier.repository';
+import { CashierQueryDto } from '../dto/cashier-query.dto';
+import { ConfirmPaymentDto } from '../dto/confirm-payment.dto';
+import {
+  PaginationMetaDto,
+  SiExpenseListResponseDto,
+  SiExpenseResponseDto,
+} from '../dto/si-expense-response.dto';
+import { ConfirmPaymentResponseDto } from '../dto/confirm-payment-response.dto';
+import { CreateStiExpenseDetailsPayload } from '../interfaces/si-expense.interface';
+import { CashierSummaryResponseDto } from '../dto/cashier-summary-response.dto';
+import { SiExpenseDetailResponseDto, SiExpenseDetailDataDto, } from '../dto/si-expense-detail-response.dto';
+import { VoucherPrintResponseDto } from '../dto/voucher-print-response.dto';
+
+export interface CurrentUser {
+  id: number;
+  name: string;
+}
+
+@Injectable()
+export class CashierService {
+  private readonly logger = new Logger(CashierService.name);
+
+  constructor(private readonly cashierRepository: CashierRepository) {}
+
+  async getSiExpenses(query: CashierQueryDto): Promise<SiExpenseListResponseDto> {
+    try {
+      const { rows, total } = await this.cashierRepository.findSiExpenses(query);
+
+      const data = rows.map((row) => SiExpenseResponseDto.fromRaw(row));
+      const pagination = new PaginationMetaDto(query.page ?? 1, query.limit ?? 20, total);
+
+      return new SiExpenseListResponseDto(data, pagination, 'SI Expenses fetched successfully');
+    } catch (error) {
+      this.logger.error(
+        `getSiExpenses failed: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
+      throw new HttpException(
+        'Failed to fetch SI expenses',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+  }
+
+  /**
+   * Phase 1 Confirm Payment.
+   *
+   * Reads the expense from the SALES database, validates it, and saves a
+   * payment snapshot into sti_expense_details (Accounts DB) only. Does NOT
+   * touch Journal Entries/Lines, GL Entries, payment_waiting_list, AP, AR,
+   * or the Sales DB.
+   */
+  async confirmPayment(
+    expenseId: number,
+    dto: ConfirmPaymentDto,
+    currentUser: CurrentUser,
+  ): Promise<ConfirmPaymentResponseDto> {
+    try {
+      const expense = await this.cashierRepository.findExpenseById(expenseId);
+
+      if (!expense) {
+        throw new NotFoundException('Expense not found.');
+      }
+
+      if (expense.approvalStatus !== 'APPROVED') {
+        throw new BadRequestException('Expense is not approved.');
+      }
+
+      if (expense.invoiceStatus === 'PAID') {
+        throw new BadRequestException('Expense already paid.');
+      }
+
+      const alreadyConfirmed = await this.cashierRepository.exists(expenseId);
+      if (alreadyConfirmed) {
+        throw new ConflictException('Expense already confirmed.');
+      }
+
+      const now = new Date();
+      const payload: CreateStiExpenseDetailsPayload = {
+        expenseId: expense.id,
+        expenseNo: expense.expenseNo ?? '',
+        salesInvoiceId: expense.salesInvoiceId,
+        salesInvoiceNo: expense.salesInvoiceNo ?? '',
+        companyKey: expense.companyKey ?? '',
+        clientId: expense.clientId,
+        clientName: expense.clientName ?? '',
+        contactPersonId: expense.contactPersonId,
+        contactPersonName: expense.contactPersonName ?? '',
+        expenseAmount: expense.expenseAmount != null ? Number(expense.expenseAmount) : 0,
+        expenseType: expense.expenseType ?? '',
+        expenseStatus: expense.invoiceStatus ?? '',
+        paymentDate: dto.paymentDate,
+        remarks: dto.remarks ?? null,
+        receiptNo: null,
+        paidBy: currentUser.id,
+        paidByName: currentUser.name,
+        paymentStatus: 'PAID',
+        sourceSystem: 'SALES',
+        sourceExpenseId: expense.id,
+        createdAt: now,
+        updatedAt: now,
+        r1: expense.r1 ?? null,   // ← add
+        r2: expense.r2 ?? null,
+      };
+
+      const saved = await this.cashierRepository.createPayment(payload);
+
+      return new ConfirmPaymentResponseDto(
+        {
+          expenseId: saved.expenseId,
+          expenseNo: saved.expenseNo,
+          paymentStatus: saved.paymentStatus,
+        },
+        'Payment confirmed successfully.',
+      );
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+
+      this.logger.error(
+        `confirmPayment failed for expense ${expenseId}: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
+      throw new HttpException('Internal server error', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  async getSummary(): Promise<CashierSummaryResponseDto> {
+    try {
+      const [pendingExpenses, todaysPayments] = await Promise.all([
+        this.cashierRepository.countPendingExpenses(),
+        this.cashierRepository.getTodaysPaymentsSummary(),
+      ]);
+
+      return new CashierSummaryResponseDto(
+        {
+          pendingExpenses,
+          todaysPayments: todaysPayments.count,
+          todaysPaymentAmount: todaysPayments.amount,
+        },
+        'Cashier summary fetched successfully',
+      );
+    } catch (error) {
+      this.logger.error(
+        `getSummary failed: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
+      throw new HttpException('Failed to fetch cashier summary', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  async getPaidSiExpenses(query: CashierQueryDto): Promise<SiExpenseListResponseDto> {
+    try {
+      const { rows, total } = await this.cashierRepository.findPaidSiExpenses(query);
+      const data = rows.map((row) => SiExpenseResponseDto.fromRaw(row));
+      const pagination = new PaginationMetaDto(query.page ?? 1, query.limit ?? 20, total);
+
+      return new SiExpenseListResponseDto(
+        data,
+        pagination,
+        'Paid SI Expenses fetched successfully',
+      );
+    } catch (error) {
+      this.logger.error(
+        `getPaidSiExpenses failed: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
+      throw new HttpException(
+        'Failed to fetch paid SI expenses',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+  }
+
+  async getExpenseDetail(expenseId: number): Promise<SiExpenseDetailResponseDto> {
+    try {
+      const header = await this.cashierRepository.findExpenseDetailById(expenseId);
+      if (!header) {
+        throw new NotFoundException('Expense not found.');
+      }
+
+      const auditRows = await this.cashierRepository.findAuditEntriesByExpenseId(expenseId);
+
+      const toDate = (v: Date | string | null): string => {
+        if (!v) return '';
+        const d = v instanceof Date ? v : new Date(v);
+        return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+      };
+      const toDateTime = (v: Date | string | null): string => {
+        if (!v) return '';
+        const d = v instanceof Date ? v : new Date(v);
+        return Number.isNaN(d.getTime()) ? '' : d.toISOString();
+      };
+      const num = (v: string | number | null | undefined) =>
+        v != null ? Number(v) : 0;
+
+      const data: SiExpenseDetailDataDto = {
+        id: Number(header.id),
+        expenseId: Number(header.expenseId),
+        expenseNo: header.expenseNo ?? '',
+        salesInvoiceId: header.salesInvoiceId != null ? Number(header.salesInvoiceId) : null,
+        salesInvoiceNo: header.salesInvoiceNo ?? '',
+        clientId: header.clientId != null ? Number(header.clientId) : null,
+        clientName: header.clientName ?? '',
+        contactPersonId: header.contactPersonId != null ? Number(header.contactPersonId) : null,
+        contactPersonName: header.contactPersonName ?? '',
+        expenseAmount: num(header.expenseAmount),
+        postedAmount: num(header.postedAmount),
+        remainingAmount: num(header.remainingAmount),
+        expenseType: header.expenseType ?? '',
+        expenseStatus: header.expenseStatus ?? '',
+        paymentDate: toDate(header.paymentDate),
+        remarks: header.remarks ?? null,
+        r1: header.r1 ?? null,
+        r2: header.r2 ?? null,
+        journalEntryId: header.journalEntryId != null ? Number(header.journalEntryId) : null,
+        voucherNumber: header.voucherNumber ?? null,
+        accountingStatus: header.accountingStatus ?? 'PENDING',
+        postedBy: header.postedBy != null ? Number(header.postedBy) : null,
+        postedByName: header.postedByName ?? null,
+        postedAt: toDateTime(header.postedAt),
+        accountingNarration: header.accountingNarration ?? null,
+        receiptNo: header.receiptNo ?? null,
+        paidBy: header.paidBy != null ? Number(header.paidBy) : null,
+        paidByName: header.paidByName ?? 'Unknown',
+        paymentStatus: header.paymentStatus ?? 'PAID',
+        sourceSystem: header.sourceSystem ?? 'SALES',
+        createdAt: toDateTime(header.createdAt),
+        updatedAt: toDateTime(header.updatedAt),
+
+        auditEntries: auditRows.map((a) => ({
+          id: Number(a.id),
+          journalEntryId: Number(a.journalEntryId),
+          voucherNumber: a.voucherNumber,
+          voucherDate: toDate(a.voucherDate),
+          fiscalPeriodId: Number(a.fiscalPeriodId),
+          bookedAmount: num(a.bookedAmount),
+          remainingAmount: num(a.remainingAmount),
+          totalDebit: num(a.totalDebit),
+          totalCredit: num(a.totalCredit),
+          narration: a.narration ?? null,
+          entryStatus: a.entryStatus ?? 'POSTED',
+          accountingStatus: a.accountingStatus ?? 'PENDING',
+          postedBy: a.postedBy != null ? Number(a.postedBy) : null,
+          postedByName: a.postedByName ?? null,
+          receivedByName: a.receivedByName ?? null,   // ← new
+          ledgerName: a.ledgerName ?? null,           // ← new
+          remarks: a.remarks ?? null,
+          createdAt: toDateTime(a.createdAt),
+        })),
+      };
+
+      return new SiExpenseDetailResponseDto(data);
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      this.logger.error(
+        `getExpenseDetail failed for ${expenseId}: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
+      throw new HttpException('Failed to fetch expense details', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  async getVoucherPrintData(
+    expenseId: number,
+    auditId: number,
+  ): Promise<VoucherPrintResponseDto> {
+    try {
+      const raw = await this.cashierRepository.findVoucherPrintData(expenseId, auditId);
+      if (!raw) {
+        throw new NotFoundException('Voucher not found for this expense.');
+      }
+
+      const toDate = (v: Date | string | null): string => {
+        if (!v) return '';
+        const d = v instanceof Date ? v : new Date(v);
+        return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+      };
+
+      return new VoucherPrintResponseDto({
+        auditId: Number(raw.auditId),
+        expenseId: Number(raw.expenseId),
+        journalEntryId: Number(raw.journalEntryId),
+        voucherNo: raw.voucherNumber ?? '',
+        voucherDate: toDate(raw.voucherDate),
+        amount: Number(raw.bookedAmount ?? 0),
+        ledgerName: raw.ledgerName ?? '—',
+        receivedByName: raw.receivedByName ?? '',
+        narration: raw.narration ?? '',
+        preparedByName: raw.postedByName ?? '',
+        currency: 'BIF',
+      });
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      this.logger.error(
+        `getVoucherPrintData failed expense=${expenseId} audit=${auditId}: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
+      throw new HttpException('Failed to fetch voucher print data', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+}

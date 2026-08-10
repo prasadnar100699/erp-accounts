@@ -21,6 +21,7 @@ import {
 } from '@nestjs/swagger';
 import { IsEnum, IsInt, IsNotEmpty } from 'class-validator';
 import { FullSyncService, SyncReferenceType } from '../services/full-sync.service';
+import { AgentInvoiceSyncService } from '../services/agent-invoice-sync.service';
 import { PostingHistoryService } from '../services/posting-history.service';
 
 export class SyncReferenceDto {
@@ -40,6 +41,7 @@ export class SyncController {
   constructor(
     private readonly fullSyncService: FullSyncService,
     private readonly postingHistoryService: PostingHistoryService,
+    private readonly agentInvoiceSyncService: AgentInvoiceSyncService,
   ) {}
 
   // ============================================================
@@ -177,6 +179,41 @@ export class SyncController {
     @Param('invoiceId', ParseIntPipe) invoiceId: number,
   ) {
     return this.fullSyncService.getSalesInvoiceDetails(invoiceId);
+  }
+
+  // ============================================================
+  // AGENT INVOICES
+  // ============================================================
+
+  @Get('agent/pending')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get pending Agent Invoices ready to post' })
+  public async getPendingAgentInvoices() {
+    return this.agentInvoiceSyncService.getPendingQueue();
+  }
+
+  @Get('agent/pending/count')
+  @HttpCode(HttpStatus.OK)
+  public async getPendingAgentCount(): Promise<{ count: number }> {
+    const count = await this.agentInvoiceSyncService.getPendingCount();
+    return { count };
+  }
+
+  @Post('agent/post/pending')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Post all pending Agent Invoices' })
+  public async syncPendingAgentInvoices() {
+    return this.agentInvoiceSyncService.syncPending();
+  }
+
+  @Post('agent/:paymentWaitingId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Post single Agent Invoice' })
+  @ApiParam({ name: 'paymentWaitingId', type: Number })
+  public async syncAgentInvoice(
+    @Param('paymentWaitingId', ParseIntPipe) paymentWaitingId: number,
+  ) {
+    return this.agentInvoiceSyncService.syncInvoice(paymentWaitingId);
   }
 
   // ============================================================

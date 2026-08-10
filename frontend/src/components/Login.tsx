@@ -46,7 +46,7 @@ export const Login: React.FC = () => {
 
       // Save auth via context
       login(
-        data.token || data.accessToken,
+        data.accessToken || data.token,
         {
           id: data.id,
           username: data.username,
@@ -56,7 +56,8 @@ export const Login: React.FC = () => {
           company: data.company || null,
 
           fiscal: data.fiscal || null,
-        }
+        },
+        data.tokenType || 'Bearer'
       );
 
       navigate(AppRoute.DASHBOARD);

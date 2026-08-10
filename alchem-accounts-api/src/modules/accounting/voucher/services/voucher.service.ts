@@ -1,6 +1,6 @@
 // src/modules/accounting/voucher/services/voucher.service.ts
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager  } from 'typeorm';
 
 import { JournalRepository } from '../repositories/journal.repository';
 import { VoucherNumberService } from './voucher-number.service';
@@ -1305,14 +1305,13 @@ export class VoucherService {
       // VOUCHER NUMBER
       // =====================================================
 
-      const voucherType =
-        'JOURNAL';
+      const voucherType = 'JOURNAL';
 
-      const voucherNumber =
-        await this.voucherNumService.generateVoucherNumber(
-          voucherType,
-          new Date(dto.date),
-        );
+      const voucherNumber = await this.voucherNumService.generateVoucherNumber(
+        dto.voucher_type ?? 'JOURNAL',
+        dto.date,
+        queryRunner,
+      );
 
       // =====================================================
       // JOURNAL HEADER

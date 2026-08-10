@@ -78,11 +78,17 @@ export const downloadPDF = async (receiptId: string) => {
   }
 };
 // AR Aging (dynamic)
-export const getARAgingCustomers = (params: any = {}) =>
-  api.get('/ar/aging/customers', { params }).then(res => res.data);
+export const getARAgingCustomers = (params: {
+  search?: string;
+  bucket?: string;
+  sort_by?: string;
+  sort_order?: string;
+  min_outstanding?: number;
+  as_of_date?: string;
+} = {}) => api.get('/ar/aging/customers', { params }).then(res => res.data);
 
-export const getARAgingCustomerInvoices = (clientId: string | number) =>
-  api.get(`/ar/customers/${clientId}`).then(res => res.data.invoices);
+export const getARAgingCustomerInvoices = (clientId: string | number, asOfDate?: string) =>
+  api.get(`/ar/aging/customers/${clientId}/invoices`, { params: { as_of_date: asOfDate } }).then(res => res.data);
 // Fetch AP ledger entries for a supplier (for SupplierLedger)
 export const getSupplierLedger = (supplierId: string | number, params: {from_date?: string, to_date?: string } = {}) =>
   api.get(`/ap/suppliers/${supplierId}/ledger`, { params });

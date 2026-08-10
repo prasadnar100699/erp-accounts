@@ -7,6 +7,7 @@ import {
   Tag,
   Typography,
   Input,
+  DatePicker,
   Skeleton,
   Empty,
   Modal,
@@ -20,6 +21,7 @@ import {
   InboxOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
+import dayjs, { Dayjs } from 'dayjs';
 import { getARAgingCustomers, getARAgingCustomerInvoices } from '../../lib/api';
 
 const { Text } = Typography;
@@ -30,15 +32,18 @@ interface ARAgingPageProps {
   onCustomerClick?: (customerId: string) => void;
 }
 
-type AgingBucket = 'all' | '0-30' | '31-60' | '61-90' | '90+';
+type AgingBucket = 'all' | 'not_due' | '0-30' | '31-60' | '61-90' | '90+';
 
 interface AgingRow {
   client_id: string | number;
   customerName?: string;
+  amount_not_due?: number;
   amount_0_30?: number;
   amount_31_60?: number;
   amount_61_90?: number;
   amount_90plus?: number;
+  total_outstanding?: number;
+  oldest_bucket?: string;
 }
 
 interface Invoice {
@@ -48,12 +53,11 @@ interface Invoice {
   due_date?: string;
   outstanding_amount?: number;
   days_overdue?: number;
-  aging_bucket?: string;
+  aging_bucket?: string; // 'not_due' | '0-30' | '31-60' | '61-90' | '90+'
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-// Single source of truth for currency display — no prefix in formatCurrency assumed
 const fmtMoney = (n: number): string =>
   `FBu ${(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -62,34 +66,41 @@ const fmtDate = (iso: string): string =>
     ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
     : '—';
 
-const getOldestBucket = (d: AgingRow): string => {
-  if ((d.amount_90plus || 0) > 0) return '90+';
-  if ((d.amount_61_90  || 0) > 0) return '61–90';
-  if ((d.amount_31_60  || 0) > 0) return '31–60';
-  return 'Current';
+const getOldestLabel = (bucket?: string): string => {
+  switch (bucket) {
+    case '90+':    return '90+';
+    case '61-90':  return '61–90';
+    case '31-60':  return '31–60';
+    case '0-30':   return '0–30';
+    default:       return 'Not Due';
+  }
 };
 
-const getOldestTag = (bucket: string) => {
+const getOldestTag = (bucket?: string) => {
   if (bucket === '90+')   return <Tag color="error"   style={{ fontSize: 11 }}>Over 90 Days</Tag>;
-  if (bucket === '61–90') return <Tag color="orange"  style={{ fontSize: 11 }}>61–90 Days</Tag>;
-  if (bucket === '31–60') return <Tag color="warning" style={{ fontSize: 11 }}>31–60 Days</Tag>;
-  return                         <Tag color="success" style={{ fontSize: 11 }}>Current</Tag>;
+  if (bucket === '61-90') return <Tag color="orange"  style={{ fontSize: 11 }}>61–90 Days</Tag>;
+  if (bucket === '31-60') return <Tag color="warning" style={{ fontSize: 11 }}>31–60 Days</Tag>;
+  if (bucket === '0-30')  return <Tag color="gold"     style={{ fontSize: 11 }}>0–30 Days</Tag>;
+  return                         <Tag color="success" style={{ fontSize: 11 }}>Not Due</Tag>;
 };
 
 const getDaysOverdueBadge = (days: number) => {
   if (days <= 0)  return <Tag color="success">Not due</Tag>;
-  if (days <= 30) return <Tag color="warning">{days}d overdue</Tag>;
-  if (days <= 60) return <Tag color="orange">{days}d overdue</Tag>;
+  if (days <= 30) return <Tag color="gold">{days}d overdue</Tag>;
+  if (days <= 60) return <Tag color="warning">{days}d overdue</Tag>;
+  if (days <= 90) return <Tag color="orange">{days}d overdue</Tag>;
   return                 <Tag color="error">{days}d overdue</Tag>;
 };
 
 const BUCKET_META: Record<string, { label: string; bg: string; tagColor: string }> = {
-  current: { label: 'Current (Not Due)', bg: '#f0fdf4', tagColor: 'success' },
-  '0-30':  { label: '0–30 Days',         bg: '#f0fdf4', tagColor: 'success' },
-  '31-60': { label: '31–60 Days',        bg: '#fffbeb', tagColor: 'warning' },
-  '61-90': { label: '61–90 Days',        bg: '#fff7ed', tagColor: 'orange'  },
-  '90+':   { label: 'Over 90 Days',      bg: '#fef2f2', tagColor: 'error'   },
+  not_due: { label: 'Not Due',       bg: '#f0f9ff', tagColor: 'success' },
+  '0-30':  { label: '0–30 Days',     bg: '#fefce8', tagColor: 'gold'    },
+  '31-60': { label: '31–60 Days',    bg: '#fffbeb', tagColor: 'warning' },
+  '61-90': { label: '61–90 Days',    bg: '#fff7ed', tagColor: 'orange'  },
+  '90+':   { label: 'Over 90 Days',  bg: '#fef2f2', tagColor: 'error'   },
 };
+
+const BUCKET_ORDER = ['not_due', '0-30', '31-60', '61-90', '90+'] as const;
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -98,6 +109,8 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
   const [agingFilter, setAgingFilter] = useState<AgingBucket>('all');
   const [sortBy, setSortBy]           = useState<'outstanding' | 'name' | 'oldest'>('outstanding');
   const [sortOrder, setSortOrder]     = useState<'desc' | 'asc'>('desc');
+  const [asOfDate, setAsOfDate]       = useState<Dayjs | null>(null);
+  const [minOutstanding, setMinOutstanding] = useState<number | undefined>(undefined);
 
   const [loading, setLoading] = useState(false);
   const [data, setData]       = useState<AgingRow[]>([]);
@@ -109,49 +122,47 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
   const [invoiceLoading, setInvoiceLoading]     = useState(false);
   const [invoiceError, setInvoiceError]         = useState<string | null>(null);
 
-  // ── Fetch ──
+  // ── Fetch — every filter is resolved server-side, debounced so typing
+  //    in the search box doesn't fire a request per keystroke ──
   useEffect(() => {
     setLoading(true);
     setError(null);
-    getARAgingCustomers({
-      search: search || undefined,
-      sort:
-        sortBy === 'outstanding' ? `total_outstanding:${sortOrder}` :
-        sortBy === 'name'        ? `customerName:${sortOrder}` :
-        undefined,
-    })
-      .then(setData)
-      .catch((e: Error) => setError(e?.message || 'Failed to load aging data'))
-      .finally(() => setLoading(false));
-  }, [search, sortBy, sortOrder]);
 
-  // ── KPI totals ──
+    const handle = setTimeout(() => {
+      getARAgingCustomers({
+        search: search || undefined,
+        bucket: agingFilter,
+        sort_by: sortBy,
+        sort_order: sortOrder,
+        min_outstanding: minOutstanding,
+        as_of_date: asOfDate ? asOfDate.format('YYYY-MM-DD') : undefined,
+      })
+        .then(setData)
+        .catch((e: Error) => setError(e?.message || 'Failed to load aging data'))
+        .finally(() => setLoading(false));
+    }, 300);
+
+    return () => clearTimeout(handle);
+  }, [search, agingFilter, sortBy, sortOrder, minOutstanding, asOfDate]);
+
+  // ── KPI totals — pure aggregation of what the backend already filtered ──
   const totals = useMemo(() => {
-    const res = { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0 };
+    const res = { not_due: 0, '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0 };
     data.forEach((d) => {
-      res['0-30']  += d.amount_0_30   || 0;
-      res['31-60'] += d.amount_31_60  || 0;
-      res['61-90'] += d.amount_61_90  || 0;
-      res['90+']   += d.amount_90plus || 0;
+      res.not_due  += d.amount_not_due || 0;
+      res['0-30']  += d.amount_0_30    || 0;
+      res['31-60'] += d.amount_31_60   || 0;
+      res['61-90'] += d.amount_61_90   || 0;
+      res['90+']   += d.amount_90plus  || 0;
     });
     return res;
   }, [data]);
 
-  const totalAR    = totals['0-30'] + totals['31-60'] + totals['61-90'] + totals['90+'];
-  const overdue    = totals['61-90'] + totals['90+'];
-  const overduePct = totalAR > 0 ? Math.round((overdue / totalAR) * 100) : 0;
-  const atRisk     = data.filter((d) => (d.amount_61_90 || 0) > 0 || (d.amount_90plus || 0) > 0).length;
-
-  // ── Bucket filter ──
-  const filteredData = useMemo(() => {
-    if (agingFilter === 'all') return data;
-    return data.filter((d) => {
-      if (agingFilter === '90+')   return (d.amount_90plus || 0) > 0;
-      if (agingFilter === '61-90') return (d.amount_61_90 || 0) > 0 || (d.amount_90plus || 0) > 0;
-      if (agingFilter === '31-60') return (d.amount_31_60 || 0) > 0 || (d.amount_61_90 || 0) > 0 || (d.amount_90plus || 0) > 0;
-      return true;
-    });
-  }, [data, agingFilter]);
+  const totalOverdue = totals['0-30'] + totals['31-60'] + totals['61-90'] + totals['90+'];
+  const totalAR       = totals.not_due + totalOverdue;
+  const pastDue90     = totals['61-90'] + totals['90+'];
+  const overduePct    = totalAR > 0 ? Math.round((pastDue90 / totalAR) * 100) : 0;
+  const atRisk         = data.filter((d) => (d.amount_61_90 || 0) > 0 || (d.amount_90plus || 0) > 0).length;
 
   // ── Invoice modal ──
   const openInvoiceModal = useCallback((customer: AgingRow) => {
@@ -160,11 +171,11 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
     setInvoiceLoading(true);
     setInvoiceError(null);
     setInvoiceList([]);
-    getARAgingCustomerInvoices(customer.client_id)
+    getARAgingCustomerInvoices(customer.client_id, asOfDate ? asOfDate.format('YYYY-MM-DD') : undefined)
       .then((inv: Invoice[]) => setInvoiceList(inv || []))
       .catch((e: Error) => setInvoiceError(e?.message || 'Failed to load invoices'))
       .finally(() => setInvoiceLoading(false));
-  }, []);
+  }, [asOfDate]);
 
   const closeInvoiceModal = () => {
     setInvoiceModalOpen(false);
@@ -175,20 +186,30 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
 
   // ── CSV export ──
   const exportCSV = () => {
-    const headers = ['Customer', '0-30', '31-60', '61-90', '90+', 'Total', 'Oldest'];
-    const rows = filteredData.map((d) => {
-      const tot = (d.amount_0_30 || 0) + (d.amount_31_60 || 0) + (d.amount_61_90 || 0) + (d.amount_90plus || 0);
+    const headers = ['Customer', 'Not Due', '0-30', '31-60', '61-90', '90+', 'Total', 'Oldest'];
+    const rows = data.map((d) => {
+      const tot = (d.amount_not_due || 0) + (d.amount_0_30 || 0) + (d.amount_31_60 || 0) + (d.amount_61_90 || 0) + (d.amount_90plus || 0);
       return [
         d.customerName || `Client ${d.client_id}`,
-        (d.amount_0_30  || 0).toFixed(2),
-        (d.amount_31_60 || 0).toFixed(2),
-        (d.amount_61_90 || 0).toFixed(2),
-        (d.amount_90plus || 0).toFixed(2),
+        (d.amount_not_due || 0).toFixed(2),
+        (d.amount_0_30    || 0).toFixed(2),
+        (d.amount_31_60   || 0).toFixed(2),
+        (d.amount_61_90   || 0).toFixed(2),
+        (d.amount_90plus  || 0).toFixed(2),
         tot.toFixed(2),
-        getOldestBucket(d),
+        getOldestLabel(d.oldest_bucket),
       ];
     });
-    const totalRow = ['TOTAL', totals['0-30'].toFixed(2), totals['31-60'].toFixed(2), totals['61-90'].toFixed(2), totals['90+'].toFixed(2), totalAR.toFixed(2), ''];
+    const totalRow = [
+      'TOTAL',
+      totals.not_due.toFixed(2),
+      totals['0-30'].toFixed(2),
+      totals['31-60'].toFixed(2),
+      totals['61-90'].toFixed(2),
+      totals['90+'].toFixed(2),
+      totalAR.toFixed(2),
+      '',
+    ];
     const csv = [headers, ...rows, [], totalRow].map((r) => r.map((v) => `"${v}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
     const url  = URL.createObjectURL(blob);
@@ -197,7 +218,7 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
     URL.revokeObjectURL(url);
   };
 
-  // ─── Main table columns (no Actions column) ───────────────────────────────
+  // ─── Main table columns ────────────────────────────────────────────────
 
   const columns: ColumnsType<AgingRow> = [
     {
@@ -209,14 +230,25 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
           <div style={{ fontWeight: 500, color: '#1e293b', fontSize: 13 }}>
             {r.customerName || `Client ${r.client_id}`}
           </div>
-          <div style={{ marginTop: 2 }}>{getOldestTag(getOldestBucket(r))}</div>
+          <div style={{ marginTop: 2 }}>{getOldestTag(r.oldest_bucket)}</div>
         </div>
       ),
     },
     {
-      title: 'CURRENT',
+      title: 'NOT DUE',
+      dataIndex: 'amount_not_due',
+      key: 'not_due',
+      align: 'right',
+      render: (v: number) => (
+        <span style={{ color: '#0369a1', fontFamily: 'monospace', fontSize: 13 }}>
+          {fmtMoney(v || 0)}
+        </span>
+      ),
+    },
+    {
+      title: '0–30',
       dataIndex: 'amount_0_30',
-      key: 'current',
+      key: '0_30',
       align: 'right',
       render: (v: number) => (
         <span style={{ color: '#15803d', fontFamily: 'monospace', fontSize: 13 }}>
@@ -267,7 +299,7 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
       key: 'total',
       align: 'right',
       render: (_: unknown, r: AgingRow) => {
-        const tot = (r.amount_0_30 || 0) + (r.amount_31_60 || 0) + (r.amount_61_90 || 0) + (r.amount_90plus || 0);
+        const tot = (r.amount_not_due || 0) + (r.amount_0_30 || 0) + (r.amount_31_60 || 0) + (r.amount_61_90 || 0) + (r.amount_90plus || 0);
         return (
           <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f172a', fontSize: 13 }}>
             {fmtMoney(tot)}
@@ -361,7 +393,7 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
           onChange={(e) => setSearch(e.target.value)}
           allowClear
           size="small"
-          style={{ width: 210 }}
+          style={{ width: 200 }}
         />
 
         <Select
@@ -370,11 +402,12 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
           size="small"
           style={{ width: 150 }}
           options={[
-            { value: 'all',   label: 'All Buckets' },
-            { value: '0-30',  label: 'Current (0–30)' },
-            { value: '31-60', label: '31–60 Days' },
-            { value: '61-90', label: '61–90 Days' },
-            { value: '90+',   label: 'Over 90 Days' },
+            { value: 'all',     label: 'All Buckets' },
+            { value: 'not_due', label: 'Not Due' },
+            { value: '0-30',    label: '0–30 Days' },
+            { value: '31-60',   label: '31–60 Days' },
+            { value: '61-90',   label: '61–90 Days' },
+            { value: '90+',     label: 'Over 90 Days' },
           ]}
         />
 
@@ -382,7 +415,7 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
           value={sortBy}
           onChange={(val) => setSortBy(val as 'outstanding' | 'name' | 'oldest')}
           size="small"
-          style={{ width: 155 }}
+          style={{ width: 150 }}
           options={[
             { value: 'outstanding', label: 'Sort: Outstanding' },
             { value: 'name',        label: 'Sort: Name' },
@@ -394,11 +427,30 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
           value={sortOrder}
           onChange={(val) => setSortOrder(val as 'asc' | 'desc')}
           size="small"
-          style={{ width: 115 }}
+          style={{ width: 110 }}
           options={[
             { value: 'desc', label: 'Descending' },
             { value: 'asc',  label: 'Ascending' },
           ]}
+        />
+
+        <DatePicker
+          size="small"
+          placeholder="As of date"
+          value={asOfDate}
+          onChange={setAsOfDate}
+          style={{ width: 130 }}
+          allowClear
+        />
+
+        <Input
+          type="number"
+          size="small"
+          placeholder="Min outstanding"
+          value={minOutstanding ?? ''}
+          onChange={(e) => setMinOutstanding(e.target.value ? Number(e.target.value) : undefined)}
+          style={{ width: 130 }}
+          allowClear
         />
 
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
@@ -406,9 +458,14 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
             size="small"
             icon={<ReloadOutlined />}
             loading={loading}
-            onClick={() => { setSearch(''); setAgingFilter('all'); }}
+            onClick={() => {
+              setSearch('');
+              setAgingFilter('all');
+              setAsOfDate(null);
+              setMinOutstanding(undefined);
+            }}
           >
-            Refresh
+            Reset
           </Button>
           <Button size="small" icon={<DownloadOutlined />} onClick={exportCSV}>
             Export CSV
@@ -430,7 +487,15 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
         minHeight: 32,
       }}>
         <Text style={{ fontSize: 12 }}>
-          Current:{' '}
+          Not Due:{' '}
+          <Text strong style={{ color: '#0369a1', fontFamily: 'monospace', fontSize: 12 }}>{fmtMoney(totals.not_due)}</Text>
+          <Text type="secondary" style={{ fontSize: 11, marginLeft: 3 }}>
+            ({totalAR > 0 ? Math.round((totals.not_due / totalAR) * 100) : 0}%)
+          </Text>
+        </Text>
+
+        <Text style={{ fontSize: 12 }}>
+          0–30:{' '}
           <Text strong style={{ color: '#15803d', fontFamily: 'monospace', fontSize: 12 }}>{fmtMoney(totals['0-30'])}</Text>
           <Text type="secondary" style={{ fontSize: 11, marginLeft: 3 }}>
             ({totalAR > 0 ? Math.round((totals['0-30'] / totalAR) * 100) : 0}%)
@@ -471,8 +536,8 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
         <Divider type="vertical" style={{ margin: '0 2px' }} />
 
         <Text style={{ fontSize: 12 }}>
-          Overdue:{' '}
-          <Text strong style={{ color: '#b91c1c', fontFamily: 'monospace', fontSize: 12 }}>{fmtMoney(overdue)}</Text>
+          Past 60d:{' '}
+          <Text strong style={{ color: '#b91c1c', fontFamily: 'monospace', fontSize: 12 }}>{fmtMoney(pastDue90)}</Text>
           <Text type="secondary" style={{ fontSize: 11, marginLeft: 3 }}>({overduePct}%)</Text>
         </Text>
 
@@ -485,8 +550,17 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
           </>
         )}
 
+        {asOfDate && (
+          <>
+            <Divider type="vertical" style={{ margin: '0 2px' }} />
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              As of {asOfDate.format('DD MMM YYYY')}
+            </Text>
+          </>
+        )}
+
         <Text type="secondary" style={{ marginLeft: 'auto', fontSize: 12 }}>
-          {loading ? 'Refreshing…' : `Showing ${filteredData.length} of ${data.length} debtors`}
+          {loading ? 'Refreshing…' : `Showing ${data.length} debtor${data.length !== 1 ? 's' : ''}`}
         </Text>
       </div>
 
@@ -501,7 +575,7 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
           <div style={{ flex: 1, overflow: 'hidden' }}>
             <Table<AgingRow>
               columns={columns}
-              dataSource={filteredData}
+              dataSource={data}
               rowKey="client_id"
               loading={loading}
               pagination={false}
@@ -526,7 +600,7 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
             />
           </div>
         )}
-        
+
         {/* ── Fixed Footer ── */}
         <div style={{
           position: 'sticky',
@@ -540,7 +614,10 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
           <div style={{ flex: '0 0 150px', fontWeight: 700, fontSize: 13, color: '#0f172a' }}>
             TOTAL
           </div>
-          <div style={{ flex: '0 0 280px', textAlign: 'right', color: '#15803d', fontFamily: 'monospace', fontWeight: 700, fontSize: 13 }}>
+          <div style={{ flex: '0 0 200px', textAlign: 'right', color: '#0369a1', fontFamily: 'monospace', fontWeight: 700, fontSize: 13 }}>
+            {fmtMoney(totals.not_due)}
+          </div>
+          <div style={{ flex: '0 0 200px', textAlign: 'right', color: '#15803d', fontFamily: 'monospace', fontWeight: 700, fontSize: 13 }}>
             {fmtMoney(totals['0-30'])}
           </div>
           <div style={{ flex: '0 0 157px', textAlign: 'right', color: '#b45309', fontFamily: 'monospace', fontWeight: 700, fontSize: 13 }}>
@@ -582,6 +659,11 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
               <span style={{ fontWeight: 600, fontFamily: 'monospace' }}>
                 {fmtMoney(grandInvoiceTotal)}
               </span>
+              {asOfDate && (
+                <span style={{ marginLeft: 8, color: '#94a3b8' }}>
+                  (as of {asOfDate.format('DD MMM YYYY')})
+                </span>
+              )}
             </div>
           </div>
         }
@@ -607,7 +689,7 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
           />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {(['current', '0-30', '31-60', '61-90', '90+'] as const).map((bucket) => {
+            {BUCKET_ORDER.map((bucket) => {
               const bucketInvoices = invoiceList.filter((inv) => inv.aging_bucket === bucket);
               if (bucketInvoices.length === 0) return null;
               const meta        = BUCKET_META[bucket];

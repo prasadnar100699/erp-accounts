@@ -54,7 +54,8 @@ interface AuthContextType {
 
   login: (
     token: string,
-    userData: User
+    userData: User,
+    tokenType?: string
   ) => void;
 
   logout: () => void;
@@ -68,9 +69,7 @@ interface AuthContextType {
 // Context
 // ─────────────────────────────────────────────
 
-const AuthContext = createContext<
-  AuthContextType | undefined
->(undefined);
+const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 // ─────────────────────────────────────────────
 // Provider
@@ -109,6 +108,8 @@ export const AuthProvider: React.FC<{
         localStorage.removeItem('user');
 
         localStorage.removeItem('jwt');
+
+        localStorage.removeItem('tokenType');
       }
     }
 
@@ -122,10 +123,13 @@ export const AuthProvider: React.FC<{
 
   const login = (
     token: string,
-    userData: User
+    userData: User,
+    tokenType: string = 'Bearer'
   ) => {
 
     localStorage.setItem('jwt', token);
+
+    localStorage.setItem('tokenType', tokenType);
 
     localStorage.setItem(
       'user',
@@ -142,6 +146,8 @@ export const AuthProvider: React.FC<{
   const logout = () => {
 
     localStorage.removeItem('jwt');
+
+    localStorage.removeItem('tokenType');
 
     localStorage.removeItem('user');
 

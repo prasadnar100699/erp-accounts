@@ -20,6 +20,8 @@ import { ARLedgerRepository } from '../repositories/ar-ledger.repository';
 import { ManualAdjustmentDto, AdjustmentFromType } from '../dto/manual-adjustment.dto';
 import { PostingResult } from '../../posting/interfaces/posting-result.interface';
 import { PaymentModeRepository } from '../../payment-mode/repositories/payment-mode.repository';
+import { ARAgingRepository } from '../repositories/ar-aging.repository';
+
 // Entities
 import { ARDebtorAccount } from '../../entities/ar-debtor-account.entity';
 import { ARInvoiceState } from '../../entities/ar-invoice-state.entity';
@@ -39,7 +41,9 @@ import { ReceiptResponseDto } from '../dto/receipt-response.dto';
 import { ARCustomerQueryDto } from '../dto/ar-customer-query.dto';
 import { PaginatedARCustomersResponse } from '../dto/ar-customer-response.dto';
 import { ARCustomerDetailResponseDto } from '../dto/ar-customer-detail-response.dto';
+import { ARAgingQueryDto } from '../dto/ar-aging-query.dto';
 
+// entities
 import { ARReceipt, ReceiptStatus } from '../../entities/ar-receipt.entity';
 import { VoucherNumberService } from '../../voucher/services/voucher-number.service';
 import { SalesRepository } from '../../sync/repositories/sales.repository';
@@ -74,6 +78,7 @@ export class ARService {
     private readonly voucherNumberService: VoucherNumberService,
     private readonly paymentModeRepository: PaymentModeRepository,
     private readonly stiTriggerService: StiTriggerService,
+    private readonly agingRepository: ARAgingRepository,
 
     @InjectDataSource('sales')
     private readonly salesDataSource: DataSource,
@@ -294,6 +299,7 @@ export class ARService {
     receiptId: number,
     dto: ConfirmReceiptDto,
     confirmedBy: string,
+    authToken?: string,
   ): Promise<any> {
     const queryRunner: QueryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -343,6 +349,7 @@ export class ARService {
         payment_type: unallocated?.balance_type,
         invoice_ids: existingAllocations.map((a) => a.invoice_state_id),
         confirmed_by: confirmedBy,
+        authToken,
       };
 
       // Post to GL — afterPosting() hook runs the full AR workflow
@@ -488,13 +495,32 @@ export class ARService {
     //    against one or more invoices. Best-effort: never throws, uses the
     //    separate Sales DataSource via SalesRepository, never the default
     //    Accounts DataSource.
+    //
+    //    FIX: pass receiptId through so the sync only sums THIS receipt's
+    //    allocation rows, not every allocation ever made against the
+    //    invoice (which was causing cumulative amounts to be reported).
     if (context.invoice_ids && context.invoice_ids.length > 0) {
       for (const invoiceStateId of context.invoice_ids) {
-        await this.syncSalesHeadForInvoiceState(invoiceStateId, amount, queryRunner);
+        await this.syncSalesHeadForInvoiceState(
+          invoiceStateId,
+          amount,
+          queryRunner,
+          {
+            receiptNo: receipt.receipt_no,
+            receiptDate: receipt.receipt_date ?? new Date(),
+            journalEntryId: journalEntryId,   // already available in this method
+          },
+          receiptId,
+        );
       }
     }
 
     // 6. STI Trigger — best-effort, never throws, writes rotating file logs.
+    //
+    //    FIX: filter allocations down to this receipt only. Previously
+    //    findByInvoice() returned every allocation ever made against the
+    //    invoice (across all receipts), so paidAmount kept accumulating
+    //    the invoice's lifetime total instead of just this payment.
     const authToken = (context as any).authToken || (context as any).auth_token;
     if (context.invoice_ids && context.invoice_ids.length > 0 && authToken) {
       for (const invoiceStateId of context.invoice_ids) {
@@ -503,13 +529,25 @@ export class ARService {
         });
         const sourceInvoiceId = (invoiceState as any)?.source_invoice_id;
         if (sourceInvoiceId) {
+          const allocations = await this.allocationRepo.findByInvoice(invoiceStateId, queryRunner);
+          const thisReceiptAllocations = allocations.filter(
+            (a) => Number(a.receipt_id) === receiptId,
+          );
+          const allocatedToThisInvoice = thisReceiptAllocations.length > 0
+            ? thisReceiptAllocations.reduce((sum, a) => sum + Number(a.allocated_amount), 0)
+            : amount;
+
+          const paymentStatus = (invoiceState as any)?.payment_status ?? 'PARTIAL';
+
           const stiResult = await this.stiTriggerService.triggerPaymentSti({
             salesInvId: Number(sourceInvoiceId),
-            paidAmount: amount,
-            authToken,
+            paidAmount: allocatedToThisInvoice,
+            paymentStatus,
             receiptId,
+            companyKey: receipt.company_key,
             customerId: receipt.client_id,
             invoiceIds: context.invoice_ids,
+            authToken: context.authToken,
           });
 
           if (!stiResult.success) {
@@ -517,8 +555,6 @@ export class ARService {
               `[AR WORKFLOW] STI trigger FAILED for invoice ${sourceInvoiceId} (receipt ${receiptId}). ` +
               `Marked for manual retry. Accounting posting proceeds regardless.`,
             );
-            // Best-effort: failure is logged to file + Nest logger; does
-            // NOT throw, does NOT roll back accounting.
           }
         }
       }
@@ -540,11 +576,21 @@ export class ARService {
    * Any failure here is caught, logged, and swallowed — it must never roll
    * back the AR/accounting transaction that is running on the default
    * datasource via queryRunner.
+   *
+   * FIX: now takes receiptId and filters allocations down to just this
+   * receipt, instead of summing every allocation ever made against the
+   * invoice across all receipts.
    */
   private async syncSalesHeadForInvoiceState(
     invoiceStateId: number,
     paymentAmount: number,
     queryRunner: QueryRunner,
+    options?: {
+      receiptNo?: string;
+      receiptDate?: Date;
+      journalEntryId?: number;
+    },
+    receiptId?: number,
   ): Promise<void> {
     try {
       const invoiceState = await queryRunner.manager.findOne(ARInvoiceState, {
@@ -558,14 +604,24 @@ export class ARService {
         return;
       }
 
-      // Determine the amount allocated to this specific invoice, not the
-      // full receipt amount, if multiple invoices were allocated.
       const allocations = await this.allocationRepo.findByInvoice(invoiceStateId, queryRunner);
-      const allocatedToThisInvoice = allocations.length > 0
-        ? allocations.reduce((sum, a) => sum + Number(a.allocated_amount), 0)
+      const relevantAllocations = receiptId !== undefined
+        ? allocations.filter((a) => Number(a.receipt_id) === receiptId)
+        : allocations;
+
+      const allocatedToThisInvoice = relevantAllocations.length > 0
+        ? relevantAllocations.reduce((sum, a) => sum + Number(a.allocated_amount), 0)
         : paymentAmount;
 
-      await this.salesRepository.updatePaymentStatus(Number(sourceInvoiceId), allocatedToThisInvoice);
+      await this.salesRepository.updatePaymentStatus(
+        Number(sourceInvoiceId),
+        allocatedToThisInvoice,
+        {
+          receiptNo: options?.receiptNo,
+          receiptDate: options?.receiptDate,
+          journalEntryId: options?.journalEntryId,
+        },
+      );
     } catch (error: any) {
       this.logger.warn(
         `[SALES SYNC FAILED] invoice_state_id=${invoiceStateId}: ${error.message}`,
@@ -666,8 +722,8 @@ export class ARService {
     };
   }
 
-  async approveReceipt(receiptId: number, approvedBy: string): Promise<any> {
-    const result = await this.confirmReceipt(receiptId, {} as ConfirmReceiptDto, approvedBy);
+  async approveReceipt(receiptId: number, approvedBy: string, authToken?: string): Promise<any> {
+    const result = await this.confirmReceipt(receiptId, {} as ConfirmReceiptDto, approvedBy, authToken);
     return {
       success: true,
       receipt_no: result.receipt_no,
@@ -733,11 +789,18 @@ export class ARService {
         throw new BadRequestException('Adjustment amount must be positive');
       }
 
+      // company_key must come from the caller — no silent 'ABC' fallback.
+      // The auth flow now resolves a real company_key at login, so any
+      // caller reaching this endpoint should have one available.
+      if (!company_key) {
+        throw new BadRequestException('company_key is required for manual adjustment');
+      }
+
       // ── Flexible lookup: support both invoice_state_id and source_invoice_id ──
       let invoice = await queryRunner.manager.findOne(ARInvoiceState, {
         where: [
           { invoice_state_id: invoice_state_id },
-          { source_invoice_id: invoice_state_id },   // ← NEW: fallback
+          { source_invoice_id: invoice_state_id },
         ],
       });
 
@@ -751,13 +814,13 @@ export class ARService {
 
       // 2. Fetch Debtor Account
       let debtor = await queryRunner.manager.findOne(ARDebtorAccount, {
-        where: { client_id, company_key: company_key || 'ABC' },
+        where: { client_id, company_key },
       });
 
       if (!debtor) {
         debtor = queryRunner.manager.create(ARDebtorAccount, {
           client_id,
-          company_key: company_key || 'ABC',
+          company_key,
           advance_amount: 0,
           on_account_amount: 0,
           total_debit: 0,
@@ -766,6 +829,10 @@ export class ARService {
         });
         await queryRunner.manager.save(debtor);
       }
+
+      // effectiveCompanyKey is now just company_key — kept as a named const
+      // so the rest of the method (steps 7-9) doesn't need to change.
+      const effectiveCompanyKey = company_key;
 
       // 3. Validate available balance
       const available =
@@ -802,6 +869,33 @@ export class ARService {
         }
       }
 
+      // 5b. STI Trigger
+      if (invoice.source_invoice_id) {
+        if (!dto.auth_token) {
+          this.logger.warn(
+            `[MANUAL ADJUST] Skipping STI trigger for invoice ${invoice.source_invoice_id}: no auth token provided.`,
+          );
+        } else {
+          const stiResult = await this.stiTriggerService.triggerPaymentSti({
+            salesInvId: Number(invoice.source_invoice_id),
+            paidAmount: applyAmount,
+            paymentStatus: invoice.payment_status,
+            receiptId: 0,
+            companyKey: effectiveCompanyKey,
+            customerId: client_id,
+            invoiceIds: [invoice.invoice_state_id],
+            authToken: dto.auth_token,
+          });
+
+          if (!stiResult.success) {
+            this.logger.warn(
+              `[MANUAL ADJUST] STI trigger FAILED for invoice ${invoice.source_invoice_id}. ` +
+              `Accounting adjustment proceeds regardless.`,
+            );
+          }
+        }
+      }
+
       // 6. Reduce debtor parked balance
       if (from_type === AdjustmentFromType.ADVANCE) {
         debtor.advance_amount = Math.max(0, Number(debtor.advance_amount) - applyAmount);
@@ -809,8 +903,6 @@ export class ARService {
         debtor.on_account_amount = Math.max(0, Number(debtor.on_account_amount) - applyAmount);
       }
       await queryRunner.manager.save(debtor);
-
-      const effectiveCompanyKey = company_key || debtor.company_key || 'ABC';
 
       // 7. Reverse unallocated balance
       await queryRunner.manager.save(
@@ -882,5 +974,13 @@ export class ARService {
     } finally {
       await queryRunner.release();
     }
+  }
+
+  async getAgingSummary(query: ARAgingQueryDto) {
+    return this.agingRepository.getAgingSummary(query);
+  }
+
+  async getAgingInvoices(clientId: number, asOfDate?: string) {
+    return this.agingRepository.getClientInvoices(clientId, asOfDate);
   }
 }

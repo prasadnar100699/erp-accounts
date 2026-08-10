@@ -13,6 +13,10 @@ import { PurchaseRepository } from './repositories/purchase.repository';
 import { ApSyncRepository } from './repositories/ap-sync.repository';
 import { PostingHistoryRepository } from './repositories/posting-history.repository';
 
+import { AgentInvoiceSyncRepository } from './repositories/agent-invoice-sync.repository';
+import { AgentInvoiceSyncService } from './services/agent-invoice-sync.service';
+import { FiscalPeriodModule } from '../fiscal-period/fiscal-period.module';
+
 import { PostingModule } from '../posting/posting.module';
 
 // SALES
@@ -36,7 +40,10 @@ import { FxDailyRate } from '../fx/entities/fx-daily-rate.entity';
 @Module({
   imports: [
     TypeOrmModule.forFeature(
-      [SalesHead, ClientMaster],
+      [
+        SalesHead,
+        ClientMaster,
+      ],
       'sales',
     ),
 
@@ -62,6 +69,7 @@ import { FxDailyRate } from '../fx/entities/fx-daily-rate.entity';
     ),
 
     PostingModule,
+    FiscalPeriodModule,      // ✅ Import the module here
     IntegrationModule,
   ],
 
@@ -72,12 +80,19 @@ import { FxDailyRate } from '../fx/entities/fx-daily-rate.entity';
     PurchaseRepository,
     ApSyncRepository,
     PostingHistoryRepository,
+
     SalesSyncService,
     PurchaseSyncService,
     FullSyncService,
     PostingHistoryService,
+
+    AgentInvoiceSyncRepository,
+    AgentInvoiceSyncService,
   ],
 
-  exports: [FullSyncService],
+  exports: [
+    FullSyncService,
+    AgentInvoiceSyncService,
+  ],
 })
 export class SyncModule {}

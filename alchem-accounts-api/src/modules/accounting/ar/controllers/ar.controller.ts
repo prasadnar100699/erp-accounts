@@ -12,9 +12,11 @@ import {
   ParseIntPipe,
   HttpCode,
   HttpStatus,
+  Headers,
+  UseGuards,
 } from '@nestjs/common';
-import { Headers } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
+import { RequireAuthHeaderGuard } from '../../../../infrastructure/http/require-auth-header.guard';
 import { ARService } from '../services/ar.service';
 import { ARCustomerQueryDto } from '../dto/ar-customer-query.dto';
 import { PaginatedARCustomersResponse } from '../dto/ar-customer-response.dto';
@@ -24,6 +26,8 @@ import { ConfirmReceiptDto } from '../dto/confirm-receipt.dto';
 import { ReceiptAllocateDto } from '../dto/receipt-allocation.dto';
 import { ReceiptResponseDto } from '../dto/receipt-response.dto';
 import { ManualAdjustmentDto } from '../dto/manual-adjustment.dto';
+import { ARAgingQueryDto } from '../dto/ar-aging-query.dto';
+
 
 @ApiTags('Accounts Receivable')
 @Controller('ar')
@@ -61,15 +65,14 @@ export class ARController {
   @Post('receipts')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create a new AR receipt' })
+  @UseGuards(RequireAuthHeaderGuard)
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
   async createReceipt(
     @Body() dto: CreateReceiptDto,
     @Query('fiscal_period_id') fiscalPeriodId?: number,
     @Headers('authorization') authorization?: string,
   ) {
-    if (authorization?.startsWith('Bearer ')) {
-      dto.auth_token = authorization.slice('Bearer '.length).trim();
-    }
+    dto.auth_token = authorization;
     return this.arService.createReceipt(dto);
   }
 
@@ -88,13 +91,13 @@ export class ARController {
   }
 
   @Post('receipts/:receipt_id/confirm')
-  @ApiOperation({ summary: 'Confirm a pending receipt' })
+  @UseGuards(RequireAuthHeaderGuard)
   async confirmReceipt(
     @Param('receipt_id', ParseIntPipe) receiptId: number,
     @Body() dto: ConfirmReceiptDto,
+    @Headers('authorization') authorization?: string,
   ) {
-    // TODO: replace 'system' with the authenticated user once a guard is wired in
-    return this.arService.confirmReceipt(receiptId, dto, 'system');
+    return this.arService.confirmReceipt(receiptId, dto, 'system', authorization);
   }
 
   @Post('receipts/:receipt_id/allocate')
@@ -108,21 +111,35 @@ export class ARController {
   }
 
   @Post('receipts/:receipt_id/approve')
-  @ApiOperation({ summary: 'Approve a pending receipt (legacy alias for confirm)' })
+  @UseGuards(RequireAuthHeaderGuard)
   async approveReceipt(
     @Param('receipt_id', ParseIntPipe) receiptId: number,
+    @Headers('authorization') authorization?: string,
   ) {
-    // TODO: replace with authenticated user once a guard is wired in
-    return this.arService.approveReceipt(receiptId, 'system');
+    return this.arService.approveReceipt(receiptId, 'system', authorization);
   }
 
-    @Post('manual-adjust')
-  @ApiOperation({ summary: 'Manual adjustment from ADVANCE/ON_ACCOUNT to invoice' })
+  @Post('manual-adjust')
+  @UseGuards(RequireAuthHeaderGuard)
   async manualAdjust(
     @Body() dto: ManualAdjustmentDto,
     @Headers('authorization') authorization?: string,
   ) {
-    const performedBy = 'system'; // TODO: extract from JWT later
+    dto.auth_token = authorization;
+    const performedBy = 'system';
     return this.arService.manualAdjustOnAccountToInvoice(dto, performedBy);
+  }
+
+  @Get('aging/customers')
+  async getAging(@Query() query: ARAgingQueryDto) {
+    return this.arService.getAgingSummary(query);
+  }
+
+  @Get('aging/customers/:client_id/invoices')
+  async getAgingInvoices(
+    @Param('client_id', ParseIntPipe) clientId: number,
+    @Query('as_of_date') asOfDate?: string,
+  ) {
+    return this.arService.getAgingInvoices(clientId, asOfDate);
   }
 }

@@ -317,12 +317,23 @@ export class SupplierPaymentService {
       );
 
       if (payment.source_payment_waiting_id) {
-        await this.paymentWaitingRepository.markPaid(payment.source_payment_waiting_id, queryRunner.manager);
+        const paidAmount = Number(payment.amount_need_to_pay ?? 0);
+
+        // Always use the inventory connection – never the accounts queryRunner
+        await this.paymentWaitingRepository.markPaidWithDetails(
+          payment.source_payment_waiting_id,
+          {
+            paidAmount,
+            bankReferenceNo: referenceNo,
+          },
+          // no manager  → repository will use its own inventory DataSource
+        );
+
         await this.apInvoiceStateRepository.markClosed(
-            payment.source_payment_waiting_id,
-            completedAt,
-            paymentFxRate,
-            queryRunner.manager,
+          payment.source_payment_waiting_id,
+          completedAt,
+          paymentFxRate,
+          queryRunner.manager,   // this one is fine – ApInvoiceState lives in accounts DB
         );
       }
 

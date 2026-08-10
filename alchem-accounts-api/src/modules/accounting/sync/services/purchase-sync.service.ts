@@ -100,7 +100,7 @@ export class PurchaseSyncService {
           : new Date();
     const invoiceNo = invoice.invoice_number ?? `INV-${invoice.commercial_invoice_key}`;
 
-    await this.supplierLedgerService.ensureSupplierLedger(supplierKey, companyId);
+    await this.supplierLedgerService.ensureSupplierLedger(supplierKey,);
 
     // --- Currency + FX lookup (mirrors Python currency JOIN + fx_daily_rates) ---
     const currencyCode = await this.purchaseRepository.getInvoiceCurrency(invoiceId);

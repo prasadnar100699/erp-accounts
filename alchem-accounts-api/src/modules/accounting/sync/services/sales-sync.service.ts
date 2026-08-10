@@ -62,6 +62,7 @@ export class SalesSyncService {
     try {
       const invoice = await this.salesRepository.getInvoice(invoiceId);
       const lines = await this.salesRepository.getInvoiceLines(invoiceId);
+      const discountAmount = await this.salesRepository.getInvoiceDiscount(invoiceId);
 
       this.validateInvoice(invoice, lines);
 
@@ -71,7 +72,7 @@ export class SalesSyncService {
         queryRunner,   // ← pass it through
       );
 
-      const postingContext = this.buildPostingContext(invoice, lines);
+      const postingContext = this.buildPostingContext(invoice, lines, discountAmount);
 
       const operationalPostingResult =
         await this.eventPostingService.postSalesInvoice(
@@ -152,7 +153,6 @@ export class SalesSyncService {
 
   public async getInvoiceDetails(invoiceId: number) {
     const invoice = await this.salesRepository.getInvoiceDetails(invoiceId);
-
     if (!invoice) {
       throw new NotFoundException(`Invoice ${invoiceId} not found`);
     }
@@ -160,6 +160,38 @@ export class SalesSyncService {
     const totalAmount = Number(invoice.total_amount);
     const netAmount = Number(invoice.net_amount);
     const taxAmount = Number(invoice.tax_amount);
+    const discountAmount = await this.salesRepository.getInvoiceDiscount(invoiceId);
+
+    // When there's a discount, it gets its own ledger line (Discount Allowed),
+    // and Sales Revenue is grossed up to balance. With no discount, Revenue = net_amount.
+    const revenueAmount = netAmount;
+    const customerLedgerAmount = totalAmount + taxAmount;
+
+    const accountingPreview: any[] = [
+      {
+        entry_type: 'DEBIT',
+        account: 'Customer / Accounts Receivable',
+        amount: customerLedgerAmount,
+        description: `Receivable from ${invoice.customer_name} (incl. tax)`,
+      },
+    ];
+
+    if (discountAmount > 0) {
+      accountingPreview.push({
+        entry_type: 'DEBIT',
+        account: 'Discount Allowed',
+        amount: discountAmount,
+        description: 'Discount Allowed on Sale',
+      });
+    }
+
+    accountingPreview.push(
+      { entry_type: 'CREDIT', account: 'Output Tax (TVA)', amount: taxAmount, description: 'Output Tax Payable' },
+      { entry_type: 'CREDIT', account: 'Sales Revenue', amount: revenueAmount, description: 'Sales Income / Revenue' },
+    );
+
+    const totalDebit = customerLedgerAmount + discountAmount;
+    const totalCredit = taxAmount + revenueAmount;
 
     return {
       invoice: {
@@ -172,34 +204,12 @@ export class SalesSyncService {
         total_amount: totalAmount,
         net_amount: netAmount,
         tax_amount: taxAmount,
-        posting_status:
-          invoice.accounting_posted === 1 ? 'POSTED' : 'PENDING',
+        discount_amount: discountAmount,
+        customer_ledger_amount: customerLedgerAmount,
+        posting_status: invoice.accounting_posted === 1 ? 'POSTED' : 'PENDING',
       },
-      accountingPreview: [
-        {
-          entry_type: 'DEBIT',
-          account: 'Customer / Accounts Receivable',
-          amount: totalAmount,
-          description: `Receivable from ${invoice.customer_name}`,
-        },
-        {
-          entry_type: 'CREDIT',
-          account: 'Output Tax (TVA)',
-          amount: taxAmount,
-          description: 'Output Tax Payable',
-        },
-        {
-          entry_type: 'CREDIT',
-          account: 'Sales Revenue',
-          amount: netAmount,
-          description: 'Sales Income / Revenue',
-        },
-      ],
-      totals: {
-        totalDebit: totalAmount,
-        totalCredit: netAmount + taxAmount,
-        isBalanced: Math.abs(totalAmount - (netAmount + taxAmount)) < 1,
-      },
+      accountingPreview,
+      totals: { totalDebit, totalCredit, isBalanced: Math.abs(totalDebit - totalCredit) < 1 },
     };
   }
 
@@ -208,40 +218,48 @@ export class SalesSyncService {
   private buildPostingContext(
     invoice: SalesInvoice,
     lines: ObjectLiteral[],
+    discountAmount: number
   ): PostingContext {
     this.logger.debug(`Structuring analytical accounting map layout context for Invoice ID: ${invoice.salesInvId}`);
 
     const totalAmount = Number(invoice.finalTotal ?? 0);
     const netAmount = Number(invoice.finalAmount ?? 0);
     const taxAmount = Number(invoice.taxAmount ?? 0);
+    const discount = Number(discountAmount ?? 0);
+
+    // Same rule as getInvoiceDetails(): Revenue is grossed up only when a discount exists.
+    const revenueAmount = netAmount;
+    const customerLedgerAmount = totalAmount + taxAmount;
 
     return {
       reference_id: Number(invoice.salesInvId),
       reference_no: invoice.salesInvNo || '',
       invoice_number: invoice.salesInvNo,
 
-      // Explicit AR Phase 1 parameters
       invoice_date: invoice.invoiceDate ? new Date(invoice.invoiceDate) : new Date(),
-      due_date: (invoice as any).due_date || (invoice as any).dueDate 
-        ? new Date((invoice as any).due_date || (invoice as any).dueDate) 
+      due_date: (invoice as any).due_date || (invoice as any).dueDate
+        ? new Date((invoice as any).due_date || (invoice as any).dueDate)
         : new Date(),
       client_id: Number(invoice.clientId),
       company_key: invoice.companyKey != null ? String(invoice.companyKey) : undefined,
-      grand_total: totalAmount,
-      invoice_amount: totalAmount,
 
-      // Structural properties for legacy engine systems
+      grand_total: customerLedgerAmount,
+      invoice_amount: customerLedgerAmount,
+
       company_id: Number(invoice.companyKey || 0),
       branch_id: invoice.warehouseId ? Number(invoice.warehouseId) : undefined,
       customer_id: Number(invoice.clientId),
-      amount: totalAmount,
+
+      amount: customerLedgerAmount,
       total_amount: totalAmount,
       net_amount: netAmount,
       tax_amount: taxAmount,
+      discount_amount: discount,
+      revenue_amount: revenueAmount,
+      customer_ledger_amount: customerLedgerAmount,
 
-      // 🔥 IMPORTANT: Add these for fallback resolution
-      cash_account_id: 1,                    // Default cash account (adjust ID if needed)
-      debit_account_id: undefined,           // Will be resolved dynamically
+      cash_account_id: 1,
+      debit_account_id: undefined,
 
       fiscal_period_id: undefined,
       currency: 'USD',

@@ -20,6 +20,8 @@ import { ChartOfAccount } from '../entities/coa.entity';
 import { ARDebtorAccount } from '../entities/ar-debtor-account.entity';
 import { SupplierCoaMapping } from '../entities/supplier-coa-mapping.entity';
 import { ApSupplierAccount } from '../entities/ap-supplier-account.entity';
+import { SupplierMaster } from '../integration/entities/supplier-master.entity';
+import { SupportingAccounts } from '../integration/entities/supporting-accounts.entity';
 // Import the missing event entities used by your custom repositories
 import { AccountingEvent } from '../entities/accounting-event.entity';
 import { AccountingEventMappingLine } from '../entities/accounting-event-mapping-line.entity';
@@ -29,15 +31,25 @@ import { ARModule } from '../ar/ar.module';
 import { ARBankRepository } from '../ar/repositories/ar-bank.repository';
 @Module({
   imports: [
+
     TypeOrmModule.forFeature([
-      ChartOfAccount,
-      ARDebtorAccount,
-      SupplierCoaMapping,
-      ApSupplierAccount,
-      AccountingEvent,
-      AccountingEventMappingLine,
-      CompanyFiscalSettings,
+        ChartOfAccount,
+        ARDebtorAccount,
+        SupplierCoaMapping,
+        ApSupplierAccount,
+        AccountingEvent,
+        AccountingEventMappingLine,
+        CompanyFiscalSettings,
     ]),
+
+    TypeOrmModule.forFeature(
+        [
+            SupplierMaster,
+            SupportingAccounts,
+        ],
+        'inventory',
+    ),
+
     VoucherModule,
     IntegrationModule,
     forwardRef(() => ARModule),

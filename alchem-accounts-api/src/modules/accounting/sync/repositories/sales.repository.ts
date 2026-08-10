@@ -277,51 +277,73 @@ export class SalesRepository {
    * Uses raw parameterized queries to avoid SalesHead entity metadata drift
    * (received_amount, payment_status, etc. exist in DB but not on the entity).
    */
-  public async updatePaymentStatus(
+  async updatePaymentStatus(
     salesInvId: number,
-    paymentAmount: number,
-  ): Promise<{ paymentStatus: string; receivedAmount: number }> {
-    this.logger.debug(`Updating sales_head for invoice ${salesInvId}, delta=${paymentAmount}`);
+    paidAmount: number,
+    options?: {
+      receiptNo?: string;
+      receiptDate?: Date;
+      journalEntryId?: number;
+    },
+  ): Promise<void> {
+    // 1. Read current received_amount
+    const rows = await this.dataSource.query(          // ← was salesDataSource
+      `SELECT received_amount, final_total, final_amount
+      FROM sales_head WHERE sales_inv_id = ? LIMIT 1`,
+      [salesInvId],
+    );
+    if (!rows.length) return;
 
+    const currentReceived = Number(rows[0].received_amount || 0);
+    const finalAmount = Number(rows[0].final_total ?? rows[0].final_amount ?? 0);
+    const newReceived = currentReceived + Number(paidAmount);
+    const isFullyPaid = newReceived >= finalAmount - 0.01;
+
+    const paymentStatus = isFullyPaid ? 'PAID' : (newReceived > 0 ? 'PARTIAL' : 'UNPAID');
+    const now = new Date();
+
+    await this.dataSource.query(                       // ← was salesDataSource
+      `
+      UPDATE sales_head
+      SET
+        received_amount         = ?,
+        payment_status          = ?,
+        payment_date            = COALESCE(payment_date, ?),
+        payment_completed_date  = CASE WHEN ? THEN ? ELSE payment_completed_date END,
+        receipt_date            = COALESCE(receipt_date, ?),
+        receipt_no              = COALESCE(?, receipt_no),
+        accounting_posted       = 1,
+        accounting_posted_at    = COALESCE(accounting_posted_at, ?),
+        journal_entry_id        = COALESCE(?, journal_entry_id)
+      WHERE sales_inv_id = ?
+      `,
+      [
+        newReceived,
+        paymentStatus,
+        now,
+        isFullyPaid, now,
+        options?.receiptDate ?? now,
+        options?.receiptNo ?? null,
+        now,
+        options?.journalEntryId ?? null,
+        salesInvId,
+      ],
+    );
+  }
+
+
+  /**
+   * Sum of line-level discounts for an invoice (product_qty * product_rate * discount%).
+   */
+  public async getInvoiceDiscount(invoiceId: number): Promise<number> {
     const rows = await this.dataSource.query(
-      `SELECT 
-         COALESCE(final_total, final_amount, 0) AS final_total,
-         COALESCE(received_amount, 0) AS received_amount
-       FROM sales_head 
-       WHERE sales_inv_id = ? LIMIT 1`,
-      [salesInvId]
+      `
+      SELECT COALESCE(SUM((spd.product_qty * spd.product_rate) * spd.discount / 100), 0) AS discountedAmt
+      FROM sales_product_details spd
+      WHERE spd.product_price_category = 'WHOLESALE' AND spd.sales_inv_details = ?
+      `,
+      [invoiceId],
     );
-
-    if (!rows?.length) {
-      this.logger.warn(`[SALES SYNC] Invoice ${salesInvId} not found`);
-      return { paymentStatus: 'PARTIAL', receivedAmount: 0 };
-    }
-
-    const row = rows[0];
-    const finalTotal = Number(row.final_total || 0);
-    const prior = Number(row.received_amount || 0);
-    const newReceived = prior + Number(paymentAmount || 0);
-
-    const isFullyPaid = Math.abs(newReceived - finalTotal) < 0.01 || newReceived >= finalTotal;
-    const paymentStatus = isFullyPaid ? 'PAID' : 'PARTIAL';
-
-    const result = await this.dataSource.query(
-      `UPDATE sales_head 
-       SET 
-         received_amount = ?,
-         payment_status = ?,
-         payment_date = CURDATE(),
-         payment_completed_date = CASE WHEN ? = 'PAID' THEN CURDATE() ELSE payment_completed_date END
-       WHERE sales_inv_id = ?`,
-      [newReceived, paymentStatus, paymentStatus, salesInvId]
-    );
-
-    const affected = (result as any)?.affectedRows ?? 0;
-
-    this.logger.log(
-      `[SALES SYNC SUCCESS] inv=${salesInvId} | prior=${prior} → new=${newReceived} | status=${paymentStatus} | affected=${affected}`
-    );
-
-    return { paymentStatus, receivedAmount: newReceived };
+    return Number(rows?.[0]?.discountedAmt ?? 0);
   }
 }

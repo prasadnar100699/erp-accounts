@@ -115,7 +115,7 @@ const SIExpenses: React.FC = () => {
       key: 'expenseAmount',
       width: 140,
       align: 'right',
-      render: (v: number) => `AED ${currency(v)}`,
+      render: (v: number) => ` ${currency(v)}`,
     },
     { title: 'Expense Type', dataIndex: 'expenseType', key: 'expenseType', width: 150 },
     {
@@ -207,7 +207,7 @@ const SIExpenses: React.FC = () => {
               precision={2}
               prefix={<DollarOutlined style={{ color: '#1677ff' }} />}
               valueStyle={{ fontSize: 20 }}
-              suffix="AED"
+              suffix=""
             />
           </Card>
         </Col>

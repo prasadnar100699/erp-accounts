@@ -103,4 +103,7 @@ export class PaymentWaitingList {
 
   @Column({ type: 'bigint', nullable: true })
   merged_parent_id: number | null;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  bank_reference_no: string | null;
 }
