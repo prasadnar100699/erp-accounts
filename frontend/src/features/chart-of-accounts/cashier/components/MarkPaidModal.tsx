@@ -59,7 +59,7 @@ const MarkPaidModal: React.FC<MarkPaidModalProps> = ({
         <Descriptions.Item label="Sales Invoice">{expense.salesInvoice}</Descriptions.Item>
         <Descriptions.Item label="Client">{expense.client}</Descriptions.Item>
         <Descriptions.Item label="Expense Amount">
-          <Text strong>AED {currency(expense.expenseAmount)}</Text>
+          <Text strong> {currency(expense.expenseAmount)}</Text>
         </Descriptions.Item>
         <Descriptions.Item label="Payment Date">
           {paymentDate ? paymentDate.format('DD-MMM-YYYY') : '—'}

@@ -27,6 +27,10 @@ export interface SIExpense {
   sourceSystem: string;
   createdAt: string;
   updatedAt: string;
+  r2?: string | null;
+  accountingStatus: 'PENDING' | 'POSTED';
+  journalEntryId?: number | null;
+  voucherNumber?: string | null;
 }
 
 export interface ExpenseFilters {
@@ -41,4 +45,43 @@ export interface ExpenseStatistics {
   todaysExpenses: number;
   totalExpenseAmount: number;
   pendingAccounting: number;
+}
+
+export type AccountingStatus = 'PENDING' | 'PARTIAL' | 'POSTED';
+
+export interface SIExpenseAuditEntry {
+  id: number;
+  journalEntryId: number;
+  voucherNumber: string;
+  voucherDate: string;
+  fiscalPeriodId: number;
+  bookedAmount: number;
+  remainingAmount: number;
+  totalDebit: number;
+  totalCredit: number;
+  narration: string | null;
+  entryStatus: string;
+  accountingStatus: AccountingStatus;
+  postedBy: number | null;
+  postedByName: string | null;
+  receivedByName: string | null;   // ← new
+  ledgerName: string | null;       // ← new
+  remarks: string | null;
+  createdAt: string;
+}
+
+export interface SIExpenseDetail extends SIExpense {
+  postedAmount: number;
+  remainingAmount: number;
+  accountingNarration: string | null;
+  postedAt: string | null;
+  postedByName: string | null;
+  contactPersonName?: string;
+  auditEntries: SIExpenseAuditEntry[];
+}
+
+// also update the existing type:
+export interface SIExpense {
+  // … existing fields …
+  accountingStatus: AccountingStatus;   // was 'PENDING' | 'POSTED'
 }

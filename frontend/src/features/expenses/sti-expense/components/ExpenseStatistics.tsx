@@ -49,7 +49,7 @@ const ExpenseStatistics: React.FC<ExpenseStatisticsProps> = ({ data }) => (
       <StatCard
         icon={<DollarOutlined style={{ color: '#1677ff', fontSize: 16 }} />}
         label="Total Expense Amount"
-        value={`AED ${currency(data?.totalExpenseAmount ?? 0)}`}
+        value={` ${currency(data?.totalExpenseAmount ?? 0)}`}
       />
     </Col>
     <Col span={6}>

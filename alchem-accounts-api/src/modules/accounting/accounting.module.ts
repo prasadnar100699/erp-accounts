@@ -12,11 +12,14 @@ import { ARModule } from './ar/ar.module';
 import { ApModule } from './ap/ap.module';
 import { PaymentModeModule } from './payment-mode/payment-mode.module';
 import { BankModule } from './bank/bank.module';
-import { ExpensesModule } from './expenses/expenses.module';
+import { PayablesModule } from './payables/payables.module';
 import { FxModule } from './fx/fx.module';
 import { ReportsModule } from './reports/reports.module';
 import { AuditModule } from './audit/audit.module';
 import { CompanyModule } from './company/company.module';
+
+// ── NEW: Cashier ──
+import { CashierModule } from './cashier/cashier.module';
 
 
 // Entity Configurations for Named Connections
@@ -28,6 +31,7 @@ import { CommercialInvoice } from './integration/entities/commercial-invoice.ent
 import { CommercialInvoiceDetail } from './integration/entities/commercial-invoice-detail.entity';
 import { AccountingEventsModule } from './events/events.module';
 import { CurrenciesModule } from './currency/currency.module';
+import { ExpenseModule } from './expenses/expense.module';
 
 @Module({
   imports: [
@@ -43,13 +47,17 @@ import { CurrenciesModule } from './currency/currency.module';
     ApModule,
     PaymentModeModule,
     BankModule,
-    ExpensesModule,
+    PayablesModule,
     FxModule,
     ReportsModule,
     AuditModule,
     CompanyModule,
     AccountingEventsModule,
     CurrenciesModule,
+    ExpenseModule,
+
+    // ── NEW: Cashier ──
+    CashierModule,
 
     // Multi-database feature modules
     TypeOrmModule.forFeature([SalesHead, ClientMaster], 'sales'),
@@ -70,13 +78,17 @@ import { CurrenciesModule } from './currency/currency.module';
     ARModule,
     ApModule,
     BankModule,
-    ExpensesModule,
+    PayablesModule,
     FxModule,
     ReportsModule,
     AuditModule,
     CompanyModule,
     AccountingEventsModule,
     CurrenciesModule,
+
+    // ── NEW: Cashier ──
+    CashierModule,
+    ExpenseModule,
   ],
 })
 export class AccountingModule {}

@@ -90,19 +90,79 @@ export class PaymentWaitingRepository {
     );
   }
 
+  /**
+   * Called when bank slip is generated.
+   * Only touches payment_status (+ updated_at).
+   */
   async markBankSlipGenerated(
     waitingId: number,
     manager?: EntityManager,
   ): Promise<void> {
     await this.getRepository(manager).update(
-      {
-        payment_waiting_id: waitingId,
-      },
+      { payment_waiting_id: waitingId },
       {
         payment_status: 'BANK_SLIP_CREATED',
         updated_at: new Date(),
       },
     );
+  }
+
+  async markPaidWithDetails(
+    waitingId: number,
+    payload: {
+      paidAmount: number;
+      bankReferenceNo?: string | null;
+    },
+    // manager parameter can stay for future use, but we will not pass it from completePayment
+    manager?: EntityManager,
+  ): Promise<void> {
+    const now = new Date();
+
+    // Always go through the inventory DataSource
+    const ds = this.dataSource;   // injected with @InjectDataSource('inventory')
+
+    try {
+      await ds.query(
+        `
+        UPDATE payment_waiting_list
+        SET
+          payment_status          = ?,
+          partial_paid_amount     = ?,
+          bank_reference_no       = ?,
+          swift_copy_updated_date = ?,
+          updated_at              = ?
+        WHERE payment_waiting_id  = ?
+        `,
+        [
+          'PAID',
+          payload.paidAmount,
+          payload.bankReferenceNo ?? null,
+          now,
+          now,
+          waitingId,
+        ],
+      );
+    } catch (err: any) {
+      if (err?.code === 'ER_BAD_FIELD_ERROR' || err?.errno === 1054) {
+        console.warn(
+          '[PaymentWaitingRepository] Extra columns missing – falling back',
+          err.sqlMessage,
+        );
+        await ds.query(
+          `
+          UPDATE payment_waiting_list
+          SET
+            payment_status      = ?,
+            partial_paid_amount = ?,
+            updated_at          = ?
+          WHERE payment_waiting_id = ?
+          `,
+          ['PAID', payload.paidAmount, now, waitingId],
+        );
+        return;
+      }
+      throw err;
+    }
   }
 
   async markPaid(

@@ -30,4 +30,8 @@ export class ManualAdjustmentDto {
   @IsOptional()
   @IsString()
   company_key?: string;
+
+  @IsOptional()
+  @IsString()
+  auth_token?: string;
 }

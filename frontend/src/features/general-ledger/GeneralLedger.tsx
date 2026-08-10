@@ -26,6 +26,7 @@ import {
   Scale,
 } from 'lucide-react';
 import dayjs from 'dayjs';
+import VoucherDetailModal from './voucher-drilldown/components/VoucherDetailModal';
 import { DatePicker, Select } from 'antd';
 import api from '@/lib/api';
 import { useFiscalPeriod } from '@/context/FiscalPeriodContext';
@@ -399,10 +400,11 @@ AccountNode.displayName = 'AccountNode';
 interface LedgerRowProps {
   entry: LedgerEntry;
   colPrefs: ColPrefs;
+  onOpenVoucher: (journalId: number) => void;
 }
 
 const LedgerRow: React.FC<LedgerRowProps> = React.memo(
-  ({ entry, colPrefs }) => {
+  ({ entry, colPrefs, onOpenVoucher }) => { 
     const isNegative = entry.balance !== undefined && Number(entry.balance) < 0;
 
     return (
@@ -428,17 +430,14 @@ const LedgerRow: React.FC<LedgerRowProps> = React.memo(
         </td>
         <td className="px-3 py-1 text-slate-700 font-mono whitespace-nowrap">
           {entry.voucher_no ? (
-            <a
-              href={`/journals/${entry.journal_id}`}
-              target="_blank"
-              rel="noreferrer"
-              className="hover:underline"
+            <button
+              type="button"
+              onClick={() => entry.journal_id && onOpenVoucher(entry.journal_id)}
+              className="hover:underline text-blue-700 font-medium"
             >
               {entry.voucher_no}
-            </a>
-          ) : (
-            '-'
-          )}
+            </button>
+          ) : ( '-' )}
         </td>
         {colPrefs.showDebit && (
           <td
@@ -635,6 +634,7 @@ const OpenLedgerDialog: React.FC<OpenLedgerDialogProps> = ({
 
 export const GeneralLedger: React.FC = () => {
   /* ── Tree state ─────────────────────────────────────────────────────── */
+  const [drilldownJournalId, setDrilldownJournalId] = useState<number | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [filteredAccounts, setFilteredAccounts] = useState<Account[]>([]);
   const [loadingTree, setLoadingTree] = useState(true);
@@ -1123,6 +1123,21 @@ export const GeneralLedger: React.FC = () => {
         onCancel={handleCancelOpenLedger}
         onConfirm={handleConfirmOpenLedger}
       />
+
+      {/* ── Voucher Drill-Down Modal ── */}
+      <VoucherDetailModal
+        journalId={drilldownJournalId}
+        currentAccountId={selectedAccount?.id}
+        onClose={() => setDrilldownJournalId(null)}
+        onOpenLedger={(accountId) => {
+          setDrilldownJournalId(null);
+          const flatten = (nodes: Account[]): Account[] =>
+            nodes.flatMap((n) => [n, ...(n.children ? flatten(n.children) : [])]);
+          const target = flatten(accounts).find((a) => a.id === accountId);
+          if (target) handleRequestOpenLedger(target);
+        }}
+      />
+
 
       {/* ── Hidden Print Region ── */}
       <div id="gl-print-region" style={{ display: 'none' }} aria-hidden="true">
@@ -1627,6 +1642,7 @@ export const GeneralLedger: React.FC = () => {
                           key={`${entry.journal_id}-${entry.voucher_no}`}
                           entry={entry}
                           colPrefs={colPrefs}
+                          onOpenVoucher={setDrilldownJournalId}
                         />
                       ))
                     )}

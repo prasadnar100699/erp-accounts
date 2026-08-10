@@ -1,181 +1,301 @@
-// src/modules/accounting/expenses/services/expense-accounting.service.ts
-import { Injectable, BadRequestException } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { AccountingEvent } from '../../entities/accounting-event.entity';
-import { AccountingEventMappingLine } from '../../entities/accounting-event-mapping-line.entity';
-import { ChartOfAccount } from '../../entities/coa.entity';
-import { ApInvoiceState } from '../../entities/ap-invoice-state.entity';
-import { AgentInvoiceRepository } from '../repositories/agent-invoice.repository';
-import { EventPostingService } from '../../posting/services/event-posting.service';
-import { PostingContext } from '../../posting/interfaces/posting-context.interface';
-import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
+// src/modules/accounting/expense/services/expense-accounting.service.ts
+//
+// Responsibilities: load expense, validate, map request,
+// call VoucherService.createManualJournal, call PostingService.postJournal,
+// insert audit row, recalculate totals/status, update sti_expense_details.
+// All steps run inside ONE transaction owned by this service.
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { DataSource } from 'typeorm';
 
-const AGENT_EVENT_CODE = 'AP_AGENT_EXPENSE_INVOICE';
+import { VoucherService } from '../../voucher/services/voucher.service';
+import { PostingService } from '../../voucher/services/posting.service';
+import { CreateJournalVoucherDto } from '../../voucher/dto/create-journal-voucher.dto';
+
+import { ExpenseAccountingRepository } from '../repositories/expense-accounting.repository';
+import { BookExpenseDto } from '../dto/book-expense.dto';
+import { BookExpenseResponseDto } from '../dto/book-expense-response.dto';
+import {
+  AccountingStatus,
+} from '../../entities/sti_expense_details.entity';
+import { ExpenseEntryStatus } from '../../entities/sti_expense_entries_audit.entity';
+
+export interface CurrentUser {
+  id: number;
+  name: string;
+}
+
+const EXPENSE_REFERENCE_TYPE = 'SI_EXPENSE';
 
 @Injectable()
 export class ExpenseAccountingService {
+  private readonly logger = new Logger(ExpenseAccountingService.name);
+
   constructor(
-    @InjectRepository(AccountingEvent)
-    private readonly accountingEventRepo: Repository<AccountingEvent>,
-    @InjectRepository(AccountingEventMappingLine)
-    private readonly mappingLineRepo: Repository<AccountingEventMappingLine>,
-    @InjectRepository(ApInvoiceState)
-    private readonly apInvoiceStateRepo: Repository<ApInvoiceState>,
-    private readonly agentInvoiceRepository: AgentInvoiceRepository,
-    private readonly eventPostingService: EventPostingService,
-    private readonly fiscalPeriodService: FiscalPeriodService,
+    private readonly dataSource: DataSource,
+    private readonly voucherService: VoucherService,
+    private readonly postingService: PostingService,
+    private readonly expenseRepository: ExpenseAccountingRepository,
   ) {}
 
-  async getAgentAccountingPreview(paymentWaitingId: number) {
-    const invoice = await this.agentInvoiceRepository.findPaymentWaitingById(paymentWaitingId);
-    if (!invoice) {
-      return { success: false, message: 'Agent invoice not found' };
+  async bookExpense(
+    expenseId: number,
+    dto: BookExpenseDto,
+    currentUser: CurrentUser,
+  ): Promise<BookExpenseResponseDto> {
+    // ---------------------------------------------------------------
+    // 1. Pre-transaction load + validate
+    // ---------------------------------------------------------------
+    const expense = await this.expenseRepository.findByExpenseId(expenseId);
+
+    if (!expense) {
+      throw new NotFoundException('Expense not found.');
     }
 
-    const amount = Number(invoice.total_amount ?? invoice.amount_need_to_pay ?? 0);
-
-    const event = await this.accountingEventRepo.findOne({
-      where: { eventCode: AGENT_EVENT_CODE, isActive: 1 },
-    });
-    if (!event) {
-      throw new BadRequestException(`Accounting event ${AGENT_EVENT_CODE} not configured`);
-    }
-
-    const mapping = await this.mappingLineRepo
-      .createQueryBuilder('aml')
-      .innerJoin(ChartOfAccount, 'coa', 'coa.id = aml.account_id')
-      .addSelect(['coa.code', 'coa.name'])
-      .where('aml.event_id = :eventId', { eventId: event.id })
-      .andWhere('aml.is_active = :isActive', { isActive: 1 })
-      .orderBy('aml.sequence', 'ASC')
-      .getRawAndEntities();
-
-    const lines = mapping.entities.map((line, i) => ({
-      sequence: line.sequence,
-      account_id: line.accountId,
-      account_code: mapping.raw[i].coa_code,
-      account_name: mapping.raw[i].coa_name,
-      entry_type: line.entryType,
-      amount,
-      description: line.description,
-    }));
-
-    return {
-      success: true,
-      event_code: event.eventCode,
-      voucher_type: AGENT_EVENT_CODE,
-      status: 'PREVIEW',
-      payment_waiting_id: paymentWaitingId,
-      reference_number: invoice.invoice_number,
-      invoice_date: invoice.invoice_date,
-      agent_key: invoice.forwarding_agent_key,
-      company_key: invoice.company_key,
-      amount,
-      lines,
-    };
-  }
-
-  async createAgentVoucher(paymentWaitingId: number, createdBy?: number) {
-    // Fetch Agent Invoice
-    const invoice = await this.agentInvoiceRepository.findPaymentWaitingById(paymentWaitingId);
-
-    if (!invoice) {
-      throw new BadRequestException(`Agent invoice ${paymentWaitingId} not found`);
-    }
-
-    const amount = Number(invoice.total_amount ?? invoice.amount_need_to_pay ?? 0);
-
-    // Resolve Current Fiscal Period
-    const period = await this.fiscalPeriodService.getCurrentFiscalPeriod();
-
-    if (!period) {
-      throw new BadRequestException('No active fiscal period configured');
-    }
-
-    // Validate Fiscal Period
-    await this.fiscalPeriodService.validateFiscalPeriod(period.id);
-
-    // Resolve Currency
-    const currencyCode = await this.agentInvoiceRepository.findAgentCurrencyCode(
-      invoice.forwarding_agent_key,
-    );
-
-    if (!currencyCode) {
+    if (expense.paymentStatus !== 'PAID') {
       throw new BadRequestException(
-        `No currency configured for forwarding agent ${invoice.forwarding_agent_key}`,
+        'Expense cannot be booked until payment has been confirmed (payment_status must be PAID).',
       );
     }
 
-    // Build Posting Context
-    const context: PostingContext = {
-      reference_id: paymentWaitingId,
-      reference_no: invoice.invoice_number,
-      invoice_number: invoice.invoice_number,
-      invoice_date: invoice.invoice_date,
-
-      amount,
-      total_amount: amount,
-      net_amount: amount,
-      tax_amount: 0,
-
-      supplier_id: invoice.forwarding_agent_key,
-      supplier_key: invoice.forwarding_agent_key,
-
-      company_key: invoice.company_key ? String(invoice.company_key) : undefined,
-
-      fiscal_period_id: period.id,
-
-      narration: `Agent expense invoice ${invoice.invoice_number}`,
-
-      currency: currencyCode,
-      exchange_rate: 1,
-
-      created_by: createdBy,
-    };
-
-    // Post Accounting Event
-    const result = await this.eventPostingService.postEvent(AGENT_EVENT_CODE, context);
-
-    if (result.status !== 'SUCCESS' || result.journalEntryId == null) {
-      throw new BadRequestException(`Posting failed: ${JSON.stringify(result)}`);
+    // Fully posted expenses cannot be booked again; PARTIAL is allowed.
+    if (expense.accountingStatus === AccountingStatus.POSTED) {
+      throw new ConflictException(
+        'Expense has already been fully booked to accounting.',
+      );
     }
 
-    // Create AP Invoice State (Only Once)
-    const existingApState = await this.apInvoiceStateRepo.findOne({
-      where: {
-        source_invoice_id: paymentWaitingId,
-      },
-    });
+    this.validateLines(dto);
 
-    if (!existingApState) {
-      await this.apInvoiceStateRepo.insert({
-        source_invoice_id: paymentWaitingId,
-        supplier_key: invoice.forwarding_agent_key,
-        invoice_number: invoice.invoice_number,
-        invoice_date: invoice.invoice_date,
+    // Booking amount for this voucher = sum of debits
+    const bookingAmount = dto.lines.reduce(
+      (sum, l) => sum + Number(l.debit || 0),
+      0,
+    );
 
-        currency_code: currencyCode,
+    if (bookingAmount <= 0) {
+      throw new BadRequestException('Booking amount must be greater than zero.');
+    }
 
-        total_amount: amount,
-        outstanding_amount: amount,
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
 
-        exchange_rate: 1,
-        base_outstanding: amount,
+    try {
+      // -------------------------------------------------------------
+      // 2. Re-check inside transaction with row lock
+      // -------------------------------------------------------------
+      const lockedExpense =
+        await this.expenseRepository.findByExpenseIdWithManager(
+          queryRunner.manager,
+          expenseId,
+        );
 
-        status: 'OPEN',
+      if (!lockedExpense) {
+        throw new NotFoundException('Expense not found.');
+      }
 
-        company_key: invoice.company_key,
+      if (lockedExpense.accountingStatus === AccountingStatus.POSTED) {
+        throw new ConflictException(
+          'Expense has already been fully booked to accounting.',
+        );
+      }
+
+      const expenseAmount = Number(lockedExpense.expenseAmount ?? 0);
+      const alreadyPosted = Number(lockedExpense.postedAmount ?? 0);
+      const available = expenseAmount - alreadyPosted;
+
+      if (bookingAmount - available > 0.01) {
+        throw new BadRequestException(
+          `Booking amount (${bookingAmount}) exceeds remaining expense amount (${available}).`,
+        );
+      }
+
+      // -------------------------------------------------------------
+      // 3. Create journal voucher
+      // -------------------------------------------------------------
+      const journalDto: CreateJournalVoucherDto = {
+        date: dto.voucher_date,
+        fiscal_period_id: dto.fiscal_period_id,
+        narration: dto.narration,
+        reference: lockedExpense.expenseNo,
+        voucher_type: 'CASH_PAYMENT', // -> VoucherNumberService prefix 'CP'
+        lines: dto.lines,
+      };
+
+      const journal = await this.voucherService.createManualJournal(journalDto);
+
+      // -------------------------------------------------------------
+      // 4. Post journal to GL
+      // -------------------------------------------------------------
+      const postResult = await this.postingService.postJournal(
+        journal.id,
+        currentUser.id,
+        currentUser.name,
+      );
+      this.logger.log(
+        `Expense ${expenseId} posted: journal ${journal.id}, gl_count=${postResult.gl_count}`,
+      );
+
+      // -------------------------------------------------------------
+      // 5. Totals for this booking
+      // -------------------------------------------------------------
+      const totalDebit = bookingAmount;
+      const totalCredit = dto.lines.reduce(
+        (sum, l) => sum + Number(l.credit || 0),
+        0,
+      );
+
+      // Provisional remaining after this booking (before audit sum)
+      const provisionalRemaining = expenseAmount - (alreadyPosted + bookingAmount);
+
+      // Determine status after this booking
+      let accountingStatus: AccountingStatus;
+      if (provisionalRemaining <= 0.01) {
+        accountingStatus = AccountingStatus.POSTED;
+      } else if (alreadyPosted + bookingAmount > 0.01) {
+        accountingStatus = AccountingStatus.PARTIAL;
+      } else {
+        accountingStatus = AccountingStatus.PENDING;
+      }
+
+      // -------------------------------------------------------------
+      // 6. Insert audit row (source of truth for this booking)
+      // -------------------------------------------------------------
+      await this.expenseRepository.createAuditEntry(queryRunner.manager, {
+        expenseId: lockedExpense.expenseId,
+        expenseNo: lockedExpense.expenseNo,
+        salesInvoiceId: lockedExpense.salesInvoiceId,
+        salesInvoiceNo: lockedExpense.salesInvoiceNo,
+        companyKey: lockedExpense.companyKey ?? 0,
+        clientId: lockedExpense.clientId,
+        clientName: lockedExpense.clientName,
+        contactPersonId: lockedExpense.contactPersonId,
+        contactPersonName: lockedExpense.contactPersonName,
+        journalEntryId: journal.id,
+        voucherNumber: journal.voucher_number,
+        voucherDate: new Date(dto.voucher_date),
+        fiscalPeriodId: dto.fiscal_period_id,
+        bookedAmount: bookingAmount,
+        remainingAmount: Math.max(provisionalRemaining, 0),
+        totalDebit,
+        totalCredit,
+        narration: dto.narration,
+        entryStatus: ExpenseEntryStatus.POSTED,
+        accountingStatus,
+        postedBy: currentUser.id,
+        postedByName: currentUser.name,
+        receivedByName: dto.received_by_name ?? null,   // ← new
+        referenceType: EXPENSE_REFERENCE_TYPE,
+        referenceId: expenseId,
+        remarks: lockedExpense.remarks,
       });
 
-      await this.agentInvoiceRepository.markInvoiceAsAccounted(paymentWaitingId);
+      // -------------------------------------------------------------
+      // 7. Recalculate totals from audit (source of truth)
+      // -------------------------------------------------------------
+      const totalPosted = await this.expenseRepository.getTotalPostedAmount(
+        queryRunner.manager,
+        expenseId,
+      );
+
+      const remaining = Math.max(expenseAmount - totalPosted, 0);
+
+      if (totalPosted <= 0) {
+        accountingStatus = AccountingStatus.PENDING;
+      } else if (remaining <= 0.01) {
+        accountingStatus = AccountingStatus.POSTED;
+      } else {
+        accountingStatus = AccountingStatus.PARTIAL;
+      }
+
+      // -------------------------------------------------------------
+      // 8. Update header summary
+      // -------------------------------------------------------------
+      await this.expenseRepository.updateExpenseSummary(
+        queryRunner.manager,
+        expenseId,
+        {
+          journalEntryId: journal.id,
+          voucherNumber: journal.voucher_number,
+          postedAmount: totalPosted,
+          remainingAmount: remaining,
+          accountingStatus,
+          postedBy: currentUser.id,
+          postedByName: currentUser.name,
+          postedAt: new Date(),
+          accountingNarration: dto.narration,
+        },
+      );
+
+      await queryRunner.commitTransaction();
+
+      return new BookExpenseResponseDto(
+        {
+          expense_id: expenseId,
+          journal_id: journal.id,
+          voucher_number: journal.voucher_number,
+          status: accountingStatus,
+        },
+        'Expense booked successfully.',
+      );
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+
+      if (error instanceof HttpException) {
+        throw error;
+      }
+
+      this.logger.error(
+        `bookExpense failed for expense ${expenseId}: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
+      throw new InternalServerErrorException('Posting failed.');
+    } finally {
+      await queryRunner.release();
+    }
+  }
+
+  /**
+   * Payload-shape validation only (min lines / balance / positive amounts).
+   * Account-level rules belong to VoucherService.
+   */
+  private validateLines(dto: BookExpenseDto): void {
+    if (!dto.lines || dto.lines.length < 2) {
+      throw new BadRequestException('Minimum 2 lines are required.');
     }
 
-    return {
-      success: true,
-      message: 'Agent Expense Invoice posted successfully',
-      posting_result: result,
-      fiscal_period_id: period.id,
-    };
+    let totalDebit = 0;
+    let totalCredit = 0;
+
+    for (const line of dto.lines) {
+      const debit = Number(line.debit || 0);
+      const credit = Number(line.credit || 0);
+
+      if (debit > 0 && credit > 0) {
+        throw new BadRequestException(
+          'A line cannot have both debit and credit amounts.',
+        );
+      }
+      if (debit + credit <= 0) {
+        throw new BadRequestException(
+          'Each line amount must be greater than zero.',
+        );
+      }
+
+      totalDebit += debit;
+      totalCredit += credit;
+    }
+
+    if (Math.abs(totalDebit - totalCredit) > 0.01) {
+      throw new BadRequestException('Total debit must equal total credit.');
+    }
   }
 }

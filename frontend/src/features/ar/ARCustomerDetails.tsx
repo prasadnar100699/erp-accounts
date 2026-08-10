@@ -783,6 +783,7 @@ const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
         invoice_state_id: invoiceStateId,
         amount: numericAmount,
         from_type: fromType,
+        company_key: user.company?.company_key,
         remarks: remarks.trim() || undefined,
       });
 

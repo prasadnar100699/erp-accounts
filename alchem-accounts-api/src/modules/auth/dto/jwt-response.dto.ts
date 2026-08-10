@@ -1,11 +1,21 @@
 // src/modules/auth/dto/jwt-response.dto.ts
 export class JwtResponseDto {
   accessToken: string;
-  tokenType?: string;        // ← Added
-  id?: number;
-  username?: string;
-  email?: string;
-  roles?: string[];
+  tokenType: string;
+  id: number;
+  username: string;
+  email: string;
+  roles: string[];
   expiresIn?: number;
-  // Add any other fields returned by Java service
+
+  company?: {
+    company_key: string;
+    company_name: string;
+    default_currency?: string;
+  } | null;
+
+  fiscal?: {
+    fiscal_period_id?: number;
+    fiscal_year?: string;
+  } | null;
 }

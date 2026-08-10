@@ -513,7 +513,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
 
     const payload: any = {
       client_id: Number(customer.id),
-      company_key: 'ABC',
+      company_key: user.company?.company_key,
       receipt_date: paymentDate,
       receipt_amount: Number(amountReceived),
       receipt_mode: normalizedMode,                    // ← Fixed

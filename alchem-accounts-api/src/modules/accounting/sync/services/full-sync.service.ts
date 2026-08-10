@@ -5,10 +5,12 @@ import {
 } from '@nestjs/common';
 import { PurchaseSyncService } from './purchase-sync.service';
 import { SalesSyncService, BulkSyncSummary } from './sales-sync.service';
+import { AgentInvoiceSyncService } from './agent-invoice-sync.service';
 
 export enum SyncReferenceType {
   PURCHASE = 'PURCHASE',
   SALES = 'SALES',
+  AGENT = 'AGENT',
 }
 
 export interface ComprehensiveSyncSummary {
@@ -25,6 +27,7 @@ export interface ComprehensiveSyncSummary {
 export interface EngineStatusSummary {
   pending_purchase_count: number;
   pending_sales_count: number;
+  pending_agent_count: number;
   posted_today?: number;
   failed_count?: number;
   total_pending?: number;
@@ -45,6 +48,7 @@ export class FullSyncService {
   constructor(
     private readonly purchaseSyncService: PurchaseSyncService,
     private readonly salesSyncService: SalesSyncService,
+    private readonly agentInvoiceSyncService: AgentInvoiceSyncService,
   ) {}
 
   /**
@@ -147,6 +151,9 @@ export class FullSyncService {
         this.logger.debug(`Mapping routing paths to downstream target customer execution engine matching index ID: ${referenceId}`);
         return this.salesSyncService.syncInvoice(referenceId);
 
+      case SyncReferenceType.AGENT:
+        return this.agentInvoiceSyncService.syncInvoice(referenceId);
+
       default:
         throw new BadRequestException(
           `Systemic Integration Boundary Error: Routing token strategy type mapping named [${referenceType}] is unsupported by this infrastructure node.`,
@@ -178,6 +185,7 @@ export class FullSyncService {
 
     let pendingPurchaseCount = 0;
     let pendingSalesCount = 0;
+    let pendingAgentCount = 0;
 
     try {
       pendingPurchaseCount = await (this.purchaseSyncService as any).getPendingCount();
@@ -191,12 +199,19 @@ export class FullSyncService {
       this.logger.warn('Unable to pull accurate queue tracking numbers from the Sales module.', error.message);
     }
 
+    try {
+      pendingAgentCount = await this.agentInvoiceSyncService.getPendingCount();
+    } catch (error) {
+      this.logger.warn('Unable to pull pending agent invoice count.', error.message);
+    }
+
     return {
       pending_purchase_count: pendingPurchaseCount,
       pending_sales_count: pendingSalesCount,
-      posted_today: 0,                    // TODO: Add daily posted count later
-      failed_count: 0,                    // TODO: Add failed count tracking later
-      total_pending: pendingPurchaseCount + pendingSalesCount,
+      pending_agent_count: pendingAgentCount,
+      posted_today: 0,                    
+      failed_count: 0,                    
+      total_pending: pendingPurchaseCount + pendingSalesCount + pendingAgentCount,
       last_posting_time: this.lastGlobalExecutionTimestamp,
       system_status: 'HEALTHY' as const,
     };

@@ -1,6 +1,6 @@
-// src/features/expense/STIExpenses.tsx
+// src/features/expenses/sti-expense/STIExpenses.tsx
 import React, { useMemo, useState } from 'react';
-import { Table, Button, Space, Typography, Card, Pagination, Tooltip } from 'antd';
+import { Table, Button, Space, Typography, Card, Pagination, Tooltip, Tag } from 'antd';
 import { EyeOutlined, FileTextOutlined, PrinterOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
@@ -11,9 +11,10 @@ import ExpenseToolbar from './components/ExpenseToolbar';
 import ExpenseStatistics from './components/ExpenseStatistics';
 import ExpenseStatusBadge from './components/ExpenseStatusBadge';
 import ExpenseDetailsDrawer from './components/ExpenseDetailsDrawer';
-import ExpenseAccountingDrawer from './components/ExpenseAccountingDrawer';
+import ExpenseJournalEntryModal from './components/ExpenseJournalEntryModal';
 import PaymentReceiptPrint from '../../cashier/components/PaymentReceiptPrint';
 import type { SIExpense } from './types/expense.types';
+import type { ExpenseJournalSourceExpense } from './types/expenseJournal.types';
 import type { SIExpense as CashierSIExpense } from '../../cashier/types/cashier.types';
 
 const { Title, Text } = Typography;
@@ -41,6 +42,26 @@ function toReceiptExpense(record: SIExpense): CashierSIExpense {
   };
 }
 
+// ExpenseJournalEntryModal (Journal Entry / "Book Expense") only needs a
+// small read-only projection of the row -- adapt this module's SIExpense
+// into that shape here.
+// NOTE: this module's SIExpense doesn't expose a dedicated "expense date"
+// field, so createdAt is used as the closest equivalent. Swap this for the
+// real field (e.g. invoiceDate) if/when expense.types.ts adds one.
+// Narration is seeded from the expense's R2 remark -- still editable in
+// the modal, this just saves the accountant retyping it.
+function toJournalExpense(record: SIExpense): ExpenseJournalSourceExpense {
+  return {
+    id: record.id,
+    expenseNo: record.expenseNo,
+    expenseDate: record.createdAt,
+    client: record.clientName,
+    amount: record.expenseAmount,
+    status: String(record.paymentStatus),
+    narration: record.r2 ?? '',
+  };
+}
+
 const STIExpenses: React.FC = () => {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -55,9 +76,14 @@ const STIExpenses: React.FC = () => {
 
   const [selectedExpense, setSelectedExpense] = useState<SIExpense | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [accountingExpense, setAccountingExpense] = useState<SIExpense | null>(null);
-  const [accountingOpen, setAccountingOpen] = useState(false);
+  const [journalExpense, setJournalExpense] = useState<SIExpense | null>(null);
+  const [journalModalOpen, setJournalModalOpen] = useState(false);
   const [receiptExpense, setReceiptExpense] = useState<SIExpense | null>(null);
+
+  // Drives the toolbar's "Book Expense" button — that button has no row
+  // context of its own, so a single row must be picked from the table
+  // first via the row-selection checkbox.
+  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
 
   const { data: expenses = [], isLoading, isFetching } = useSTIExpenses(filters);
   const { data: statistics } = useExpenseStatistics();
@@ -67,6 +93,11 @@ const STIExpenses: React.FC = () => {
     const start = (page - 1) * pageSize;
     return expenses.slice(start, start + pageSize);
   }, [expenses, page, pageSize]);
+
+  const selectedRow = useMemo(
+    () => expenses.find((e) => e.id === selectedRowKeys[0]) ?? null,
+    [expenses, selectedRowKeys],
+  );
 
   const clientOptions = useMemo(
     () =>
@@ -82,6 +113,23 @@ const STIExpenses: React.FC = () => {
     setDrawerOpen(true);
   };
 
+  const handleBookExpense = (record: SIExpense) => {
+    // Guard: already posted expenses cannot be booked again
+    if (record.accountingStatus === 'POSTED') return;
+    setJournalExpense(record);
+    setJournalModalOpen(true);
+  };
+
+  const handleToolbarBookExpense = () => {
+    if (selectedRow) handleBookExpense(selectedRow);
+  };
+
+  const handleJournalSuccess = (_result?: 'draft' | 'posted') => {
+    // Refresh the list so accountingStatus / voucher fields update after post
+    refresh();
+    setSelectedRowKeys([]);
+  };
+
   const columns: ColumnsType<SIExpense> = [
     { title: 'Expense No', dataIndex: 'expenseNo', key: 'expenseNo', width: 120, fixed: 'left' },
     { title: 'Sales Invoice', dataIndex: 'salesInvoiceNo', key: 'salesInvoiceNo', width: 160 },
@@ -93,7 +141,15 @@ const STIExpenses: React.FC = () => {
       key: 'expenseAmount',
       width: 130,
       align: 'right',
-      render: (v: number) => `AED ${currency(v)}`,
+      render: (v: number) => ` ${currency(v)}`,
+    },
+    {
+      title: 'R2',
+      dataIndex: 'r2',
+      key: 'r2',
+      width: 120,
+      ellipsis: true,
+      render: (v: string | null) => v || '—',
     },
     {
       title: 'Payment Date',
@@ -111,6 +167,17 @@ const STIExpenses: React.FC = () => {
       render: (s: SIExpense['paymentStatus']) => <ExpenseStatusBadge status={s} />,
     },
     {
+      title: 'Accounting',
+      dataIndex: 'accountingStatus',
+      key: 'accountingStatus',
+      width: 110,
+      render: (status: SIExpense['accountingStatus']) => (
+        <Tag color={status === 'POSTED' ? 'green' : 'orange'}>
+          {status ?? 'PENDING'}
+        </Tag>
+      ),
+    },
+    {
       title: 'Created Date',
       dataIndex: 'createdAt',
       key: 'createdAt',
@@ -126,16 +193,19 @@ const STIExpenses: React.FC = () => {
       render: (_, record) => (
         <Space size="small">
           <Button type="text" size="small" icon={<EyeOutlined />} onClick={() => handleView(record)} />
-          <Tooltip title="Available in next release">
+          <Tooltip
+            title={
+              record.accountingStatus === 'POSTED'
+                ? 'Already posted to GL'
+                : 'Book Expense'
+            }
+          >
             <Button
               type="text"
               size="small"
               icon={<FileTextOutlined />}
-              disabled
-              onClick={() => {
-                setAccountingExpense(record);
-                setAccountingOpen(true);
-              }}
+              disabled={record.accountingStatus === 'POSTED'}
+              onClick={() => handleBookExpense(record)}
             />
           </Tooltip>
           <Button
@@ -170,6 +240,10 @@ const STIExpenses: React.FC = () => {
         clientOptions={clientOptions}
         dateRange={dateRange}
         onDateRangeChange={setDateRange}
+        onBookExpense={handleToolbarBookExpense}
+        bookExpenseDisabled={
+          !selectedRow || selectedRow.accountingStatus === 'POSTED'
+        }
         onRefresh={refresh}
         refreshing={isFetching}
         exportDisabled={!expenses.length}
@@ -188,8 +262,13 @@ const STIExpenses: React.FC = () => {
             loading={isLoading}
             size="small"
             sticky
-            scroll={{ x: 1200, y: 'calc(100vh - 420px)' }}
+            scroll={{ x: 1350, y: 'calc(100vh - 420px)' }}
             pagination={false}
+            rowSelection={{
+              type: 'radio',
+              selectedRowKeys,
+              onChange: (keys) => setSelectedRowKeys(keys),
+            }}
           />
         </div>
         <div
@@ -223,10 +302,11 @@ const STIExpenses: React.FC = () => {
         onClose={() => setDrawerOpen(false)}
       />
 
-      <ExpenseAccountingDrawer
-        open={accountingOpen}
-        expense={accountingExpense}
-        onClose={() => setAccountingOpen(false)}
+      <ExpenseJournalEntryModal
+        open={journalModalOpen}
+        expense={journalExpense ? toJournalExpense(journalExpense) : null}
+        onClose={() => setJournalModalOpen(false)}
+        onSuccess={handleJournalSuccess}
       />
 
       <PaymentReceiptPrint

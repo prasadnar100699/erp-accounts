@@ -137,36 +137,90 @@ export class AccountResolverService {
     context: PostingContext,
     queryRunner: QueryRunner,
   ): Promise<ChartOfAccount> {
+
     const supplierKey = context.supplier_key || context.supplier_id;
-    const companyKey = context.company_key || context.company_id || 0;
 
     if (!supplierKey) {
-      throw new BadRequestException('Supplier identifier required for supplier_ledger');
+      throw new BadRequestException(
+        'Supplier identifier required for supplier_ledger',
+      );
     }
 
     const supplierKeyNum = Number(supplierKey);
 
-    let accountId = await this.supplierLedgerService.ensureSupplierLedger(
-      supplierKeyNum,
-      Number(companyKey),
-      queryRunner,
-    );
+    let accountId: number;
 
-    let account = await queryRunner.manager.findOne(ChartOfAccount, { where: { id: accountId } });
-    if (!account || account.is_group) {
-      this.logger.warn(`Supplier ledger resolved to group/invalid account. Forcing re-provisioning.`);
-      await this.supplierLedgerService.cleanupOrphanedMapping(supplierKeyNum, Number(companyKey));
-      accountId = await this.supplierLedgerService.ensureSupplierLedger(
-        supplierKeyNum,
-        Number(companyKey),
-        queryRunner,
-      );
-      account = await queryRunner.manager.findOne(ChartOfAccount, { where: { id: accountId } });
+    // Resolve ledger
+    if (context.reference_type === 'AGENT_INVOICE') {
+
+      accountId =
+        await this.supplierLedgerService.ensureSupportingAccountLedger(
+          supplierKeyNum,
+          queryRunner,
+        );
+
+    } else {
+
+      accountId =
+        await this.supplierLedgerService.ensureSupplierLedger(
+          supplierKeyNum,
+          queryRunner,
+        );
 
     }
 
+    let account = await queryRunner.manager.findOne(
+      ChartOfAccount,
+      {
+        where: {
+          id: accountId,
+        },
+      },
+    );
+
+    // Mapping points to an invalid/group account
     if (!account || account.is_group) {
-      throw new BadRequestException(`Supplier ledger for key ${supplierKeyNum} resolved to invalid group account.`);
+
+      this.logger.warn(
+        `Supplier ledger resolved to invalid account. Recreating mapping.`,
+      );
+
+      await this.supplierLedgerService.cleanupOrphanedMapping(
+        supplierKeyNum,
+      );
+
+      if (context.reference_type === 'AGENT_INVOICE') {
+
+        accountId =
+          await this.supplierLedgerService.ensureSupportingAccountLedger(
+            supplierKeyNum,
+            queryRunner,
+          );
+
+      } else {
+
+        accountId =
+          await this.supplierLedgerService.ensureSupplierLedger(
+            supplierKeyNum,
+            queryRunner,
+          );
+
+      }
+
+      account = await queryRunner.manager.findOne(
+        ChartOfAccount,
+        {
+          where: {
+            id: accountId,
+          },
+        },
+      );
+    }
+
+    if (!account || account.is_group) {
+      throw new BadRequestException(
+        `Supplier ledger for key ${supplierKeyNum} resolved to an invalid posting account.`,
+      );
     }
 
     return account;
@@ -178,29 +232,46 @@ export class AccountResolverService {
    * (where customer_coa_mapping references a COA ID that no longer exists in chart_of_accounts).
    */
   public async resolveCustomerLedger(
-    context: PostingContext,
-    queryRunner: QueryRunner,   // ← new param
+      context: PostingContext,
+      queryRunner: QueryRunner,
   ): Promise<ChartOfAccount> {
-    const clientId = context.client_id || context.customer_id;
-    const companyKey = context.company_key || context.company_id || '0';
 
-    if (!clientId) {
-      throw new BadRequestException('Dynamic account configuration requires a valid client/customer identifier in context.');
-    }
+      const clientId =
+          context.client_id || context.customer_id;
 
-    const accountId = await this.customerLedgerService.ensureCustomerLedger(
-      Number(clientId),
-      String(companyKey),
-      queryRunner,
-    );
+      const companyKey =
+          context.company_key || context.company_id || '0';
 
-    const account = await queryRunner.manager.findOne(ChartOfAccount, { where: { id: accountId } });
-    if (!account) {
-      throw new BadRequestException(
-        `Customer ledger mapping for client ID ${clientId} resolved to COA ID ${accountId}, but no matching account exists.`,
-      );
-    }
-    return account;
+      if (!clientId) {
+          throw new BadRequestException(
+              'Dynamic account configuration requires a valid customer.'
+          );
+      }
+
+      const accountId =
+          await this.customerLedgerService.ensureCustomerLedger(
+              Number(clientId),
+              String(companyKey),
+              queryRunner,
+          );
+
+      const account =
+          await queryRunner.manager.findOne(
+              ChartOfAccount,
+              {
+                  where: {
+                      id: accountId,
+                  },
+              },
+          );
+
+      if (!account) {
+          throw new BadRequestException(
+              `Customer ledger not found`
+          );
+      }
+
+      return account;
   }
 
   public async resolveCashAccount(context: PostingContext): Promise<ChartOfAccount | null> {

@@ -2,6 +2,7 @@
 
 import { Injectable, Logger } from '@nestjs/common';
 import axios, { AxiosError, AxiosResponse } from 'axios';
+import { ConfigService } from '@nestjs/config';
 import { writeStiLog } from './sti-file-logger.util';
 
 export interface StiTriggerResult {
@@ -13,42 +14,83 @@ export interface StiTriggerResult {
 export interface StiTriggerParams {
   salesInvId: number;
   paidAmount: number;
-  authToken: string;
+  paymentStatus: string;
   receiptId: number;
+  companyKey?: string;
   customerId?: number;
   invoiceIds?: number[];
+  authToken?: string;
 }
 
 @Injectable()
 export class StiTriggerService {
   private readonly logger = new Logger(StiTriggerService.name);
+  private readonly salesServiceBaseUrl: string;
 
-  // ⚠️ Still needs the real class-level @RequestMapping base path
-  // from the Java controller — this is a placeholder.
-  private readonly STI_BASE_URL =
-    'http://alchem.tejgroup.in:8085/<confirm-actual-api-base>';
+  constructor(
+    private readonly configService: ConfigService,
+  ) {
+    const rawUrl = this.configService.get<string>('SALES_SERVICE_URL');
+    if (!rawUrl) {
+      throw new Error('SALES_SERVICE_URL is not configured');
+    }
+    this.salesServiceBaseUrl = rawUrl.replace(/\/+$/, '');
+  }
 
-  /**
-   * Triggers the external STI payment notification.
-   *
-   * This method must NEVER throw. STI is a best-effort side integration —
-   * a failure here must not roll back or abort accounting posting. On
-   * failure, the caller should persist status = FAILED so it can be
-   * retried manually later; this method only reports success/failure.
-   */
   async triggerPaymentSti(params: StiTriggerParams): Promise<StiTriggerResult> {
-    const { salesInvId, paidAmount, authToken, receiptId, customerId, invoiceIds } = params;
-    const requestUrl = `${this.STI_BASE_URL}/sti/payment`;
+    const {
+      salesInvId,
+      paidAmount,
+      receiptId,
+      customerId,
+      invoiceIds,
+      authToken,
+    } = params;
+
+    const authorization = authToken;
+    const requestUrl = `${this.salesServiceBaseUrl}/salesinvoice/sti/payment`;
     const startedAt = Date.now();
     const timestamp = new Date().toISOString();
 
-    const requestHeaders = {
-      Authorization: `Bearer ${authToken}`,
-      'Content-Type': 'application/json',
-    };
-    const requestPayload = { salesInvId, paidAmount };
+    if (!authorization) {
+      const executionTimeMs = Date.now() - startedAt;
+      const message = 'Authorization token missing';
 
-    this.logger.log(`[STI ENTRY] salesInvId=${salesInvId} paidAmount=${paidAmount} receiptId=${receiptId}`);
+      this.logger.error(
+        `[STI AUTH FAILED] salesInvId=${salesInvId} receiptId=${receiptId} message=${message}`,
+      );
+
+      writeStiLog({
+        timestamp,
+        receiptId,
+        customerId,
+        invoiceIds,
+        requestUrl,
+        payload: { salesInvId, paidAmount },
+        headers: {
+          Accept: '*/*',
+        },
+        responseCode: 401,
+        responseBody: message,
+        executionTimeMs,
+        success: false,
+        errorMessage: message,
+      });
+
+      return { success: false, statusCode: 401, response: message };
+    }
+
+    const requestHeaders = {
+      Authorization: authorization,
+      Accept: '*/*',
+    };
+
+    // Only the two query params the Java endpoint accepts
+    const requestPayload = { salesInvId, paidAmount, companyKey: params.companyKey };
+
+    this.logger.log(
+      `[STI ENTRY] salesInvId=${salesInvId} paidAmount=${paidAmount} receiptId=${receiptId}`,
+    );
 
     try {
       const response: AxiosResponse = await axios.post(requestUrl, null, {

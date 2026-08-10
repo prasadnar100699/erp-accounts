@@ -20,6 +20,7 @@ import { extname, relative, resolve } from 'path';
 import type { Request, Response } from 'express';
 import {
   ApService,
+  SupplierAgingResponse,
   SupplierPaymentResponse,
   SupplierWithInvoicesResponse,
 } from '../services/ap.service';
@@ -213,5 +214,10 @@ export class ApController {
       proofPath,
       request.user,
     );
+  }
+
+  @Get('aging')
+  async getAging(@Query('date') date?: string): Promise<SupplierAgingResponse[]> {
+    return this.apService.getAging(date);
   }
 }

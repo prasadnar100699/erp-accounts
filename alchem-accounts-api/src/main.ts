@@ -97,16 +97,12 @@ async function bootstrap() {
   );
 
   const port = process.env.PORT || 8282;
+    const host = process.env.HOST || '0.0.0.0';
 
-  await app.listen(port);
+  await app.listen(port, host);
 
-  console.log(
-    `🚀 Server running on port ${port}`,
-  );
-
-  console.log(
-    `📄 Swagger: http://10.10.50.130:${port}/api/docs`,
-  );
+  console.log(`🚀 Server running on http://${host}:${port}`);
+  console.log(`📄 Swagger: http://${host}:${port}/api/docs`);
 }
 
 bootstrap();

@@ -104,7 +104,7 @@ const ExpenseDetailsDrawer: React.FC<ExpenseDetailsDrawerProps> = ({
           {expense.contactPerson}
         </Descriptions.Item>
         <Descriptions.Item label="Expense Amount" span={1}>
-          <Text strong>AED {currency(expense.expenseAmount)}</Text>
+          <Text strong> {currency(expense.expenseAmount)}</Text>
         </Descriptions.Item>
         <Descriptions.Item label="Expense Type" span={1}>
           {expense.expenseType}

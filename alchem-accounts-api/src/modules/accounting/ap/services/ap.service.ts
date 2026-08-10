@@ -16,6 +16,8 @@ import { CoaRepository } from '../../coa/repositories/coa.repository';
 import { BankSlipGeneratorService } from '../../bank-slip/services/bank-slip-generator.service';
 import { BankSlipService } from './bank-slip.service';
 import { CompletePaymentDto } from '../dto/complete-payment.dto';
+import { PaymentWaitingRepository } from '../repositories/payment-waiting.repository';
+import { PurchaseRepository } from '../repositories/purchase.repository';
 
 
 export interface SupplierPaymentResponse {
@@ -36,6 +38,18 @@ export interface SupplierPaymentResponse {
   slip_path: boolean;
   supplier_category: string;
   ledger_account_id: number | null;
+}
+
+export interface SupplierAgingResponse {
+  supplier_key: string;
+  supplier_name: string;
+  currency: string;
+  aging: {
+    '0-30': number;
+    '31-60': number;
+    '61-90': number;
+    '91+': number;
+  };
 }
 
 export interface SupplierResponse {
@@ -120,6 +134,8 @@ export class ApService {
     private readonly apAuditRepository: ApAuditRepository,
     private readonly bankSlipGeneratorService: BankSlipGeneratorService,
     private readonly bankSlipService: BankSlipService,
+    private readonly paymentWaitingRepository: PaymentWaitingRepository,
+    private readonly purchaseRepository: PurchaseRepository,
   ) {}
 
   async getSupplierPayments(fiscalPeriodId?: number): Promise<SupplierPaymentResponse[]> {
@@ -616,12 +632,16 @@ export class ApService {
     };
   }
 
-   async generateBankSlip(paymentId: number, currentUser: any) {
-    return this.bankSlipService.generateSlip(paymentId, currentUser);
+  async generateBankSlip(paymentId: number, currentUser: any) {
+    const result = await this.bankSlipService.generateSlip(paymentId, currentUser);
+    await this.syncDownstreamTablesAfterSlip(paymentId);
+    return result;
   }
 
   async regenerateBankSlip(paymentId: number, currentUser: any) {
-    return this.bankSlipService.regenerateSlip(paymentId, currentUser);
+    const result = await this.bankSlipService.regenerateSlip(paymentId, currentUser);
+    await this.syncDownstreamTablesAfterSlip(paymentId);
+    return result;
   }
 
   async getBankSlipBuffer(paymentId: number) {
@@ -645,4 +665,101 @@ export class ApService {
       currentUser,
     );
   }
+
+  /**
+   * After a bank slip is successfully generated, keep the source
+   * payment_waiting_list (and optionally commercial_invoice) in sync.
+   */
+  private async syncDownstreamTablesAfterSlip(paymentId: number): Promise<void> {
+    const payment = await this.apPaymentRepository.findById(paymentId);
+    if (!payment?.source_payment_waiting_id) {
+      this.logger.warn(
+        `[SLIP SYNC] Payment ${paymentId} has no source_payment_waiting_id – skipping waiting-list update`,
+      );
+      return;
+    }
+
+    // 1. payment_waiting_list
+    await this.paymentWaitingRepository.markBankSlipGenerated(
+      payment.source_payment_waiting_id,
+    );
+
+    // 2. commercial_invoice (best-effort)
+    await this.purchaseRepository.markBankSlipGeneratedOnCommercialInvoice(
+      payment.invoice_number,
+      payment.supplier_key,
+    );
+
+    this.logger.log(
+      `[SLIP SYNC] payment=${paymentId} → waiting=${payment.source_payment_waiting_id} + commercial_invoice updated`,
+    );
+  }
+
+  async getAging(asOfDateStr?: string): Promise<SupplierAgingResponse[]> {
+    const asOfDate = asOfDateStr ? new Date(asOfDateStr) : new Date();
+
+    const currencyMap: Record<string, string> = {};
+    const currencies = await this.currenciesService.getCurrencies();
+    for (const curr of currencies) {
+      currencyMap[String(curr.currency_key)] = curr.currency_code;
+    }
+
+    // Mirrors getSuppliers(): status='APPROVED', not soft-deleted.
+    // Additionally excludes PAID — a paid bill has no outstanding aging.
+    const rows = await this.purchaseDataSource.manager.query(
+      `
+      SELECT
+        pw.supplier_key,
+        pw.invoice_date,
+        pw.amount_need_to_pay
+      FROM payment_waiting_list pw
+      WHERE pw.supplier_key IS NOT NULL
+        AND (pw.deleted = b'0' OR pw.deleted IS NULL)
+        AND pw.status = 'APPROVED'
+        AND (pw.payment_status IS NULL OR pw.payment_status <> 'PAID')
+        AND pw.invoice_date IS NOT NULL
+      `,
+    );
+
+    if (!rows.length) return [];
+
+    const supplierKeys = Array.from(new Set(rows.map((r: any) => Number(r.supplier_key))));
+
+    const suppliers = await this.purchaseDataSource.getRepository(Supplier).find({
+      where: { supplier_key: In(supplierKeys), is_delete: 0, active_status: 1 },
+    });
+    const supplierMap = new Map(suppliers.map((s) => [s.supplier_key, s]));
+
+    const bucketMap = new Map<number, SupplierAgingResponse>();
+
+    for (const row of rows) {
+      const supplierKey = Number(row.supplier_key);
+      const supplier = supplierMap.get(supplierKey);
+      if (!supplier) continue; // inactive/deleted supplier — skip like getSuppliers does implicitly
+
+      if (!bucketMap.has(supplierKey)) {
+        bucketMap.set(supplierKey, {
+          supplier_key: String(supplierKey),
+          supplier_name: supplier.supplier_name,
+          currency: currencyMap[String(supplier.supplier_currency)] || 'N/A',
+          aging: { '0-30': 0, '31-60': 0, '61-90': 0, '91+': 0 },
+        });
+      }
+
+      const ageDays = Math.floor(
+        (asOfDate.getTime() - new Date(row.invoice_date).getTime()) / (1000 * 60 * 60 * 24),
+      );
+      const amount = Number(row.amount_need_to_pay || 0);
+      const entry = bucketMap.get(supplierKey)!;
+
+      if (ageDays <= 30) entry.aging['0-30'] += amount;
+      else if (ageDays <= 60) entry.aging['31-60'] += amount;
+      else if (ageDays <= 90) entry.aging['61-90'] += amount;
+      else entry.aging['91+'] += amount;
+    }
+
+    return Array.from(bucketMap.values());
+  }
+
+  
 }

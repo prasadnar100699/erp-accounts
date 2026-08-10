@@ -1,7 +1,7 @@
-// src/features/expense/components/stiExpenseToolbar.tsx
+// src/features/expenses/sti-expense/components/ExpenseToolbar.tsx
 import React from 'react';
-import { Card, Space, Input, Select, DatePicker, Button } from 'antd';
-import { SearchOutlined, ReloadOutlined, DownloadOutlined } from '@ant-design/icons';
+import { Card, Space, Input, Select, DatePicker, Button, Tooltip } from 'antd';
+import { SearchOutlined, ReloadOutlined, DownloadOutlined, FileTextOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { PaymentStatus } from '../types/expense.types';
 
@@ -17,6 +17,8 @@ interface ExpenseToolbarProps {
   clientOptions: { value: string; label: string }[];
   dateRange: [dayjs.Dayjs, dayjs.Dayjs] | null;
   onDateRangeChange: (v: [dayjs.Dayjs, dayjs.Dayjs] | null) => void;
+  onBookExpense: () => void;
+  bookExpenseDisabled?: boolean;
   onRefresh: () => void;
   refreshing?: boolean;
   exportDisabled?: boolean;
@@ -32,6 +34,8 @@ const ExpenseToolbar: React.FC<ExpenseToolbarProps> = ({
   clientOptions,
   dateRange,
   onDateRangeChange,
+  onBookExpense,
+  bookExpenseDisabled,
   onRefresh,
   refreshing,
   exportDisabled,
@@ -71,6 +75,11 @@ const ExpenseToolbar: React.FC<ExpenseToolbarProps> = ({
         style={{ width: 200 }}
         options={clientOptions}
       />
+      <Tooltip title={bookExpenseDisabled ? 'Select an expense row first' : 'Book Expense'}>
+        <Button icon={<FileTextOutlined />} onClick={onBookExpense} disabled={bookExpenseDisabled}>
+          Book Expense
+        </Button>
+      </Tooltip>
       <Button icon={<ReloadOutlined />} onClick={onRefresh} loading={refreshing}>
         Refresh
       </Button>

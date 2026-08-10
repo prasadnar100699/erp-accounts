@@ -169,6 +169,7 @@ const App: React.FC = () => {
               <Route path="payments"         element={<SupplierPayments />} />
               <Route path="payments/:id/add" element={<AddPayment />} />
               <Route path="aging"            element={<APAging />} />
+              <Route path="agent-invoices"   element={<AgentInvoices />} />
             </Route>
 
             {/* ── Reports ─────────────────────────────────────────────────── */}

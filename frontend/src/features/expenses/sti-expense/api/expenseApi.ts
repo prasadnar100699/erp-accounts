@@ -1,74 +1,101 @@
-// src/features/expense/api/sti-expenseApi.ts
+// src/features/expenses/sti-expense/api/expenseApi.ts
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
-import type { SIExpense, ExpenseFilters, ExpenseStatistics, PaymentStatus } from '../types/expense.types';
+import type { SIExpense, SIExpenseDetail, ExpenseFilters, ExpenseStatistics, PaymentStatus } from '../types/expense.types';
 
-// ── Response shapes from the Nest API ───────────────────────────────────
+// ── Response shape from GET /cashier/si-expenses/paid ────────────────────
 
-interface ExpenseApiItem {
+interface PaidExpenseApiItem {
   id: string | number;
-  expenseId: string | number;
   expenseNo: string;
-  salesInvoiceId: string | number | null;
   salesInvoiceNo: string | null;
   clientId: string | number | null;
   clientName: string | null;
-  contactPersonName: string | null;
+  contactPerson: string | null;
   expenseAmount: number | string;
   expenseType: string | null;
-  expenseStatus: string | null;
-  paymentDate: string | null;
-  remarks: string | null;
-  receiptNo: string | null;
-  paidBy: string | number;
-  paidByName: string;
-  paymentStatus: string;
-  sourceSystem: string;
-  createdAt: string;
-  updatedAt: string;
-}
 
-interface ExpenseListApiResponse {
-  success: boolean;
-  message: string;
-  data: ExpenseApiItem[];
-  pagination: { page: number; limit: number; total: number; pages: number };
+  // legacy single status (still present for backward compatibility)
+  status: string;
+
+  // new fields from the updated backend
+  paymentStatus?: string | null;
+  accountingStatus?: string | null;
+  paymentDate?: string | null;
+  paidByName?: string | null;
+  receiptNo?: string | null;
+  remarks?: string | null;
+  createdAt?: string | null;
+  createdDate?: string | null;   // old alias, keep for safety
+  invoiceDate?: string | null;   // old alias
+  postedAmount?: number | string | null;
+  remainingAmount?: number | string | null;
+  voucherNumber?: string | null;
+  journalEntryId?: number | string | null;
+  r1?: string | null;
+  r2?: string | null;
 }
 
 interface ExpenseDetailApiResponse {
   success: boolean;
   message: string;
-  data: ExpenseApiItem;
+  data: {
+    id: number;
+    expenseId: number;
+    expenseNo: string;
+    salesInvoiceId: number | null;
+    salesInvoiceNo: string;
+    clientId: number | null;
+    clientName: string;
+    contactPersonId: number | null;
+    contactPersonName: string;
+    expenseAmount: number;
+    postedAmount: number;
+    remainingAmount: number;
+    expenseType: string;
+    expenseStatus: string;
+    paymentDate: string;
+    remarks: string | null;
+    r1: string | null;
+    r2: string | null;
+    journalEntryId: number | null;
+    voucherNumber: string | null;
+    accountingStatus: string;
+    postedBy: number | null;
+    postedByName: string | null;
+    postedAt: string | null;
+    accountingNarration: string | null;
+    receiptNo: string | null;
+    paidBy: number | null;
+    paidByName: string;
+    paymentStatus: string;
+    sourceSystem: string;
+    createdAt: string;
+    updatedAt: string;
+    auditEntries: Array<{
+      id: number;
+      journalEntryId: number;
+      voucherNumber: string;
+      voucherDate: string;
+      fiscalPeriodId: number;
+      bookedAmount: number;
+      remainingAmount: number;
+      totalDebit: number;
+      totalCredit: number;
+      narration: string | null;
+      entryStatus: string;
+      accountingStatus: string;
+      postedBy: number | null;
+      postedByName: string | null;
+      receivedByName: string | null;   // ← new
+      ledgerName: string | null;       // ← new
+      remarks: string | null;
+      createdAt: string;
+    }>;
+  };
 }
 
-// ── Mock data (used until backend endpoint is connected) ────────────────
-
-const MOCK_EXPENSES: ExpenseApiItem[] = [
-  {
-    id: 1,
-    expenseId: 7,
-    expenseNo: 'STI_007',
-    salesInvoiceId: 112,
-    salesInvoiceNo: 'SIG_CSH000049_2026',
-    clientId: 2,
-    clientName: 'HPRC',
-    contactPersonName: 'Ali',
-    expenseAmount: 134,
-    expenseType: '',
-    expenseStatus: 'UNPAID',
-    paymentDate: '2026-07-31',
-    remarks: '',
-    receiptNo: null,
-    paidBy: 0,
-    paidByName: 'Unknown',
-    paymentStatus: 'PAID',
-    sourceSystem: 'SALES',
-    createdAt: '2026-07-31T17:12:53.000Z',
-    updatedAt: '2026-07-31T17:12:53.000Z',
-  },
-];
-
-function mapStatus(raw: string | null): PaymentStatus {
+function mapPaymentStatus(raw: string | null | undefined): PaymentStatus {
   if (!raw) return 'PENDING';
   const s = raw.toUpperCase();
   if (s === 'PAID') return 'PAID';
@@ -76,73 +103,71 @@ function mapStatus(raw: string | null): PaymentStatus {
   return 'PENDING';
 }
 
-function mapExpense(item: ExpenseApiItem): SIExpense {
+function mapAccountingStatus(
+  raw: string | null | undefined,
+): SIExpense['accountingStatus'] {
+  if (!raw) return 'PENDING';
+  const s = raw.toUpperCase();
+  if (s === 'POSTED') return 'POSTED';
+  if (s === 'PARTIAL') return 'PARTIAL' as any; // extend the type below
+  return 'PENDING';
+}
+
+function mapExpense(item: PaidExpenseApiItem): SIExpense {
   return {
     id: Number(item.id),
-    expenseId: Number(item.expenseId),
+    expenseId: Number(item.id),
     expenseNo: item.expenseNo ?? '',
-    salesInvoiceId: item.salesInvoiceId != null ? Number(item.salesInvoiceId) : null,
+    salesInvoiceId: null,
     salesInvoiceNo: item.salesInvoiceNo ?? '',
     clientId: item.clientId != null ? Number(item.clientId) : null,
     clientName: item.clientName ?? '',
-    contactPerson: item.contactPersonName ?? '',
+    contactPerson: item.contactPerson ?? '',
     expenseAmount: Number(item.expenseAmount ?? 0),
     expenseType: item.expenseType ?? '',
-    expenseStatus: item.expenseStatus ?? '',
-    paymentDate: item.paymentDate ?? null,
-    remarks: item.remarks ?? null,
+    expenseStatus: item.status ?? '',
+
+    // prefer the real fields the backend now returns
+    paymentDate: item.paymentDate ?? item.invoiceDate ?? null,
+    remarks: item.remarks ?? item.r1 ?? null,
     receiptNo: item.receiptNo ?? null,
-    paidBy: Number(item.paidBy ?? 0),
+    paidBy: 0,
     paidByName: item.paidByName ?? '',
-    paymentStatus: mapStatus(item.paymentStatus),
-    sourceSystem: item.sourceSystem ?? '',
-    createdAt: item.createdAt ?? '',
-    updatedAt: item.updatedAt ?? '',
+    paymentStatus: mapPaymentStatus(item.paymentStatus ?? item.status),
+    sourceSystem: 'SALES',
+    createdAt: item.createdAt ?? item.createdDate ?? '',
+    updatedAt: item.createdAt ?? item.createdDate ?? '',
+    r2: item.r2 ?? null,
+
+    accountingStatus: mapAccountingStatus(item.accountingStatus ?? item.status),
+    journalEntryId:
+      item.journalEntryId != null ? Number(item.journalEntryId) : null,
+    voucherNumber: item.voucherNumber ?? null,
   };
 }
 
-const USE_MOCK = true; // flip to false once GET /expense/si-expenses is live
+// ── API calls ────────────────────────────────────────────────────────────
 
-async function fetchExpenses(filters: Partial<ExpenseFilters>): Promise<SIExpense[]> {
-  if (USE_MOCK) {
-    let rows = MOCK_EXPENSES.map(mapExpense);
-    if (filters.status && filters.status !== 'All') {
-      rows = rows.filter((r) => r.paymentStatus === filters.status);
-    }
-    if (filters.client) {
-      rows = rows.filter((r) => r.clientName === filters.client);
-    }
-    if (filters.search) {
-      const s = filters.search.toLowerCase();
-      rows = rows.filter(
-        (r) =>
-          r.expenseNo.toLowerCase().includes(s) ||
-          r.salesInvoiceNo.toLowerCase().includes(s) ||
-          r.clientName.toLowerCase().includes(s),
-      );
-    }
-    return rows;
-  }
+async function fetchExpenses(
+  filters: Partial<ExpenseFilters>,
+): Promise<SIExpense[]> {
+  const params: Record<string, string | number> = {
+    page: 1,
+    limit: 100, // or implement real server-side pagination later
+  };
 
-  const params: Record<string, string | number> = { page: 1, limit: 100 };
   if (filters.search) params.search = filters.search;
-  if (filters.status && filters.status !== 'All') params.status = filters.status;
-  if (filters.client) params.client = filters.client;
+  if (filters.client) params.clientId = filters.client; // backend expects clientId
   if (filters.dateRange?.[0]) params.fromDate = filters.dateRange[0];
   if (filters.dateRange?.[1]) params.toDate = filters.dateRange[1];
 
-  const { data } = await api.get<ExpenseListApiResponse>('/expense/si-expenses', { params });
+  // NOTE: status filter is not needed – this endpoint only returns PAID
+  const { data } = await api.get<PaidExpenseListApiResponse>(
+    '/cashier/si-expenses/paid',
+    { params },
+  );
+
   return (data.data ?? []).map(mapExpense);
-}
-
-async function fetchExpenseById(id: number): Promise<SIExpense | null> {
-  if (USE_MOCK) {
-    const found = MOCK_EXPENSES.find((e) => Number(e.id) === id);
-    return found ? mapExpense(found) : null;
-  }
-
-  const { data } = await api.get<ExpenseDetailApiResponse>(`/expense/si-expenses/${id}`);
-  return data.data ? mapExpense(data.data) : null;
 }
 
 async function fetchStatistics(): Promise<ExpenseStatistics> {
@@ -150,10 +175,16 @@ async function fetchStatistics(): Promise<ExpenseStatistics> {
   const today = new Date().toISOString().slice(0, 10);
 
   return {
-    confirmedPayments: expenses.filter((e) => e.paymentStatus === 'PAID').length,
-    todaysExpenses: expenses.filter((e) => e.createdAt.slice(0, 10) === today).length,
+    confirmedPayments: expenses.filter((e) => e.paymentStatus === 'PAID')
+      .length,
+    todaysExpenses: expenses.filter(
+      (e) => e.createdAt?.slice(0, 10) === today,
+    ).length,
     totalExpenseAmount: expenses.reduce((sum, e) => sum + e.expenseAmount, 0),
-    pendingAccounting: expenses.filter((e) => e.paymentStatus === 'PAID').length, // Phase 1: no accounting posted yet, so all PAID rows are pending accounting
+    // Only PAID expenses that have not yet been posted to GL
+    pendingAccounting: expenses.filter(
+      (e) => e.paymentStatus === 'PAID' && e.accountingStatus !== 'POSTED',
+    ).length,
   };
 }
 
@@ -161,17 +192,8 @@ async function fetchStatistics(): Promise<ExpenseStatistics> {
 
 export function useSTIExpenses(filters: Partial<ExpenseFilters>) {
   return useQuery({
-    queryKey: ['expense', 'si-expenses', filters],
+    queryKey: ['expense', 'si-expenses', 'paid', filters],
     queryFn: () => fetchExpenses(filters),
-    staleTime: 30 * 1000,
-  });
-}
-
-export function useSTIExpenseDetail(id: number | null) {
-  return useQuery({
-    queryKey: ['expense', 'si-expenses', 'detail', id],
-    queryFn: () => fetchExpenseById(id as number),
-    enabled: id != null,
     staleTime: 30 * 1000,
   });
 }
@@ -192,3 +214,138 @@ export function useRefreshExpenses() {
 export const expenseLookups = {
   clients: [] as string[],
 };
+
+export interface BookExpenseRequest {
+  voucher_date: string;
+  fiscal_period_id: number;
+  narration: string;
+  received_by_name?: string;
+  lines: {
+    account_id: number;
+    debit: number;
+    credit: number;
+    narration?: string;
+  }[];
+}
+
+export interface BookExpenseResponse {
+  success: boolean;
+  message: string;
+  data: {
+    expense_id: number;
+    journal_id: number;
+    voucher_number: string;
+    status: string;
+  };
+}
+
+export async function bookExpense(
+  expenseId: number,
+  payload: BookExpenseRequest,
+) {
+  const { data } = await api.post<BookExpenseResponse>(
+    `/accounting/expenses/${expenseId}/book`,
+    payload,
+  );
+
+  return data;
+}
+
+function mapDetail(raw: ExpenseDetailApiResponse['data']): SIExpenseDetail {
+  return {
+    id: raw.expenseId,
+    expenseId: raw.expenseId,
+    expenseNo: raw.expenseNo,
+    salesInvoiceId: raw.salesInvoiceId,
+    salesInvoiceNo: raw.salesInvoiceNo,
+    clientId: raw.clientId,
+    clientName: raw.clientName,
+    contactPerson: raw.contactPersonName,
+    expenseAmount: raw.expenseAmount,
+    expenseType: raw.expenseType,
+    expenseStatus: raw.expenseStatus,
+    paymentDate: raw.paymentDate || null,
+    remarks: raw.remarks,
+    receiptNo: raw.receiptNo,
+    paidBy: raw.paidBy ?? 0,
+    paidByName: raw.paidByName ?? '',
+    paymentStatus: mapPaymentStatus(raw.paymentStatus),
+    sourceSystem: raw.sourceSystem,
+    createdAt: raw.createdAt,
+    updatedAt: raw.updatedAt,
+    r2: raw.r2,
+    accountingStatus: mapAccountingStatus(raw.accountingStatus),
+    journalEntryId: raw.journalEntryId,
+    voucherNumber: raw.voucherNumber,
+
+    // extra detail fields
+    postedAmount: raw.postedAmount,
+    remainingAmount: raw.remainingAmount,
+    accountingNarration: raw.accountingNarration,
+    postedAt: raw.postedAt,
+    postedByName: raw.postedByName,
+    contactPersonName: raw.contactPersonName,
+    auditEntries: (raw.auditEntries ?? []).map((a) => ({
+      id: a.id,
+      journalEntryId: a.journalEntryId,
+      voucherNumber: a.voucherNumber,
+      voucherDate: a.voucherDate,
+      fiscalPeriodId: a.fiscalPeriodId,
+      bookedAmount: a.bookedAmount,
+      remainingAmount: a.remainingAmount,
+      totalDebit: a.totalDebit,
+      totalCredit: a.totalCredit,
+      narration: a.narration,
+      entryStatus: a.entryStatus,
+      accountingStatus: mapAccountingStatus(a.accountingStatus),
+      postedBy: a.postedBy,
+      postedByName: a.postedByName,
+      receivedByName: a.receivedByName ?? null,
+      ledgerName: a.ledgerName ?? null,
+      remarks: a.remarks,
+      createdAt: a.createdAt,
+    })),
+  };
+}
+
+async function fetchExpenseById(id: number): Promise<SIExpenseDetail | null> {
+  const { data } = await api.get<ExpenseDetailApiResponse>(
+    `/cashier/si-expenses/paid/${id}`,
+  );
+  if (!data?.data) return null;
+  return mapDetail(data.data);
+}
+
+// hook stays the same signature, just returns the richer type now
+export function useSTIExpenseDetail(id: number | null) {
+  return useQuery({
+    queryKey: ['expense', 'si-expenses', 'detail', id],
+    queryFn: () => fetchExpenseById(id as number),
+    enabled: id != null,
+    staleTime: 30 * 1000,
+  });
+}
+
+export interface VoucherPrintApiData {
+  auditId: number;
+  expenseId: number;
+  journalEntryId: number;
+  voucherNo: string;
+  voucherDate: string;
+  amount: number;
+  ledgerName: string;
+  receivedByName: string;
+  narration: string;
+  preparedByName: string;
+  currency: string;
+}
+
+export async function fetchVoucherPrint(
+  expenseId: number,
+  auditId: number,
+): Promise<VoucherPrintApiData> {
+  const { data } = await api.get<{ success: boolean; data: VoucherPrintApiData }>(
+    `/cashier/si-expenses/paid/${expenseId}/vouchers/${auditId}/print`,
+  );
+  return data.data;
+}

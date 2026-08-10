@@ -112,7 +112,7 @@ const PaymentReceiptPrint: React.FC<PaymentReceiptPrintProps> = ({ open, expense
           </Col>
           <Col span={12}>
             <Text type="secondary">Expense Amount</Text>
-            <div><Text strong>AED {currency(expense.expenseAmount)}</Text></div>
+            <div><Text strong> {currency(expense.expenseAmount)}</Text></div>
           </Col>
           <Col span={12}>
             <Text type="secondary">Payment Date</Text>

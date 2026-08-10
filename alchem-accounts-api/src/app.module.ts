@@ -9,6 +9,7 @@ import { AccountingModule } from './modules/accounting/accounting.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/system/health.module';
 import { DatabaseBootstrapModule } from './database/database-bootstrap.module';
+import { HttpModule } from './infrastructure/http/http.module';
 
 @Module({
   imports: [
@@ -81,6 +82,7 @@ import { DatabaseBootstrapModule } from './database/database-bootstrap.module';
         SALES_DB_USER: Joi.string().required(),
         SALES_DB_PASSWORD: Joi.string().allow('').required(),
         SALES_DB_NAME: Joi.string().required(),
+
       }),
     }),
 
@@ -233,6 +235,7 @@ import { DatabaseBootstrapModule } from './database/database-bootstrap.module';
     AccountingModule,
     HealthModule,
     DatabaseBootstrapModule,
+    HttpModule,
   ],
 })
 export class AppModule {}
