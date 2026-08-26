@@ -409,6 +409,21 @@
     },
 
     {
+      "code": "5310",
+      "name": "Discount Allowed",
+      "description": "Sales discount given to customers",
+      "account_type": "EXPENSE",
+      "normal_balance": "DEBIT",
+      "allow_posting": true,
+      "is_group": false,
+      "is_locked": false,
+      "system_account": true,
+      "is_active": true,
+      "parent_code": "5300",
+      "is_default_control": false
+    },
+
+    {
       "code": "2700",
       "name": "Suspense A/c",
       "account_type": "LIABILITY",

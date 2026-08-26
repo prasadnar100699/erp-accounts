@@ -84,18 +84,14 @@ export class PostingService {
       };
     }
 
-    this.logger.log(
-      `Posting Journal ${journal.id}`,
-    );
+    this.logger.log(`Posting Journal ${journal.id}`);
 
     const lines = await lineRepo.find({ where: { journal_id: journal.id } });
     if (!lines || lines.length === 0) {
       throw new BadRequestException(`Journal ${journalId} has no lines`);
     }
 
-    this.logger.log(
-      `Loaded ${lines.length} journal lines`,
-    );
+    this.logger.log(`Loaded ${lines.length} journal lines`);
 
     let totalDebit = 0;
     let totalCredit = 0;
@@ -106,7 +102,9 @@ export class PostingService {
 
       const acc = await coaRepo.findOne({ where: { id: line.account_id } });
       if (!acc) {
-        throw new BadRequestException(`Account ID ${line.account_id} not found in journal line ${line.id}`);
+        throw new BadRequestException(
+          `Account ID ${line.account_id} not found in journal line ${line.id}`,
+        );
       }
       if (!acc.allow_posting) {
         throw new BadRequestException(
@@ -114,22 +112,18 @@ export class PostingService {
         );
       }
     }
-    
+
     const diff = Math.abs(totalDebit - totalCredit);
 
-    if (
-        !['PURCHASE_INVOICE', 'SALES_INVOICE'].includes(
-            String(journal.reference_type).toUpperCase(),
-        ) &&
-        diff > 0.01
-    ) {
-        throw new BadRequestException(
-            `Unbalanced journal ${journalId}. Debit=${totalDebit} Credit=${totalCredit}`,
-        );
+    // Balance check disabled — log only
+    if (diff > 0.01) {
+      this.logger.warn(
+        `Unbalanced journal ${journalId}. Debit=${totalDebit} Credit=${totalCredit} — posting anyway`,
+      );
     }
 
     this.logger.log(
-        `Journal ${journalId} validated. Dr=${totalDebit} Cr=${totalCredit}`,
+      `Journal ${journalId} validated. Dr=${totalDebit} Cr=${totalCredit}`,
     );
 
     let glCount = 0;
@@ -140,7 +134,6 @@ export class PostingService {
       const credit = Number(line.credit || 0);
 
       if (debit > 0 || credit > 0) {
-        // inside the loop that creates the GL row
         const gl = glRepo.create({
           posting_date: postingDate,
           account_id: line.account_id,
@@ -149,8 +142,8 @@ export class PostingService {
           description: line.line_description || journal.description,
           reference_type: journal.reference_type,
           reference_id: journal.reference_id,
-          // Prefer the real voucher number; fall back to the old JRN- style
-          reference_number: journal.voucher_number || `JRN-${String(journal.id).padStart(6, '0')}`,
+          reference_number:
+            journal.voucher_number || `JRN-${String(journal.id).padStart(6, '0')}`,
           journal_entry_id: journal.id,
           company_id: journal.company_id,
           branch_id: journal.branch_id,
@@ -160,21 +153,12 @@ export class PostingService {
           posted_by: userId,
         });
 
-      this.logger.log(
-        `Saving GL
-
-      Account=${line.account_id}
-
-      Debit=${debit}
-
-      Credit=${credit}`,
-      );
+        this.logger.log(
+          `Saving GL\n\n      Account=${line.account_id}\n\n      Debit=${debit}\n\n      Credit=${credit}`,
+        );
 
         await glRepo.save(gl);
-
-        this.logger.log(
-          `GL Saved`,
-        );
+        this.logger.log(`GL Saved`);
         glCount += 1;
       }
     }

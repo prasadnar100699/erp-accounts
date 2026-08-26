@@ -13,10 +13,23 @@ const { Text } = Typography;
 const fmt = (n: number | null | undefined, d = 2) =>
   (n ?? 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 
+
 interface SalesPostingTableProps {
   onViewDetails: (invoiceId: number, type: 'SALES') => void;
   refreshTrigger?: number;
 }
+
+const invoiceTypeLabel = (invoiceType?: string) => {
+  const t = String(invoiceType || '').toUpperCase();
+  if (t.includes('CASH')) return 'Cash SI';
+  return 'Sales Invoice';
+};
+
+const invoiceTypeColor = (invoiceType?: string) => {
+  const t = String(invoiceType || '').toUpperCase();
+  if (t.includes('CASH')) return 'cyan';
+  return 'blue';
+};
 
 const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
   onViewDetails,
@@ -93,6 +106,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
     }
     exportToCsv('sales-postings', invoices, [
       { header: 'Invoice No', accessor: (r) => r.invoice_no },
+      { header: 'Invoice Type', accessor: (r) => invoiceTypeLabel(r.invoice_type) },
       { header: 'Invoice Date', accessor: (r) => dayjs(r.invoice_date).format('DD-MMM-YYYY') },
       { header: 'Customer', accessor: (r) => r.customer_name },
       { header: 'Currency', accessor: (r) => r.currency },
@@ -113,6 +127,15 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         key: 'invoice_no',
         width: 150,
         render: (v: string) => <Text code style={{ fontSize: 12 }}>{v}</Text>,
+      },
+      {
+        title: 'Invoice Type',
+        dataIndex: 'invoice_type',
+        key: 'invoice_type',
+        width: 120,
+        render: (v?: string) => (
+          <Tag color={invoiceTypeColor(v)}>{invoiceTypeLabel(v)}</Tag>
+        ),
       },
       {
         title: 'Invoice Date',

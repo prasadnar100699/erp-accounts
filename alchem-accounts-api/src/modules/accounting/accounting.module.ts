@@ -17,7 +17,7 @@ import { FxModule } from './fx/fx.module';
 import { ReportsModule } from './reports/reports.module';
 import { AuditModule } from './audit/audit.module';
 import { CompanyModule } from './company/company.module';
-
+import { SalesCreditNoteModule } from './sales-credit-note/sales-credit-note.module';
 // ── NEW: Cashier ──
 import { CashierModule } from './cashier/cashier.module';
 
@@ -55,6 +55,7 @@ import { ExpenseModule } from './expenses/expense.module';
     AccountingEventsModule,
     CurrenciesModule,
     ExpenseModule,
+    SalesCreditNoteModule,
 
     // ── NEW: Cashier ──
     CashierModule,
@@ -85,6 +86,7 @@ import { ExpenseModule } from './expenses/expense.module';
     CompanyModule,
     AccountingEventsModule,
     CurrenciesModule,
+    SalesCreditNoteModule,
 
     // ── NEW: Cashier ──
     CashierModule,

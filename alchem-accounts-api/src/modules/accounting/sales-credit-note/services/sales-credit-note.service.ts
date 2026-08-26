@@ -1,0 +1,78 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { CreditNoteRepository } from '../repositories/credit-note.repository';
+import { CreditNoteListQueryDto } from '../dto/credit-note-list-query.dto';
+import { CreditNoteResponseDto } from '../dto/credit-note-response.dto';
+import { CreditNoteDetailResponseDto } from '../dto/credit-note-detail-response.dto';
+
+@Injectable()
+export class SalesCreditNoteService {
+  constructor(private readonly creditNoteRepository: CreditNoteRepository) {}
+
+  async list(filters: CreditNoteListQueryDto): Promise<CreditNoteResponseDto[]> {
+    const rows = await this.creditNoteRepository.findAll(filters);
+    return rows.map((r) => this.mapHeader(r));
+  }
+
+  async getDetail(id: number): Promise<CreditNoteDetailResponseDto> {
+    const header = await this.creditNoteRepository.findById(id);
+    if (!header) {
+      throw new NotFoundException(`Credit note ${id} not found`);
+    }
+
+    const lines = await this.creditNoteRepository.findLinesByCreditNoteId(id);
+
+    return {
+      ...this.mapHeader(header),
+      lines: lines.map((line) => ({
+        credit_note_detail_id: line.creditNoteDetailId,
+        product_id: line.productId,
+        batch_name: line.batchName,
+        quantity: line.quantity,
+        invoice_quantity: line.invoiceQuantity,
+        available_quantity: line.availableQuantity,
+        price_type: line.priceType,
+        product_rate: line.productRate,
+        discount: line.discount,
+        tax_percentage: line.taxPercentage,
+        remark: line.remark,
+        line_total: this.computeLineTotal(line),
+      })),
+    };
+  }
+
+  private computeLineTotal(line: any): string {
+    const qty = Number(line.quantity ?? 0);
+    const rate = Number(line.productRate ?? 0);
+    const discount = Number(line.discount ?? 0);
+    const taxPct = Number(line.taxPercentage ?? 0);
+    const gross = qty * rate - discount;
+    const total = gross + gross * (taxPct / 100);
+    return total.toFixed(2);
+  }
+
+  private mapHeader(r: any): CreditNoteResponseDto {
+    return {
+      credit_note_id: r.credit_note_id,
+      credit_note_no: r.credit_note_no,
+      credit_note_date: r.credit_note_date,
+      invoice_date: r.invoice_date,
+      sales_invoice_id: r.sales_invoice_id,
+      sales_invoice_no: r.sales_invoice_no,
+      client_id: r.client_id,
+      client_name: r.client_name,
+      total_amount: r.total_amount,
+      tax_amount: r.tax_amount,
+      discount_amount: r.discount_amount,
+      final_amount: r.final_amount,
+      approval_status: r.approval_status,
+      reason: r.reason,
+      return_reason: r.return_reason,
+      note: r.note,
+      other_cust_info: r.other_cust_info,
+      warehouse_id: r.warehouse_id,
+      company_key: r.company_key,
+      obr_status: r.obr_status,
+      obr_invoice_no: r.obr_invoice_no,
+    };
+  }
+}

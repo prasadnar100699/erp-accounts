@@ -158,6 +158,10 @@ export class JournalBuilderService {
       return 'SALES';
     }
 
+    if (upperEvent === 'CASH_SALES_INVOICE') {   // ← ADD THIS
+      return 'CASH_SALES';
+    }
+
     if (upperEvent === 'PURCHASE_INVOICE' || upperEvent === 'SUPPLIER_INVOICE') {
       return 'PURCHASE';
     }

@@ -1,0 +1,23 @@
+export class CreditNoteResponseDto {
+  credit_note_id: number;
+  credit_note_no: string | null;
+  credit_note_date: string | null;
+  invoice_date: string | null;
+  sales_invoice_id: number | null;
+  sales_invoice_no: string | null;
+  client_id: number | null;
+  client_name: string | null;
+  total_amount: string | null;
+  tax_amount: string | null;
+  discount_amount: string | null;
+  final_amount: string | null;
+  approval_status: string | null;
+  reason: string | null;
+  return_reason: string | null;
+  note: string | null;
+  other_cust_info: string | null;
+  warehouse_id: number | null;
+  company_key: number | null;
+  obr_status: string | null;
+  obr_invoice_no: string | null;
+}

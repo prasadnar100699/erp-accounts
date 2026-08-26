@@ -42,11 +42,9 @@ export interface SalesInvoice {
   invoice_date: string;
   customer_name: string;
   currency: string;
+  invoice_type?: string;
   invoice_amount: number;
   discount_amount: number;
-  // Fix: SalesPostingTable already rendered these two columns
-  // (dataIndex 'final_amount' / 'tax_amount') but they were missing from
-  // this interface, silently defeating type-checking on the response shape.
   final_amount?: number;
   tax_amount?: number;
   posting_status: PostingStatus;

@@ -125,6 +125,11 @@ export const Sidebar: React.FC = () => {
               icon={<ServerCog className="w-4 h-4" />}
               label="Posting Center"
             />
+            <NavItem
+              to="/accounting/sales-credit-notes"
+              icon={<RefreshCcw className="w-4 h-4" />}
+              label="Sales Credit Note"
+            />
           </NavSection>
 
           <NavSection label="AR Receivables" icon={<DollarSign className="w-5 h-5" />} defaultOpen>

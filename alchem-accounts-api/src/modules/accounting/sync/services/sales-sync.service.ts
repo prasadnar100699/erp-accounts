@@ -171,7 +171,7 @@ export class SalesSyncService {
     const discountAmount = await this.salesRepository.getInvoiceDiscount(invoiceId);
 
     const isCashInvoice = String(invoice.invoice_type || '').toUpperCase().trim().includes('CASH');
-    const revenueAmount = netAmount;
+    const revenueAmount = totalAmount + discountAmount;   // ← was netAmount
     const customerLedgerAmount = totalAmount + taxAmount;
 
     const accountingPreview: any[] = [
@@ -237,8 +237,10 @@ export class SalesSyncService {
     const taxAmount = Number(invoice.taxAmount ?? 0);
     const discount = Number(discountAmount ?? 0);
 
-    // Same rule as getInvoiceDetails(): Revenue is grossed up only when a discount exists.
-    const revenueAmount = netAmount;
+    // Sales Revenue must be the gross pre-discount subtotal (total_amount + discount),
+    // NOT net_amount — net_amount already includes tax, and crediting Revenue with a
+    // tax-inclusive figure unbalances the journal whenever tax > 0.
+    const revenueAmount = totalAmount + discount;
     const customerLedgerAmount = totalAmount + taxAmount;
 
     return {
@@ -270,7 +272,6 @@ export class SalesSyncService {
       revenue_amount: revenueAmount,
       customer_ledger_amount: customerLedgerAmount,
 
-      cash_account_id: 1,
       debit_account_id: undefined,
 
       fiscal_period_id: undefined,
