@@ -59,7 +59,7 @@ const FXRevaluation             = lazy(() => import('../features/fx-revaluation/
 
 // ── NEW ──
 const AccountingPostingCenter   = lazy(() => import('../features/accounting-posting/AccountingPostingCenter'));
-
+const SalesCreditNotes          = lazy(() => import('../features/sales-credit-note/SalesCreditNotes'));
 // ── NEW: Cashier ──
 const SIExpenses                = lazy(() => import('../features/cashier/SIExpenses'));
 const PaymentHistory            = lazy(() => import('../features/cashier/PaymentHistory'));
@@ -148,6 +148,7 @@ const App: React.FC = () => {
 
               {/* ── NEW: Accounting Posting Center ── */}
               <Route path="posting-center"   element={<AccountingPostingCenter />} />
+              <Route path="sales-credit-notes" element={<SalesCreditNotes />} />
 
               {/* ── NEW: Cashier ── */}
               <Route path="cashier/si-expenses"      element={<SIExpenses />} />

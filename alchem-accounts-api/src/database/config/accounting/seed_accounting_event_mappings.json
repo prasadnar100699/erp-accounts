@@ -1,6 +1,6 @@
 {
   "template_name": "Default Accounting Event Mappings",
-  "version": "3.0",
+  "version": "3.1",
   "mappings": [
     {
       "event_code": "SALES_INVOICE",
@@ -9,10 +9,19 @@
           "sequence": 10,
           "entry_type": "DEBIT",
           "account_code": null,
-          "source_field": "total_amount",
+          "source_field": "customer_ledger_amount",
           "is_dynamic": true,
           "dynamic_source": "customer_or_cash",
           "description": "Debit Customer Ledger / Cash"
+        },
+        {
+          "sequence": 15,
+          "entry_type": "DEBIT",
+          "account_code": "5310",
+          "source_field": "discount_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Debit Discount Allowed"
         },
         {
           "sequence": 20,
@@ -26,7 +35,7 @@
           "sequence": 30,
           "entry_type": "CREDIT",
           "account_code": "4110",
-          "source_field": "total_amount",
+          "source_field": "revenue_amount",
           "is_dynamic": false,
           "description": "Credit Sales Account"
         }
@@ -40,10 +49,19 @@
           "sequence": 10,
           "entry_type": "DEBIT",
           "account_code": null,
-          "source_field": "total_amount",
+          "source_field": "customer_ledger_amount",
           "is_dynamic": true,
           "dynamic_source": "cash_account",
           "description": "Debit Cash-in-Hand"
+        },
+        {
+          "sequence": 15,
+          "entry_type": "DEBIT",
+          "account_code": "5310",
+          "source_field": "discount_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Debit Discount Allowed"
         },
         {
           "sequence": 20,
@@ -57,7 +75,7 @@
           "sequence": 30,
           "entry_type": "CREDIT",
           "account_code": "4110",
-          "source_field": "total_amount",
+          "source_field": "revenue_amount",
           "is_dynamic": false,
           "description": "Credit Sales Account"
         }
