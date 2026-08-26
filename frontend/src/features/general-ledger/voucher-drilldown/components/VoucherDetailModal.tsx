@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { X, Printer, RefreshCw, AlertCircle } from 'lucide-react';
+import { X, RefreshCw, AlertCircle } from 'lucide-react';
 import { useVoucherDetails } from '../hooks/useVoucherDetails';
 import VoucherHeader from './VoucherHeader';
 import VoucherLinesTable from './VoucherLinesTable';
@@ -45,10 +45,6 @@ const VoucherDetailModal: React.FC<Props> = ({
     return () => document.removeEventListener('keydown', handler);
   }, [journalId, onClose]);
 
-  const handlePrint = useCallback(() => {
-    window.print();
-  }, []);
-
   const handleRetry = useCallback(() => {
     if (journalId != null) fetchVoucher(journalId, true);
   }, [journalId, fetchVoucher]);
@@ -77,14 +73,6 @@ const VoucherDetailModal: React.FC<Props> = ({
                 title="Refresh"
               >
                 <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-              </button>
-              <button
-                onClick={handlePrint}
-                disabled={!voucher}
-                className="p-1.5 hover:bg-slate-100 rounded text-slate-500 disabled:opacity-40"
-                title="Print Voucher"
-              >
-                <Printer className="w-4 h-4" />
               </button>
               <button
                 onClick={onClose}
@@ -157,13 +145,6 @@ const VoucherDetailModal: React.FC<Props> = ({
               className="px-4 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-200 rounded"
             >
               Close
-            </button>
-            <button
-              onClick={handlePrint}
-              disabled={!voucher}
-              className="px-4 py-1.5 text-sm font-semibold text-white bg-slate-800 hover:bg-slate-900 rounded disabled:opacity-40"
-            >
-              Print Voucher
             </button>
           </div>
         </div>

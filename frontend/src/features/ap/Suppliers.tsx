@@ -16,6 +16,7 @@ import {
   Typography,
   Skeleton,
   Empty,
+  message,
 } from 'antd';
 import type { TablePaginationConfig, ColumnsType } from 'antd/es/table';
 import { Resizable } from 'react-resizable';
@@ -138,6 +139,9 @@ const DEFAULT_COL_WIDTHS: Record<string, number> = {
   last_activity: 140,
 };
 
+// Shared class so all toolbar action buttons render at the same font size
+const TOOLBAR_BUTTON_CLASS = 'text-xs';
+
 // ─── Component ─────────────────────────────────────────────────────────────────
 export const Suppliers: React.FC = () => {
   const navigate = useNavigate();
@@ -168,6 +172,7 @@ export const Suppliers: React.FC = () => {
   const [invoicePopupLoading, setInvoicePopupLoading] = useState(false);
   const [invoicePopupError, setInvoicePopupError] = useState<string | null>(null);
   const [invoicePopupData, setInvoicePopupData] = useState<any>(null);
+  const [tableKey, setTableKey] = useState(0);
 
   // ── Pagination ──
   const [page, setPage] = useState(1);
@@ -185,23 +190,31 @@ export const Suppliers: React.FC = () => {
   );
 
   // ── Fetch suppliers ──
-  const fetchSuppliers = async () => {
+  // `notify` is only true when the user explicitly clicked Refresh — initial
+  // mount and fiscal-period changes should load data silently, not pop a toast.
+  const fetchSuppliers = async (notify = false) => {
     try {
       setLoading(true);
       setError(null);
       const response = await api.get<Supplier[]>('/ap/suppliers');
       setSuppliers(response.data);
+      if (notify) {
+        message.success('Suppliers refreshed');
+      }
     } catch (err) {
       console.error('Failed to fetch suppliers:', err);
       setError('Failed to load suppliers. Please try again.');
       setSuppliers([]);
+      if (notify) {
+        message.error('Failed to refresh suppliers');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchSuppliers();
+    fetchSuppliers(false);
   }, [currentFiscalPeriod]);
 
   // Reset page when filters change
@@ -248,6 +261,11 @@ export const Suppliers: React.FC = () => {
     return list;
   }, [suppliers, searchQuery, outstandingFilter, openBillsFilter, sortOrder, categoryFilter]);
 
+  const pagedSuppliers = useMemo(() => {
+    const start = (page - 1) * pageSize;
+    return processedSuppliers.slice(start, start + pageSize);
+  }, [processedSuppliers, page, pageSize]);
+
   // ── Pagination config ──
   const pagination: TablePaginationConfig = {
     current: page,
@@ -255,7 +273,7 @@ export const Suppliers: React.FC = () => {
     total: processedSuppliers.length,
     showSizeChanger: true,
     pageSizeOptions: ['10', '20', '50', '100'],
-    showTotal: (total, range) => `${range[0]}–${range[1]} of ${total} suppliers`,
+    showTotal: (t, range) => `${range[0]}–${range[1]} of ${t} suppliers`,
     onChange: (newPage, newSize) => {
       setPage(newPage);
       if (newSize !== pageSize) {
@@ -268,7 +286,7 @@ export const Suppliers: React.FC = () => {
   // ── CSV Export ──
   const handleExportCSV = () => {
     const headers = ['Supplier', 'Contact', 'Category', 'Outstanding', 'Currency', 'Open Bills', 'Last Activity'];
-    const rows = processedSuppliers.map((s) => [
+    const rows = pagedSuppliers.map((s) => [
       s.name,
       s.contact,
       s.supplier_category,
@@ -291,6 +309,13 @@ export const Suppliers: React.FC = () => {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  };
+
+  // ── Reset only the column widths back to defaults. This intentionally does
+  // NOT touch search/filter/sort state — those have their own controls.
+  const handleResetColumnWidths = () => {
+    setColWidths({ ...DEFAULT_COL_WIDTHS }); // new object
+    setTableKey((k) => k + 1);               // force Table remount
   };
 
   // ─── Table Columns ─────────────────────────────────────────────────────────
@@ -448,6 +473,7 @@ export const Suppliers: React.FC = () => {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search supplier…"
+            title="Search by supplier name or contact"
             className="w-full pl-8 pr-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-md text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:border-blue-400 transition-all"
           />
         </div>
@@ -458,6 +484,7 @@ export const Suppliers: React.FC = () => {
           onChange={(v) => setOutstandingFilter(v as any)}
           style={{ width: 160 }}
           size="small"
+          title="Filter suppliers by outstanding balance"
           options={[
             { value: 'all', label: 'All Outstanding' },
             { value: 'positive', label: 'Has Balance' },
@@ -472,6 +499,7 @@ export const Suppliers: React.FC = () => {
           onChange={(v) => setCategoryFilter(v as any)}
           style={{ width: 160 }}
           size="small"
+          title="Filter suppliers by category"
           options={[
             { value: 'all', label: 'All Categories' },
             { value: 'domestic', label: 'Domestic' },
@@ -485,6 +513,7 @@ export const Suppliers: React.FC = () => {
           onChange={(v) => setOpenBillsFilter(v as any)}
           style={{ width: 150 }}
           size="small"
+          title="Filter suppliers by number of open bills"
           options={[
             { value: 'all', label: 'All Bills' },
             { value: 'any', label: 'Has Open Bills' },
@@ -499,6 +528,7 @@ export const Suppliers: React.FC = () => {
           onChange={(v) => setSortOrder(v as any)}
           style={{ width: 190 }}
           size="small"
+          title="Sort suppliers"
           options={[
             { value: 'latest', label: '↓ Latest Activity First' },
             { value: 'oldest', label: '↑ Oldest Activity First' },
@@ -511,12 +541,18 @@ export const Suppliers: React.FC = () => {
 
         {/* Right side actions */}
         <div className="ml-auto flex items-center gap-2 border-l border-slate-200 dark:border-slate-700 pl-3">
-          <div className="flex items-center gap-1.5">
+          <div
+            className="flex items-center gap-1.5"
+            title="Number of decimal places shown for amount columns"
+          >
             <Settings2 className="w-3 h-3 text-slate-400" />
-            <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Dec</span>
+            <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">
+              Decimals
+            </span>
             <select
               value={decimals}
               onChange={(e) => setDecimals(Number(e.target.value))}
+              title="Number of decimal places shown for amount columns"
               className="px-1.5 py-0.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-xs text-slate-700 dark:text-slate-300 outline-none focus:ring-2 focus:ring-blue-500/20"
             >
               {[0, 2, 3, 4].map((d) => (
@@ -527,10 +563,14 @@ export const Suppliers: React.FC = () => {
             </select>
           </div>
 
-          <div className="flex items-center gap-1 border-l border-slate-200 dark:border-slate-700 pl-2">
-            <span className="text-[9px] font-bold text-slate-400 uppercase">Sep</span>
+          <div
+            className="flex items-center gap-1 border-l border-slate-200 dark:border-slate-700 pl-2"
+            title="Toggle thousands separators in amount columns"
+          >
+            <span className="text-[9px] font-bold text-slate-400 uppercase">Separator</span>
             <button
               onClick={() => setShowSeparator(!showSeparator)}
+              title={showSeparator ? 'Thousands separators are on — click to turn off' : 'Thousands separators are off — click to turn on'}
               className={`px-1.5 py-0.5 border rounded text-[9px] font-bold uppercase transition-colors ${
                 showSeparator
                   ? 'bg-blue-50 dark:bg-blue-900/30 border-blue-200 text-blue-600'
@@ -541,26 +581,34 @@ export const Suppliers: React.FC = () => {
             </button>
           </div>
 
-          {/* Reset column widths */}
+          {/* Reset column widths (does not affect search/filters/sort) */}
           <Button
             size="small"
-            onClick={() => setColWidths(DEFAULT_COL_WIDTHS)}
-            title="Reset column widths"
-            className="text-[10px]"
+            onClick={handleResetColumnWidths}
+            title="Reset column widths to default. This does not clear search, filters, or sort order."
+            className={TOOLBAR_BUTTON_CLASS}
           >
-            Reset Cols
+            Reset Column Widths
           </Button>
 
           <Button
             size="small"
             icon={<RefreshCw className="w-3 h-3" />}
-            onClick={fetchSuppliers}
+            onClick={() => fetchSuppliers(true)}
             loading={loading}
+            title="Reload suppliers from the server"
+            className={TOOLBAR_BUTTON_CLASS}
           >
             Refresh
           </Button>
 
-          <Button size="small" icon={<Download className="w-3 h-3" />} onClick={handleExportCSV}>
+          <Button
+            size="small"
+            icon={<Download className="w-3 h-3" />}
+            onClick={handleExportCSV}
+            title="Download the currently visible page of suppliers as a CSV file"
+            className={TOOLBAR_BUTTON_CLASS}
+          >
             Export CSV
           </Button>
         </div>
@@ -607,13 +655,14 @@ export const Suppliers: React.FC = () => {
       <div className="flex-1 overflow-hidden flex flex-col min-w-0">
         <div className="flex-1 overflow-auto w-full">
           <Table
+            key={tableKey}   // ← add this
             components={{
               header: {
                 cell: ResizableHeaderCell,
               },
             }}
             columns={columns}
-            dataSource={processedSuppliers}
+            dataSource={pagedSuppliers}
             rowKey="id"
             size="small"
             pagination={false}
@@ -654,6 +703,7 @@ export const Suppliers: React.FC = () => {
                 setPageSize(Number(e.target.value));
                 setPage(1);
               }}
+              title="Rows per page"
               className="px-2 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-sm"
             >
               {['10', '20', '50', '100'].map((size) => (
@@ -665,6 +715,7 @@ export const Suppliers: React.FC = () => {
             <button
               onClick={() => setPage(Math.max(1, page - 1))}
               disabled={page === 1}
+              title="Previous page"
               className="px-3 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-sm disabled:opacity-50 disabled:cursor-not-allowed hover:bg-slate-200 dark:hover:bg-slate-700"
             >
               ← Prev
@@ -675,6 +726,7 @@ export const Suppliers: React.FC = () => {
             <button
               onClick={() => setPage(Math.min(Math.ceil(processedSuppliers.length / pageSize), page + 1))}
               disabled={page >= Math.ceil(processedSuppliers.length / pageSize)}
+              title="Next page"
               className="px-3 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-sm disabled:opacity-50 disabled:cursor-not-allowed hover:bg-slate-200 dark:hover:bg-slate-700"
             >
               Next →

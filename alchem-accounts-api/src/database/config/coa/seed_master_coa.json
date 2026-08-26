@@ -100,54 +100,6 @@
     },
 
     {
-      "code": "1120-01",
-      "name": "BCB Bank",
-      "description": "Bank Ledger",
-      "account_type": "ASSET",
-      "normal_balance": "DEBIT",
-      "allow_posting": true,
-      "is_group": false,
-      "is_locked": true,
-      "system_account": true,
-      "is_active": true,
-      "currency": "INR",
-      "parent_code": "1120",
-      "is_default_control": false
-    },
-
-    {
-      "code": "1120-02",
-      "name": "IBB Bank",
-      "description": "Bank Ledger",
-      "account_type": "ASSET",
-      "normal_balance": "DEBIT",
-      "allow_posting": true,
-      "is_group": false,
-      "is_locked": true,
-      "system_account": true,
-      "is_active": true,
-      "currency": "INR",
-      "parent_code": "1120",
-      "is_default_control": false
-    },
-
-    {
-      "code": "1120-03",
-      "name": "Ecobank",
-      "description": "Bank Ledger",
-      "account_type": "ASSET",
-      "normal_balance": "DEBIT",
-      "allow_posting": true,
-      "is_group": false,
-      "is_locked": true,
-      "system_account": true,
-      "is_active": true,
-      "currency": "INR",
-      "parent_code": "1120",
-      "is_default_control": false
-    },
-
-    {
       "code": "1130",
       "name": "Deposits (Asset)",
       "account_type": "ASSET",
@@ -230,16 +182,6 @@
     },
 
     {
-      "code": "1200-0000",
-      "name": "Sundry Debtors A/C",
-      "account_type": "ASSET",
-      "normal_balance": "DEBIT",
-      "allow_posting": true,
-      "is_group": false,
-      "parent_code": "1200"
-    },
-
-    {
       "code": "1300",
       "name": "Fixed Assets",
       "account_type": "ASSET",
@@ -289,26 +231,6 @@
       "is_group": true,
       "parent_code": "2000",
       "is_default_control": true
-    },
-    { 
-      "code": "2160", 
-      "name": "Agent Expense Payable", 
-      "description": "Forwarding and Logistics Expense Payable Control Account", 
-      "account_type": "LIABILITY", 
-      "normal_balance": "CREDIT", 
-      "allow_posting": true, 
-      "is_group": false, 
-      "parent_code": "2000", 
-      "is_default_control": false 
-    },
-    {
-      "code": "2100-0000",
-      "name": "Sundry Creditors A/C",
-      "account_type": "LIABILITY",
-      "normal_balance": "CREDIT",
-      "allow_posting": true,
-      "is_group": false,
-      "parent_code": "2100"
     },
 
     {
@@ -383,7 +305,7 @@
 
     {
       "code": "4100",
-      "name": "Sales Accounts",
+      "name": "Sales Revenue",
       "account_type": "INCOME",
       "normal_balance": "CREDIT",
       "allow_posting": false,
@@ -393,12 +315,17 @@
 
     {
       "code": "4110",
-      "name": "Medicine Sales",
+      "name": "Sales Account",
+      "description": "Primary Sales Revenue Ledger",
       "account_type": "INCOME",
       "normal_balance": "CREDIT",
       "allow_posting": true,
       "is_group": false,
-      "parent_code": "4100"
+      "is_locked": true,
+      "system_account": true,
+      "is_active": true,
+      "parent_code": "4100",
+      "is_default_control": false
     },
 
     {

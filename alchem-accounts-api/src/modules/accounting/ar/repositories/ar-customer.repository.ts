@@ -225,7 +225,7 @@ export class ARCustomerRepository {
         openInvoices: Number(row.open_invoices || 0),
         hasOverdue,
         overdueStatus: hasOverdue ? 'YES' : 'NO',
-        currency: 'USD',
+        currency: 'BIF',
         debitTotal: Number(row.total_debit || 0),
         creditTotal: Number(row.total_credit || 0),
         advance_amount: Number(parked.advance_amount),
@@ -268,7 +268,7 @@ export class ARCustomerRepository {
       credit_limit: Number(cust.credit_limit),
       credit_days: creditDays,
       type: cust.type || 'General',
-      currency: 'USD',
+      currency: 'BIF',
       outstanding: 0,
       debitTotal: 0,
       creditTotal: 0,
@@ -379,7 +379,7 @@ export class ARCustomerRepository {
         received_amount: received,
         outstanding_amount: outstanding,
         payment_status: status,
-        currency: 'USD',
+        currency: 'BIF',
         is_gl_posted: glPostedMap.get(Number(inv.sales_inv_id)) ?? false,
       };
     });

@@ -2,13 +2,13 @@ import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { BankMaster } from './entities/bank-master.entity';
-import { CompanyBankDetails } from './entities/company-bank.entity';
+import { BankDetails } from './entities/bank-details.entity';
 import { BankLedgerMapping } from '../entities/bank-ledger-mapping.entity';
 import { FiscalPeriod } from '../fiscal-period/entities/fiscal-period.entity';
 
 import { BankSlipModule } from '../bank-slip/bank-slip.module';
 import { BankMasterRepository } from './repositories/bank-master.repository';
-import { CompanyBankRepository } from './repositories/company-bank.repository';
+import { BankDetailsRepository } from './repositories/bank-details.repository';
 import { BankLedgerRepository } from './repositories/bank-ledger.repository';
 
 import { BankMasterService } from './services/bank-master.service';
@@ -28,8 +28,12 @@ import { CurrenciesModule } from '../currency/currency.module';
 
 @Module({
   imports: [
+    // accounts DB (default)
     TypeOrmModule.forFeature([BankLedgerMapping, FiscalPeriod]),
-    TypeOrmModule.forFeature([BankMaster, CompanyBankDetails], 'users'),
+    // users DB
+    TypeOrmModule.forFeature([BankMaster], 'users'),
+    // inventory DB
+    TypeOrmModule.forFeature([BankDetails], 'inventory'),
     forwardRef(() => CoaModule),
     CurrenciesModule,
     forwardRef(() => BankSlipModule),
@@ -43,7 +47,7 @@ import { CurrenciesModule } from '../currency/currency.module';
   ],
   providers: [
     BankMasterRepository,
-    CompanyBankRepository,
+    BankDetailsRepository,
     BankLedgerRepository,
     BankMasterService,
     CompanyBankService,
@@ -51,6 +55,11 @@ import { CurrenciesModule } from '../currency/currency.module';
     BankSlipService,
     BankConfigurationService,
   ],
-  exports: [CompanyBankService, BankLedgerService, BankSlipService, BankConfigurationService],
+  exports: [
+    CompanyBankService,
+    BankLedgerService,
+    BankSlipService,
+    BankConfigurationService,
+  ],
 })
 export class BankModule {}

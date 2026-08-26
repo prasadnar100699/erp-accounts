@@ -542,7 +542,7 @@ export function ReceivePaymentModal({
   const [formData, setFormData] = useState({
     receipt_date: new Date().toISOString().split('T')[0],
     receipt_amount: invoice.outstanding_amount || 0,
-    currency_code: 'USD',
+    currency_code: 'BIF',
     exchange_rate: 1.0,
     receipt_mode: 'BANK',
     bank_reference: '',

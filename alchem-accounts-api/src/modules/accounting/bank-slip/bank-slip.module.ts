@@ -3,6 +3,7 @@ import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { BankSlipTemplate } from './entities/bank-slip-template.entity';
+import { BankSlipTemplateAssignment } from '../entities/bank-slip-template-assignment.entity';
 
 import { BankSlipTemplateRepository } from './repositories/bank-slip-template.repository';
 import { BankSlipTemplateService } from './services/bank-slip-template.service';
@@ -16,7 +17,7 @@ import { ApModule } from '../ap/ap.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([BankSlipTemplate]),
+    TypeOrmModule.forFeature([BankSlipTemplate, BankSlipTemplateAssignment]),
     forwardRef(() => BankModule),
     forwardRef(() => ApModule),
   ],

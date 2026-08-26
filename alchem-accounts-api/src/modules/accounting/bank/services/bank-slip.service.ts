@@ -1,7 +1,14 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
+import { BankSlipFactory } from '../../bank-slip/factory/bank-slip.factory';
+import { PdfService } from '../../bank-slip/services/pdf.service';
 
 @Injectable()
 export class BankSlipService {
+  constructor(
+    private readonly factory: BankSlipFactory,
+    private readonly pdfService: PdfService,
+  ) {}
+
   async generateDemoSlip(): Promise<Buffer> {
     return this.createPdf('Demo Bank Slip', [
       '------------------------------------BANK SLIP',
@@ -37,31 +44,13 @@ export class BankSlipService {
     paymentId?: number;
     emptyTemplate?: boolean;
   }): Promise<Buffer> {
-    const bank = options.templateUid ? 'bcb' : options.bank;
-    if (!bank) {
+    const templateKey = options.templateUid || options.bank;
+    if (!templateKey) {
       throw new BadRequestException("Either 'bank' or 'template_uid' parameter is required");
     }
-
-    const lines = [
-      '------------------------------------BANK SLIP',
-      `Bank Code: ${bank.toUpperCase()}`,
-      `Template UID: ${options.templateUid ?? 'default'}`,
-    ];
-
-    if (options.emptyTemplate) {
-      lines.push('This is an empty template preview.');
-    } else {
-      lines.push('This is a sample bank slip with default data.');
-    }
-
-    if (options.paymentId) {
-      lines.push(`Payment ID: ${options.paymentId}`);
-    }
-
-    lines.push(`Generated: ${new Date().toISOString()}`);
-    lines.push('------------------------------------');
-
-    return this.createPdf(`${bank.toUpperCase()} Bank Slip`, lines);
+    const template = this.factory.getTemplate(templateKey);
+    const data = options.emptyTemplate ? template.getEmptyData() : template.getDefaultData();
+    return this.pdfService.renderSlip(template, data);
   }
 
   private async createPdf(title: string, lines: string[]): Promise<Buffer> {
@@ -72,7 +61,9 @@ export class BankSlipService {
     const chunks: Buffer[] = [];
 
     doc.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
-    const resultPromise = new Promise<Buffer>((resolve) => doc.on('end', () => resolve(Buffer.concat(chunks))));
+    const resultPromise = new Promise<Buffer>((resolve) =>
+      doc.on('end', () => resolve(Buffer.concat(chunks))),
+    );
 
     doc.fontSize(14).text(title, { align: 'center' });
     doc.moveDown();

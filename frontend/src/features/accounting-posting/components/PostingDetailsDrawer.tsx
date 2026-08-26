@@ -14,7 +14,10 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import { ThunderboltOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { fetchSalesInvoiceDetails } from '../api/accountingPostingApi';
+import {
+  fetchSalesInvoiceDetails,
+  fetchPurchaseInvoiceDetails, // add this in your API module
+} from '../api/accountingPostingApi';
 import { postingStatusTag } from '../utils/postingUtils';
 
 const { Text } = Typography;
@@ -75,34 +78,70 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (open && referenceId && referenceType === 'SALES') {
-      setLoading(true);
-      fetchSalesInvoiceDetails(referenceId)
-        .then(setDetails)
-        .catch((err) => {
-          console.error(err);
-          message.error('Failed to load invoice details');
-        })
-        .finally(() => setLoading(false));
-    } else {
+    if (!open || !referenceId || !referenceType) {
       setDetails(null);
+      return;
     }
+
+    setLoading(true);
+    setDetails(null);
+
+    const load = async () => {
+      try {
+        if (referenceType === 'SALES') {
+          const data = await fetchSalesInvoiceDetails(referenceId);
+          setDetails(data);
+        } else if (referenceType === 'PURCHASE') {
+          const data = await fetchPurchaseInvoiceDetails(referenceId);
+          setDetails(data);
+        }
+      } catch (err) {
+        console.error(err);
+        message.error('Failed to load invoice details');
+        setDetails(null);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    load();
   }, [open, referenceId, referenceType]);
 
+  // Loading / empty state
   if (!details) {
     return (
       <Drawer open={open} onClose={onClose} width={680} title="Posting Details">
         <Spin spinning={loading}>
           <div style={{ textAlign: 'center', padding: '60px 0', color: '#8c8c8c' }}>
-            Loading invoice details...
+            {loading ? 'Loading invoice details...' : 'No details available'}
           </div>
         </Spin>
       </Drawer>
     );
   }
 
-  const { invoice, accountingPreview = [], totals = {} } = details;
-  const discountAmount = Number(invoice?.discount_amount ?? 0);
+  // Normalise fields so both SALES and PURCHASE work
+  const invoice = details.invoice ?? details;
+  const accountingPreview = details.accountingPreview ?? details.ledger_lines ?? [];
+  const totals = details.totals ?? {
+    totalDebit: details.debit_total,
+    totalCredit: details.credit_total,
+    isBalanced: details.debit_total === details.credit_total,
+  };
+
+  const isPurchase = referenceType === 'PURCHASE';
+  const partyLabel = isPurchase ? 'Supplier' : 'Customer';
+  const partyName = isPurchase
+    ? (invoice?.supplier_name ?? invoice?.supplierName ?? '—')
+    : (invoice?.customer_name ?? invoice?.customerName ?? '—');
+  const invoiceNo = invoice?.invoice_no ?? invoice?.invoiceNumber ?? invoice?.invoice_number ?? '—';
+  const invoiceDate = invoice?.invoice_date ?? invoice?.invoiceDate;
+  const discountAmount = Number(invoice?.discount_amount ?? invoice?.discountAmount ?? 0);
+
+  const grandTotal = invoice?.total_amount ?? invoice?.grossAmount ?? invoice?.totalAmount;
+  const netAmount = invoice?.net_amount ?? invoice?.netAmount;
+  const taxAmount = invoice?.tax_amount ?? invoice?.taxAmount;
+  const status = invoice?.posting_status ?? (invoice?.accountingPosted ? 'POSTED' : 'PENDING');
 
   return (
     <Drawer
@@ -113,15 +152,16 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
       title={
         <Space size={8}>
           <ThunderboltOutlined />
-          <Text strong>Sales Invoice — {invoice?.invoice_no}</Text>
-          {postingStatusTag(invoice?.posting_status || 'PENDING')}
+          <Text strong>
+            {isPurchase ? 'Purchase' : 'Sales'} Invoice — {invoiceNo}
+          </Text>
+          {postingStatusTag(status || 'PENDING')}
         </Space>
       }
     >
       <Spin spinning={loading}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
 
-          {/* Invoice Info + Amount Breakdown combined into one compact card */}
           <Card size="small" bodyStyle={{ padding: 12 }}>
             <Descriptions
               column={3}
@@ -130,26 +170,26 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
               labelStyle={{ padding: '4px 8px', fontSize: 12 }}
               contentStyle={{ padding: '4px 8px', fontSize: 12 }}
             >
-              <Descriptions.Item label="Customer" span={2}>
-                <Text strong>{invoice?.customer_name}</Text>
+              <Descriptions.Item label={partyLabel} span={2}>
+                <Text strong>{partyName}</Text>
               </Descriptions.Item>
               <Descriptions.Item label="Date">
-                {invoice?.invoice_date ? dayjs(invoice.invoice_date).format('DD-MMM-YYYY') : '—'}
+                {invoiceDate ? dayjs(invoiceDate).format('DD-MMM-YYYY') : '—'}
               </Descriptions.Item>
 
               <Descriptions.Item label="Grand Total">
                 <Text strong style={{ fontFamily: 'monospace' }}>
-                  {fmt(invoice?.total_amount)}
+                  {fmt(grandTotal)}
                 </Text>
               </Descriptions.Item>
               <Descriptions.Item label="Net Amount">
                 <Text style={{ fontFamily: 'monospace', color: '#52c41a' }}>
-                  {fmt(invoice?.net_amount)}
+                  {fmt(netAmount)}
                 </Text>
               </Descriptions.Item>
               <Descriptions.Item label="Tax Amount">
                 <Text style={{ fontFamily: 'monospace', color: '#fa8c16' }}>
-                  {fmt(invoice?.tax_amount)}
+                  {fmt(taxAmount)}
                 </Text>
               </Descriptions.Item>
 
@@ -163,14 +203,15 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
             </Descriptions>
           </Card>
 
-          {/* Accounting Preview */}
           <Card
             size="small"
             bodyStyle={{ padding: 8 }}
             title={
               <Space size={6}>
                 <Text style={{ fontSize: 13 }}>Accounting Preview</Text>
-                {totals.isBalanced && <Tag color="success" style={{ marginRight: 0 }}>Balanced</Tag>}
+                {totals.isBalanced && (
+                  <Tag color="success" style={{ marginRight: 0 }}>Balanced</Tag>
+                )}
               </Space>
             }
           >
@@ -208,7 +249,6 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
               style={{ padding: '6px 12px' }}
             />
           )}
-
         </div>
       </Spin>
     </Drawer>

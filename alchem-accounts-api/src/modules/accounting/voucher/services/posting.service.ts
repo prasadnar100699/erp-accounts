@@ -140,31 +140,25 @@ export class PostingService {
       const credit = Number(line.credit || 0);
 
       if (debit > 0 || credit > 0) {
+        // inside the loop that creates the GL row
         const gl = glRepo.create({
           posting_date: postingDate,
-
           account_id: line.account_id,
-
           debit,
           credit,
-
           description: line.line_description || journal.description,
-
           reference_type: journal.reference_type,
           reference_id: journal.reference_id,
-          reference_number: `JRN-${String(journal.id).padStart(6,'0')}`,
-
+          // Prefer the real voucher number; fall back to the old JRN- style
+          reference_number: journal.voucher_number || `JRN-${String(journal.id).padStart(6, '0')}`,
           journal_entry_id: journal.id,
-
           company_id: journal.company_id,
           branch_id: journal.branch_id,
           currency: journal.currency,
           exchange_rate: journal.exchange_rate,
-
           fiscal_period_id: journal.fiscal_period_id,
-
           posted_by: userId,
-      });
+        });
 
       this.logger.log(
         `Saving GL

@@ -126,7 +126,7 @@ export class ARInvoiceStateRepository {
         received_amount: 0,
         outstanding_amount: invoiceAmount,
         payment_status: 'UNPAID',
-        currency_code: context.currency ?? 'USD',
+        currency_code: context.currency ?? 'BIF',
         exchange_rate: exchangeRate,
         base_amount: baseAmount,
         base_outstanding: baseAmount,

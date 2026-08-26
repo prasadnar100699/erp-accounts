@@ -1,4 +1,17 @@
-import { Controller, Get, Post, Put, Patch, Delete, Param, Body, UsePipes, ValidationPipe, HttpCode } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Patch,
+  Delete,
+  Param,
+  Body,
+  Query,
+  UsePipes,
+  ValidationPipe,
+  HttpCode,
+} from '@nestjs/common';
 import { CompanyBankService } from '../services/company-bank.service';
 import { CreateCompanyBankDto } from '../dto/create-company-bank.dto';
 import { UpdateCompanyBankDto } from '../dto/update-company-bank.dto';
@@ -9,8 +22,9 @@ export class CompanyBankController {
   constructor(private readonly service: CompanyBankService) {}
 
   @Get()
-  async list(): Promise<BankResponseDto[]> {
-    return this.service.list();
+  async list(@Query('company_key') companyKey?: string): Promise<BankResponseDto[]> {
+    const key = companyKey != null ? Number(companyKey) : undefined;
+    return this.service.list(key);
   }
 
   @Post('company')
@@ -36,5 +50,11 @@ export class CompanyBankController {
   async remove(@Param('id') id: string) {
     await this.service.remove(Number(id));
     return;
+  }
+
+  @Post('company/:id/ledger/auto-create')
+  @HttpCode(201)
+  async autoCreateLedger(@Param('id') id: string) {
+    return this.service.autoCreateLedger(Number(id));
   }
 }

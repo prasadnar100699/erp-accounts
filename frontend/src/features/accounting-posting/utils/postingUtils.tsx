@@ -14,3 +14,51 @@ export const postingStatusTag = (status: PostingStatus) => {
   const cfg = map[status] ?? { color: 'default', label: status };
   return <Tag color={cfg.color}>{cfg.label}</Tag>;
 };
+
+// ─── CSV Export ────────────────────────────────────────────────────────────
+//
+// Fixes: "Verify Export data" — Export buttons across the Posting Center had
+// no onClick handler at all. This is a pure client-side CSV export (no
+// backend export endpoint exists yet), wired into each table's toolbar.
+
+/**
+ * Escapes a single CSV cell: wraps in quotes and doubles internal quotes
+ * whenever the value contains a comma, quote, or newline.
+ */
+function csvEscape(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  const str = String(value);
+  if (/[",\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export interface CsvColumn<T> {
+  header: string;
+  accessor: (row: T) => unknown;
+}
+
+/**
+ * Builds a CSV string from rows + column definitions and triggers a browser
+ * download via a temporary anchor element.
+ */
+export function exportToCsv<T>(filename: string, rows: T[], columns: CsvColumn<T>[]): void {
+  const headerLine = columns.map((c) => csvEscape(c.header)).join(',');
+  const dataLines = rows.map((row) =>
+    columns.map((c) => csvEscape(c.accessor(row))).join(','),
+  );
+  const csvContent = [headerLine, ...dataLines].join('\r\n');
+
+  // UTF-8 BOM so Excel renders non-ASCII characters (e.g. currency symbols) correctly
+  const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename.endsWith('.csv') ? filename : `${filename}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}

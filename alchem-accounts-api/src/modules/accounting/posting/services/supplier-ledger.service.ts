@@ -350,7 +350,7 @@ export class SupplierLedgerService {
       is_locked: false,
       system_account: false,
       is_active: true,
-      currency: supplier.supplier_currency || 'USD',
+      currency: supplier.supplier_currency || 'BIF',
       parent_id: parentId,
       is_default_control: false,
     });
@@ -580,7 +580,7 @@ export class SupplierLedgerService {
                       is_locked: false,
                       system_account: false,
                       is_active: true,
-                      currency: 'USD',
+                      currency: 'BIF',
                       parent_id: parent.id,
                   }),
               );

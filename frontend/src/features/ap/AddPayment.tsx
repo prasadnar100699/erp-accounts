@@ -50,7 +50,7 @@ const AddPayment: React.FC = () => {
   // Currency code mapping
   function getValidCurrencyCode(code: string | undefined) {
     if (!code) return 'INR';
-    const map: Record<string, string> = { EURO: 'EUR', RUPEES: 'INR', DOLLAR: 'USD' };
+    const map: Record<string, string> = { EURO: 'EUR', RUPEES: 'INR', DOLLAR: 'BIF' };
     return map[code.toUpperCase()] || code.toUpperCase();
   }
   const [submitting, setSubmitting] = useState(false);

@@ -25,6 +25,7 @@ import {
   ThunderboltOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
+import dayjs from 'dayjs';
 
 import PostingStatistics from './components/PostingStatistics';
 import PurchasePostingTable from './components/PurchasePostingTable';
@@ -40,6 +41,7 @@ import {
   syncPendingSales,
   syncPendingAgentInvoices,
 } from './api/accountingPostingApi';
+import { exportToCsv } from './utils/postingUtils';
 import type {
   BatchSyncResult,
   BatchSyncResultItem,
@@ -348,6 +350,33 @@ const AccountingPostingCenter: React.FC = () => {
     }
   };
 
+  // ─── Export ──────────────────────────────────────────────────────────────────
+  //
+  // Fix: "Verify Export data — Not working". The header Export button
+  // previously had no onClick at all. This tab is a summary view (not a
+  // record list) so it exports the current KPI snapshot; each detail tab
+  // (Purchase / Sales / Agent / History) additionally exports its own
+  // record list via its own Export button.
+  const handleExportSummary = () => {
+    if (!statusSummary) {
+      message.info('Nothing to export yet — try Refresh first');
+      return;
+    }
+    exportToCsv('posting-status-summary', [statusSummary], [
+      { header: 'Pending Purchase Invoices', accessor: (r) => r.pending_purchase_count },
+      { header: 'Pending Sales Invoices', accessor: (r) => r.pending_sales_count },
+      { header: 'Pending Agent Invoices', accessor: (r) => r.pending_agent_count },
+      { header: 'Posted Today', accessor: (r) => r.posted_today ?? '' },
+      { header: 'Failed', accessor: (r) => r.failed_count ?? '' },
+      { header: 'Total Pending', accessor: (r) => r.total_pending ?? '' },
+      {
+        header: 'Last Posting Time',
+        accessor: (r) => (r.last_posting_time ? dayjs(r.last_posting_time).format('DD-MMM-YYYY HH:mm') : ''),
+      },
+      { header: 'System Status', accessor: (r) => r.system_status ?? '' },
+    ]);
+  };
+
   // ─── Drawer ──────────────────────────────────────────────────────────────────
 
   const openDrawer = (referenceId: number, type: ReferenceType) => {
@@ -364,11 +393,9 @@ const AccountingPostingCenter: React.FC = () => {
 
   // ─── System health badge ─────────────────────────────────────────────────────
 
-  // ─── System health badge ─────────────────────────────────────────────────────
-
   const systemHealthBadge = () => {
     if (!statusSummary || !statusSummary.system_status) return null;
-    
+
     const map = {
       HEALTHY:  { color: 'success', icon: <CheckCircleOutlined />, label: 'Engine Healthy' },
       DEGRADED: { color: 'warning', icon: <WarningOutlined />,     label: 'Degraded' },
@@ -376,10 +403,10 @@ const AccountingPostingCenter: React.FC = () => {
     };
 
     // Use a fallback config if the API returns an unexpected string value
-    const cfg = map[statusSummary.system_status] || { 
-      color: 'default', 
-      icon: <WarningOutlined />, 
-      label: statusSummary.system_status 
+    const cfg = map[statusSummary.system_status] || {
+      color: 'default',
+      icon: <WarningOutlined />,
+      label: statusSummary.system_status
     };
 
     return (
@@ -407,7 +434,14 @@ const AccountingPostingCenter: React.FC = () => {
         </Space>
       ),
       children: (
-        <PurchasePostingTable onViewDetails={openDrawer} refreshTrigger={refreshTrigger} />
+        <PurchasePostingTable
+          onViewDetails={openDrawer}
+          refreshTrigger={refreshTrigger}
+          onPosted={() => {
+            setRefreshTrigger((n) => n + 1);
+            loadStatus(); // refresh badges immediately
+          }}
+        />
       ),
     },
     {
@@ -547,9 +581,11 @@ const AccountingPostingCenter: React.FC = () => {
                   Refresh
                 </Button>
               </Tooltip>
-              <Button icon={<DownloadOutlined />} size="small">
-                Export
-              </Button>
+              <Tooltip title="Export the current KPI summary as CSV">
+                <Button icon={<DownloadOutlined />} size="small" onClick={handleExportSummary}>
+                  Export
+                </Button>
+              </Tooltip>
               <Button
                 type="primary"
                 icon={<ThunderboltOutlined />}

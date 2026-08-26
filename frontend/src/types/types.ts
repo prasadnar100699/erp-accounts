@@ -51,7 +51,7 @@ export enum AppRoute {
   SETTINGS = '/settings'
 }
 
-export type Currency = 'USD' | 'EUR' | 'CHF' | 'GBP' | 'JPY' | 'INR';
+export type Currency = 'BIF' | 'EUR' | 'CHF' | 'GBP' | 'JPY' | 'INR';
 
 export interface Invoice {
   id: string;
@@ -73,7 +73,7 @@ export interface Customer {
   openInvoices: number; // Count of invoices where outstanding_amount > 0
   hasOverdue: boolean; // True if ANY invoice has due_date < today AND outstanding > 0
   overdueStatus: string; // 'YES' or 'NO' for display
-  currency: string; // Currency code (e.g., 'USD')
+  currency: string; // Currency code (e.g., 'BIF')
 }
 
 export interface LedgerEntry {

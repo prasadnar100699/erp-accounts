@@ -206,7 +206,7 @@ export class ReceiptAllocationService {
       received_amount: 0,
       outstanding_amount: finalAmount,
       payment_status: 'UNPAID',
-      currency_code: 'USD',
+      currency_code: 'BIF',
       exchange_rate: 1,
       base_amount: finalAmount,
       base_outstanding: finalAmount,

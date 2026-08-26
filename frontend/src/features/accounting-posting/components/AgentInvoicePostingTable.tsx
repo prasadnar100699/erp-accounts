@@ -6,7 +6,7 @@ import dayjs from 'dayjs';
 
 import PostingToolbar from './PostingToolbar';
 import { fetchAgentInvoices, syncAgentInvoice } from '../api/accountingPostingApi';
-import { postingStatusTag } from '../utils/postingUtils';
+import { exportToCsv, postingStatusTag } from '../utils/postingUtils';
 import type { AgentInvoice, PostingStatus } from '../types/posting.types';
 
 const { Text } = Typography;
@@ -66,36 +66,51 @@ const AgentInvoicePostingTable: React.FC<AgentInvoicePostingTableProps> = ({
     }
   };
 
+  const handleExport = () => {
+    if (invoices.length === 0) {
+      message.info('No records to export');
+      return;
+    }
+    exportToCsv('agent-invoice-postings', invoices, [
+      { header: 'Invoice No', accessor: (r) => r.invoiceNumber },
+      { header: 'Date', accessor: (r) => dayjs(r.invoiceDate).format('DD-MMM-YYYY') },
+      { header: 'Service Provider Account', accessor: (r) => r.supplierName ?? '' },
+      { header: 'Currency', accessor: (r) => r.currencyCode ?? '' },
+      { header: 'Amount', accessor: (r) => Number(r.grossAmount || 0).toLocaleString() },
+      { header: 'Status', accessor: (r) => (r.accountingPosted ? 'POSTED' : 'PENDING') },
+    ]);
+  };
+
   const columns: ColumnsType<AgentInvoice> = useMemo(() => [
-    { 
-      title: 'Invoice No', 
-      dataIndex: 'invoiceNumber', 
-      key: 'invoiceNumber', 
-      render: (v: string) => <Text code>{v}</Text> 
+    {
+      title: 'Invoice No',
+      dataIndex: 'invoiceNumber',
+      key: 'invoiceNumber',
+      render: (v: string) => <Text code>{v}</Text>
     },
-    { 
-      title: 'Date', 
-      dataIndex: 'invoiceDate', 
-      key: 'invoiceDate', 
-      render: (v: string) => dayjs(v).format('DD-MMM-YYYY') 
+    {
+      title: 'Date',
+      dataIndex: 'invoiceDate',
+      key: 'invoiceDate',
+      render: (v: string) => dayjs(v).format('DD-MMM-YYYY')
     },
-    { 
-      title: 'Service Provider Account', 
-      dataIndex: 'supplierName', 
-      key: 'supplierName' 
+    {
+      title: 'Service Provider Account',
+      dataIndex: 'supplierName',
+      key: 'supplierName'
     },
-    { 
-      title: 'Amount', 
-      dataIndex: 'grossAmount', 
-      key: 'grossAmount', 
+    {
+      title: 'Amount',
+      dataIndex: 'grossAmount',
+      key: 'grossAmount',
       align: 'right',
-      render: (v: any) => Number(v || 0).toLocaleString() 
+      render: (v: any) => Number(v || 0).toLocaleString()
     },
     {
       title: 'Status',
       dataIndex: 'accountingPosted',
       key: 'status',
-      render: (posted: number | null) => 
+      render: (posted: number | null) =>
         postingStatusTag(posted ? 'POSTED' : 'PENDING' as PostingStatus),
     },
     {
@@ -105,10 +120,10 @@ const AgentInvoicePostingTable: React.FC<AgentInvoicePostingTableProps> = ({
       render: (_, row: AgentInvoice) => (
         <Space>
           <Tooltip title="View Details">
-            <Button 
-              size="small" 
-              icon={<EyeOutlined />} 
-              onClick={() => onViewDetails(row.invoiceId, 'AGENT_INVOICE')} 
+            <Button
+              size="small"
+              icon={<EyeOutlined />}
+              onClick={() => onViewDetails(row.invoiceId, 'AGENT_INVOICE')}
             />
           </Tooltip>
           <Button
@@ -140,6 +155,7 @@ const AgentInvoicePostingTable: React.FC<AgentInvoicePostingTableProps> = ({
         dateRange={dateRange}
         onDateRangeChange={setDateRange}
         onRefresh={fetchData}
+        onExport={handleExport}
       />
 
       <Card size="small" styles={{ body: { padding: 0 } }}>

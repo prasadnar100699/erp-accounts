@@ -219,4 +219,70 @@ export class PurchaseSyncService {
     const queue = await this.purchaseRepository.getPendingInvoiceQueue();
     return queue.length;
   }
+
+  public async getInvoiceDetails(invoiceId: number) {
+    const invoice = await this.purchaseRepository.getInvoice(invoiceId);
+    if (!invoice) {
+      throw new NotFoundException(`Invoice ${invoiceId} not found`);
+    }
+
+    const supplier = invoice.supplier_key
+      ? await this.purchaseRepository.getSupplier(Number(invoice.supplier_key))
+      : null;
+
+    const grossAmount = Number(invoice.gross_amount ?? 0);
+    const taxAmount = Number(invoice.tax_amount ?? 0);
+    const netAmount = grossAmount - taxAmount;
+    const supplierName =
+      (supplier as any)?.supplier_name ??
+      (supplier as any)?.supplierName ??
+      '—';
+
+    // Typical purchase journal preview
+    const accountingPreview = [
+      {
+        entry_type: 'DEBIT',
+        account: 'Inventory / Purchases',
+        amount: netAmount,
+        description: `Purchase - ${invoice.invoice_number}`,
+      },
+      {
+        entry_type: 'DEBIT',
+        account: 'Input Tax (TVA)',
+        amount: taxAmount,
+        description: 'Input Tax Recoverable',
+      },
+      {
+        entry_type: 'CREDIT',
+        account: 'Supplier / Accounts Payable',
+        amount: grossAmount,
+        description: `Payable to ${supplierName}`,
+      },
+    ];
+
+    const totalDebit = netAmount + taxAmount;
+    const totalCredit = grossAmount;
+
+    return {
+      invoice: {
+        invoice_id: invoice.commercial_invoice_key,
+        invoice_no: invoice.invoice_number,
+        invoice_date: invoice.invoice_date,
+        supplier_name: supplierName,
+        supplier_key: invoice.supplier_key,
+        company_key: invoice.company_key,
+        total_amount: grossAmount,
+        net_amount: netAmount,
+        tax_amount: taxAmount,
+        discount_amount: 0,
+        posting_status: invoice.accounting_posted ? 'POSTED' : 'PENDING',
+      },
+      accountingPreview,
+      totals: {
+        totalDebit,
+        totalCredit,
+        isBalanced: Math.abs(totalDebit - totalCredit) < 0.01,
+      },
+    };
+  }
 }

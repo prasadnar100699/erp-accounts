@@ -741,6 +741,24 @@ const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
   const [amount, setAmount] = useState<string>('');
   const [remarks, setRemarks] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const STORAGE_KEY = 'user';
+
+  function getStoredUser(): { company_key?: string; username?: string; name?: string; email?: string } | null {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      // adjust this path to match your actual stored shape, e.g. parsed.company?.company_key
+      return {
+        company_key: parsed?.company?.company_key ?? parsed?.company_key,
+        username: parsed?.username,
+        name: parsed?.name,
+        email: parsed?.email,
+      };
+    } catch {
+      return null;
+    }
+  }
 
   const available = fromType === 'ADVANCE'
     ? Number(customer.advance_amount ?? 0)
@@ -766,36 +784,45 @@ const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
     numericAmount <= maxPossible;
 
     const handleSubmit = async () => {
-    if (!canSubmit || !selectedInvoice) {
-      return toast.error('Please select an invoice and valid amount');
-    }
+      if (!canSubmit || !selectedInvoice) {
+        return toast.error('Please select an invoice and valid amount');
+      }
 
-    setSubmitting(true);
-    const toastId = toast.loading('Processing adjustment...');
+      const storedUser = getStoredUser();
+      const companyKey = storedUser?.company_key;
+      const performedBy = storedUser?.username || storedUser?.email || storedUser?.name;
 
-    try {
-      const invoiceStateId = selectedInvoice.invoice_state_id 
-        ? Number(selectedInvoice.invoice_state_id) 
-        : Number(selectedInvoice.id);
+      if (!companyKey) {
+        return toast.error('Missing company information — please log in again.');
+      }
 
-      await api.post('/ar/manual-adjust', {
-        client_id: Number(customer.id),
-        invoice_state_id: invoiceStateId,
-        amount: numericAmount,
-        from_type: fromType,
-        company_key: user.company?.company_key,
-        remarks: remarks.trim() || undefined,
-      });
+      setSubmitting(true);
+      const toastId = toast.loading('Processing adjustment...');
 
-      toast.success('Adjustment completed successfully!', { id: toastId });
-      onSuccess();
-      onClose();
-    } catch (err: any) {
-      const errorMessage = parseErrorDetail(err, 'Failed to process adjustment');
-      toast.error(errorMessage, { id: toastId });
-    } finally {
-      setSubmitting(false);
-    }
+      try {
+        const invoiceStateId = selectedInvoice.invoice_state_id
+          ? Number(selectedInvoice.invoice_state_id)
+          : Number(selectedInvoice.id);
+
+        await api.post('/ar/manual-adjust', {
+          client_id: Number(customer.id),
+          invoice_state_id: invoiceStateId,
+          amount: numericAmount,
+          from_type: fromType,
+          company_key: companyKey,
+          created_by: performedBy,          // ← NEW
+          remarks: remarks.trim() || undefined,
+        });
+
+        toast.success('Adjustment completed successfully!', { id: toastId });
+        onSuccess();
+        onClose();
+      } catch (err: any) {
+        const errorMessage = parseErrorDetail(err, 'Failed to process adjustment');
+        toast.error(errorMessage, { id: toastId });
+      } finally {
+        setSubmitting(false);
+      }
   };
 
   return (

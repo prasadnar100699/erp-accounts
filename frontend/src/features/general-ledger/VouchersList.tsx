@@ -53,9 +53,9 @@ import NewDebitNoteVoucher from './vouchers/NewDebitNoteVoucher';
 import { useVoucherViewDialog } from './useVoucherViewDialog';
 
 const { Title, Text } = Typography;
-const { RangePicker } = DatePicker;
 
 const VOUCHER_TYPE_COLOR: Record<string, string> = {
+  // Coarse / legacy
   RECEIPT: 'green',
   PAYMENT: 'red',
   CONTRA: 'blue',
@@ -65,7 +65,21 @@ const VOUCHER_TYPE_COLOR: Record<string, string> = {
   CREDIT_NOTE: 'magenta',
   DEBIT_NOTE: 'volcano',
   REVERSAL: 'orange',
+
+  // Specific types returned by the API
+  BANK_RECEIPT: 'green',
+  CASH_RECEIPT: 'green',
+  BANK_PAYMENT: 'red',
+  CASH_PAYMENT: 'red',
+  SUPPLIER_PAYMENT: 'red',
+  CUSTOMER_PAYMENT: 'green',
 };
+
+// Optional helper so the Tag always shows a clean label
+const formatVoucherType = (type: string) =>
+  (type || '')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
 
 // ── Voucher row type (was previously referenced but never declared) ─────────
 interface Voucher {
@@ -114,7 +128,8 @@ const VouchersList: React.FC = () => {
   const [search, setSearch] = useState('');
   const [voucherTypeFilter, setVoucherTypeFilter] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState<string | null>(null);
-  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
+  const [fromDate, setFromDate] = useState<dayjs.Dayjs | null>(null);
+  const [toDate, setToDate] = useState<dayjs.Dayjs | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | 'draft' | 'posted'>('all');
 
   // Sync
@@ -130,24 +145,38 @@ const VouchersList: React.FC = () => {
   // Reset page on filter change
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, voucherTypeFilter, sourceFilter, dateRange, statusFilter]);
+  }, [search, voucherTypeFilter, sourceFilter, fromDate, toDate, statusFilter]);
 
   // Data Fetching
   const { data: apiData, isLoading, refetch } = useQuery({
-    queryKey: ['journals', search, voucherTypeFilter, sourceFilter, dateRange, statusFilter, currentPage, pageSize, currentFiscalPeriod?.id],
+    queryKey: [
+      'journals',
+      search,
+      voucherTypeFilter,
+      sourceFilter,
+      fromDate,
+      toDate,
+      statusFilter,
+      currentPage,
+      pageSize,
+      currentFiscalPeriod?.id,
+    ],
     queryFn: async () => {
       const params: any = {
         limit: pageSize,
         offset: (currentPage - 1) * pageSize,
       };
 
-      if (statusFilter !== 'all') params.is_posted = statusFilter === 'posted';
+      if (statusFilter !== 'all') {
+        params.status = statusFilter; // backend accepts status=draft|posted
+      }
       if (voucherTypeFilter) params.voucher_type = voucherTypeFilter;
       if (sourceFilter) params.source = sourceFilter;
-      if (dateRange) {
-        params.from_date = dateRange[0].format('YYYY-MM-DD');
-        params.to_date = dateRange[1].format('YYYY-MM-DD');
-      }
+
+      // Independent From / To
+      if (fromDate) params.from_date = fromDate.format('YYYY-MM-DD');
+      if (toDate) params.to_date = toDate.format('YYYY-MM-DD');
+
       if (search) params.search = search;
       if (currentFiscalPeriod?.id) params.fiscal_period_id = currentFiscalPeriod.id;
 
@@ -264,8 +293,6 @@ const VouchersList: React.FC = () => {
   };
 
   // ── Sync handlers ─────────────────────────────────────────────────────────
-
-  const handleOpenSyncModal  = () => setShowSyncModal(true);
   const handleCloseSyncModal = () => setShowSyncModal(false);
 
   const handleConfirmSync = async () => {
@@ -306,11 +333,18 @@ const VouchersList: React.FC = () => {
   // ── Navigation ────────────────────────────────────────────────────────────
 
   const typeFilterItems = [
-    { key: 'all',     label: 'All Types'  },
-    { key: 'RECEIPT', label: 'Receipt'    },
-    { key: 'PAYMENT', label: 'Payment'    },
-    { key: 'CONTRA',  label: 'Contra'     },
-    { key: 'JOURNAL', label: 'Journal'    },
+    { key: 'all',            label: 'All Types' },
+    { key: 'BANK_RECEIPT',   label: 'Bank Receipt' },
+    { key: 'CASH_RECEIPT',   label: 'Cash Receipt' },
+    { key: 'BANK_PAYMENT',   label: 'Bank Payment' },
+    { key: 'CASH_PAYMENT',   label: 'Cash Payment' },
+    { key: 'SALES',          label: 'Sales' },
+    { key: 'PURCHASE',       label: 'Purchase' },
+    { key: 'JOURNAL',        label: 'Journal' },
+    { key: 'CONTRA',         label: 'Contra' },
+    { key: 'CREDIT_NOTE',    label: 'Credit Note' },
+    { key: 'DEBIT_NOTE',     label: 'Debit Note' },
+    { key: 'REVERSAL',       label: 'Reversal' },
   ];
 
   const handleTypeFilter = ({ key }: { key: string }) => {
@@ -363,9 +397,11 @@ const VouchersList: React.FC = () => {
       title: 'Type',
       dataIndex: 'voucher_type',
       key: 'voucher_type',
-      width: 130,
+      width: 140,
       render: (type: string) => (
-        <Tag color={VOUCHER_TYPE_COLOR[type.toUpperCase()] || 'default'}>{type}</Tag>
+        <Tag color={VOUCHER_TYPE_COLOR[type?.toUpperCase()] || 'default'}>
+          {formatVoucherType(type)}
+        </Tag>
       ),
     },
     {
@@ -374,23 +410,23 @@ const VouchersList: React.FC = () => {
       key: 'particulars',
       ellipsis: true,
     },
-    {
-      title: 'Amount',
-      dataIndex: 'amount',
-      key: 'amount',
-      width: 140,
-      align: 'right',
-      render: (amt: number) =>
-        (Number(amt) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
-    },
-    {
-      title: 'Source',
-      dataIndex: 'source',
-      key: 'source',
-      width: 160,
-      render: (src?: string) =>
-        src ? <Tag color="geekblue">{src.replace(/_/g, ' ')}</Tag> : '—',
-    },
+    // {
+    //   title: 'Amount',
+    //   dataIndex: 'amount',
+    //   key: 'amount',
+    //   width: 140,
+    //   align: 'right',
+    //   render: (amt: number) =>
+    //     (Number(amt) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    // },
+    // {
+    //   title: 'Source',
+    //   dataIndex: 'source',
+    //   key: 'source',
+    //   width: 160,
+    //   render: (src?: string) =>
+    //     src ? <Tag color="geekblue">{src.replace(/_/g, ' ')}</Tag> : '—',
+    // },
     {
       title: 'Status',
       dataIndex: 'is_posted',
@@ -483,7 +519,75 @@ const VouchersList: React.FC = () => {
   ];
 
   // ── Render ────────────────────────────────────────────────────────────────
+  const handleExport = () => {
+    if (!vouchers.length) {
+      message.warning('No vouchers available to export');
+      return;
+    }
 
+    try {
+      const headers = [
+        'Date',
+        'Voucher No',
+        'Type',
+        'Particulars',
+        'Source',
+        'Status',
+      ];
+
+      const rows = vouchers.map((voucher: Voucher) => [
+        dayjs(voucher.date).format('DD-MMM-YYYY'),
+        voucher.voucher_number || '',
+        formatVoucherType(voucher.voucher_type),
+        voucher.particulars || '',
+        voucher.source ? voucher.source.replace(/_/g, ' ') : '',
+        voucher.is_posted ? 'Posted' : 'Draft',
+      ]);
+
+      // Escape CSV values correctly
+      const escapeCsvValue = (value: any) => {
+        const stringValue = String(value ?? '');
+
+        if (
+          stringValue.includes(',') ||
+          stringValue.includes('"') ||
+          stringValue.includes('\n') ||
+          stringValue.includes('\r')
+        ) {
+          return `"${stringValue.replace(/"/g, '""')}"`;
+        }
+
+        return stringValue;
+      };
+
+      const csvContent = [
+        headers.map(escapeCsvValue).join(','),
+        ...rows.map((row) => row.map(escapeCsvValue).join(',')),
+      ].join('\r\n');
+
+      // Add BOM so Excel correctly detects UTF-8
+      const blob = new Blob(['\uFEFF' + csvContent], {
+        type: 'text/csv;charset=utf-8;',
+      });
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+
+      link.href = url;
+      link.download = `vouchers-${dayjs().format('YYYY-MM-DD-HHmmss')}.csv`;
+
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      URL.revokeObjectURL(url);
+
+      message.success(`${vouchers.length} voucher(s) exported successfully`);
+    } catch (error) {
+      console.error('Export failed:', error);
+      message.error('Failed to export vouchers');
+    }
+  };
   return (
     <div className="flex flex-col h-full bg-white overflow-hidden">
       {/* Header */}
@@ -495,16 +599,23 @@ const VouchersList: React.FC = () => {
           </Text>
         </div>
         <div className="flex flex-wrap gap-3">
-          <Button icon={<ReloadOutlined />} onClick={() => refetch()}>Refresh</Button>
           <Button
-            icon={<SyncOutlined spin={syncLoading} />}
-            onClick={handleOpenSyncModal}
-            loading={syncLoading}
-            title="Sync all invoices from AR/AP systems"
+            icon={<ReloadOutlined />}
+            onClick={async () => {
+              try {
+                await refetch();
+                message.success('Vouchers refreshed');
+              } catch {
+                // react-query already surfaces the error state; optional extra toast:
+                message.error('Failed to refresh vouchers');
+              }
+            }}
           >
-            Sync Invoices
+            Refresh
           </Button>
-          <Button icon={<DownloadOutlined />} disabled={!vouchers.length}>Export</Button>
+          <Button icon={<DownloadOutlined />} disabled={!vouchers.length} onClick={handleExport}>
+            Export
+          </Button>
           <Dropdown menu={{ items: createItems, onClick: handleCreate }} trigger={['click']}>
             <Button type="primary" icon={<PlusOutlined />}>Create Voucher</Button>
           </Dropdown>
@@ -518,31 +629,56 @@ const VouchersList: React.FC = () => {
             <Button icon={<FilterOutlined />}>{voucherTypeFilter || 'All Types'}</Button>
           </Dropdown>
 
-          <Select
+          {/* <Select
             placeholder="Source"
             allowClear
             style={{ width: 180 }}
             value={sourceFilter}
             onChange={(val) => setSourceFilter(val as string | null)}
             options={[
-              { value: '', label: 'All Sources' },
-              { value: 'MANUAL_PAYMENT', label: 'Manual Payment' },
-              { value: 'MANUAL_CONTRA',  label: 'Contra' },
-              { value: 'MANUAL_RECEIPT', label: 'Manual Receipt' },
-              { value: 'MANUAL_JOURNAL', label: 'Manual Journal' },
-              { value: 'MANUAL_REVERSE', label: 'Manual Reverse' },
+              { value: '',                 label: 'All Sources' },
+              { value: 'CUSTOMER_PAYMENT', label: 'Customer Payment' },
+              { value: 'SUPPLIER_PAYMENT', label: 'Supplier Payment' },
+              { value: 'SALES_INVOICE',    label: 'Sales Invoice' },
+              { value: 'PURCHASE_INVOICE', label: 'Purchase Invoice' },
+              { value: 'MANUAL_RECEIPT',   label: 'Manual Receipt' },
+              { value: 'MANUAL_PAYMENT',   label: 'Manual Payment' },
+              { value: 'MANUAL_JOURNAL',   label: 'Manual Journal' },
+              { value: 'MANUAL_CONTRA',    label: 'Contra' },
+              { value: 'MANUAL_REVERSE',   label: 'Manual Reverse' },
             ]}
-          />
+          /> */}
 
-          <RangePicker
-            value={dateRange}
-            onChange={(vals) => {
-              if (vals?.[0] && vals?.[1]) setDateRange([vals[0], vals[1]]);
-              else setDateRange(null);
+          <DatePicker
+            value={fromDate}
+            onChange={(val) => {
+              if (val && toDate && val.isAfter(toDate, 'day')) {
+                message.warning('From date cannot be after To date');
+                setToDate(null);
+              }
+              setFromDate(val);
             }}
             format="DD-MMM-YYYY"
-            placeholder={['From', 'To']}
-            style={{ minWidth: 220 }}
+            placeholder="From"
+            allowClear
+            style={{ width: 150 }}
+          />
+          <DatePicker
+            value={toDate}
+            onChange={(val) => {
+              if (val && fromDate && val.isBefore(fromDate, 'day')) {
+                message.warning('To date cannot be earlier than From date');
+                return;
+              }
+              setToDate(val);
+            }}
+            disabledDate={(current) =>
+              fromDate ? !!current && current.isBefore(fromDate, 'day') : false
+            }
+            format="DD-MMM-YYYY"
+            placeholder="To"
+            allowClear
+            style={{ width: 150 }}
           />
 
           <Select
@@ -550,7 +686,8 @@ const VouchersList: React.FC = () => {
             allowClear
             style={{ width: 140 }}
             value={statusFilter}
-            onChange={(val) => setStatusFilter(val as any)}
+            // onChange={(val) => setStatusFilter(val as any)}
+            onChange={(val) => setStatusFilter((val ?? 'all') as any)}
             options={[
               { value: 'all',    label: 'All'    },
               { value: 'draft',  label: 'Draft'  },
@@ -576,7 +713,7 @@ const VouchersList: React.FC = () => {
             <Empty
               className="flex items-center justify-center h-full"
               description={
-                search || voucherTypeFilter || dateRange || statusFilter !== 'all'
+                search || voucherTypeFilter || fromDate || toDate || statusFilter !== 'all'
                   ? 'No vouchers match your filters'
                   : 'No vouchers found. Create your first one.'
               }

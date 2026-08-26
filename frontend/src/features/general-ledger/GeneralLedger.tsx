@@ -582,12 +582,11 @@ const OpenLedgerDialog: React.FC<OpenLedgerDialogProps> = ({
               </label>
               <DatePicker
                 value={from ? dayjs(from) : null}
-                onChange={(date) =>
-                  setFrom(date ? date.format('YYYY-MM-DD') : '')
-                }
+                onChange={(date) => setFrom(date ? date.format('YYYY-MM-DD') : '')}
                 format="DD-MMM-YYYY"
                 className="w-full"
                 allowClear={false}
+                disabledDate={(current) => !!current && current.isAfter(dayjs(), 'day')}
               />
             </div>
             <div>
@@ -596,12 +595,11 @@ const OpenLedgerDialog: React.FC<OpenLedgerDialogProps> = ({
               </label>
               <DatePicker
                 value={to ? dayjs(to) : null}
-                onChange={(date) =>
-                  setTo(date ? date.format('YYYY-MM-DD') : '')
-                }
+                onChange={(date) => setTo(date ? date.format('YYYY-MM-DD') : '')}
                 format="DD-MMM-YYYY"
                 className="w-full"
                 allowClear={false}
+                disabledDate={(current) => !!current && current.isAfter(dayjs(), 'day')}
               />
             </div>
           </div>
@@ -1481,30 +1479,22 @@ export const GeneralLedger: React.FC = () => {
             <div className="flex items-center gap-2 px-4 py-2 border-t bg-slate-50/70 overflow-x-auto whitespace-nowrap">
               <DatePicker
                 value={filters.from ? dayjs(filters.from) : null}
-                onChange={(date) =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    from: date?.format('YYYY-MM-DD'),
-                  }))
-                }
+                onChange={(date) => setFilters((prev) => ({ ...prev, from: date?.format('YYYY-MM-DD') }))}
                 format="DD-MMM-YYYY"
                 placeholder="From date"
                 style={{ width: 128 }}
                 size="small"
+                disabledDate={(current) => !!current && current.isAfter(dayjs(), 'day')}
               />
               <span className="text-slate-300">—</span>
               <DatePicker
                 value={filters.to ? dayjs(filters.to) : null}
-                onChange={(date) =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    to: date?.format('YYYY-MM-DD'),
-                  }))
-                }
+                onChange={(date) => setFilters((prev) => ({ ...prev, to: date?.format('YYYY-MM-DD') }))}
                 format="DD-MMM-YYYY"
                 placeholder="To date"
                 style={{ width: 128 }}
                 size="small"
+                disabledDate={(current) => !!current && current.isAfter(dayjs(), 'day')}
               />
 
               {/* Voucher type: client-side only — updates filters, no API call */}

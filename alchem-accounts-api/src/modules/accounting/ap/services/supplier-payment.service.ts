@@ -164,7 +164,7 @@ export class SupplierPaymentService {
             supplier_key: invoice.supplier_key ?? dto.supplierKey,
             invoice_number: invoice.invoice_number ?? dto.invoiceNumber ?? undefined,
             invoice_date: invoice.invoice_date ?? (dto.invoiceDate ? new Date(dto.invoiceDate) : undefined),
-            currency_code: dto.currency ?? 'USD',
+            currency_code: dto.currency ?? 'BIF',
             total_amount: Number(dto.amount),
             outstanding_amount: Number(dto.amount),
             exchange_rate: 1,

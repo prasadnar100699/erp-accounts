@@ -1,3 +1,4 @@
+// src/features/general-ledger/useVoucherViewDialog.tsx
 import React, { useState } from 'react';
 import VoucherViewDialog from './vouchers/VoucherViewDialog';
 
@@ -6,15 +7,15 @@ export function useVoucherViewDialog() {
 
   const dialog = (
     <VoucherViewDialog
-      voucherNumber={viewVoucherId}        // ← Fixed
+      voucherId={viewVoucherId}
       open={viewVoucherId !== null}
       onClose={() => setViewVoucherId(null)}
     />
   );
 
-  return { 
-    viewVoucher: viewVoucherId, 
-    setViewVoucher: setViewVoucherId, 
-    dialog 
+  return {
+    viewVoucher: viewVoucherId,
+    setViewVoucher: setViewVoucherId,
+    dialog,
   };
 }

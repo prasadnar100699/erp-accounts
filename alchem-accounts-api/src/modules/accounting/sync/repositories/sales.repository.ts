@@ -106,8 +106,17 @@ export class SalesRepository {
       .select([
         'sh.sales_inv_id AS invoice_id',
         'sh.sales_inv_no AS invoice_no',
+        'sh.inv_type AS invoice_type',
         'COALESCE(sh.invoice_date, sh.entry_date) AS invoice_date',
         'cm.client_name AS customer_name',
+        `COALESCE((
+          SELECT SUM(
+            (spd.product_qty * spd.product_rate) * spd.discount / 100
+          )
+          FROM sales_product_details spd
+          WHERE spd.product_price_category = 'WHOLESALE'
+            AND spd.sales_inv_details = sh.sales_inv_id
+        ), 0) AS discount_amount`,
         'COALESCE(sh.final_total, 0) AS invoice_amount',
         'COALESCE(sh.final_amount, 0) AS final_amount',
         'COALESCE(sh.tax_amount, 0) AS tax_amount',
@@ -149,8 +158,10 @@ export class SalesRepository {
       invoice_no: row.invoice_no,
       invoice_date: row.invoice_date,
       customer_name: row.customer_name || 'Unknown Customer',
-      currency: 'USD',
+      currency: 'BIF',
+      invoice_type: row.invoice_type,
       invoice_amount: Number(row.invoice_amount || 0),
+      discount_amount: Number(row.discount_amount || 0),
       final_amount: Number(row.final_amount || 0),
       tax_amount: Number(row.tax_amount || 0),
       posting_status: row.accounting_posted === 1 ? 'POSTED' : 'PENDING',
@@ -174,6 +185,7 @@ export class SalesRepository {
       .select([
         'sh.sales_inv_id AS salesInvId',
         'sh.sales_inv_no AS salesInvNo',
+        'sh.inv_type AS invType',
         'sh.final_total AS finalTotal',
         'sh.final_amount AS finalAmount',
         'sh.tax_amount AS taxAmount',
@@ -255,6 +267,7 @@ export class SalesRepository {
       .select([
         'sh.sales_inv_id    AS invoice_id',
         'sh.sales_inv_no    AS invoice_no',
+        'sh.inv_type    AS invoice_type', 
         'sh.invoice_date    AS invoice_date',
         'sh.final_total     AS total_amount',
         'sh.final_amount    AS net_amount',

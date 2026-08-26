@@ -1,4 +1,10 @@
-import { Injectable, NotFoundException, InternalServerErrorException, Logger, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  InternalServerErrorException,
+  Logger,
+  BadRequestException,
+} from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { BankLedgerRepository } from '../repositories/bank-ledger.repository';
@@ -10,11 +16,16 @@ export class BankLedgerService {
   constructor(
     private readonly repo: BankLedgerRepository,
     @InjectDataSource('users') private readonly usersDataSource: DataSource,
+    @InjectDataSource('inventory') private readonly inventoryDataSource: DataSource,
     @InjectDataSource() private readonly accountsDataSource: DataSource,
   ) {}
 
   private get userDbName(): string {
     return String((this.usersDataSource.options as any).database || '');
+  }
+
+  private get inventoryDbName(): string {
+    return String((this.inventoryDataSource.options as any).database || '');
   }
 
   async list() {
@@ -26,23 +37,42 @@ export class BankLedgerService {
     const result: any[] = [];
 
     for (const mapping of mappings) {
-      const bankInfoRows: any[] = await this.usersDataSource.manager.query(
-        `SELECT COALESCE(bm.bank_name, 'Unknown') AS bank_name, cbd.account_no, cbd.account_holder_name, cbd.bank_br_name
-         FROM ${this.userDbName}.company_bank_details cbd
-         LEFT JOIN ${this.userDbName}.bank_master bm ON bm.bank_key = cbd.bank_key
-         WHERE cbd.bank_key = ?
+      // bank_details is in inventory DB; bank_master is in users DB
+      const bankInfoRows: any[] = await this.inventoryDataSource.manager.query(
+        `SELECT
+           bd.account_number,
+           bd.account_holder_name,
+           bd.bank_branch_name,
+           bd.bank_key
+         FROM ${this.inventoryDbName}.bank_details bd
+         WHERE bd.bank_key = ?
+           AND (bd.active_status = 1 OR bd.active_status IS NULL)
          LIMIT 1`,
         [mapping.bankId],
       );
 
       const bankInfo = bankInfoRows.length > 0 ? bankInfoRows[0] : null;
+
+      let bankName = `Bank ${mapping.bankId}`;
+      if (bankInfo) {
+        const nameRows: any[] = await this.usersDataSource.manager.query(
+          `SELECT bank_name FROM ${this.userDbName}.bank_master
+           WHERE bank_key = ? AND (delete_flag = 0 OR delete_flag IS NULL)
+           LIMIT 1`,
+          [bankInfo.bank_key],
+        );
+        if (nameRows.length > 0) {
+          bankName = nameRows[0].bank_name;
+        }
+      }
+
       result.push({
         id: mapping.id,
         bank_id: mapping.bankId,
-        bank_name: bankInfo?.bank_name ?? `Bank ${mapping.bankId}`,
-        account_number: bankInfo?.account_no ?? '',
+        bank_name: bankName,
+        account_number: bankInfo?.account_number ?? '',
         account_holder: bankInfo?.account_holder_name ?? '',
-        branch: bankInfo?.bank_br_name ?? '',
+        branch: bankInfo?.bank_branch_name ?? '',
         ledger_account_id: mapping.ledgerAccountId,
         ledger_code: mapping.ledgerAccount?.code ?? null,
         ledger_name: mapping.ledgerAccount?.name ?? null,
@@ -78,7 +108,9 @@ export class BankLedgerService {
   }
 
   async getUnmappedBankAccounts() {
-    const mappedRows: any[] = await this.accountsDataSource.manager.query('SELECT ledger_account_id FROM bank_ledger_mapping');
+    const mappedRows: any[] = await this.accountsDataSource.manager.query(
+      'SELECT ledger_account_id FROM bank_ledger_mapping',
+    );
     const mappedLedgerIds = new Set(mappedRows.map((row) => Number(row.ledger_account_id)));
 
     const accounts: any[] = await this.accountsDataSource.manager.query(
@@ -97,32 +129,72 @@ export class BankLedgerService {
   }
 
   async getBanksWithLedger() {
-    const allBanks: any[] = await this.usersDataSource.manager.query(
-      `SELECT cbd.company_bank_details_key AS id,
-              cbd.bank_key,
-              COALESCE(bm.bank_name, 'Unknown Bank') AS bank_name,
-              cbd.swift_code,
-              cbd.account_no AS account_number,
-              cbd.account_holder_name AS account_holder,
-              cbd.bank_br_name AS branch
-         FROM ${this.userDbName}.company_bank_details cbd
-         LEFT JOIN ${this.userDbName}.bank_master bm ON bm.bank_key = cbd.bank_key
-         WHERE bm.active_status = 1 AND bm.delete_flag = 0
-         ORDER BY bm.bank_name`,
-      [],
+    // bank_details in inventory, bank_master in users
+    const allBanks = await this.inventoryDataSource.manager.query(
+      `SELECT
+        bd.bank_details_key AS id,
+        bd.bank_key,
+        bd.swift_code,
+        bd.account_number,
+        bd.account_holder_name AS account_holder,
+        bd.bank_branch_name AS branch,
+        bd.bank_currency,
+        bd.active_status
+      FROM ${this.inventoryDbName}.bank_details bd
+      WHERE (bd.active_status = 1 OR bd.active_status IS NULL)
+      ORDER BY bd.bank_key`,
     );
 
     const banks: any[] = [];
+
     for (const row of allBanks) {
-      const mapping = await this.repo.findByBankId(row.bank_key);
+      let bankName = `Bank ${row.bank_key}`;
+
+      const nameRows: any[] = await this.usersDataSource.manager.query(
+        `SELECT bank_name FROM ${this.userDbName}.bank_master
+         WHERE bank_key = ? AND (delete_flag = 0 OR delete_flag IS NULL)
+         LIMIT 1`,
+        [row.bank_key],
+      );
+      if (nameRows.length > 0) {
+        bankName = nameRows[0].bank_name;
+      }
+
+      let currency_code = '';
+      let currency_key: number | null = null;
+      const raw = row.bank_currency != null ? String(row.bank_currency).trim() : '';
+
+      if (raw) {
+        if (/^\d+$/.test(raw)) {
+          currency_key = Number(raw);
+          const cur: any[] = await this.usersDataSource.manager.query(
+            `SELECT currency_code FROM ${this.userDbName}.currency_master
+            WHERE currency_key = ?
+              AND (delete_flag = 0 OR delete_flag IS NULL)
+            LIMIT 1`,
+            [currency_key],
+          );
+          currency_code = cur[0]?.currency_code ?? '';
+        } else {
+          currency_code = raw;
+        }
+      }
+
+      const accountId = Number(row.id);
+      const mapping = await this.repo.findByBankId(accountId);
+
       banks.push({
-        bank_id: row.bank_key,
-        bank_name: row.bank_name,
+        bank_id: accountId,
+        bank_details_key: accountId,
+        bank_name: bankName,
         swift_code: row.swift_code || '',
         account_number: row.account_number || '',
         account_holder: row.account_holder || '',
         branch: row.branch || '',
-        status: 'active',
+        bank_currency: currency_code,
+        currency_code,
+        currency_key,
+        status: row.active_status ? 'active' : 'inactive',
         ledger_account_id: mapping?.ledgerAccountId ?? null,
         ledger_code: mapping?.ledgerAccount?.code ?? null,
         ledger_name: mapping?.ledgerAccount?.name ?? null,
@@ -139,7 +211,15 @@ export class BankLedgerService {
 
     try {
       for (const templateId of templateIds) {
-        await this.accountsDataSource.manager.query('UPDATE bank_slip_templates SET bank_id = ? WHERE id = ?', [bankId, templateId]);
+        await this.accountsDataSource.manager.query(
+          `INSERT INTO bank_slip_template_assignments (template_id, bank_id)
+           SELECT ?, ?
+           WHERE NOT EXISTS (
+             SELECT 1 FROM bank_slip_template_assignments
+             WHERE template_id = ? AND bank_id = ?
+           )`,
+          [templateId, bankId, templateId, bankId],
+        );
       }
       return { message: 'Slip templates assigned' };
     } catch (error) {

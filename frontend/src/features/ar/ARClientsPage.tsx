@@ -163,7 +163,7 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
   );
 
   const exportCSV = () => {
-    const headers = ['Debtor', 'Code', 'Credit Limit', 'Debit', 'Credit', 'Unallocated', 'Outstanding', 'Open Invoices', 'Aging'];
+    const headers = ['Debtor', 'Code', 'Credit Limit', 'Debit', 'Credit', 'Unallocated', 'Outstanding', 'Open Invoices'];
     const rows = sortedCustomers.map((c) => [
       c.name,
       c.code || '',
@@ -173,7 +173,6 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
       (c.unallocatedAmount || 0).toFixed(2),
       (c.totalOutstanding || 0).toFixed(2),
       c.openInvoicesCount || 0,
-      getAgingBucketLabel(c.agingStatus || '0-30'),
     ]);
 
     const csv = [headers, ...rows].map((row) => row.map((v) => `"${v}"`).join(',')).join('\n');

@@ -1,4 +1,13 @@
-import { Controller, Get, Post, Patch, Body, UsePipes, ValidationPipe, HttpCode } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Body,
+  UsePipes,
+  ValidationPipe,
+  HttpCode,
+} from '@nestjs/common';
 import { BankLedgerService } from '../services/bank-ledger.service';
 import { CreateBankMappingDto } from '../dto/create-bank-mapping.dto';
 
@@ -15,7 +24,11 @@ export class BankLedgerController {
   @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
   @HttpCode(201)
   async create(@Body() body: CreateBankMappingDto) {
-    return this.service.createOrUpdate(body.bankId, body.ledgerAccountId, body.isDefault !== undefined ? body.isDefault : true);
+    return this.service.createOrUpdate(
+      body.bankId,
+      body.ledgerAccountId,
+      body.isDefault !== undefined ? body.isDefault : true,
+    );
   }
 
   @Get('bank-accounts')

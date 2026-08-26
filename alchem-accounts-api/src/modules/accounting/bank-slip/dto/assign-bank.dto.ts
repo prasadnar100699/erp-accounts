@@ -1,8 +1,8 @@
 // dto/assign-bank.dto.ts
-import { IsOptional, IsInt } from 'class-validator';
+import { IsNotEmpty, IsInt } from 'class-validator';
 
 export class AssignBankDto {
-  @IsOptional()
+  @IsNotEmpty()
   @IsInt()
-  bank_id?: number | null;
+  bank_id: number;
 }

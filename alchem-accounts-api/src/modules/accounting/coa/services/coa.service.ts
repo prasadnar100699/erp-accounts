@@ -2,6 +2,8 @@
 import {
   Injectable,
   NotFoundException,
+  ConflictException,
+  BadRequestException,
 } from '@nestjs/common';
 
 import { CoaRepository } from '../repositories/coa.repository';
@@ -22,18 +24,59 @@ export class CoaService {
     if (dto.is_group) {
       dto.allow_posting = false;
     }
+
+    // 1. Check unique code (global)
+    const existingCode = await this.coaRepo.findByCode(dto.code.trim());
+    if (existingCode) {
+      throw new ConflictException(
+        'This code already exists. Please enter a unique code.',
+      );
+    }
+
+    // 2. Check unique name under the same parent
+    const parentId = dto.parent_id ?? null;
+    const existingName = await this.coaRepo.findByNameAndParent(
+      dto.name.trim(),
+      parentId,
+    );
+
+    if (existingName) {
+      throw new ConflictException(
+        'An account with this name already exists under the same parent. Please use a different name.',
+      );
+    }
+
     return this.coaRepo.create(dto);
   }
 
   async update(id: number, dto: UpdateCoaDto) {
     const account = await this.coaRepo.findOne(id);
-
     if (!account) {
       throw new NotFoundException('Account not found');
     }
 
-    const isGroup = dto.is_group ?? account.is_group;
+    if (account.is_locked) {
+      throw new BadRequestException(
+        'This account is locked and cannot be edited. Unlock it first.',
+      );
+    }
 
+    // Check name uniqueness under the same parent (when name is being changed)
+    if (dto.name && dto.name.trim() !== account.name) {
+      const parentId = dto.parent_id ?? account.parent_id ?? null;
+      const existingName = await this.coaRepo.findByNameAndParent(
+        dto.name.trim(),
+        parentId,
+      );
+
+      if (existingName && existingName.id !== id) {
+        throw new ConflictException(
+          'An account with this name already exists under the same parent. Please use a different name.',
+        );
+      }
+    }
+
+    const isGroup = dto.is_group ?? account.is_group;
     if (isGroup) {
       dto.allow_posting = false;
     }

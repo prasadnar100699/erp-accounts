@@ -33,7 +33,7 @@ const VouchersList: React.FC = () => {
           { title: 'Type', dataIndex: 'voucher_type' },
           { title: 'Date', dataIndex: 'date' },
           { title: 'Status', dataIndex: 'status' },
-          { title: 'Source', dataIndex: 'source' },
+          // { title: 'Source', dataIndex: 'source' },
           { title: 'Reference', dataIndex: 'reference_number' },
           { title: 'Description', dataIndex: 'description' },
           {

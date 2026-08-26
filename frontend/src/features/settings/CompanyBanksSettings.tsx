@@ -44,9 +44,14 @@ import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
   SafetyCertificateOutlined,
+  ThunderboltOutlined,
+  MinusCircleOutlined,
+  AppstoreOutlined,
+  LockOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { getApiBaseUrl } from '@/lib/apiConfig';
+import { getCompanyKey as getStoredCompanyKey } from '@/lib/company';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -59,19 +64,15 @@ interface CompanyBank {
   account_number: string;
   currency_code: string;
 
-  // Identity / contact detail fields (shown in View Details drawer)
   branch?: string;
   account_holder?: string;
   address?: string;
   ifsc?: string;
   swift_code?: string;
   iban_code?: string;
-  ad_code?: string;
-  bsr_code?: string;
   currency_key?: number;
   status?: 'active' | 'inactive' | string;
 
-  // Payment configuration fields — drive AP Payment readiness
   ledger_account_id?: number;
   ledger_name?: string;
 
@@ -89,7 +90,8 @@ interface BankSlipTemplate {
   slip_module: string;
   template_no: number;
   template_uid: string;
-  bank_id: number | null; // NOTE: this is company_bank_details_key (unique account id), NOT bank_master.bank_key
+  bank_id?: number | null; // legacy one-to-one column; ignored for assignment
+  bank_ids?: number[];
 }
 
 interface BankMaster {
@@ -111,16 +113,27 @@ interface CoaAccount {
 }
 
 const apiBase = getApiBaseUrl();
-const fi = { marginBottom: 10 } as const;
 
 const tok = () => localStorage.getItem('token') || '';
 const authHeader = () => ({ Authorization: `Bearer ${tok()}` });
 const jsonHeaders = () => ({ ...authHeader(), 'Content-Type': 'application/json' });
 
+// Every row in `inventory.bank_details` requires module_key/module_name/company_key.
+// This screen always manages banks used for AP supplier payments, so the module
+// identity is fixed here; company_key comes from the signed-in user's company context.
+const BANK_DETAILS_MODULE_KEY = 1;
+const BANK_DETAILS_MODULE_NAME = 'ACCOUNTS_PAYABLE';
+const getCompanyKey = (): number => {
+  const storedCompanyKey = getStoredCompanyKey();
+  if (storedCompanyKey != null && Number.isFinite(Number(storedCompanyKey))) {
+    return Number(storedCompanyKey);
+  }
+  const raw = localStorage.getItem('company_key') || localStorage.getItem('companyKey');
+  const parsed = raw ? Number(raw) : NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+};
+
 // ─── AP Payment readiness helpers ─────────────────────────────────────────────
-// A bank can only be used in AP Supplier Payments once it has BOTH a ledger
-// mapping and a slip template assigned. These helpers compute that status from
-// whatever the existing /banks API already returns — no backend changes.
 
 type ApReadiness = 'READY' | 'PARTIAL' | 'NOT_READY';
 
@@ -170,11 +183,6 @@ const ApStatusTag: React.FC<{ bank: CompanyBank }> = ({ bank }) => {
 
 const MISSING_CONFIG_TOOLTIP = 'AP payments cannot be created until this configuration is completed.';
 
-// ─── Friendly slip template naming ────────────────────────────────────────────
-// The API only exposes technical identifiers (e.g. "ibb_slip", "template_0002").
-// Until the backend exposes a real display name, derive a readable one on the
-// frontend: short bank-code prefixes are upper-cased, "slip" becomes
-// "Transfer Slip", everything else is title-cased.
 const formatTemplateName = (raw?: string | null): string => {
   if (!raw) return 'Unnamed Template';
   const base = raw.split('.').pop() || raw;
@@ -192,7 +200,16 @@ const formatTemplateName = (raw?: string | null): string => {
   return /slip/i.test(text) ? text : `${text} Transfer Slip`;
 };
 
-// ─── Step 3 "Payment Readiness Checklist" helper ─────────────────────────────
+const formatSlipName = (tpl: Pick<BankSlipTemplate, 'slip_module' | 'template_uid'>): string => {
+  const raw = tpl.slip_module || tpl.template_uid || '';
+  const base = raw.split(/[./]/).pop() || raw;
+  const cleaned = base.replace(/[-_]?slip$/i, '').replace(/_/g, '-');
+  if (/^template[-_]?\d+$/i.test(cleaned)) {
+    return cleaned.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+  }
+  return `${cleaned.toUpperCase()} Transfer Slip`;
+};
+
 const computeChecklist = (
   coaEnabled: boolean,
   slipEnabled: boolean,
@@ -242,21 +259,18 @@ const ChecklistRow: React.FC<{
   </div>
 );
 
-// ─── Steps config ─────────────────────────────────────────────────────────────
 const STEPS = [
   { title: 'Account Info', description: 'Bank & account details' },
   { title: 'Bank Codes', description: 'IFSC, SWIFT & more' },
   { title: 'Payment Configuration', description: 'Ledger mapping & AP readiness' },
 ];
 
-// Only step 0 has truly required fields that block Next
 const STEP_REQUIRED: Record<number, string[]> = {
-  0: ['bank_key', 'bank_br_name', 'account_no', 'account_holder_name'],
+  0: ['bank_key', 'bank_br_name', 'account_no', 'account_holder_name', 'currency_key'],
   1: [],
   2: [],
 };
 
-// ─── Reusable stepper modal shell ─────────────────────────────────────────────
 interface StepperModalProps {
   open: boolean;
   title: React.ReactNode;
@@ -310,7 +324,6 @@ const StepperModal: React.FC<StepperModalProps> = ({
       footer={<div className="px-6 pb-4 pt-2">{footer}</div>}
       destroyOnHidden
     >
-      {/* Steps header */}
       <div className="px-6 pt-5 pb-4 border-b border-slate-100 bg-slate-50">
         <Steps
           current={currentStep}
@@ -323,7 +336,6 @@ const StepperModal: React.FC<StepperModalProps> = ({
         />
       </div>
 
-      {/* Step content area */}
       <div className="px-6 py-4 min-h-[300px]">
         <div className="mb-2">
           <div className="text-base font-semibold text-slate-800">{STEPS[currentStep].title}</div>
@@ -343,6 +355,7 @@ const CompanyBanksSettings: React.FC = () => {
   const [bankMasters, setBankMasters] = useState<BankMaster[]>([]);
   const [currencies, setCurrencies] = useState<CurrencyMaster[]>([]);
   const [coaAccounts, setCoaAccounts] = useState<CoaAccount[]>([]);
+  const [coaGroups, setCoaGroups] = useState<CoaAccount[]>([]);
   const [bankLedgerMappings, setBankLedgerMappings] = useState<any[]>([]);
   const [banksWithLedger, setBanksWithLedger] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -375,6 +388,15 @@ const CompanyBanksSettings: React.FC = () => {
   // ── Delete
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
+  // ── One-click ledger creation
+  const [creatingLedgerFor, setCreatingLedgerFor] = useState<number | null>(null);
+
+  // ── Manage Slip Templates modal
+  const [showTemplatesModal, setShowTemplatesModal] = useState(false);
+  const [templateBankSelection, setTemplateBankSelection] = useState<Record<number, number | undefined>>({});
+  const [assigningTemplateId, setAssigningTemplateId] = useState<number | null>(null);
+  const [unassigningTemplateId, setUnassigningTemplateId] = useState<number | null>(null);
+
   // ── Nested modals
   const [showAddBankModal, setShowAddBankModal] = useState(false);
   const [showAddCurrencyModal, setShowAddCurrencyModal] = useState(false);
@@ -384,7 +406,7 @@ const CompanyBanksSettings: React.FC = () => {
   const [addCurrencyForm] = Form.useForm();
   const [nestedTarget, setNestedTarget] = useState<'add' | 'edit'>('add');
 
-  // ── Live watches that power the "Payment Readiness Checklist" in Step 3 ────
+  // ── Live watches
   const addLedgerAccountId = Form.useWatch('ledger_account_id', form);
   const addNewLedgerName = Form.useWatch('new_ledger_name', form);
   const addSlipTemplateIds = Form.useWatch('slip_template_ids', form);
@@ -393,9 +415,6 @@ const CompanyBanksSettings: React.FC = () => {
   const editNewLedgerName = Form.useWatch('new_ledger_name', editForm);
   const editSlipTemplateIds = Form.useWatch('slip_template_ids', editForm);
 
-  // Baseline readiness of the bank currently being edited (before any new
-  // selection is made in this session) — keeps the checklist accurate the
-  // moment the Edit dialog opens, not just after the user touches a field.
   const editBaseline = editingBank
     ? getBankReadiness(editingBank)
     : { status: 'NOT_READY' as ApReadiness, hasLedger: false, hasTemplate: false };
@@ -410,21 +429,6 @@ const CompanyBanksSettings: React.FC = () => {
     editLedgerAccountId, editNewLedgerName, editSlipTemplateIds,
     editBaseline.hasLedger, editBaseline.hasTemplate,
   );
-
-  // ── Auto-generate Ledger Code ──────────────────────────────────────────────
-
-  const autoGenerateLedgerCode = async (formInstance: any) => {
-    try {
-      const res = await fetch(`${apiBase}/accounting/coa/next-code?parent_id=5`, { headers: authHeader() });
-      if (res.ok) {
-        const data = await res.json();
-        const nextCode = data.next_code || data.code || '1120-08';
-        formInstance.setFieldValue('new_ledger_code', nextCode);
-      }
-    } catch (err) {
-      console.error('Failed to generate ledger code:', err);
-    }
-  };
 
   // ── Data loading ───────────────────────────────────────────────────────────
 
@@ -451,42 +455,35 @@ const CompanyBanksSettings: React.FC = () => {
 
   const refreshBanksWithLedger = async () => {
     try {
-      const res = await fetch(`${apiBase}/banks/with-ledger`, { headers: authHeader() });
+      const res = await fetch(`${apiBase}/banks?company_key=${getCompanyKey()}`, {
+        headers: authHeader(),
+      });
+
       if (res.ok) {
         const data = await res.json();
         const banksWithLedgerData = Array.isArray(data) ? data : [];
+
+        // Use the canonical bank + ledger response for the table.
         setBanksWithLedger(banksWithLedgerData);
+        setBanks(banksWithLedgerData);
+
         return banksWithLedgerData;
       }
     } catch (err) {
       console.error('Failed to load banks with ledger:', err);
     }
+
     setBanksWithLedger([]);
+    setBanks([]);
     return [];
   };
-
-  // ── Auto-generate code when entering 'create' mode ──────────────────────────
-  useEffect(() => {
-    if (ledgerMode === 'create' && !form.getFieldValue('new_ledger_code')) {
-      autoGenerateLedgerCode(form);
-    }
-  }, [ledgerMode]);
-
-  // ── Auto-generate code for edit form as well ──────────────────────────────
-  useEffect(() => {
-    if (editLedgerMode === 'create' && !editForm.getFieldValue('new_ledger_code')) {
-      autoGenerateLedgerCode(editForm);
-    }
-  }, [editLedgerMode]);
 
   const fetchBankSlipTemplates = async () => {
     // Canonical route — see BankSlipController in bank-slip.module
     // (@Controller() @Get('bank-slip-templates')).
-    // IMPORTANT: do NOT call `${apiBase}/bank-slip/bank-slip-templates` —
-    // that path is swallowed by the unrelated
-    // `@Controller('bank-slip') @Get(':paymentId')` route in the bank
-    // module, which tries to ParseIntPipe "bank-slip-templates" as a
-    // number and throws "Validation failed (numeric string is expected)".
+    // Do NOT call `${apiBase}/bank-slip/bank-slip-templates` — swallowed by
+    // the unrelated `@Controller('bank-slip') @Get(':paymentId')` route in
+    // the bank module.
     const res = await fetch(`${apiBase}/bank-slip-templates`, { headers: authHeader() });
     if (res.ok) {
       return res.json();
@@ -494,19 +491,41 @@ const CompanyBanksSettings: React.FC = () => {
     throw new Error('Failed to load bank slip templates');
   };
 
+  // ── Refetch just the templates list (used after assign/unassign) ─────
+  const refreshTemplates = async () => {
+    try {
+      const data = await fetchBankSlipTemplates();
+      setTemplates(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error('Failed to refresh templates:', err);
+    }
+  };
+
   useEffect(() => {
     const load = async () => {
       setLoading(true);
       try {
         const [bR, tD, mR, cR] = await Promise.all([
-          fetch(`${apiBase}/banks`, { headers: authHeader() }),
+          fetch(`${apiBase}/banks?company_key=${getCompanyKey()}`, { headers: authHeader() }),
           fetchBankSlipTemplates(),
           fetch(`${apiBase}/banks/master`, { headers: authHeader() }),
           fetch(`${apiBase}/banks/currencies`, { headers: authHeader() }),
         ]);
-        if (!bR.ok || !mR.ok || !cR.ok) throw new Error('Failed to load data');
-        const [bD, mD, cD] = await Promise.all([bR.json(), mR.json(), cR.json()]);
-        setBanks(Array.isArray(bD) ? bD : []);
+
+        if (!bR.ok || !mR.ok || !cR.ok) {
+          throw new Error('Failed to load data');
+        }
+
+        const [bD, mD, cD] = await Promise.all([
+          bR.json(),
+          mR.json(),
+          cR.json(),
+        ]);
+
+        const bankData = Array.isArray(bD) ? bD : [];
+
+        setBanks(bankData);
+        setBanksWithLedger(bankData);
         setTemplates(Array.isArray(tD) ? tD : []);
         setBankMasters(Array.isArray(mD) ? mD : []);
         setCurrencies(Array.isArray(cD) ? cD : []);
@@ -523,7 +542,24 @@ const CompanyBanksSettings: React.FC = () => {
   const loadCoaAccounts = async () => {
     setCoaLoading(true);
     try {
-      const res = await fetch(`${apiBase}/banks/bank-accounts`, { headers: authHeader() });
+      const [res, groupsRes] = await Promise.all([
+        fetch(`${apiBase}/banks/bank-accounts`, { headers: authHeader() }),
+        fetch(`${apiBase}/accounting/coa/tree`, { headers: authHeader() }),
+      ]);
+      if (groupsRes.ok) {
+        const tree = await groupsRes.json();
+        const groups: CoaAccount[] = [];
+        const collectGroups = (nodes: any[]) => {
+          nodes.forEach(node => {
+            if (node.is_group) {
+              groups.push({ id: Number(node.id), code: node.code, name: node.name });
+            }
+            if (Array.isArray(node.children)) collectGroups(node.children);
+          });
+        };
+        collectGroups(Array.isArray(tree) ? tree : []);
+        setCoaGroups(groups);
+      }
       if (res.ok) {
         const data = await res.json();
         const accounts = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
@@ -549,44 +585,76 @@ const CompanyBanksSettings: React.FC = () => {
     }
   };
 
-  const createBankLedgerMapping = async (bankId: number, ledgerAccountId: number, isDefault = true) => {
+  // ── One-click ledger auto-create ──────────────────────────────────────
+  const handleAutoCreateLedger = async (bank: CompanyBank) => {
+    setCreatingLedgerFor(bank.bank_id);
     try {
-      const res = await fetch(`${apiBase}/banks/bank-ledger-mapping`, {
+      const res = await fetch(`${apiBase}/banks/company/${bank.bank_id}/ledger/auto-create`, {
         method: 'POST',
-        headers: jsonHeaders(),
-        body: JSON.stringify({ bank_id: bankId, ledger_account_id: ledgerAccountId, is_default: isDefault }),
+        headers: authHeader(),
       });
       if (!res.ok) {
-        const payload = await res.json().catch(() => ({}));
-        throw new Error(payload.detail || 'Failed to map bank ledger');
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || err.detail || 'Failed to create ledger');
       }
-      return await res.json();
-    } catch (err) {
-      console.error('Failed to create bank ledger mapping:', err);
-      throw err;
+      const data = await res.json();
+      message.success(data.message || `Ledger created for ${bank.bank_name}`);
+      await refreshBanks();
+    } catch (err: any) {
+      message.error(err.message || 'Failed to create ledger');
+    } finally {
+      setCreatingLedgerFor(null);
     }
   };
 
-  const patchSlipTemplatesAssign = async (bankId: number, templateIds: number[]) => {
-    if (!bankId || !Array.isArray(templateIds) || templateIds.length === 0) return;
+  // ── Assign / unassign templates from the "Manage Templates" modal ────
+  const handleAssignTemplate = async (templateId: number) => {
+    const bankId = templateBankSelection[templateId];
+    if (!bankId) {
+      message.warning('Select a bank first');
+      return;
+    }
+    setAssigningTemplateId(templateId);
     try {
-      const res = await fetch(`${apiBase}/banks/slip-templates/assign`, {
-        method: 'PATCH',
-        headers: jsonHeaders(),
-        body: JSON.stringify({ bank_id: bankId, template_ids: templateIds }),
+      const res = await fetch(`${apiBase}/bank-slip-templates/${templateId}/assign-bank`, {
+        method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ bank_id: bankId }),
       });
-      if (!res.ok) {
-        const payload = await res.json().catch(() => ({}));
-        throw new Error(payload.detail || 'Failed to assign slip templates');
-      }
-      return await res.json();
-    } catch (err) {
-      console.error('Failed to assign slip templates:', err);
-      throw err;
+      if (!res.ok) throw new Error('Failed to assign template');
+      message.success('Template assigned');
+      await Promise.all([refreshTemplates(), refreshBanks()]);
+    } catch (err: any) {
+      message.error(err.message || 'Failed to assign template');
+    } finally {
+      setAssigningTemplateId(null);
     }
   };
 
-  // ── Step navigation — validates only required fields for the current step ──
+  const handleUnassignTemplate = async (templateId: number, bankId: number) => {
+    setUnassigningTemplateId(templateId);
+    try {
+      const res = await fetch(`${apiBase}/bank-slip-templates/${templateId}/assign-bank/${bankId}`, {
+        method: 'DELETE',
+        headers: jsonHeaders(),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || err.detail || 'Failed to unassign template');
+      }
+      message.success('Template unassigned');
+      await Promise.all([refreshTemplates(), refreshBanks()]);
+    } catch (err: any) {
+      message.error(err.message || 'Failed to unassign template');
+    } finally {
+      setUnassigningTemplateId(null);
+    }
+  };
+
+  const getAssignedBanks = (tpl: BankSlipTemplate) =>
+    (tpl.bank_ids ?? [])
+      .map(id => banks.find(b => Number(b.bank_id) === Number(id)))
+      .filter((bank): bank is CompanyBank => Boolean(bank));
+
+  // ── Step navigation ─────────────────────────────────────────────────────────
 
   const makeHandleNext = (
     currentStepIndex: number,
@@ -598,10 +666,77 @@ const CompanyBanksSettings: React.FC = () => {
       try {
         await formInstance.validateFields(required);
       } catch {
-        return; // inline errors shown by antd
+        return;
       }
     }
     setStep(s => s + 1);
+  };
+
+  // ── Shared: build the create/update payload exactly matching
+  // CreateCompanyBankDto / UpdateCompanyBankDto field names on the backend.
+  const buildBankPayload = (
+    v: any,
+    opts: {
+      isEdit: boolean;
+      enableCoa: boolean;
+      ledgerMode: 'assign' | 'create';
+      enableSlip: boolean;
+    },
+  ) => {
+    const currencyMeta = currencies.find(c => Number(c.currency_key) === Number(v.currency_key));
+    // bank_currency is a NOT NULL string column; the code is stored directly
+    // (list endpoints resolve numeric currency_key strings back to a code).
+    const bank_currency =
+      currencyMeta?.currency_code ??
+      (opts.isEdit && v.currency_key != null ? String(v.currency_key) : '');
+    if (!bank_currency) {
+      throw new Error('Please select a valid currency from the currency master list');
+    }
+
+    const payload: any = {
+      module_key: BANK_DETAILS_MODULE_KEY,
+      module_name: BANK_DETAILS_MODULE_NAME,
+      company_key: getCompanyKey(),
+
+      bank_branch_name: v.bank_br_name,
+      bank_address: v.address || null,
+      account_holder_name: v.account_holder_name,
+      account_number: v.account_no,
+      ifsc_code: v.ifsc || null,
+      swift_code: v.swift_code || null,
+      iban_code: v.iban_code || null,
+      bank_currency,
+      is_primary: !!v.is_primary,
+      active_status: true,
+    };
+
+    // Only send bank_key when creating — the backend ignores it on update
+    // anyway, but keeping it out of the edit payload makes the "bank can't
+    // be changed after creation" rule explicit end-to-end.
+    if (!opts.isEdit) {
+      payload.bank_key = v.bank_key;
+    }
+
+    if (opts.enableCoa) {
+      if (opts.ledgerMode === 'assign' && v.ledger_account_id) {
+        payload.ledger_account_id = v.ledger_account_id;
+      } else if (opts.ledgerMode === 'create' && v.new_ledger_name) {
+        payload.new_ledger = {
+          code: v.new_ledger_code || null,
+          name: v.new_ledger_name,
+          description: v.new_ledger_description || null,
+          parent_id: v.parent_ledger_id,
+        };
+      }
+    }
+
+    if (opts.enableSlip) {
+      // Always send the full desired set (even empty) so edits can clear
+      // an assignment, not just add to it.
+      payload.slip_template_ids = Array.isArray(v.slip_template_ids) ? v.slip_template_ids : [];
+    }
+
+    return payload;
   };
 
   // ── ADD ────────────────────────────────────────────────────────────────────
@@ -618,16 +753,15 @@ const CompanyBanksSettings: React.FC = () => {
   const handleAdd = async () => {
     const v = form.getFieldsValue(true);
 
-    // Basic validation
-    if (!v.bank_key || !v.bank_br_name || !v.account_no || !v.account_holder_name) {
-      message.error('Please complete Step 1 (Account Info)');
+    if (!v.bank_key || !v.bank_br_name || !v.account_no || !v.account_holder_name || !v.currency_key) {
+      message.error('Please complete Step 1 (Account Info) — bank, branch, account, holder, and currency are all required.');
       setAddStep(0);
       return;
     }
 
     if (enableCoa && ledgerMode === 'create') {
       try {
-        await form.validateFields(['new_ledger_name']);
+        await form.validateFields(['new_ledger_name', 'new_ledger_code']);
       } catch {
         return;
       }
@@ -636,47 +770,13 @@ const CompanyBanksSettings: React.FC = () => {
     setSubmitting(true);
 
     try {
-      // 1. Prepare bank payload with optional new_ledger & ledger_account_id
-      const bankPayload: any = {
-        bank_key: v.bank_key,
-        bank_name: bankMasters.find(b => b.bank_key === v.bank_key)?.bank_name || '',
-        bank_br_name: v.bank_br_name,
-        account_no: v.account_no,
-        account_holder_name: v.account_holder_name,
-        address: v.address || null,
-        ifsc: v.ifsc || null,
-        swift_code: v.swift_code || null,
-        ad_code: v.ad_code || null,
-        bsr_code: v.bsr_code || null,
-        iban_code: v.iban_code || null,
-        currency_key: v.currency_key ? Number(v.currency_key) : null,
-      };
+      const bankPayload = buildBankPayload(v, {
+        isEdit: false,
+        enableCoa,
+        ledgerMode,
+        enableSlip,
+      });
 
-      // CRITICAL FIX: Pass ledger data DIRECTLY to backend instead of separate COA call
-      // This allows the backend to:
-      // 1. Create the ledger with parent's account type (not hardcoded Asset)
-      // 2. Automatically create the bank-ledger mapping
-      if (enableCoa) {
-        if (ledgerMode === 'assign' && v.ledger_account_id) {
-          // Assign existing ledger
-          bankPayload.ledger_account_id = v.ledger_account_id;
-        }
-        else if (ledgerMode === 'create' && v.new_ledger_name) {
-          // Request backend to create new ledger with mapping
-          bankPayload.new_ledger = {
-            code: v.new_ledger_code || null,
-            name: v.new_ledger_name,
-            description: v.new_ledger_description || null,
-          };
-        }
-      }
-
-      // Add slip template IDs if provided
-      if (enableSlip && v.slip_template_ids?.length > 0) {
-        bankPayload.slip_template_ids = v.slip_template_ids;
-      }
-
-      // Create Company Bank (with ledger creation and mapping all handled by backend)
       const bankRes = await fetch(`${apiBase}/banks/company`, {
         method: 'POST',
         headers: jsonHeaders(),
@@ -685,26 +785,18 @@ const CompanyBanksSettings: React.FC = () => {
 
       if (!bankRes.ok) {
         const errData = await bankRes.json().catch(() => ({}));
-        throw new Error(errData.detail || 'Failed to create bank account');
+        throw new Error(errData.detail || errData.message || 'Failed to create bank account');
       }
 
       const createdBank = await bankRes.json();
-      const bankId = createdBank.company_bank_details_key || createdBank.bank_key || createdBank.id;
-      const ledgerAccountId = createdBank.ledger_account_id;
+      const bankId = createdBank.bank_details_key || createdBank.bank_key || createdBank.bank_id;
 
       if (!bankId) {
         throw new Error('Failed to get bank ID from response');
       }
 
-      // Log result
-      console.log('✅ Bank created:', {
-        bankId,
-        ledgerAccountId,
-        bankName: createdBank.bank_name,
-      });
-
       message.success('Bank account created successfully with ledger mapping and slip templates!');
-      await refreshBanks();
+      await Promise.all([refreshBanks(), refreshTemplates()]);
       setShowAddModal(false);
       form.resetFields();
 
@@ -717,25 +809,68 @@ const CompanyBanksSettings: React.FC = () => {
 
   // ── EDIT ───────────────────────────────────────────────────────────────────
 
-  const handleOpenEdit = (bank: CompanyBank) => {
+  const handleOpenEdit = async (bank: CompanyBank) => {
     setEditingBank(bank);
     setEditStep(0);
     setEditEnableCoa(true);
     setEditEnableSlip(true);
     editForm.resetFields();
+
+    const resolvedBankKey =
+      bank.bank_key != null ? Number(bank.bank_key) : Number((bank as any).bank_id);
+
+    const rawCurrency = String(
+      bank.currency_code || (bank as any).bank_currency || '',
+    ).trim();
+    let currencyMaster = currencies;
+    const hasNumericCurrency = /^\d+$/.test(rawCurrency);
+    const numericCurrencyKey = hasNumericCurrency ? Number(rawCurrency) : NaN;
+    if (
+      currencyMaster.length === 0 ||
+      (hasNumericCurrency && !currencyMaster.some(c => Number(c.currency_key) === numericCurrencyKey))
+    ) {
+      try {
+        const currencyResponse = await fetch(`${apiBase}/banks/currencies`, { headers: authHeader() });
+        if (currencyResponse.ok) {
+          const currencyData = await currencyResponse.json();
+          currencyMaster = Array.isArray(currencyData)
+            ? currencyData.map(c => ({ ...c, currency_key: Number(c.currency_key) }))
+            : currencyMaster;
+          setCurrencies(currencyMaster);
+        }
+      } catch (err) {
+        console.error('Failed to refresh currencies for bank edit:', err);
+      }
+    }
+
+    const resolvedCurrencyKey =
+      bank.currency_key != null && !Number.isNaN(Number(bank.currency_key))
+        ? Number(bank.currency_key)
+        : /^\d+$/.test(rawCurrency)
+          ? Number(rawCurrency)
+          : currencyMaster.find(
+              c => c.currency_code?.toUpperCase() === rawCurrency.toUpperCase(),
+            )?.currency_key;
+
     editForm.setFieldsValue({
-      bank_key: bank.bank_key,
+      bank_key: resolvedBankKey,
       bank_br_name: bank.branch,
       account_no: bank.account_number,
       account_holder_name: bank.account_holder,
-      address: bank.address,
+      address: bank.address ?? (bank as any).bank_address,
       ifsc: bank.ifsc,
       swift_code: bank.swift_code,
       iban_code: bank.iban_code,
-      ad_code: bank.ad_code,
-      bsr_code: bank.bsr_code,
-      currency_key: bank.currency_key,
+      currency_key: resolvedCurrencyKey,
+      ledger_account_id: bank.ledger_account_id,
+      slip_template_ids: templates
+        .filter(
+          (t) =>
+            (t.bank_ids ?? []).some(id => Number(id) === Number(bank.bank_id)),
+        )
+        .map((t) => t.id),
     });
+
     loadCoaAccounts();
     setShowEditModal(true);
   };
@@ -744,52 +879,33 @@ const CompanyBanksSettings: React.FC = () => {
     if (!editingBank) return;
     const v = editForm.getFieldsValue(true);
 
-    if (!v.bank_key || !v.bank_br_name || !v.account_no || !v.account_holder_name) {
+    if (!v.bank_br_name || !v.account_no || !v.account_holder_name || !v.currency_key) {
       message.error('Required fields are missing. Please go back to Step 1 and complete them.');
       setEditStep(0);
       return;
     }
 
     if (editEnableCoa && editLedgerMode === 'create') {
-      try { await editForm.validateFields(['new_ledger_code', 'new_ledger_name']); } catch { return; }
+      try { await editForm.validateFields(['new_ledger_name', 'new_ledger_code']); } catch { return; }
     }
 
     setEditSubmitting(true);
     try {
-      const payload: any = {
-        bank_key: v.bank_key,
-        bank_name: bankMasters.find(b => b.bank_key === v.bank_key)?.bank_name || editingBank.bank_name,
-        bank_br_name: v.bank_br_name,
-        account_no: v.account_no,
-        account_holder_name: v.account_holder_name,
-        address: v.address || null,
-        ifsc: v.ifsc || null,
-        swift_code: v.swift_code || null,
-        ad_code: v.ad_code || null,
-        bsr_code: v.bsr_code || null,
-        iban_code: v.iban_code || null,
-        currency_key: v.currency_key || null,
-        slip_template_ids: editEnableSlip ? (v.slip_template_ids || []) : [],
-      };
-
-      if (editEnableCoa) {
-        if (editLedgerMode === 'assign') {
-          payload.ledger_account_id = v.ledger_account_id || null;
-        } else {
-          payload.new_ledger = {
-            code: v.new_ledger_code,
-            name: v.new_ledger_name,
-            description: v.new_ledger_description || null,
-          };
-        }
-      }
+      // bank_key is intentionally excluded here — the "Bank" field is locked
+      // (disabled) once an account exists, and the backend ignores it anyway.
+      const payload = buildBankPayload(v, {
+        isEdit: true,
+        enableCoa: editEnableCoa,
+        ledgerMode: editLedgerMode,
+        enableSlip: editEnableSlip,
+      });
 
       const res = await fetch(`${apiBase}/banks/company/${editingBank.bank_id}`, {
         method: 'PUT', headers: jsonHeaders(), body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error((await res.json()).detail || 'Failed to update bank');
       message.success('Bank updated successfully!');
-      await refreshBanks();
+      await Promise.all([refreshBanks(), refreshTemplates()]);
       setShowEditModal(false);
       setEditingBank(null);
       editForm.resetFields();
@@ -822,7 +938,7 @@ const CompanyBanksSettings: React.FC = () => {
       });
       if (!res.ok && res.status !== 204) throw new Error((await res.json()).detail || 'Failed to delete');
       message.success(`"${bank.bank_name}" deleted successfully`);
-      await refreshBanks();
+      await Promise.all([refreshBanks(), refreshTemplates()]);
     } catch (err: any) {
       message.error(err.message || 'Failed to delete bank');
     } finally { setDeletingId(null); }
@@ -838,7 +954,7 @@ const CompanyBanksSettings: React.FC = () => {
       if (!res.ok) throw new Error('Failed to add bank');
       const data = await res.json();
       setBankMasters(prev => [...prev, data]);
-      (nestedTarget === 'edit' ? editForm : form).setFieldsValue({ bank_key: data.bank_key });
+      form.setFieldsValue({ bank_key: data.bank_key });
       message.success('Bank added to master!');
       addBankForm.resetFields();
       setShowAddBankModal(false);
@@ -869,21 +985,22 @@ const CompanyBanksSettings: React.FC = () => {
     } finally { setAddingCurrency(false); }
   };
 
-  const openPreview = (module: string) => {
-    const code = module.split('.').pop()?.replace('_slip', '').toUpperCase() || 'BCB';
-    window.open(`${apiBase}/banks/slip/pdf?bank=${code}&empty_template=true`, '_blank');
+  const openPreview = (templateUidOrModule: string) => {
+    const key = (templateUidOrModule || '').trim();
+    // Prefer template_uid so factory legacy map works: template_0001 → BCB
+    const url =
+      `${apiBase}/bank-slip/slip/pdf` +
+      `?template_uid=${encodeURIComponent(key)}` +
+      `&empty_template=true`;
+    window.open(url, '_blank');
   };
 
-  const openDemoSlip = () => {
-    window.open(`${apiBase}/banks/slip/demo`, '_blank');
-  };
-
-  const bankPopupRender = (target: 'add' | 'edit') => (menu: React.ReactNode) => (
+  const bankPopupRender = (menu: React.ReactNode) => (
     <>
       {menu}
       <Divider style={{ margin: '4px 0' }} />
       <Button type="text" icon={<PlusOutlined />} size="small" className="w-full text-left"
-        onClick={() => { setNestedTarget(target); setShowAddBankModal(true); }}>
+        onClick={() => { setNestedTarget('add'); setShowAddBankModal(true); }}>
         Add new bank
       </Button>
     </>
@@ -916,20 +1033,47 @@ const CompanyBanksSettings: React.FC = () => {
       render: (v?: string) => <span className="font-mono text-xs text-gray-600">{v || '—'}</span>,
     },
     {
-      title: 'Currency', dataIndex: 'currency_code', key: 'currency_code', width: 90,
-      render: (v?: string) => v ? <Tag color="blue">{v}</Tag> : <span className="text-gray-400">—</span>,
+      title: 'Currency',
+      key: 'currency',
+      width: 90,
+      render: (_: unknown, r: CompanyBank) => {
+        const code =
+          r.currency_code ||
+          (r as any).bank_currency ||
+          currencies.find((c) => c.currency_key === r.currency_key)?.currency_code ||
+          '';
+        // Never show a numeric key
+        if (!code || /^\d+$/.test(String(code).trim())) {
+          return <span className="text-gray-400">—</span>;
+        }
+        return <Tag color="blue">{code}</Tag>;
+      },
     },
     {
-      title: 'Ledger Mapping', key: 'ledger_mapping', width: 200,
+      title: 'Ledger Mapping', key: 'ledger_mapping', width: 220,
       render: (_, record) => {
         const { hasLedger } = getBankReadiness(record);
         if (hasLedger) {
           return <span className="text-sm text-slate-700">{record.ledger_name || 'Mapped'}</span>;
         }
         return (
-          <Tooltip title={MISSING_CONFIG_TOOLTIP}>
-            <Tag color="error" style={{ cursor: 'help' }}>Ledger Mapping Missing</Tag>
-          </Tooltip>
+          <Space size={6}>
+            <Tooltip title={MISSING_CONFIG_TOOLTIP}>
+              <Tag color="error" style={{ cursor: 'help' }}>Ledger Missing</Tag>
+            </Tooltip>
+            <Tooltip title="Create a new ledger under 1120 - Bank Accounts and map it to this bank in one click">
+              <Button
+                size="small"
+                type="primary"
+                ghost
+                icon={<ThunderboltOutlined />}
+                loading={creatingLedgerFor === record.bank_id}
+                onClick={() => handleAutoCreateLedger(record)}
+              >
+                Create Ledger
+              </Button>
+            </Tooltip>
+          </Space>
         );
       },
     },
@@ -994,62 +1138,116 @@ const CompanyBanksSettings: React.FC = () => {
 
   // ── Shared step content renderers ──────────────────────────────────────────
 
-  const renderStep0 = (formInstance: any, target: 'add' | 'edit') => (
-    <Form form={formInstance} layout="vertical" requiredMark="optional" size="small">
-      <Row gutter={16}>
-        <Col span={12}>
-          <Form.Item label={<span>Bank <span style={{color: 'red'}}>*</span></span>} name="bank_key" rules={[{ required: true, message: 'Please select a bank' }]}>
-            <Select placeholder="— Select Bank —" showSearch optionFilterProp="label"
-              popupRender={bankPopupRender(target)}>
-              {bankMasters.map(b => (
-                <Option key={b.bank_key} value={b.bank_key} label={b.bank_name}>{b.bank_name}</Option>
-              ))}
-            </Select>
-          </Form.Item>
-        </Col>
-        <Col span={12}>
-          <Form.Item label={<span>Branch Name <span style={{color: 'red'}}>*</span></span>} name="bank_br_name" rules={[{ required: true, message: 'Branch name is required' }]}>
-            <Input placeholder="e.g. Main Branch" />
-          </Form.Item>
-        </Col>
-      </Row>
-      <Row gutter={16}>
-        <Col span={12}>
-          <Form.Item label={<span>Account Number <span style={{color: 'red'}}>*</span></span>} name="account_no" rules={[{ required: true, message: 'Account number is required' }]}>
-            <Input placeholder="0000000000" />
-          </Form.Item>
-        </Col>
-        <Col span={12}>
-          <Form.Item label={<span>Beneficiary Name <span style={{color: 'red'}}>*</span></span>} name="account_holder_name" rules={[{ required: true, message: 'Beneficiary name is required' }]}>
-            <Input placeholder="Name as on account" />
-          </Form.Item>
-        </Col>
-      </Row>
-      <Row gutter={16}>
-        <Col span={10}>
-          <Form.Item label="Currency" name="currency_key">
-            <Select placeholder="— Currency —" showSearch optionFilterProp="label" allowClear
-              popupRender={currencyPopupRender(target)}>
-              {currencies.map(c => (
-                <Option key={c.currency_key} value={c.currency_key}
-                  label={`${c.currency_name} (${c.currency_code})`}>
-                  <span className="font-medium">{c.currency_code}</span>
-                  <Text type="secondary" className="ml-2 text-xs">
-                    {c.currency_name}{c.symbol ? ` (${c.symbol})` : ''}
-                  </Text>
-                </Option>
-              ))}
-            </Select>
-          </Form.Item>
-        </Col>
-        <Col span={14}>
-          <Form.Item label="Bank Address" name="address">
-            <Input placeholder="Street, City, State" />
-          </Form.Item>
-        </Col>
-      </Row>
-    </Form>
-  );
+  const renderStep0 = (formInstance: any, target: 'add' | 'edit') => {
+    const isEdit = target === 'edit';
+    const editCurrencyKey = isEdit ? Number(formInstance.getFieldValue('currency_key')) : NaN;
+    const editCurrency = currencies.find(c => Number(c.currency_key) === editCurrencyKey);
+    const rawEditCurrency = String(
+      editingBank?.currency_code || (editingBank as any)?.bank_currency || '',
+    ).trim();
+    const editCurrencyCode = editCurrency?.currency_code || (
+      rawEditCurrency && !/^\d+$/.test(rawEditCurrency)
+        ? rawEditCurrency
+        : undefined
+    );
+    return (
+      <Form form={formInstance} layout="vertical" requiredMark="optional" size="small">
+        <Row gutter={16}>
+          <Col span={12}>
+            <Form.Item
+              label={
+                <span>
+                  Bank <span style={{ color: 'red' }}>*</span>
+                  {isEdit && (
+                    <Tooltip title="The bank can't be changed once an account has been created. Delete this account and create a new one to switch banks.">
+                      <LockOutlined className="ml-1.5 text-slate-400" style={{ fontSize: 11 }} />
+                    </Tooltip>
+                  )}
+                </span>
+              }
+              name="bank_key"
+              rules={[{ required: true, message: 'Please select a bank' }]}
+            >
+              <Select
+                placeholder="— Select Bank —"
+                showSearch
+                optionFilterProp="label"
+                disabled={isEdit}
+                popupRender={isEdit ? undefined : bankPopupRender}
+              >
+                {bankMasters.map(b => (
+                  <Option key={b.bank_key} value={b.bank_key} label={b.bank_name}>{b.bank_name}</Option>
+                ))}
+              </Select>
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item label={<span>Branch Name <span style={{color: 'red'}}>*</span></span>} name="bank_br_name" rules={[{ required: true, message: 'Branch name is required' }]}>
+              <Input placeholder="e.g. Main Branch" />
+            </Form.Item>
+          </Col>
+        </Row>
+        <Row gutter={16}>
+          <Col span={12}>
+            <Form.Item label={<span>Account Number <span style={{color: 'red'}}>*</span></span>} name="account_no" rules={[{ required: true, message: 'Account number is required' }]}>
+              <Input placeholder="0000000000" />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item label={<span>Beneficiary Name <span style={{color: 'red'}}>*</span></span>} name="account_holder_name" rules={[{ required: true, message: 'Beneficiary name is required' }]}>
+              <Input placeholder="Name as on account" />
+            </Form.Item>
+          </Col>
+        </Row>
+        <Row gutter={16}>
+          <Col span={10}>
+            <Form.Item
+              label={<span>Currency <span style={{ color: 'red' }}>*</span></span>}
+              name="currency_key"
+              rules={[{ required: true, message: 'Currency is required' }]}
+            >
+              <Select
+                placeholder="— Currency —"
+                showSearch
+                optionFilterProp="label"
+                allowClear
+                labelRender={({ value }) =>
+                  currencies.find(c => Number(c.currency_key) === Number(value))?.currency_code ||
+                  editCurrencyCode ||
+                  '— Currency —'
+                }
+                popupRender={currencyPopupRender(target)}>
+                {isEdit && Number.isFinite(editCurrencyKey) && !editCurrency && editCurrencyCode && (
+                  <Option
+                    key={`current-${editCurrencyKey}`}
+                    value={editCurrencyKey}
+                    label={`${editCurrencyCode} (current)`}
+                  >
+                    <span className="font-medium">{editCurrencyCode}</span>
+                    <Text type="secondary" className="ml-2 text-xs">Current currency</Text>
+                  </Option>
+                )}
+                {currencies.map(c => (
+                  <Option key={c.currency_key} value={Number(c.currency_key)}
+                    label={`${c.currency_code} ${c.currency_name}`}>
+                    <span className="font-medium">{c.currency_code}</span>
+                    <Text type="secondary" className="ml-2 text-xs">
+                      {c.currency_name}{c.symbol ? ` (${c.symbol})` : ''}
+                    </Text>
+                  </Option>
+                ))}
+              </Select>
+            </Form.Item>
+          </Col>
+          <Col span={14}>
+            <Form.Item label="Bank Address" name="address">
+              <Input placeholder="Street, City, State" />
+            </Form.Item>
+          </Col>
+        </Row>
+      </Form>
+    );
+  };
 
   const renderStep1 = (formInstance: any) => (
     <Form form={formInstance} layout="vertical" requiredMark="optional" size="small">
@@ -1074,18 +1272,6 @@ const CompanyBanksSettings: React.FC = () => {
             <Input placeholder="e.g. GB29NWBK60161331926819" className="font-mono" />
           </Form.Item>
         </Col>
-        <Col span={12}>
-          <Form.Item label={<span>AD Code <span className="text-xs text-slate-400">(Export/Import)</span></span>} name="ad_code">
-            <Input placeholder="e.g. 0510021" className="font-mono" />
-          </Form.Item>
-        </Col>
-      </Row>
-      <Row gutter={16}>
-        <Col span={12}>
-          <Form.Item label={<span>BSR Code <span className="text-xs text-slate-400">(Tax deduction)</span></span>} name="bsr_code">
-            <Input placeholder="e.g. 0510021" className="font-mono" />
-          </Form.Item>
-        </Col>
       </Row>
     </Form>
   );
@@ -1098,7 +1284,6 @@ const CompanyBanksSettings: React.FC = () => {
     checklist: { ledgerDone: boolean; slipDone: boolean; ready: boolean },
   ) => (
     <>
-      {/* Payment Readiness Checklist — updates live as selections are made */}
       <Card size="small" className="mb-4" styles={{ body: { padding: '12px 16px', background: '#f8fafc' } }}>
         <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2.5">
           <SafetyCertificateOutlined />
@@ -1113,7 +1298,6 @@ const CompanyBanksSettings: React.FC = () => {
       </Card>
 
       <Row gutter={16} align="stretch">
-        {/* LEFT: Bank Ledger Mapping */}
         <Col xs={24} md={14}>
           <div className="border border-slate-200 rounded-lg overflow-hidden h-full flex flex-col">
             <div className="bg-slate-50 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between flex-shrink-0">
@@ -1127,19 +1311,20 @@ const CompanyBanksSettings: React.FC = () => {
             <div className="p-4 flex-1">
               <div className="text-xs text-slate-500 mb-3">
                 Every payment bank must be linked to a Bank Account ledger under Chart of Accounts.
+                If a ledger already exists for this bank, just assign it — otherwise create a new one below.
               </div>
               {coaEnabled ? (
                 <div className="space-y-3">
-                  {hasExistingLedgers && (
-                    <Select size="small" value={lMode}
-                      onChange={(v: 'assign' | 'create') => setLMode(v)} style={{ width: '100%' }}>
-                      <Option value="assign">Assign Existing Ledger</Option>
-                      <Option value="create">Create New Ledger Account</Option>
-                    </Select>
-                  )}
+                  <Select size="small" value={lMode}
+                    onChange={(v: 'assign' | 'create') => setLMode(v)} style={{ width: '100%' }}>
+                    <Option value="assign" disabled={!hasExistingLedgers}>
+                      Assign Existing Ledger{!hasExistingLedgers ? ' (none available)' : ''}
+                    </Option>
+                    <Option value="create">Create New Ledger Account</Option>
+                  </Select>
                   {coaLoading ? (
                     <div className="flex justify-center py-6"><Spin /></div>
-                  ) : lMode === 'assign' && hasExistingLedgers ? (
+                  ) : lMode === 'assign' ? (
                     <Form form={formInstance} component={false} layout="vertical" size="small">
                       <Form.Item name="ledger_account_id"
                         rules={[{ required: true, message: 'Please select a ledger account' }]}
@@ -1161,27 +1346,41 @@ const CompanyBanksSettings: React.FC = () => {
                           description="Create a new ledger under the 1120 - Bank Accounts group."
                           style={{ padding: '6px 12px', fontSize: '12px' }} />
                       )}
-                      <div className="flex items-center gap-2 text-xs text-slate-600 bg-white border border-slate-200 rounded px-2.5 py-1.5">
-                        <span className="text-slate-400">Parent Group:</span>
-                        <Tag color="default" style={{ marginInlineEnd: 0 }}>1120 - Bank Accounts</Tag>
-                        <Tag style={{ fontSize: 10 }}>Read-only</Tag>
-                      </div>
                       <Form form={formInstance} layout="vertical" component={false} size="small">
                         <Row gutter={10}>
-                          <Col span={9}>
-                            <Form.Item label={<span>Ledger Code <span style={{color: 'red'}}>*</span></span>} name="new_ledger_code"
-                              rules={[{ required: true, message: 'Required' }]} style={{ marginBottom: 8 }}>
-                              <Input placeholder="e.g. 1120-08" className="font-mono" maxLength={10}
-                                disabled
-                                onFocus={() => {
-                                  if (!formInstance.getFieldValue('new_ledger_code')) {
-                                    autoGenerateLedgerCode(formInstance);
-                                  }
-                                }}
-                                title="Auto-generated code - non-editable" />
+                          <Col span={8}>
+                            <Form.Item
+                              label={<span>Parent Group <span style={{ color: 'red' }}>*</span></span>}
+                              name="parent_ledger_id"
+                              rules={[{ required: true, message: 'Parent group is required' }]}
+                              style={{ marginBottom: 8 }}
+                            >
+                              <Select placeholder="Select group" showSearch optionFilterProp="label">
+                                {coaGroups.map(group => (
+                                  <Option key={group.id} value={group.id} label={`${group.code} - ${group.name}`}>
+                                    <span className="font-mono text-blue-600">{group.code}</span>{' — '}{group.name}
+                                  </Option>
+                                ))}
+                              </Select>
                             </Form.Item>
                           </Col>
-                          <Col span={15}>
+                          <Col span={7}>
+                            <Form.Item
+                              label={<span>Ledger Code <span style={{ color: 'red' }}>*</span></span>}
+                              name="new_ledger_code"
+                              rules={[
+                                { required: true, message: 'Ledger code is required' },
+                                {
+                                  pattern: /^[A-Za-z0-9._-]+$/,
+                                  message: 'Use letters, numbers, dot, underscore or hyphen',
+                                },
+                              ]}
+                              style={{ marginBottom: 8 }}
+                            >
+                              <Input placeholder="e.g. 1120-08" className="font-mono" maxLength={20} />
+                            </Form.Item>
+                          </Col>
+                          <Col span={9}>
                             <Form.Item label={<span>Ledger Name <span style={{color: 'red'}}>*</span></span>} name="new_ledger_name"
                               rules={[{ required: true, message: 'Required' }]} style={{ marginBottom: 8 }}>
                               <Input placeholder="e.g. HDFC (suffix 'Bank' auto-added on blur if needed)"
@@ -1211,7 +1410,6 @@ const CompanyBanksSettings: React.FC = () => {
           </div>
         </Col>
 
-        {/* RIGHT: Slip Template Assignment */}
         <Col xs={24} md={10}>
           <div className="border border-slate-200 rounded-lg overflow-hidden h-full flex flex-col">
             <div className="bg-slate-50 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between flex-shrink-0">
@@ -1232,18 +1430,17 @@ const CompanyBanksSettings: React.FC = () => {
                         <Checkbox.Group className="w-full">
                           <div className="space-y-1.5">
                             {templates.map(tpl => {
-                              // templates[].bank_id stores company_bank_details_key (the unique
-                              // company bank account id), NOT bank_master.bank_key — so match
-                              // against banks[].bank_id only.
-                              const assignedBank = banks.find(b => b.bank_id === tpl.bank_id);
+                              const assignedBanks = getAssignedBanks(tpl);
                               return (
                                 <div key={tpl.id}
                                   className="flex items-center justify-between bg-white border border-gray-200 rounded px-2.5 py-1.5 hover:border-blue-300 transition-colors">
                                   <Checkbox value={tpl.id}>
                                     <div className="flex flex-col leading-tight">
-                                      <span className="text-xs font-medium">{formatTemplateName(tpl.template_uid || tpl.slip_module)}</span>
-                                      {assignedBank ? (
-                                        <span className="text-[10px] text-slate-400">Assigned to: {assignedBank.bank_name}</span>
+                                      <span className="text-xs font-medium">{formatSlipName(tpl)}</span>
+                                      {assignedBanks.length > 0 ? (
+                                        <span className="text-[10px] text-slate-400">
+                                          Assigned to: {assignedBanks.map(bank => bank.bank_name).join(', ')}
+                                        </span>
                                       ) : (
                                         <Tag color="orange" style={{ fontSize: 10, padding: '0 4px', marginTop: 2, width: 'fit-content' }}>
                                           Unassigned
@@ -1252,7 +1449,7 @@ const CompanyBanksSettings: React.FC = () => {
                                     </div>
                                   </Checkbox>
                                   <Button type="text" size="small" icon={<EyeOutlined style={{ fontSize: 11 }} />}
-                                    onClick={e => { e.stopPropagation(); openPreview(tpl.slip_module); }} />
+                                    onClick={e => { e.stopPropagation(); openPreview(tpl.template_uid || tpl.slip_module); }} />
                                 </div>
                               );
                             })}
@@ -1271,7 +1468,7 @@ const CompanyBanksSettings: React.FC = () => {
     </>
   );
 
-  // ── Configuration overview stats (drives Section 3 summary card) ───────────
+  // ── Configuration overview stats ────────────────────────────────────────────
   const totalBanks = banks.length;
   const readyCount = banks.filter(b => getBankReadiness(b).status === 'READY').length;
   const missingLedgerCount = banks.filter(b => !getBankReadiness(b).hasLedger).length;
@@ -1299,9 +1496,14 @@ const CompanyBanksSettings: React.FC = () => {
             Set up ledger mapping and slip templates so banks are ready for AP Supplier Payments.
           </Text>
         </div>
-        <Button type="primary" icon={<PlusOutlined />} onClick={handleOpenAdd}>
-          Add Bank Account
-        </Button>
+        <Space>
+          <Button icon={<AppstoreOutlined />} onClick={() => setShowTemplatesModal(true)}>
+            Manage Slip Templates
+          </Button>
+          <Button type="primary" icon={<PlusOutlined />} onClick={handleOpenAdd}>
+            Add Bank Account
+          </Button>
+        </Space>
       </div>
 
       {/* Content */}
@@ -1322,7 +1524,6 @@ const CompanyBanksSettings: React.FC = () => {
         </div>
       ) : (
         <div className="flex flex-col flex-1 overflow-hidden p-4 gap-4">
-          {/* Payment Configuration Overview */}
           <Card size="small" title={<span className="font-semibold text-sm">Payment Configuration Overview</span>}>
             <Row gutter={16}>
               <Col xs={12} md={6}>
@@ -1345,10 +1546,10 @@ const CompanyBanksSettings: React.FC = () => {
               <Table
                 columns={columns}
                 dataSource={banks}
-                rowKey="bank_id"
+                rowKey={(r) => String((r as any).bank_details_key ?? r.bank_id)}
                 size="small"
                 pagination={{ pageSize: 15, showSizeChanger: true, showTotal: (t) => `${t} banks` }}
-                scroll={{ x: 1100, y: 'calc(100vh - 340px)' }}
+                scroll={{ x: 1150, y: 'calc(100vh - 340px)' }}
                 rowClassName={(r) => r.status !== 'active' ? 'opacity-50' : ''}
                 locale={{ emptyText: <Empty description="No bank accounts added yet." /> }}
               />
@@ -1369,13 +1570,27 @@ const CompanyBanksSettings: React.FC = () => {
                       <div key={bank.bank_id} className="p-3">
                         <div className="text-sm font-semibold text-slate-800 mb-1.5">{bank.bank_name}</div>
                         <div className="space-y-1 text-xs">
-                          <div className="flex items-center gap-1.5">
-                            {hasLedger
-                              ? <CheckCircleOutlined className="text-green-500" />
-                              : <CloseCircleOutlined className="text-red-500" />}
-                            <span className={hasLedger ? 'text-slate-600' : 'text-red-600'}>
-                              {hasLedger ? 'Ledger Mapped' : 'Ledger Mapping Missing'}
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="flex items-center gap-1.5">
+                              {hasLedger
+                                ? <CheckCircleOutlined className="text-green-500" />
+                                : <CloseCircleOutlined className="text-red-500" />}
+                              <span className={hasLedger ? 'text-slate-600' : 'text-red-600'}>
+                                {hasLedger ? 'Ledger Mapped' : 'Ledger Missing'}
+                              </span>
                             </span>
+                            {!hasLedger && (
+                              <Button
+                                size="small"
+                                type="link"
+                                style={{ padding: 0, height: 'auto', fontSize: 11 }}
+                                icon={<ThunderboltOutlined />}
+                                loading={creatingLedgerFor === bank.bank_id}
+                                onClick={() => handleAutoCreateLedger(bank)}
+                              >
+                                Create
+                              </Button>
+                            )}
                           </div>
                           <div className="flex items-center gap-1.5">
                             {hasTemplate
@@ -1493,7 +1708,15 @@ const CompanyBanksSettings: React.FC = () => {
                 <Descriptions.Item label="Account Holder">{viewBank.account_holder || '—'}</Descriptions.Item>
                 <Descriptions.Item label="Address">{viewBank.address || '—'}</Descriptions.Item>
                 <Descriptions.Item label="Currency">
-                  {viewBank.currency_code ? <Tag color="blue">{viewBank.currency_code}</Tag> : '—'}
+                  {(() => {
+                    const code =
+                      viewBank.currency_code ||
+                      (viewBank as any).bank_currency ||
+                      currencies.find((c) => c.currency_key === viewBank.currency_key)?.currency_code;
+                    return code && !/^\d+$/.test(String(code))
+                      ? <Tag color="blue">{code}</Tag>
+                      : '—';
+                  })()}
                 </Descriptions.Item>
               </Descriptions>
 
@@ -1505,9 +1728,21 @@ const CompanyBanksSettings: React.FC = () => {
                   labelStyle={{ width: 140, fontWeight: 500, color: '#64748b', fontSize: 12 }}
                   contentStyle={{ fontSize: 13 }}>
                   <Descriptions.Item label="Ledger Mapping">
-                    {hasLedger
-                      ? (viewBank.ledger_name || 'Mapped')
-                      : <Tag color="error">Not Mapped</Tag>}
+                    {hasLedger ? (
+                      viewBank.ledger_name || 'Mapped'
+                    ) : (
+                      <Space>
+                        <Tag color="error">Not Mapped</Tag>
+                        <Button
+                          size="small"
+                          icon={<ThunderboltOutlined />}
+                          loading={creatingLedgerFor === viewBank.bank_id}
+                          onClick={() => handleAutoCreateLedger(viewBank)}
+                        >
+                          Create Ledger
+                        </Button>
+                      </Space>
+                    )}
                   </Descriptions.Item>
                   <Descriptions.Item label="Slip Template">
                     {hasTemplate
@@ -1528,15 +1763,13 @@ const CompanyBanksSettings: React.FC = () => {
                   <Descriptions.Item label="IFSC">{viewBank.ifsc || '—'}</Descriptions.Item>
                   <Descriptions.Item label="SWIFT">{viewBank.swift_code || '—'}</Descriptions.Item>
                   <Descriptions.Item label="IBAN">{viewBank.iban_code || '—'}</Descriptions.Item>
-                  <Descriptions.Item label="AD Code">{viewBank.ad_code || '—'}</Descriptions.Item>
-                  <Descriptions.Item label="BSR">{viewBank.bsr_code || '—'}</Descriptions.Item>
                 </Descriptions>
               </div>
 
               {(() => {
-                // templates[].bank_id stores company_bank_details_key, matching
-                // viewBank.bank_id — bank_key must NOT be used here.
-                const assigned = templates.filter(t => t.bank_id === viewBank.bank_id);
+                const assigned = templates.filter(t =>
+                  (t.bank_ids ?? []).some(id => Number(id) === Number(viewBank.bank_id)),
+                );
                 return assigned.length > 0 ? (
                   <div>
                     <div className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">
@@ -1547,13 +1780,18 @@ const CompanyBanksSettings: React.FC = () => {
                         <div key={t.id}
                           className="flex items-center justify-between bg-slate-50 border rounded px-3 py-1.5">
                           <div>
-                            <span className="text-sm font-medium">{formatTemplateName(t.template_uid)}</span>
+                            <span className="text-sm font-medium">{formatSlipName(t)}</span>
                             <Tag color="geekblue" className="ml-2" style={{ fontSize: 10 }}>
                               {t.template_uid}
                             </Tag>
                           </div>
-                          <Button type="text" size="small" icon={<EyeOutlined />}
-                            onClick={() => openPreview(t.slip_module)} />
+                          <Space size={2}>
+                            <Button type="text" size="small" icon={<EyeOutlined />}
+                              onClick={() => openPreview(t.template_uid || t.slip_module)} />
+                            <Button type="text" size="small" danger icon={<MinusCircleOutlined />}
+                              loading={unassigningTemplateId === t.id}
+                              onClick={() => handleUnassignTemplate(t.id, viewBank.bank_id)} />
+                          </Space>
                         </div>
                       ))}
                     </div>
@@ -1578,6 +1816,92 @@ const CompanyBanksSettings: React.FC = () => {
           );
         })()}
       </Drawer>
+
+      {/* ====================== Manage Slip Templates ====================== */}
+      <Modal
+        title={
+          <div className="flex items-center gap-2">
+            <AppstoreOutlined className="text-blue-600" />
+            <span className="font-semibold">Manage Bank Slip Templates</span>
+          </div>
+        }
+        open={showTemplatesModal}
+        onCancel={() => setShowTemplatesModal(false)}
+        width="min(92vw, 760px)"
+        footer={
+          <Button onClick={() => setShowTemplatesModal(false)}>Close</Button>
+        }
+        destroyOnHidden
+      >
+        <div className="text-xs text-slate-500 mb-3">
+          All available slip templates in the system. Assign a template to any active bank, preview it,
+          or unassign it — changes apply immediately without editing the bank record.
+        </div>
+        {templates.length === 0 ? (
+          <Empty description="No slip templates found" />
+        ) : (
+          <div className="space-y-2 max-h-[60vh] overflow-auto pr-1">
+            {templates.map(tpl => {
+              const assignedBanks = getAssignedBanks(tpl);
+              return (
+                <div key={tpl.id}
+                  className="border border-slate-200 rounded-lg px-3 py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium text-slate-800">
+                        {formatSlipName(tpl)}
+                      </span>
+                      <Tag color="geekblue" style={{ fontSize: 10 }}>{tpl.template_uid}</Tag>
+                      <Tag style={{ fontSize: 10 }}>#{tpl.template_no}</Tag>
+                    </div>
+                    <div className="text-xs text-slate-400 mt-0.5">
+                      {assignedBanks.length > 0
+                        ? <>Assigned to {assignedBanks.map(bank => (
+                            <Tag key={bank.bank_id} color="blue" style={{ fontSize: 10 }}>
+                              {bank.bank_name}
+                              <MinusCircleOutlined
+                                className="ml-1 cursor-pointer"
+                                onClick={() => handleUnassignTemplate(tpl.id, bank.bank_id)}
+                              />
+                            </Tag>
+                          ))}</>
+                        : <Tag color="orange" style={{ fontSize: 10 }}>Unassigned</Tag>}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 flex-shrink-0">
+                    <Button size="small" type="text" icon={<EyeOutlined />}
+                      onClick={() => openPreview(tpl.template_uid || tpl.slip_module)} />
+                    <Select
+                      size="small"
+                      placeholder="Select bank"
+                      style={{ width: 170 }}
+                      showSearch
+                      optionFilterProp="label"
+                      value={templateBankSelection[tpl.id]}
+                      onChange={(v) => setTemplateBankSelection(prev => ({ ...prev, [tpl.id]: v }))}
+                    >
+                      {banks.map(b => (
+                        <Option key={b.bank_id} value={b.bank_id} label={b.bank_name}>
+                          {b.bank_name}
+                        </Option>
+                      ))}
+                    </Select>
+                    <Button
+                      size="small"
+                      type="primary"
+                      loading={assigningTemplateId === tpl.id}
+                      onClick={() => handleAssignTemplate(tpl.id)}
+                    >
+                      Assign
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Modal>
 
       {/* ====================== Add Bank Master ====================== */}
       <Modal title="Add Bank to Master" open={showAddBankModal}

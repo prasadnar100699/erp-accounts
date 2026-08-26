@@ -1,8 +1,14 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+} from 'react';
+
+import { fiscalPeriodAPI } from '../lib/fiscal_period_api';
 
 export interface FiscalPeriod {
   id: number;
-  company_key: number;
   year: number;
   start_date: string;
   end_date: string;
@@ -11,131 +17,159 @@ export interface FiscalPeriod {
   period_name?: string;
 }
 
-export interface CompanyFiscalSettings {
-  id: number;
-  company_key: number;
-  current_fiscal_period_id: number | null;
-  fiscal_year_start_month: number;
-  fiscal_year_end_month: number;
-}
-
 interface FiscalPeriodContextType {
   currentFiscalPeriod: FiscalPeriod | null;
-  companyKey: number;
   allFiscalPeriods: FiscalPeriod[];
   loading: boolean;
   error: string | null;
   switchFiscalPeriod: (fiscalPeriodId: number) => Promise<void>;
   refreshFiscalPeriod: () => Promise<void>;
-  getFiscalPeriodParam: () => string; // Helper to build query parameter
+  getFiscalPeriodParam: () => string;
 }
 
-const FiscalPeriodContext = createContext<FiscalPeriodContextType | undefined>(undefined);
+const FiscalPeriodContext =
+  createContext<FiscalPeriodContextType | undefined>(undefined);
 
-export const FiscalPeriodProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [currentFiscalPeriod, setCurrentFiscalPeriod] = useState<FiscalPeriod | null>(null);
-  const [allFiscalPeriods, setAllFiscalPeriods] = useState<FiscalPeriod[]>([]);
+export const FiscalPeriodProvider: React.FC<{
+  children: React.ReactNode;
+}> = ({ children }) => {
+  const [currentFiscalPeriod, setCurrentFiscalPeriod] =
+    useState<FiscalPeriod | null>(null);
+
+  const [allFiscalPeriods, setAllFiscalPeriods] =
+    useState<FiscalPeriod[]>([]);
+
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const companyKey = 1; // TODO: Get from auth context or company selector
 
+  const [error, setError] = useState<string | null>(null);
+
+  /**
+   * Fetch current fiscal period
+   *
+   * GET /api/v1/fiscal-periods/current
+   */
   const fetchCurrentFiscalPeriod = async () => {
     try {
       setLoading(true);
       setError(null);
-      const token = localStorage.getItem('jwt') || localStorage.getItem('token') || localStorage.getItem('access_token');
 
-      // Always fetch all periods first
-      const listRes = await fetch(
-        `/api/v1/fiscal-period/list?company_key=${companyKey}`,
-        {
-          method: 'GET',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-        }
-      );
+      const [periodsResult, currentResult] = await Promise.allSettled([
+        fiscalPeriodAPI.listFiscalPeriods(),
+        fiscalPeriodAPI.getCurrentFiscalPeriod(),
+      ]);
 
-      let allPeriods: FiscalPeriod[] = [];
-      if (listRes.ok) {
-        allPeriods = await listRes.json();
-        setAllFiscalPeriods(allPeriods);
-      }
+      const periods =
+        periodsResult.status === 'fulfilled'
+          ? periodsResult.value
+          : [];
 
-      // Now fetch the current fiscal period
-      const currentRes = await fetch(
-        `/api/v1/fiscal-period/current?company_key=${companyKey}`,
-        {
-          method: 'GET',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-        }
-      );
+      const current =
+        currentResult.status === 'fulfilled'
+          ? currentResult.value
+          : null;
 
-      if (currentRes.ok) {
-        const currentData = await currentRes.json();
-        
-        // If current data is null or undefined, use first from list
-        if (currentData) {
-          setCurrentFiscalPeriod(currentData);
-          localStorage.setItem('current_fiscal_period_id', currentData.id.toString());
-        } else if (allPeriods.length > 0) {
-          setCurrentFiscalPeriod(allPeriods[0]);
-          localStorage.setItem('current_fiscal_period_id', allPeriods[0].id.toString());
-        } else {
-          setError('No fiscal periods available. Please create one in settings.');
+      setAllFiscalPeriods(periods);
+
+      if (current) {
+        setCurrentFiscalPeriod(current);
+
+        localStorage.setItem(
+          'current_fiscal_period_id',
+          String(current.id),
+        );
+      } else if (periods.length > 0) {
+        const openPeriod =
+          periods.find(
+            (period) =>
+              period.status === 'OPEN' &&
+              !period.locked,
+          ) || periods[0];
+
+        setCurrentFiscalPeriod(openPeriod);
+
+        localStorage.setItem(
+          'current_fiscal_period_id',
+          String(openPeriod.id),
+        );
+
+        try {
+          await fiscalPeriodAPI.switchFiscalPeriod(
+            openPeriod.id,
+          );
+        } catch {
+          // Ignore backend switching failure if the API is unavailable or the
+          // fiscal period record is not yet configured on the server.
         }
       } else {
-        // If current endpoint fails, use first from list
-        if (allPeriods.length > 0) {
-          setCurrentFiscalPeriod(allPeriods[0]);
-          localStorage.setItem('current_fiscal_period_id', allPeriods[0].id.toString());
-        } else {
-          setError('Failed to fetch fiscal periods');
-        }
+        setCurrentFiscalPeriod(null);
+        localStorage.removeItem('current_fiscal_period_id');
       }
     } catch (err) {
-      console.error('Error fetching fiscal period:', err);
-      setError(err instanceof Error ? err.message : 'Failed to load fiscal period');
+      console.error(
+        'Error fetching fiscal period:',
+        err,
+      );
+
+      setCurrentFiscalPeriod(null);
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to load fiscal period',
+      );
     } finally {
       setLoading(false);
     }
   };
 
-  const switchFiscalPeriod = async (fiscalPeriodId: number) => {
+  /**
+   * Switch fiscal period
+   */
+  const switchFiscalPeriod = async (
+    fiscalPeriodId: number,
+  ) => {
     try {
       setError(null);
-      const token = localStorage.getItem('jwt') || localStorage.getItem('token') || localStorage.getItem('access_token');
 
-      const response = await fetch(
-        `/api/v1/fiscal-period/switch`,
-        {
-          method: 'PUT',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            company_key: companyKey,
-            fiscal_period_id: fiscalPeriodId,
-          }),
-        }
-      );
+      const selectedPeriod =
+        allFiscalPeriods.find(
+          (period) => period.id === fiscalPeriodId,
+        );
 
-      if (!response.ok) {
-        throw new Error('Failed to switch fiscal period');
+      if (!selectedPeriod) {
+        throw new Error('Fiscal period not found');
       }
 
-      // Immediately update localStorage for axios interceptor
-      localStorage.setItem('current_fiscal_period_id', fiscalPeriodId.toString());
+      if (
+        selectedPeriod.status === 'CLOSED' ||
+        selectedPeriod.locked
+      ) {
+        throw new Error(
+          'Cannot switch to a closed or locked fiscal period',
+        );
+      }
 
-      await fetchCurrentFiscalPeriod();
+      await fiscalPeriodAPI.switchFiscalPeriod(
+        fiscalPeriodId,
+      );
+
+      setCurrentFiscalPeriod(selectedPeriod);
+
+      localStorage.setItem(
+        'current_fiscal_period_id',
+        String(fiscalPeriodId),
+      );
     } catch (err) {
-      console.error('Error switching fiscal period:', err);
-      setError(err instanceof Error ? err.message : 'Failed to switch fiscal period');
+      console.error(
+        'Error switching fiscal period:',
+        err,
+      );
+
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to switch fiscal period',
+      );
+
       throw err;
     }
   };
@@ -144,10 +178,14 @@ export const FiscalPeriodProvider: React.FC<{ children: React.ReactNode }> = ({ 
     await fetchCurrentFiscalPeriod();
   };
 
+  /**
+   * Helper for API query parameters
+   */
   const getFiscalPeriodParam = (): string => {
     if (!currentFiscalPeriod?.id) {
       return '';
     }
+
     return `fiscal_period_id=${currentFiscalPeriod.id}`;
   };
 
@@ -159,7 +197,6 @@ export const FiscalPeriodProvider: React.FC<{ children: React.ReactNode }> = ({ 
     <FiscalPeriodContext.Provider
       value={{
         currentFiscalPeriod,
-        companyKey,
         allFiscalPeriods,
         loading,
         error,
@@ -175,8 +212,12 @@ export const FiscalPeriodProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
 export const useFiscalPeriod = () => {
   const context = useContext(FiscalPeriodContext);
+
   if (!context) {
-    throw new Error('useFiscalPeriod must be used within FiscalPeriodProvider');
+    throw new Error(
+      'useFiscalPeriod must be used within FiscalPeriodProvider',
+    );
   }
+
   return context;
 };

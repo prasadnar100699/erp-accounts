@@ -55,4 +55,7 @@ export class Supplier {
 
   @Column({ nullable: true })
   is_delete: number;
+
+  @Column({ type: 'timestamp', name: 'updated_dt' })
+  updated_dt: Date;
 }

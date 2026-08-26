@@ -53,7 +53,8 @@ interface PaymentRecord {
   supplier_category?: 'INTERNATIONAL' | 'DOMESTIC' | string;
 }
 
-type StatusFilter = 'All' | 'approved' | 'pending' | 'in_process' | 'done';
+// Matches the only three payment_status values ap-payment.repository.ts ever sets.
+type StatusFilter = 'All' | 'payment_created' | 'bank_slip_created' | 'paid';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -63,9 +64,10 @@ const fmtDate = (iso: string): string =>
 const fmtNum = (n: number): string =>
   (n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-// Normalizes any status/payment_status value coming from the backend (which may
-// use either "BANK_SLIP_GENERATED" or "BANK_SLIP_CREATED", upper/lower case, etc.)
-// into a single canonical value used everywhere in this component.
+// Normalizes any status/payment_status value coming from the backend into a
+// single canonical value used everywhere in this component. ap-payment.repository.ts
+// only ever sets payment_status to PAYMENT_CREATED, BANK_SLIP_CREATED, or PAID —
+// there is no APPROVED / IN_PROCESS / PAYMENT_SUCCESS state on a payment record.
 const normalizeStatus = (status?: string): string => {
   switch ((status || '').toUpperCase()) {
     case 'BANK_SLIP_GENERATED':
@@ -73,12 +75,8 @@ const normalizeStatus = (status?: string): string => {
       return 'BANK_SLIP_CREATED';
     case 'PAYMENT_CREATED':
       return 'PAYMENT_CREATED';
-    case 'PAYMENT_SUCCESS':
-      return 'PAYMENT_SUCCESS';
-    case 'APPROVED':
-      return 'APPROVED';
-    case 'IN_PROCESS':
-      return 'IN_PROCESS';
+    case 'PAID':
+      return 'PAID';
     default:
       return (status || 'PENDING').toUpperCase();
   }
@@ -86,11 +84,9 @@ const normalizeStatus = (status?: string): string => {
 
 const getStatusTag = (status: string) => {
   const s = (status || '').toUpperCase();
-  if (s === 'APPROVED')          return <Tag color="success">Approved</Tag>;
-  if (s === 'IN_PROCESS')        return <Tag color="processing">In Process</Tag>;
-  if (s === 'PAYMENT_SUCCESS')   return <Tag color="cyan">Done</Tag>;
-  if (s === 'PAYMENT_CREATED')   return <Tag color="blue">Created</Tag>;
+  if (s === 'PAID')              return <Tag color="success">Paid</Tag>;
   if (s === 'BANK_SLIP_CREATED') return <Tag color="geekblue">Slip Ready</Tag>;
+  if (s === 'PAYMENT_CREATED')   return <Tag color="blue">Created</Tag>;
   return                               <Tag color="warning">Pending</Tag>;
 };
 
@@ -142,7 +138,7 @@ export const SupplierPayments: React.FC = () => {
         supplier_name: p.supplier_name || 'Unknown',
         bank_name: p.bank_name || 'N/A',
         payment_mode: p.payment_mode || 'N/A',
-        currency: p.currency || 'USD',
+        currency: p.currency || 'BIF',
         requested_payment_amount: Number(p.amount || 0),
         total_invoice_amount: Number(p.amount || 0),
         remaining_amount: Number(p.remaining_amount || 0),
@@ -174,10 +170,9 @@ export const SupplierPayments: React.FC = () => {
     return payments.filter((p) => {
       if (statusFilter !== 'All') {
         const s = p.status.toUpperCase();
-        if (statusFilter === 'approved'   && s !== 'APPROVED')        return false;
-        if (statusFilter === 'pending' && !['PENDING', 'PAYMENT_CREATED', 'BANK_SLIP_CREATED'].includes(s)) return false;
-        if (statusFilter === 'in_process' && s !== 'IN_PROCESS')      return false;
-        if (statusFilter === 'done'       && s !== 'PAYMENT_SUCCESS')  return false;
+        if (statusFilter === 'payment_created'   && s !== 'PAYMENT_CREATED')   return false;
+        if (statusFilter === 'bank_slip_created' && s !== 'BANK_SLIP_CREATED') return false;
+        if (statusFilter === 'paid'              && s !== 'PAID')              return false;
       }
       if (!q) return true;
       return (
@@ -425,7 +420,7 @@ export const SupplierPayments: React.FC = () => {
       render: (_: unknown, record: PaymentRecord) => {
         const s = record.status.toUpperCase();
         const isDomestic = (record.supplier_category || '').toUpperCase() === 'DOMESTIC';
-        const slipStatuses = ['PAYMENT_CREATED', 'BANK_SLIP_CREATED', 'PAYMENT_SUCCESS'];
+        const slipStatuses = ['PAYMENT_CREATED', 'BANK_SLIP_CREATED'];
         const isSlipLoading = slipLoadingId === record.id;
 
         return (
@@ -454,19 +449,7 @@ export const SupplierPayments: React.FC = () => {
               </Tooltip>
             )}
 
-            {s === 'APPROVED' && (
-              <Tooltip title="Add Payment">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<PlusOutlined />}
-                  onClick={() => navigate(`/payables/payments/${record.id}/add`)}
-                  style={{ color: '#64748b' }}
-                />
-              </Tooltip>
-            )}
-
-            {/* For domestic: allow completion in PAYMENT_CREATED; for international: only in IN_PROCESS */}
+            {/* For domestic: allow completion in PAYMENT_CREATED; for international: only after slip is created */}
             {(
                 (isDomestic && s === 'PAYMENT_CREATED') ||
                 (!isDomestic && s === 'BANK_SLIP_CREATED')
@@ -557,13 +540,12 @@ export const SupplierPayments: React.FC = () => {
           value={statusFilter}
           onChange={(val) => setStatusFilter(val as StatusFilter)}
           size="small"
-          style={{ width: 145 }}
+          style={{ width: 165 }}
           options={[
-            { value: 'All',        label: 'All Statuses' },
-            { value: 'approved',   label: 'Approved' },
-            { value: 'pending',    label: 'Pending' },
-            { value: 'in_process', label: 'In Process' },
-            { value: 'done',       label: 'Done' },
+            { value: 'All',                label: 'All Statuses' },
+            { value: 'payment_created',    label: 'Created' },
+            { value: 'bank_slip_created',  label: 'Slip Ready' },
+            { value: 'paid',               label: 'Paid' },
           ]}
         />
 
@@ -610,9 +592,8 @@ export const SupplierPayments: React.FC = () => {
           onRow={(record) => ({
             style: {
               background:
-                record.status === 'PAYMENT_SUCCESS'   ? 'rgba(240,253,244,0.4)' :
-                record.status === 'BANK_SLIP_CREATED'  ? 'rgba(239,246,255,0.4)' :
-                record.status === 'IN_PROCESS'         ? 'rgba(239,246,255,0.4)' :
+                record.status === 'PAID'               ? 'rgba(240,253,244,0.4)' :
+                record.status === 'BANK_SLIP_CREATED'   ? 'rgba(239,246,255,0.4)' :
                 undefined,
             },
           })}

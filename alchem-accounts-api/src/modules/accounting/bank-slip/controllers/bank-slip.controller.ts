@@ -2,8 +2,8 @@
 import {
   Controller,
   Get,
-  Patch,
   Post,
+  Delete,
   Param,
   Body,
   Res,
@@ -39,21 +39,30 @@ export class BankSlipController {
     return this.templateService.findOne(id);
   }
 
-  // 3. PATCH /bank-slip-templates/:id/assign-bank
-  @Patch('bank-slip-templates/:id/assign-bank')
+  // 3. POST /bank-slip-templates/:id/assign-bank — add a bank to this template's assignment set
+  @Post('bank-slip-templates/:id/assign-bank')
   @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
   async assignBank(@Param('id', ParseIntPipe) id: number, @Body() dto: AssignBankDto) {
     return this.templateService.assignBank(id, dto);
   }
 
-  // 4. POST /payments/:paymentId/generate-slip
+  // 4. DELETE /bank-slip-templates/:id/assign-bank/:bankId — remove one bank from the assignment set
+  @Delete('bank-slip-templates/:id/assign-bank/:bankId')
+  async unassignBank(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('bankId', ParseIntPipe) bankId: number,
+  ) {
+    return this.templateService.unassignBank(id, bankId);
+  }
+
+  // 5. POST /payments/:paymentId/generate-slip
   @Post('payments/:paymentId/generate-slip')
   @HttpCode(201)
   async generateSlip(@Param('paymentId', ParseIntPipe) paymentId: number, @Req() req: UserRequest) {
     return this.generatorService.generateSlip(paymentId, req.user);
   }
 
-  // 5. GET /payments/:paymentId/slip
+  // 6. GET /payments/:paymentId/slip
   @Get('payments/:paymentId/slip')
   async getSlip(@Param('paymentId', ParseIntPipe) paymentId: number, @Res() res: Response) {
     const buffer = await this.generatorService.getSlipBuffer(paymentId);

@@ -1,5 +1,3 @@
-// src/modules/accounting/ap/repositories/purchase.repository.ts
-
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -24,6 +22,14 @@ export class PurchaseRepository {
     @InjectDataSource('users')
     private readonly usersDataSource: DataSource,
   ) {}
+
+  private get inventoryDbName(): string {
+    return String((this.inventoryDataSource.options as any).database || '');
+  }
+
+  private get userDbName(): string {
+    return String((this.usersDataSource.options as any).database || '');
+  }
 
   /**
    * Fetch invoice + supplier details
@@ -59,9 +65,7 @@ export class PurchaseRepository {
   /**
    * Fetch payment waiting record
    */
-  async getPaymentWaiting(
-    waitingId: number,
-  ): Promise<any | null> {
+  async getPaymentWaiting(waitingId: number): Promise<any | null> {
     const rows = await this.inventoryDataSource.manager.query(
       `
       SELECT *
@@ -78,9 +82,7 @@ export class PurchaseRepository {
   /**
    * Fetch supplier
    */
-  async getSupplier(
-    supplierKey: number,
-  ): Promise<any | null> {
+  async getSupplier(supplierKey: number): Promise<any | null> {
     const rows = await this.inventoryDataSource.manager.query(
       `
       SELECT *
@@ -95,36 +97,67 @@ export class PurchaseRepository {
   }
 
   /**
-   * Fetch company bank details
+   * Fetch company bank details from inventory.bank_details
+   *
+   * Prefer an exact match on bank_details_key first (the PK),
+   * fall back to bank_key only if nothing matched.
    */
   async getCompanyBank(bankId: number): Promise<any | null> {
-    // Prefer an exact match on company_bank_details_key first (the PK),
-    // fall back to bank_key only if nothing matched — avoids two different
-    // rows silently satisfying the same OR clause.
-    const byPk = await this.usersDataSource.manager.query(
-      `SELECT * FROM company_bank_details WHERE company_bank_details_key = ? LIMIT 1`,
+    const byPk = await this.inventoryDataSource.manager.query(
+      `SELECT * FROM ${this.inventoryDbName}.bank_details WHERE bank_details_key = ? LIMIT 1`,
       [bankId],
     );
-    if (byPk.length) return byPk[0];
+    if (byPk.length) {
+      return this.enrichWithBankName(byPk[0]);
+    }
 
-    const byBankKey = await this.usersDataSource.manager.query(
-      `SELECT * FROM company_bank_details WHERE bank_key = ? LIMIT 1`,
+    const byBankKey = await this.inventoryDataSource.manager.query(
+      `SELECT * FROM ${this.inventoryDbName}.bank_details
+       WHERE bank_key = ?
+         AND (active_status = 1 OR active_status IS NULL)
+       LIMIT 1`,
       [bankId],
     );
-    return byBankKey.length ? byBankKey[0] : null;
+    if (!byBankKey.length) return null;
+
+    return this.enrichWithBankName(byBankKey[0]);
   }
 
   /**
-   * Fetch bank master
+   * Attach bank_name from users.bank_master (not stored on bank_details).
+   * Also normalise column aliases used by bank-slip builder.
    */
-  async getBankMaster(
-    bankId: number,
-  ): Promise<any | null> {
+  private async enrichWithBankName(row: any): Promise<any> {
+    const nameRows: any[] = await this.usersDataSource.manager.query(
+      `SELECT bank_name
+       FROM ${this.userDbName}.bank_master
+       WHERE bank_key = ?
+         AND (delete_flag = 0 OR delete_flag IS NULL)
+       LIMIT 1`,
+      [row.bank_key],
+    );
+
+    return {
+      ...row,
+      bank_name: nameRows.length ? nameRows[0].bank_name : null,
+      // Aliases expected by bank-slip-generator buildSlipData()
+      account_number: row.account_number,
+      company_name: row.account_holder_name ?? null,
+      company_address: row.bank_address ?? null,
+      bif_account: row.account_number ?? null,
+    };
+  }
+
+  /**
+   * Fetch bank master (users DB)
+   */
+  async getBankMaster(bankId: number): Promise<any | null> {
     const rows = await this.usersDataSource.manager.query(
       `
       SELECT *
-      FROM bank_master
+      FROM ${this.userDbName}.bank_master
       WHERE bank_key = ?
+        AND (delete_flag = 0 OR delete_flag IS NULL)
       LIMIT 1
       `,
       [bankId],
@@ -137,9 +170,7 @@ export class PurchaseRepository {
    * Fetch invoice + supplier together
    * Used during bank slip generation
    */
-  async getCompletePaymentContext(
-    waitingId: number,
-  ): Promise<any | null> {
+  async getCompletePaymentContext(waitingId: number): Promise<any | null> {
     const rows = await this.inventoryDataSource.manager.query(
       `
       SELECT

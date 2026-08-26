@@ -260,7 +260,7 @@ export class ARService {
       bank_id: dto.bank_id,
       client_id: receipt.client_id,
       company_key: receipt.company_key, // pass through untouched
-      currency: receipt.currency_code || 'USD',
+      currency: receipt.currency_code || 'BIF',
       exchange_rate: receipt.exchange_rate || 1,
       fiscal_period_id: receipt.fiscal_period_id,
       description: dto.remarks,
@@ -777,24 +777,22 @@ export class ARService {
     dto: ManualAdjustmentDto,
     performedBy: string = 'system',
   ): Promise<any> {
+    this.logger.log(`[MANUAL ADJUST] received company_key="${dto.company_key}" client_id=${dto.client_id}`);
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
     try {
-      const { client_id, invoice_state_id, amount, from_type, company_key, remarks } = dto;
+      const { client_id, invoice_state_id, amount, from_type, remarks } = dto;
       const adjustAmount = Number(amount);
 
       if (adjustAmount <= 0) {
         throw new BadRequestException('Adjustment amount must be positive');
       }
 
-      // company_key must come from the caller — no silent 'ABC' fallback.
-      // The auth flow now resolves a real company_key at login, so any
-      // caller reaching this endpoint should have one available.
-      if (!company_key) {
-        throw new BadRequestException('company_key is required for manual adjustment');
-      }
+      // company_key is no longer required or validated — any company user
+      // can perform this adjustment regardless of which company_key their
+      // session carries.
 
       // ── Flexible lookup: support both invoice_state_id and source_invoice_id ──
       let invoice = await queryRunner.manager.findOne(ARInvoiceState, {
@@ -812,15 +810,29 @@ export class ARService {
         throw new BadRequestException('Invoice does not belong to this client');
       }
 
-      // 2. Fetch Debtor Account
-      let debtor = await queryRunner.manager.findOne(ARDebtorAccount, {
-        where: { client_id, company_key },
+      // 2. Fetch Debtor Account — match on client_id ONLY, ignore company_key.
+      // A client can have multiple debtor rows split across company_key
+      // values; pick whichever row actually has enough balance for the
+      // requested from_type. Fall back to the first row found (by most
+      // recently updated) if none has enough, so the error message still
+      // reports a real balance instead of a manufactured 0.
+      const candidateDebtors = await queryRunner.manager.find(ARDebtorAccount, {
+        where: { client_id },
+        order: { updated_at: 'DESC' },
       });
 
+      let debtor = candidateDebtors.find((d) => {
+        const bal = from_type === AdjustmentFromType.ADVANCE
+          ? Number(d.advance_amount || 0)
+          : Number(d.on_account_amount || 0);
+        return bal >= adjustAmount;
+      }) ?? candidateDebtors[0];
+
       if (!debtor) {
+        // No debtor row exists for this client under any company_key yet.
         debtor = queryRunner.manager.create(ARDebtorAccount, {
           client_id,
-          company_key,
+          company_key: dto.company_key || 'ABC',
           advance_amount: 0,
           on_account_amount: 0,
           total_debit: 0,
@@ -830,9 +842,11 @@ export class ARService {
         await queryRunner.manager.save(debtor);
       }
 
-      // effectiveCompanyKey is now just company_key — kept as a named const
-      // so the rest of the method (steps 7-9) doesn't need to change.
-      const effectiveCompanyKey = company_key;
+      // effectiveCompanyKey now comes from whichever debtor row we actually
+      // adjusted, not from the caller's session — so downstream records
+      // (unallocated balance, manual adjustment log, AR ledger entry) stay
+      // consistent with the row the money actually moved on.
+      const effectiveCompanyKey = debtor.company_key;
 
       // 3. Validate available balance
       const available =
@@ -949,7 +963,7 @@ export class ARService {
 
       // 10. Audit
       this.logger.log(
-        `Manual adjustment of ${applyAmount} from ${from_type} applied to invoice ${invoice.invoice_no}`,
+        `Manual adjustment of ${applyAmount} from ${from_type} applied to invoice ${invoice.invoice_no} (company_key=${effectiveCompanyKey})`,
       );
 
       await queryRunner.commitTransaction();

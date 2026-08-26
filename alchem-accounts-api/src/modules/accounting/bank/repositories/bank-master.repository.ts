@@ -11,7 +11,16 @@ export class BankMasterRepository {
   ) {}
 
   async findActive() {
-    return this.repo.find({ where: { active_status: true, delete_flag: false }, order: { bank_name: 'ASC' } });
+    return this.repo.find({
+      where: { active_status: true as any, delete_flag: false as any },
+      order: { bank_name: 'ASC' },
+    });
+  }
+
+  async findByKey(bankKey: number) {
+    return this.repo.findOne({
+      where: { bank_key: bankKey },
+    });
   }
 
   async create(data: Partial<BankMaster>) {
