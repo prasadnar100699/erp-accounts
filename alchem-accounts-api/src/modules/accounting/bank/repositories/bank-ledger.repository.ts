@@ -3,6 +3,9 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { BankLedgerMapping } from '../../entities/bank-ledger-mapping.entity';
 
+/**
+ * bank_ledger_mapping lives in the ACCOUNTS DB (default connection)
+ */
 @Injectable()
 export class BankLedgerRepository {
   constructor(

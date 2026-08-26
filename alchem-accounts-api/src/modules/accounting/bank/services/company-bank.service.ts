@@ -1,5 +1,11 @@
-import { Injectable, NotFoundException, Logger, BadRequestException, InternalServerErrorException } from '@nestjs/common';
-import { CompanyBankRepository } from '../repositories/company-bank.repository';
+import {
+  Injectable,
+  NotFoundException,
+  Logger,
+  BadRequestException,
+  InternalServerErrorException,
+} from '@nestjs/common';
+import { BankDetailsRepository } from '../repositories/bank-details.repository';
 import { BankLedgerRepository } from '../repositories/bank-ledger.repository';
 import { CoaService } from '../../coa/services/coa.service';
 import { InjectDataSource } from '@nestjs/typeorm';
@@ -9,6 +15,7 @@ import { CoaRepository } from '../../coa/repositories/coa.repository';
 interface CompanyBankListItem {
   bank_id: number;
   bank_key: number;
+  bank_details_key: number;
   bank_name: string;
   swift_code: string;
   account_number: string;
@@ -16,11 +23,12 @@ interface CompanyBankListItem {
   branch: string;
   ifsc: string;
   iban_code: string;
-  ad_code: string;
-  bsr_code: string;
   address: string;
-  currency_key: number | null;
+  bank_currency: string;
   currency_code: string;
+  currency_key: number | null;
+  is_primary: boolean;
+  company_key: number;
   status: string;
   ledger_account_id: number | null;
   ledger_name: string | null;
@@ -35,84 +43,169 @@ interface CompanyBankListItem {
 @Injectable()
 export class CompanyBankService {
   private readonly logger = new Logger(CompanyBankService.name);
+
   constructor(
-    private readonly repo: CompanyBankRepository,
+    private readonly repo: BankDetailsRepository,
     private readonly bankLedgerRepo: BankLedgerRepository,
     private readonly coaService: CoaService,
     private readonly coaRepo: CoaRepository,
     @InjectDataSource('users') private readonly usersDataSource: DataSource,
+    @InjectDataSource('inventory') private readonly inventoryDataSource: DataSource,
     @InjectDataSource() private readonly accountsDataSource: DataSource,
   ) {}
 
-  async list() {
-    // Mirror Python endpoint: query users DB for company_bank_details joined with bank_master and currency_master
-    const userDbName = (this.usersDataSource.options as any).database;
+  private get userDbName(): string {
+    return String((this.usersDataSource.options as any).database || '');
+  }
+
+  private get inventoryDbName(): string {
+    return String((this.inventoryDataSource.options as any).database || '');
+  }
+
+  private async resolveBankCurrency(value: unknown): Promise<string> {
+    const raw = String(value ?? '').trim();
+    if (!raw) throw new BadRequestException('bank_currency is required');
+
+    if (!/^\d+$/.test(raw)) return raw;
+
+    const rows: any[] = await this.usersDataSource.manager.query(
+      `SELECT currency_code
+       FROM ${this.userDbName}.currency_master
+       WHERE currency_key = ?
+         AND (delete_flag = 0 OR delete_flag IS NULL)
+       LIMIT 1`,
+      [Number(raw)],
+    );
+    const code = String(rows[0]?.currency_code ?? '').trim();
+    if (!code) {
+      throw new BadRequestException('bank_currency must be a valid currency code');
+    }
+    return code;
+  }
+
+  async list(companyKey?: number) {
     try {
       const sql = `
         SELECT
-          cbd.company_bank_details_key AS id,
-          cbd.bank_key,
-          COALESCE(bm.bank_name,'Unknown Bank') AS bank_name,
-          cbd.swift_code,
-          cbd.account_no AS account_number,
-          cbd.account_holder_name AS account_holder,
-          cbd.bank_br_name AS branch,
-          cbd.ifsc,
-          cbd.iban_code,
-          cbd.ad_code,
-          cbd.bsr_code,
-          cbd.address,
-          cbd.currency_key,
-          cm.currency_code,
-          CASE WHEN bm.active_status = 1 AND bm.delete_flag = 0 THEN 'active' ELSE 'inactive' END AS status
-        FROM ${userDbName}.company_bank_details cbd
-        LEFT JOIN ${userDbName}.bank_master bm ON bm.bank_key = cbd.bank_key
-        LEFT JOIN ${userDbName}.currency_master cm ON cm.currency_key = cbd.currency_key
-        WHERE bm.active_status = 1 AND bm.delete_flag = 0
-        ORDER BY bm.bank_name
+          bd.bank_details_key AS id,
+          bd.bank_key,
+          bd.swift_code,
+          bd.account_number,
+          bd.account_holder_name AS account_holder,
+          bd.bank_branch_name AS branch,
+          bd.ifsc_code AS ifsc,
+          bd.iban_code,
+          bd.bank_address AS address,
+          bd.bank_currency,
+          bd.is_primary,
+          bd.company_key,
+          bd.active_status,
+          bd.module_key,
+          bd.module_name
+        FROM ${this.inventoryDbName}.bank_details bd
+        WHERE (bd.active_status = 1 OR bd.active_status IS NULL)
+        ${companyKey != null ? 'AND bd.company_key = ?' : ''}
+        ORDER BY bd.bank_key
       `;
 
-      const rows: any[] = await this.usersDataSource.manager.query(sql);
+      const params = companyKey != null ? [companyKey] : [];
+      const rows: any[] = await this.inventoryDataSource.manager.query(sql, params);
 
       const results: CompanyBankListItem[] = [];
+
       for (const row of rows) {
-        const bank_key = row.bank_key;
+        const bank_key = Number(row.bank_key);
 
-        // Ledger mapping (accounts DB) - prefer repository which loads related ledger account
-        const ledgerMapping: any = await this.bankLedgerRepo.findByBankId(bank_key);
-
-        let ledger_account_id = null;
-        let ledger_name = null;
-        let ledger_code = null;
-
-        if (ledgerMapping && (ledgerMapping as any).ledger_account) {
-          ledger_account_id = (ledgerMapping as any).ledger_account.id || (ledgerMapping as any).ledgerAccountId || (ledgerMapping as any).ledger_account_id;
-          ledger_name = (ledgerMapping as any).ledger_account.name;
-          ledger_code = (ledgerMapping as any).ledger_account.code;
-        }
-
-        // Slip template (accounts DB)
-        const slipRows: any[] = await this.accountsDataSource.manager.query(
-          `SELECT id, slip_module, template_uid FROM bank_slip_templates WHERE bank_id = ? LIMIT 1`,
+        const nameRows: any[] = await this.usersDataSource.manager.query(
+          `SELECT bank_name
+           FROM ${this.userDbName}.bank_master
+           WHERE bank_key = ?
+             AND (active_status = 1 OR active_status IS NULL)
+             AND (delete_flag = 0 OR delete_flag IS NULL)
+           LIMIT 1`,
           [bank_key],
         );
+        const bank_name = nameRows.length > 0 ? nameRows[0].bank_name : 'Unknown Bank';
 
-        let slip_template_id = null;
-        let slip_template_name = null;
+        const rawCurrency = String(row.bank_currency ?? '').trim();
+        let currency_key: number | null = /^\d+$/.test(rawCurrency) ? Number(rawCurrency) : null;
+        let currency_code = /^\d+$/.test(rawCurrency) ? '' : rawCurrency;
+        if (currency_key != null) {
+          const currencyRows: any[] = await this.usersDataSource.manager.query(
+            `SELECT currency_code
+             FROM ${this.userDbName}.currency_master
+             WHERE currency_key = ?
+               AND (delete_flag = 0 OR delete_flag IS NULL)
+             LIMIT 1`,
+            [currency_key],
+          );
+          currency_code = currencyRows[0]?.currency_code || '';
+        } else if (currency_code) {
+          const currencyRows: any[] = await this.usersDataSource.manager.query(
+            `SELECT currency_key
+             FROM ${this.userDbName}.currency_master
+             WHERE currency_code = ?
+               AND (delete_flag = 0 OR delete_flag IS NULL)
+             LIMIT 1`,
+            [currency_code],
+          );
+          currency_key = currencyRows[0]?.currency_key != null
+            ? Number(currencyRows[0].currency_key)
+            : null;
+        }
+
+        const accountId = Number(row.id);
+        const ledgerMapping: any = await this.bankLedgerRepo.findByBankId(accountId);
+
+        let ledger_account_id: number | null = null;
+        let ledger_name: string | null = null;
+        let ledger_code: string | null = null;
+
+        if (ledgerMapping) {
+          ledger_account_id =
+            (ledgerMapping as any).ledgerAccountId ??
+            (ledgerMapping as any).ledger_account_id ??
+            (ledgerMapping as any).ledger_account?.id ??
+            null;
+          ledger_name =
+            (ledgerMapping as any).ledgerAccount?.name ??
+            (ledgerMapping as any).ledger_account?.name ??
+            null;
+          ledger_code =
+            (ledgerMapping as any).ledgerAccount?.code ??
+            (ledgerMapping as any).ledger_account?.code ??
+            null;
+        }
+
+        const slipRows: any[] = await this.accountsDataSource.manager.query(
+          `SELECT t.id, t.slip_module, t.template_uid
+           FROM bank_slip_templates t
+           INNER JOIN bank_slip_template_assignments a ON a.template_id = t.id
+           WHERE a.bank_id = ?
+           ORDER BY a.created_at ASC
+           LIMIT 1`,
+          [accountId],
+        );
+
+        let slip_template_id: number | null = null;
+        let slip_template_name: string | null = null;
         if (Array.isArray(slipRows) && slipRows.length > 0) {
           const tpl = slipRows[0];
           slip_template_id = tpl.id;
-          slip_template_name = tpl.slip_module ? String(tpl.slip_module).split('.').pop() : tpl.template_uid;
+          slip_template_name = tpl.slip_module
+            ? String(tpl.slip_module).split('.').pop()
+            : tpl.template_uid;
         }
 
         const missing_ledger = ledgerMapping == null;
         const missing_template = slip_template_id == null;
         const ready_for_payment = !missing_ledger && !missing_template;
 
-        const bankObj = {
-          bank_id: row.id,
-          bank_key: row.bank_key,
-          bank_name: row.bank_name,
+        results.push({
+          bank_id: accountId,
+          bank_key,
+          bank_details_key: accountId,
+          bank_name,
 
           swift_code: row.swift_code || '',
           account_number: row.account_number || '',
@@ -121,14 +214,15 @@ export class CompanyBankService {
 
           ifsc: row.ifsc || '',
           iban_code: row.iban_code || '',
-          ad_code: row.ad_code || '',
-          bsr_code: row.bsr_code || '',
           address: row.address || '',
 
-          currency_key: row.currency_key,
-          currency_code: row.currency_code || '',
+          bank_currency: currency_code,
+          currency_code,
+          currency_key,
+          is_primary: !!row.is_primary,
+          company_key: Number(row.company_key),
 
-          status: row.status,
+          status: row.active_status ? 'active' : 'inactive',
 
           ledger_account_id,
           ledger_name,
@@ -140,9 +234,7 @@ export class CompanyBankService {
           ready_for_payment,
           missing_ledger,
           missing_template,
-        };
-
-        results.push(bankObj);
+        });
       }
 
       return results;
@@ -152,144 +244,197 @@ export class CompanyBankService {
     }
   }
 
+  /**
+   * Creates (or resolves) the ledger to map a bank to.
+   * - If `ledgerAccountId` is already given, that wins (an existing ledger is being assigned).
+   * - Else if `newLedger` describes a ledger to create, it is created under 1120 - Bank Accounts.
+   * - Else null (caller decides whether that's acceptable).
+   */
+  private async resolveOrCreateLedgerAccountId(
+    bankId: number,
+    ledgerAccountId: number | null | undefined,
+    newLedger: { code?: string; name?: string; description?: string; parent_id?: number } | undefined,
+    currency: string | null | undefined,
+  ): Promise<number | null> {
+    if (ledgerAccountId) return ledgerAccountId;
+
+    if (!newLedger || !newLedger.name) return null;
+    if (!newLedger.code?.trim()) {
+      throw new BadRequestException('Ledger code is required');
+    }
+
+    const parentId = newLedger.parent_id ?? 5;
+    const parentAccount = await this.coaRepo.findOne(parentId);
+    if (!parentAccount) {
+      throw new BadRequestException(
+        `Parent account ID ${parentId} not found.`,
+      );
+    }
+    if (!(parentAccount as any).is_group) {
+      throw new BadRequestException('Ledger parent must be a group account');
+    }
+
+    const coaCreate: any = {
+      code: newLedger.code.trim(),
+      name: newLedger.name,
+      description: newLedger.description || null,
+      account_type: parentAccount.account_type,
+      normal_balance: (parentAccount as any).normal_balance || null,
+      is_group: false,
+      parent_id: parentId,
+      currency: currency || null,
+      allow_posting: true,
+    };
+
+    const newAccount = await this.coaService.create(coaCreate as any);
+    return newAccount.id;
+  }
+
+  private async upsertLedgerMapping(accountsRunner: QueryRunner, bankId: number, ledgerAccountId: number) {
+    const existing = await accountsRunner.query(
+      `SELECT id FROM bank_ledger_mapping WHERE bank_id = ? LIMIT 1`,
+      [bankId],
+    );
+
+    if (existing && existing.length > 0) {
+      await accountsRunner.query(
+        `UPDATE bank_ledger_mapping SET ledger_account_id = ?, is_default = 1 WHERE bank_id = ?`,
+        [ledgerAccountId, bankId],
+      );
+    } else {
+      await accountsRunner.query(
+        `INSERT INTO bank_ledger_mapping (bank_id, ledger_account_id, is_default) VALUES (?, ?, 1)`,
+        [bankId, ledgerAccountId],
+      );
+    }
+  }
+
+  private async replaceSlipTemplateAssignments(
+    accountsRunner: QueryRunner,
+    bankId: number,
+    templateIds: number[] | undefined,
+  ) {
+    if (templateIds === undefined) return; // not provided -> leave assignments untouched
+    await accountsRunner.query(`DELETE FROM bank_slip_template_assignments WHERE bank_id = ?`, [bankId]);
+    if (Array.isArray(templateIds)) {
+      for (const templateId of templateIds) {
+        await accountsRunner.query(`INSERT INTO bank_slip_template_assignments (template_id, bank_id) VALUES (?, ?)`, [
+          templateId,
+          bankId,
+        ]);
+      }
+    }
+  }
+
   async create(dto: any) {
     const logger = this.logger;
 
-    // Validate required fields as in Python
-    if (!dto.account_no || !dto.account_holder_name || !dto.bank_br_name) {
+    if (!dto.module_key || !dto.module_name || !dto.company_key) {
+      throw new BadRequestException('module_key, module_name, and company_key are required');
+    }
+    const bankCurrency = await this.resolveBankCurrency(dto.bank_currency);
+    if (!dto.account_number || !dto.account_holder_name || !dto.bank_branch_name) {
       throw new BadRequestException('Account number, holder name, and branch name are required');
     }
 
-    // Prepare query runners
-    const usersRunner: QueryRunner = this.usersDataSource.createQueryRunner();
+    const inventoryRunner: QueryRunner = this.inventoryDataSource.createQueryRunner();
     const accountsRunner: QueryRunner = this.accountsDataSource.createQueryRunner();
 
     try {
-      await usersRunner.connect();
+      await inventoryRunner.connect();
       await accountsRunner.connect();
-      await usersRunner.startTransaction();
+      await inventoryRunner.startTransaction();
       await accountsRunner.startTransaction();
 
-      // Insert into users.company_bank_details (USER DB)
       const insertSql = `
-        INSERT INTO ${this.usersDataSource.options.database}.company_bank_details
-        (bank_key, bank_name, bank_br_name, account_no, address, ifsc, swift_code, ad_code,
-         bsr_code, iban_code, account_holder_name, currency_key)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO ${this.inventoryDbName}.bank_details
+        (module_key, module_name, bank_key, bank_branch_name, bank_address,
+         account_holder_name, account_number, ifsc_code, swift_code, iban_code,
+         bank_currency, is_primary, company_key, active_status,
+         is_verified_and_approved, include_in_invoice)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `;
 
       const insertParams = [
-        dto.bank_key,
-        dto.bank_name,
-        dto.bank_br_name,
-        dto.account_no,
-        dto.address || null,
-        dto.ifsc || null,
+        dto.module_key,
+        dto.module_name,
+        dto.bank_key ?? null,
+        dto.bank_branch_name || null,
+        dto.bank_address || null,
+        dto.account_holder_name || null,
+        dto.account_number || null,
+        dto.ifsc_code || null,
         dto.swift_code || null,
-        dto.ad_code || null,
-        dto.bsr_code || null,
         dto.iban_code || null,
-        dto.account_holder_name,
-        dto.currency_key || null,
+        bankCurrency,
+        dto.is_primary ? 1 : 0,
+        dto.company_key,
+        dto.active_status === false ? 0 : 1,
+        dto.is_verified_and_approved ? 1 : 0,
+        dto.include_in_invoice != null ? (dto.include_in_invoice ? 1 : 0) : null,
       ];
 
-      await usersRunner.query(insertSql, insertParams);
-      await usersRunner.commitTransaction();
+      await inventoryRunner.query(insertSql, insertParams);
 
-      // Fetch the inserted row to get stable ID
       const selectSql = `
-        SELECT company_bank_details_key, bank_key
-        FROM ${this.usersDataSource.options.database}.company_bank_details
-        WHERE bank_key = ? AND account_no = ?
-        ORDER BY company_bank_details_key DESC LIMIT 1
+        SELECT bank_details_key, bank_key
+        FROM ${this.inventoryDbName}.bank_details
+        WHERE company_key = ? AND account_number = ?
+        ORDER BY bank_details_key DESC LIMIT 1
       `;
-
-      const rows = await usersRunner.query(selectSql, [dto.bank_key, dto.account_no]);
+      const rows = await inventoryRunner.query(selectSql, [dto.company_key, dto.account_number]);
       const createdRow = Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
 
       if (!createdRow) {
         throw new InternalServerErrorException('Failed to retrieve created bank record');
       }
 
-      const bank_id = createdRow.bank_key;
-      let ledger_account_id = dto.ledger_account_id;
+      await inventoryRunner.commitTransaction();
 
-      // Handle COA Ledger Creation (if new_ledger provided)
-      if (dto.new_ledger && dto.new_ledger.name) {
-        // Parent id for 1120 Bank Accounts is 5 (as Python)
-        const parentId = 5;
+      const bank_id = Number(createdRow.bank_details_key);
+      const bank_key = Number(createdRow.bank_key);
 
-        const parentAccount = await this.coaRepo.findOne(parentId);
-        if (!parentAccount) {
-          throw new BadRequestException(`Parent account ID ${parentId} not found. Please ensure '1120 Bank Accounts' exists.`);
-        }
+      // ── Ledger: assign existing OR create new — fully optional/flexible ──
+      const ledger_account_id = await this.resolveOrCreateLedgerAccountId(
+        bank_id,
+        dto.ledger_account_id,
+        dto.new_ledger,
+        bankCurrency,
+      );
 
-        const coaCreate: any = {
-          code: dto.new_ledger.code || `BANK-${Date.now()}`,
-          name: dto.new_ledger.name,
-          description: dto.new_ledger.description || null,
-          account_type: parentAccount.account_type,
-          normal_balance: parentAccount.normal_balance || null,
-          is_group: false,
-          parent_id: parentId,
-          currency: dto.bank_currency || null,
-          allow_posting: true,
-        };
-
-        const newAccount = await this.coaService.create(coaCreate as any);
-        ledger_account_id = newAccount.id;
-      }
-
-      // Create Bank -> Ledger Mapping in accounts DB if ledger exists
       if (ledger_account_id) {
-        // Check if mapping already exists
-        const existing = await accountsRunner.query(`SELECT id FROM bank_ledger_mapping WHERE bank_id = ? AND ledger_account_id = ? LIMIT 1`, [bank_id, ledger_account_id]);
-
-        if (!existing || existing.length === 0) {
-          await accountsRunner.query(`INSERT INTO bank_ledger_mapping (bank_id, ledger_account_id, is_default) VALUES (?, ?, 1)`, [bank_id, ledger_account_id]);
-          logger.log(`Created bank-ledger mapping: bank_id=${bank_id}, ledger_account_id=${ledger_account_id}`);
-        }
+        await this.upsertLedgerMapping(accountsRunner, bank_id, ledger_account_id);
+        logger.log(`Bank-ledger mapping ready: bank_id=${bank_id}, ledger_account_id=${ledger_account_id}`);
       }
 
-      // Assign Slip Templates if provided (templates live in accounts DB)
-      if (dto.slip_template_ids && Array.isArray(dto.slip_template_ids) && dto.slip_template_ids.length > 0) {
-        for (const tid of dto.slip_template_ids) {
-          await accountsRunner.query(`UPDATE bank_slip_templates SET bank_id = ? WHERE id = ?`, [bank_id, tid]);
-        }
-      }
+      // ── Slip templates: optional, flexible many-to-one assignment ────────
+      await this.replaceSlipTemplateAssignments(accountsRunner, bank_id, dto.slip_template_ids);
+
+      await accountsRunner.commitTransaction();
 
       const response = {
-        company_bank_details_key: createdRow.company_bank_details_key,
-        bank_key: createdRow.bank_key,
-        bank_id: bank_id,
-        bank_name: dto.bank_name,
-        bank_br_name: dto.bank_br_name,
-        account_no: dto.account_no,
-        address: dto.address || null,
-        ifsc: dto.ifsc || null,
+        bank_details_key: Number(createdRow.bank_details_key),
+        bank_key,
+        bank_id,
+        bank_branch_name: dto.bank_branch_name,
+        account_number: dto.account_number,
+        bank_address: dto.bank_address || null,
+        ifsc_code: dto.ifsc_code || null,
         swift_code: dto.swift_code || null,
-        ad_code: dto.ad_code || null,
-        bsr_code: dto.bsr_code || null,
         iban_code: dto.iban_code || null,
         account_holder_name: dto.account_holder_name,
-        currency_key: dto.currency_key || null,
+        bank_currency: bankCurrency,
+        company_key: dto.company_key,
+        module_key: dto.module_key,
+        module_name: dto.module_name,
         ledger_account_id: ledger_account_id || null,
       };
 
-      // Commit accounts DB transaction after all writes
-      try {
-        await accountsRunner.commitTransaction();
-      } catch (e) {
-        // ignore commit errors here, will be handled below
-      }
-
       logger.log(`✅ Bank account created successfully: ${JSON.stringify(response)}`);
-
       return response;
     } catch (err) {
-      // Attempt rollback on both runners
       try {
-        await usersRunner.rollbackTransaction();
+        await inventoryRunner.rollbackTransaction();
       } catch (e) {}
       try {
         await accountsRunner.rollbackTransaction();
@@ -299,8 +444,12 @@ export class CompanyBankService {
       if (err instanceof BadRequestException || err instanceof InternalServerErrorException) throw err;
       throw new InternalServerErrorException('Internal server error while creating bank account');
     } finally {
-      try { await usersRunner.release(); } catch (e) {}
-      try { await accountsRunner.release(); } catch (e) {}
+      try {
+        await inventoryRunner.release();
+      } catch (e) {}
+      try {
+        await accountsRunner.release();
+      } catch (e) {}
     }
   }
 
@@ -310,20 +459,31 @@ export class CompanyBankService {
     return bank;
   }
 
+  /**
+   * NOTE: `bank_key` (which bank_master this account belongs to) is intentionally
+   * NEVER updated here. Once a company bank account is created it stays tied to
+   * the bank it was created against — the UI enforces this by disabling the
+   * "Bank" selector while editing, and this method simply ignores dto.bank_key.
+   */
   async update(id: number, dto: any) {
-    const usersRunner = this.usersDataSource.createQueryRunner();
+    const bankCurrency = dto.bank_currency != null
+      ? await this.resolveBankCurrency(dto.bank_currency)
+      : undefined;
+    const inventoryRunner = this.inventoryDataSource.createQueryRunner();
     const accountsRunner = this.accountsDataSource.createQueryRunner();
 
     try {
-      await usersRunner.connect();
+      await inventoryRunner.connect();
       await accountsRunner.connect();
-      await usersRunner.startTransaction();
+      await inventoryRunner.startTransaction();
       await accountsRunner.startTransaction();
 
-      const userDbName = (this.usersDataSource.options as any).database;
-      const bankRows: any[] = await usersRunner.query(
-        `SELECT company_bank_details_key, bank_key FROM ${userDbName}.company_bank_details WHERE bank_key = ? OR company_bank_details_key = ? LIMIT 1`,
-        [id, id],
+      const bankRows: any[] = await inventoryRunner.query(
+        `SELECT bank_details_key, bank_key
+         FROM ${this.inventoryDbName}.bank_details
+         WHERE bank_details_key = ?
+         LIMIT 1`,
+        [id],
       );
 
       const bankRow = bankRows.length > 0 ? bankRows[0] : null;
@@ -331,89 +491,75 @@ export class CompanyBankService {
         throw new NotFoundException(`Bank with ID ${id} not found`);
       }
 
-      await usersRunner.query(
-        `UPDATE ${userDbName}.company_bank_details
-         SET bank_name = ?,
-             bank_br_name = ?,
-             account_no = ?,
-             address = ?,
-             ifsc = ?,
-             swift_code = ?,
-             ad_code = ?,
-             bsr_code = ?,
-             iban_code = ?,
-             account_holder_name = ?,
-             currency_key = ?
-         WHERE bank_key = ? OR company_bank_details_key = ?`,
+      await inventoryRunner.query(
+        `UPDATE ${this.inventoryDbName}.bank_details
+         SET bank_branch_name = COALESCE(?, bank_branch_name),
+             bank_address = COALESCE(?, bank_address),
+             account_number = COALESCE(?, account_number),
+             ifsc_code = COALESCE(?, ifsc_code),
+             swift_code = COALESCE(?, swift_code),
+             iban_code = COALESCE(?, iban_code),
+             account_holder_name = COALESCE(?, account_holder_name),
+             bank_currency = COALESCE(?, bank_currency),
+             is_primary = COALESCE(?, is_primary),
+             active_status = COALESCE(?, active_status),
+             is_verified_and_approved = COALESCE(?, is_verified_and_approved),
+             include_in_invoice = COALESCE(?, include_in_invoice)
+         WHERE bank_details_key = ?`,
         [
-          dto.bank_name,
-          dto.bank_br_name,
-          dto.account_no,
-          dto.address || null,
-          dto.ifsc || null,
-          dto.swift_code || null,
-          dto.ad_code || null,
-          dto.bsr_code || null,
-          dto.iban_code || null,
-          dto.account_holder_name,
-          dto.currency_key || null,
-          bankRow.bank_key,
-          id,
+          dto.bank_branch_name ?? null,
+          dto.bank_address ?? null,
+          dto.account_number ?? null,
+          dto.ifsc_code ?? null,
+          dto.swift_code ?? null,
+          dto.iban_code ?? null,
+          dto.account_holder_name ?? null,
+          bankCurrency ?? null,
+          dto.is_primary != null ? (dto.is_primary ? 1 : 0) : null,
+          dto.active_status != null ? (dto.active_status ? 1 : 0) : null,
+          dto.is_verified_and_approved != null ? (dto.is_verified_and_approved ? 1 : 0) : null,
+          dto.include_in_invoice != null ? (dto.include_in_invoice ? 1 : 0) : null,
+          bankRow.bank_details_key,
         ],
       );
 
-      const actualBankId = bankRow.bank_key;
+      const actualBankId = Number(bankRow.bank_details_key);
 
-      if (dto.ledger_account_id) {
-        const existingMappingRows: any[] = await accountsRunner.query(
-          'SELECT id FROM bank_ledger_mapping WHERE bank_id = ? LIMIT 1',
-          [actualBankId],
-        );
+      // ── Ledger: assign existing OR create new — same flexibility as create() ──
+      const ledger_account_id = await this.resolveOrCreateLedgerAccountId(
+        actualBankId,
+        dto.ledger_account_id,
+        dto.new_ledger,
+        bankCurrency,
+      );
 
-        if (existingMappingRows.length > 0) {
-          await accountsRunner.query(
-            'UPDATE bank_ledger_mapping SET ledger_account_id = ? WHERE bank_id = ?',
-            [dto.ledger_account_id, actualBankId],
-          );
-        } else {
-          await accountsRunner.query(
-            'INSERT INTO bank_ledger_mapping (bank_id, ledger_account_id, is_default) VALUES (?, ?, 1)',
-            [actualBankId, dto.ledger_account_id],
-          );
-        }
+      if (ledger_account_id) {
+        await this.upsertLedgerMapping(accountsRunner, actualBankId, ledger_account_id);
       }
 
-      if (dto.slip_template_ids !== undefined) {
-        await accountsRunner.query('UPDATE bank_slip_templates SET bank_id = NULL WHERE bank_id = ?', [actualBankId]);
-        if (Array.isArray(dto.slip_template_ids)) {
-          for (const templateId of dto.slip_template_ids) {
-            await accountsRunner.query('UPDATE bank_slip_templates SET bank_id = ? WHERE id = ?', [actualBankId, templateId]);
-          }
-        }
-      }
+      // ── Slip templates: replace assignment set only if the caller sent one ──
+      await this.replaceSlipTemplateAssignments(accountsRunner, actualBankId, dto.slip_template_ids);
 
-      await usersRunner.commitTransaction();
+      await inventoryRunner.commitTransaction();
       await accountsRunner.commitTransaction();
 
       return {
-        company_bank_details_key: bankRow.company_bank_details_key,
-        bank_key: bankRow.bank_key,
+        bank_details_key: Number(bankRow.bank_details_key),
+        bank_key: Number(bankRow.bank_key),
         bank_id: actualBankId,
-        bank_name: dto.bank_name,
-        bank_br_name: dto.bank_br_name,
-        account_no: dto.account_no,
-        address: dto.address || null,
-        ifsc: dto.ifsc || null,
+        bank_branch_name: dto.bank_branch_name,
+        account_number: dto.account_number,
+        bank_address: dto.bank_address || null,
+        ifsc_code: dto.ifsc_code || null,
         swift_code: dto.swift_code || null,
-        ad_code: dto.ad_code || null,
-        bsr_code: dto.bsr_code || null,
         iban_code: dto.iban_code || null,
         account_holder_name: dto.account_holder_name,
-        currency_key: dto.currency_key || null,
+        bank_currency: bankCurrency || null,
+        ledger_account_id: ledger_account_id || null,
       };
     } catch (err) {
       try {
-        await usersRunner.rollbackTransaction();
+        await inventoryRunner.rollbackTransaction();
       } catch (e) {}
       try {
         await accountsRunner.rollbackTransaction();
@@ -421,10 +567,11 @@ export class CompanyBankService {
 
       this.logger.error('Failed to update bank', err);
       if (err instanceof NotFoundException) throw err;
+      if (err instanceof BadRequestException) throw err;
       throw new InternalServerErrorException('Internal server error while updating bank account');
     } finally {
       try {
-        await usersRunner.release();
+        await inventoryRunner.release();
       } catch (e) {}
       try {
         await accountsRunner.release();
@@ -438,15 +585,23 @@ export class CompanyBankService {
       throw new BadRequestException("Status must be 'active' or 'inactive'");
     }
 
-    const userDbName = (this.usersDataSource.options as any).database;
-    const rows: any[] = await this.usersDataSource.manager.query(
-      `SELECT company_bank_details_key, bank_key FROM ${userDbName}.company_bank_details WHERE bank_key = ? OR company_bank_details_key = ? LIMIT 1`,
-      [id, id],
+    const rows: any[] = await this.inventoryDataSource.manager.query(
+      `SELECT bank_details_key, bank_key
+       FROM ${this.inventoryDbName}.bank_details
+       WHERE bank_details_key = ?
+       LIMIT 1`,
+      [id],
     );
 
     if (rows.length === 0) {
       throw new NotFoundException(`Bank with ID ${id} not found`);
     }
+
+    const activeBit = status === 'active' ? 1 : 0;
+    await this.inventoryDataSource.manager.query(
+      `UPDATE ${this.inventoryDbName}.bank_details SET active_status = ? WHERE bank_details_key = ?`,
+      [activeBit, rows[0].bank_details_key],
+    );
 
     this.logger.log(`Bank ${id} status changed to: ${status}`);
 
@@ -458,19 +613,21 @@ export class CompanyBankService {
   }
 
   async remove(id: number) {
-    const usersRunner = this.usersDataSource.createQueryRunner();
+    const inventoryRunner = this.inventoryDataSource.createQueryRunner();
     const accountsRunner = this.accountsDataSource.createQueryRunner();
 
     try {
-      await usersRunner.connect();
+      await inventoryRunner.connect();
       await accountsRunner.connect();
-      await usersRunner.startTransaction();
+      await inventoryRunner.startTransaction();
       await accountsRunner.startTransaction();
 
-      const userDbName = (this.usersDataSource.options as any).database;
-      const rows: any[] = await usersRunner.query(
-        `SELECT company_bank_details_key, bank_key, bank_name FROM ${userDbName}.company_bank_details WHERE bank_key = ? OR company_bank_details_key = ? LIMIT 1`,
-        [id, id],
+      const rows: any[] = await inventoryRunner.query(
+        `SELECT bank_details_key, bank_key, account_number
+         FROM ${this.inventoryDbName}.bank_details
+         WHERE bank_details_key = ?
+         LIMIT 1`,
+        [id],
       );
 
       const bankRow = rows.length > 0 ? rows[0] : null;
@@ -478,24 +635,27 @@ export class CompanyBankService {
         throw new NotFoundException(`Bank with ID ${id} not found`);
       }
 
-      const actualBankId = bankRow.bank_key;
+      const actualBankId = Number(bankRow.bank_details_key);
 
       await accountsRunner.query('DELETE FROM bank_ledger_mapping WHERE bank_id = ?', [actualBankId]);
-      await usersRunner.query(
-        `DELETE FROM ${userDbName}.company_bank_details WHERE bank_key = ? OR company_bank_details_key = ?`,
-        [actualBankId, bankRow.company_bank_details_key],
+      await accountsRunner.query('DELETE FROM bank_slip_template_assignments WHERE bank_id = ?', [actualBankId]);
+      await inventoryRunner.query(
+        `DELETE FROM ${this.inventoryDbName}.bank_details WHERE bank_details_key = ?`,
+        [bankRow.bank_details_key],
       );
 
       await accountsRunner.commitTransaction();
-      await usersRunner.commitTransaction();
+      await inventoryRunner.commitTransaction();
 
-      this.logger.log(`✅ Bank '${bankRow.bank_name}' (ID: ${id}) deleted successfully`);
+      this.logger.log(
+        `✅ Bank account '${bankRow.account_number}' (ID: ${id}) deleted successfully`,
+      );
       return {
-        message: `Bank '${bankRow.bank_name}' deleted successfully`,
+        message: `Bank account deleted successfully`,
       };
     } catch (err) {
       try {
-        await usersRunner.rollbackTransaction();
+        await inventoryRunner.rollbackTransaction();
       } catch (e) {}
       try {
         await accountsRunner.rollbackTransaction();
@@ -506,11 +666,87 @@ export class CompanyBankService {
       throw new InternalServerErrorException('Internal server error while deleting bank account');
     } finally {
       try {
-        await usersRunner.release();
+        await inventoryRunner.release();
       } catch (e) {}
       try {
         await accountsRunner.release();
       } catch (e) {}
     }
+  }
+
+  async autoCreateLedger(bankId: number) {
+    const bankRows: any[] = await this.inventoryDataSource.manager.query(
+      `SELECT bank_details_key, bank_key, account_number, bank_currency
+      FROM ${this.inventoryDbName}.bank_details
+      WHERE bank_details_key = ?
+      LIMIT 1`,
+      [bankId],
+    );
+    const bankRow = bankRows.length > 0 ? bankRows[0] : null;
+    if (!bankRow) {
+      throw new NotFoundException(`Bank with ID ${bankId} not found`);
+    }
+    const actualBankId = Number(bankRow.bank_details_key);
+
+    const existingMapping = await this.bankLedgerRepo.findByBankId(actualBankId);
+    if (existingMapping) {
+      return {
+        created: false,
+        message: 'Ledger already exists for this bank',
+        ledger_account_id: (existingMapping as any).ledgerAccountId,
+        ledger_code: (existingMapping as any).ledgerAccount?.code ?? null,
+        ledger_name: (existingMapping as any).ledgerAccount?.name ?? null,
+      };
+    }
+
+    const nameRows: any[] = await this.usersDataSource.manager.query(
+      `SELECT bank_name FROM ${this.userDbName}.bank_master
+      WHERE bank_key = ? AND (delete_flag = 0 OR delete_flag IS NULL)
+      LIMIT 1`,
+      [Number(bankRow.bank_key)],
+    );
+    const bankName = nameRows.length > 0 ? nameRows[0].bank_name : `Bank ${actualBankId}`;
+
+    const parentId = 5; // 1120 Bank Accounts
+    const parentAccount = await this.coaRepo.findOne(parentId);
+    if (!parentAccount) {
+      throw new BadRequestException(
+        `Parent account ID ${parentId} not found. Please ensure '1120 Bank Accounts' exists.`,
+      );
+    }
+
+    const code = `BANK-${actualBankId}-${Date.now()}`;
+    const name = `${bankName}${bankRow.account_number ? ' - ' + bankRow.account_number : ''}`;
+
+    const newAccount = await this.coaService.create({
+      code,
+      name,
+      description: `Auto-created ledger for ${bankName}`,
+      account_type: parentAccount.account_type,
+      normal_balance: (parentAccount as any).normal_balance ?? null,
+      is_group: false,
+      parent_id: parentId,
+      currency: bankRow.bank_currency || null,
+      allow_posting: true,
+    } as any);
+
+    const mapping = await this.bankLedgerRepo.create({
+      bankId: actualBankId,
+      ledgerAccountId: newAccount.id,
+      isDefault: true,
+    } as any);
+
+    this.logger.log(
+      `Auto-created ledger for bank_id=${actualBankId}: ledger_account_id=${newAccount.id}`,
+    );
+
+    return {
+      created: true,
+      message: 'Ledger account created and mapped',
+      ledger_account_id: newAccount.id,
+      ledger_code: code,
+      ledger_name: name,
+      mapping_id: (mapping as any).id,
+    };
   }
 }

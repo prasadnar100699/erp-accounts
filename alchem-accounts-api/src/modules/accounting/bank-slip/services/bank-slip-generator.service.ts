@@ -80,7 +80,7 @@ export class BankSlipGeneratorService {
     }
 
     // STEP 5: Bank Master
-    const bank = await this.purchaseRepository.getBankMaster(payment.bank_id);
+    const bank = await this.purchaseRepository.getBankMaster(companyBank.bank_key);
     if (!bank) {
       throw new NotFoundException('Bank Master not found');
     }

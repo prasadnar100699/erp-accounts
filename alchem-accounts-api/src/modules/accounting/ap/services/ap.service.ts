@@ -351,7 +351,7 @@ export class ApService {
         currency: currencyDisplay,
         outstanding: summary.outstanding,
         open_bills: summary.open_bills,
-        last_activity: (supplier as any).updated_dt ? new Date((supplier as any).updated_dt).toISOString() : null,
+        last_activity: supplier.updated_dt ? new Date(supplier.updated_dt).toISOString() : null,
         supplier_category: displayCategory as 'Domestic' | 'International',
       };
     });

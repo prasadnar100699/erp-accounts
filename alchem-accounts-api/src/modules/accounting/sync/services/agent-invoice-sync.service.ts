@@ -75,7 +75,7 @@ export class AgentInvoiceSyncService {
     const currencyCode =
       (await this.agentInvoiceSyncRepository.findCurrencyCode(
         invoice.forwarding_agent_key,
-      )) ?? invoice.currency_code ?? 'USD';
+      )) ?? invoice.currency_code ?? 'BIF';
 
     const invoiceDate =
       invoice.invoice_date instanceof Date

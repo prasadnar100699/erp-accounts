@@ -58,24 +58,6 @@ const PostingStatistics: React.FC<PostingStatisticsProps> = ({ summary, loading 
       highlight: (summary?.total_pending ?? 0) > 0,
       highlightVariant: 'warning' as const,
     },
-    {
-      label: 'Last Posting Time',
-      value: (
-        <span style={{ fontSize: 14, fontWeight: 700, color: '#595959' }}>
-          {summary?.last_posting_time
-            ? dayjs(summary.last_posting_time).format('HH:mm')
-            : '—'}
-        </span>
-      ),
-      badge: summary?.last_posting_time ? (
-        <Tooltip title={dayjs(summary.last_posting_time).format('DD-MMM-YYYY HH:mm:ss')}>
-          <Tag color="default" style={{ fontSize: 10, cursor: 'default' }}>
-            {dayjs(summary.last_posting_time).format('DD-MMM-YYYY')}
-          </Tag>
-        </Tooltip>
-      ) : undefined,
-      icon: <ThunderboltOutlined style={{ color: '#8c8c8c' }} />,
-    },
   ];
 
   return (

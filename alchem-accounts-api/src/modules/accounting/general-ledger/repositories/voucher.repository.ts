@@ -38,20 +38,29 @@ export class VoucherRepository {
     const totalDebit = lines.reduce((sum, l) => sum + Number(l.debit || 0), 0);
     const totalCredit = lines.reduce((sum, l) => sum + Number(l.credit || 0), 0);
 
+    // JournalEntry has no `posting_date` column — the actual field is `date`.
+    // It also has no `created_by` / `approval_status` columns at all: the
+    // closest we have is `posted_by` (the user who POSTED it, not created
+    // it — there's no creator-tracking field on this table) and the boolean
+    // `is_posted`, from which status is derived the same way
+    // voucher.service.ts already does for the journals list/detail endpoints.
+    const isReversal = !!journal.reference_number?.startsWith('REV-');
+    const status = isReversal ? 'reversed' : journal.is_posted ? 'posted' : 'draft';
+
     return {
       journal_id: journal.id,
       voucher_no:
         journal.voucher_number || journal.reference_number || `JRN-${journal.id}`,
       voucher_type: journal.voucher_type || 'JOURNAL',
-      posting_date: journal.posting_date,
+      posting_date: journal.date,
       reference_number: journal.reference_number ?? null,
       reference_type: journal.reference_type ?? null,
-      created_by: journal.created_by ?? null,
-      approval_status: journal.approval_status ?? journal.status ?? null,
+      created_by: journal.posted_by != null ? String(journal.posted_by) : null,
+      approval_status: status,
       currency: journal.currency ?? null,
       exchange_rate: journal.exchange_rate ?? null,
       description: journal.description ?? null,
-      narration: journal.description ?? journal.narration ?? null,
+      narration: journal.description ?? null,
       total_debit: totalDebit,
       total_credit: totalCredit,
       is_balanced: Math.abs(totalDebit - totalCredit) < 0.005,

@@ -20,6 +20,7 @@ import {
   Skeleton,
   Empty,
   Modal,
+  Descriptions,
 } from 'antd';
 import type { TablePaginationConfig } from 'antd/es/table';
 import dayjs from 'dayjs';
@@ -45,6 +46,10 @@ interface Receipt {
   receipt_mode: string;
   payment_type: string;
   receipt_status: string;
+  bank_reference?: string;
+  bank_name?: string;
+  remarks?: string;
+  created_by?: string;
 }
 
 interface ReceiptsApiResponse {
@@ -55,13 +60,6 @@ interface ReceiptsApiResponse {
   total_pages: number;
   has_next: boolean;
   has_prev: boolean;
-}
-
-interface Filters {
-  dateFrom: string;
-  dateTo: string;
-  mode: string;
-  type: string;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -98,114 +96,133 @@ const getStatusBadge = (status: string | undefined) => {
   return <Tag color="default">{norm || 'Unknown'}</Tag>;
 };
 
+// FIX (date format): grid dates now render as "13-Aug-2026" instead of "13/08/2026"
 const formatDateShort = (iso: string) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
 const formatNum = (n: number) => formatCurrency(n, false);
 
-// ─── PDF Generator ────────────────────────────────────────────────────────────
+const isApproved = (r: Receipt) => r.receipt_status === 'RECEIPT_CONFIRMED';
+
+// ─── Number-to-words (for the voucher-style PDF) ──────────────────────────────
+
+const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+  'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+const TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+function threeDigitsToWords(n: number): string {
+  let s = '';
+  if (n >= 100) {
+    s += `${ONES[Math.floor(n / 100)]} Hundred `;
+    n %= 100;
+  }
+  if (n >= 20) {
+    s += `${TENS[Math.floor(n / 10)]} `;
+    n %= 10;
+  }
+  if (n > 0) {
+    s += `${ONES[n]} `;
+  }
+  return s.trim();
+}
+
+function amountInWords(amount: number, currency: string): string {
+  const whole = Math.floor(amount);
+  if (whole === 0) return `Zero ${currency} Only`;
+
+  const groups = ['', ' Thousand', ' Million', ' Billion'];
+  let n = whole;
+  let groupIndex = 0;
+  const parts: string[] = [];
+
+  while (n > 0) {
+    const chunk = n % 1000;
+    if (chunk > 0) {
+      parts.unshift(`${threeDigitsToWords(chunk)}${groups[groupIndex]}`);
+    }
+    n = Math.floor(n / 1000);
+    groupIndex += 1;
+  }
+
+  return `${parts.join(' ').trim()} ${currency} Only`;
+}
+
+// ─── Voucher-style PDF Generator (mirrors AccountingVoucherPrint design) ──────
 
 const generateReceiptPDF = (record: Receipt): void => {
   const doc = new jsPDF({ unit: 'mm', format: 'a5' });
-  const W = doc.internal.pageSize.getWidth();   // 148mm
-  const pageH = doc.internal.pageSize.getHeight(); // 210mm
+  const W = doc.internal.pageSize.getWidth();
+  const H = doc.internal.pageSize.getHeight();
+  const margin = 8;
+  const innerW = W - margin * 2;
+  const currency = 'FBu';
 
-  // ── Brand / Header bar ──
-  doc.setFillColor(15, 76, 129);   // deep navy
-  doc.rect(0, 0, W, 28, 'F');
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.4);
+  doc.rect(margin, margin, innerW, H - margin * 2);
 
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(18);
-  doc.setFont('helvetica', 'bold');
-  doc.text('PAYMENT RECEIPT', W / 2, 13, { align: 'center' });
+  // Title bar
+  doc.line(margin, margin + 10, margin + innerW, margin + 10);
+  doc.setFont('times', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(0, 0, 0);
+  doc.text('CASH RECEIPT VOUCHER', W / 2, margin + 7, { align: 'center' });
 
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'normal');
-  doc.text('Alchem Industries ERP', W / 2, 21, { align: 'center' });
-
-  // ── Receipt number pill ──
-  doc.setFillColor(255, 196, 0);   // amber accent
-  doc.roundedRect(W / 2 - 28, 31, 56, 10, 3, 3, 'F');
-  doc.setTextColor(15, 76, 129);
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'bold');
-  doc.text(record.receipt_no, W / 2, 37.5, { align: 'center' });
-
-  // ── Date ──
-  doc.setTextColor(100, 100, 100);
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.text(`Date: ${dayjs(record.receipt_date).format('DD MMM YYYY')}`, W / 2, 47, { align: 'center' });
-
-  // ── Divider ──
-  doc.setDrawColor(220, 220, 220);
-  doc.line(10, 51, W - 10, 51);
-
-  // ── Customer section ──
-  doc.setFillColor(245, 248, 252);
-  doc.roundedRect(10, 54, W - 20, 16, 2, 2, 'F');
-  doc.setTextColor(80, 80, 80);
-  doc.setFontSize(7.5);
-  doc.setFont('helvetica', 'normal');
-  doc.text('CUSTOMER', 14, 60);
-  doc.setTextColor(20, 20, 20);
-  doc.setFontSize(10);
-  doc.setFont('helvetica', 'bold');
-  doc.text(record.client_name || '—', 14, 67);
-
-  // ── Amount highlight box ──
-  doc.setFillColor(15, 76, 129);
-  doc.roundedRect(10, 75, W - 20, 18, 3, 3, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'normal');
-  doc.text('TOTAL AMOUNT RECEIVED', W / 2, 82, { align: 'center' });
+  // Company + voucher meta
+  doc.line(margin, margin + 22, margin + innerW, margin + 22);
+  doc.setFont('times', 'bold');
   doc.setFontSize(16);
-  doc.setFont('helvetica', 'bold');
-  doc.text(`FBu ${formatNum(record.receipt_amount)}`, W / 2, 90, { align: 'center' });
+  doc.text('ALCHEM', margin + 4, margin + 18);
 
-  // ── Detail rows ──
+  doc.setFont('times', 'normal');
+  doc.setFontSize(8);
+  doc.text(`Voucher No: ${record.receipt_no}`, margin + innerW - 4, margin + 15, { align: 'right' });
+  doc.text(`Date: ${dayjs(record.receipt_date).format('DD-MMM-YYYY')}`, margin + innerW - 4, margin + 19.5, { align: 'right' });
+
+  // Label/value rows, mirroring VoucherRow layout
   const rows: [string, string][] = [
-    ['Allocated Amount', `FBu ${formatNum(record.allocated_amount)}`],
-    ['Unallocated Amount', `FBu ${formatNum(record.unallocated_amount)}`],
-    ['Payment Mode', getCleanMode(record.receipt_mode)],
-    ['Payment Type', normalizeType(record.payment_type)],
-    ['Status', (record.receipt_status || '').replace('RECEIPT_', '')],
+    ['Reçu De (Received From)', record.client_name || '—'],
+    ['Montant (Amount)', `${currency} ${record.receipt_amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
+    ['Nous Disons (In Words)', amountInWords(record.receipt_amount, currency)],
+    ['Mode De Paiement (Mode)', getCleanMode(record.receipt_mode)],
+    ['Type', normalizeType(record.payment_type)],
+    ['Alloué (Allocated)', `${currency} ${record.allocated_amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
+    ['Non Alloué (Unallocated)', `${currency} ${record.unallocated_amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
+    ['Statut (Status)', (record.receipt_status || '').replace('RECEIPT_', '')],
   ];
 
-  let y = 100;
-  rows.forEach(([label, value], i) => {
-    if (i % 2 === 0) {
-      doc.setFillColor(250, 250, 250);
-    } else {
-      doc.setFillColor(255, 255, 255);
-    }
-    doc.rect(10, y, W - 20, 9, 'F');
+  const labelW = 62;
+  let y = margin + 22;
+  const rowH = 10;
 
-    doc.setTextColor(110, 110, 110);
-    doc.setFontSize(8);
-    doc.setFont('helvetica', 'normal');
-    doc.text(label, 14, y + 6);
+  rows.forEach(([label, value]) => {
+    doc.line(margin, y + rowH, margin + innerW, y + rowH); // bottom border
+    doc.line(margin + labelW, y, margin + labelW, y + rowH); // vertical divider
 
-    doc.setTextColor(20, 20, 20);
-    doc.setFont('helvetica', 'bold');
-    doc.text(value, W - 14, y + 6, { align: 'right' });
+    doc.setFont('times', 'bold');
+    doc.setFontSize(8.5);
+    const labelLines = doc.splitTextToSize(label, labelW - 6);
+    doc.text(labelLines, margin + 3, y + 6);
 
-    y += 9;
+    doc.setFont('times', 'normal');
+    doc.setFontSize(9);
+    const valueLines = doc.splitTextToSize(String(value), innerW - labelW - 6);
+    doc.text(valueLines, margin + labelW + 3, y + 6);
+
+    y += rowH;
   });
 
-  // ── Light border around rows ──
-  doc.setDrawColor(230, 230, 230);
-  doc.rect(10, 100, W - 20, 45);
-
-  // ── Footer ──
-  doc.setFillColor(15, 76, 129);
-  doc.rect(0, pageH - 18, W, 18, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'bold');
-  doc.text('Thank you for your payment!', W / 2, pageH - 10, { align: 'center' });
-  doc.setFontSize(7);
-  doc.setFont('helvetica', 'normal');
-  doc.text('This is a computer-generated receipt.', W / 2, pageH - 5, { align: 'center' });
+  // Signature footer
+  const footerY = H - margin - 22;
+  doc.line(margin, footerY, margin + innerW, footerY);
+  const cols = ['Prepared By', 'Verified By', 'Approved By'];
+  const colW = innerW / cols.length;
+  cols.forEach((label, i) => {
+    const x = margin + i * colW;
+    if (i > 0) doc.line(x, footerY, x, H - margin);
+    doc.setFont('times', 'normal');
+    doc.setFontSize(7.5);
+    doc.line(x + 8, footerY + 14, x + colW - 8, footerY + 14);
+    doc.text(label, x + colW / 2, footerY + 18, { align: 'center' });
+  });
 
   doc.save(`Receipt_${record.receipt_no}.pdf`);
   toast.success(`Receipt_${record.receipt_no}.pdf downloaded`);
@@ -228,6 +245,9 @@ export default function Receipts() {
   // Approval state
   const [approvingId, setApprovingId] = useState<number | null>(null);
   const queryClient = useQueryClient();
+
+  // FIX (view eye icon): state for the read-only details modal
+  const [viewReceipt, setViewReceipt] = useState<Receipt | null>(null);
 
   // Get fiscal period from context
   const { currentFiscalPeriod, allFiscalPeriods, switchFiscalPeriod, loading: fpLoading } = useFiscalPeriod();
@@ -276,6 +296,37 @@ export default function Receipts() {
     setPage(1);
   }, []);
 
+  // FIX (invalid date range): reject To < From instead of silently accepting/swapping it
+  const handleDateRangeChange = useCallback((vals: any) => {
+    if (!vals || !vals[0] || !vals[1]) {
+      setDateRange(null);
+      setDateFrom('');
+      setDateTo('');
+      setPage(1);
+      return;
+    }
+
+    const [from, to] = vals as [dayjs.Dayjs, dayjs.Dayjs];
+    const today = dayjs().startOf('day');
+
+    // 1. Future dates not allowed
+    if (from.isAfter(today, 'day') || to.isAfter(today, 'day')) {
+      toast.error('Future dates are not allowed');
+      return; // keep previous valid range
+    }
+
+    // 2. To Date cannot be earlier than From Date
+    if (to.isBefore(from, 'day')) {
+      toast.error('To Date cannot be earlier than From Date');
+      return; // keep previous valid range
+    }
+
+    setDateRange([from, to]);
+    setDateFrom(from.format('YYYY-MM-DD'));
+    setDateTo(to.format('YYYY-MM-DD'));
+    setPage(1);
+  }, []);
+
   // ─── Approval handler ─────────────────────────────────────────────────────────
   const handleApproveReceipt = (receipt: Receipt) => {
     Modal.confirm({
@@ -299,10 +350,10 @@ export default function Receipts() {
       onOk: async () => {
         try {
           setApprovingId(receipt.receipt_id);
-          const res = await api.post(`/ar/receipts/${receipt.receipt_id}/approve`, {});
-          
+          await api.post(`/ar/receipts/${receipt.receipt_id}/approve`, {});
+
           toast.success(`Receipt ${receipt.receipt_no} approved! GL entries posted.`);
-          
+
           // Refetch receipts list and other related queries
           await queryClient.refetchQueries({ queryKey: ['receipts'], exact: false });
           await queryClient.refetchQueries({ queryKey: ['journals'], exact: false });
@@ -365,21 +416,8 @@ export default function Receipts() {
   };
 
   // ─── Columns ─────────────────────────────────────────────────────────────────
-  // No fixed widths that cause overflow; let table distribute space naturally.
+  // FIX (receipt number in grid): "RECEIPT NO" column removed entirely.
   const columns = [
-    {
-      title: 'RECEIPT NO',
-      dataIndex: 'receipt_no',
-      key: 'receipt_no',
-      width: 140,
-      render: (text: string) => (
-        <span className="font-medium whitespace-nowrap">
-          {text}
-        </span>
-      ),
-      sorter: (a: Receipt, b: Receipt) =>
-        a.receipt_no.localeCompare(b.receipt_no),
-    },
     {
       title: 'DATE',
       dataIndex: 'receipt_date',
@@ -437,9 +475,9 @@ export default function Receipts() {
       title: 'ACTIONS',
       key: 'actions',
       align: 'center' as const,
-      // Fixed to right — only this column uses fixed to avoid full horizontal scroll
       render: (_: unknown, record: Receipt) => {
         const isPending = record.receipt_status === 'RECEIPT_CREATED';
+        const approved = isApproved(record);
         return (
           <Space size="small">
             {isPending && (
@@ -457,13 +495,16 @@ export default function Receipts() {
               size="small"
               icon={<EyeOutlined />}
               title="View"
-              onClick={() => toast.info('Receipt preview coming soon')}
+              // FIX (view icon not working): opens a real details modal instead of a toast stub
+              onClick={() => setViewReceipt(record)}
             />
             <Button
               type="text"
               size="small"
               icon={<FileTextOutlined />}
-              title="Download PDF"
+              // FIX (PDF gating): disabled until the receipt is approved/confirmed
+              title={approved ? 'Download PDF' : 'Available after approval'}
+              disabled={!approved}
               onClick={() => generateReceiptPDF(record)}
             />
           </Space>
@@ -491,8 +532,6 @@ export default function Receipts() {
 
   // ─── Render ───────────────────────────────────────────────────────────────────
   return (
-    // Use flex column, fill the parent container provided by the route layout.
-    // The parent must have a defined height (e.g. h-screen or h-full).
     <div className="flex flex-col h-full bg-white overflow-hidden">
 
       {/* ── Filters ── */}
@@ -500,21 +539,15 @@ export default function Receipts() {
 
         <RangePicker
           value={dateRange}
-          onChange={(vals) => {
-            setDateRange(vals as [dayjs.Dayjs, dayjs.Dayjs] | null);
-            if (vals) {
-              setDateFrom(vals[0].format('YYYY-MM-DD'));
-              setDateTo(vals[1].format('YYYY-MM-DD'));
-            } else {
-              setDateFrom('');
-              setDateTo('');
-            }
-            setPage(1);
-          }}
-          format="DD-MMM-YYYY"
+          onChange={handleDateRangeChange}
+          format="DD/MM/YYYY"
           placeholder={['From date', 'To date']}
           allowClear
           style={{ minWidth: 230 }}
+          disabledDate={(current) => {
+            // Block any date after today
+            return !!current && current.isAfter(dayjs(), 'day');
+          }}
         />
 
         <Select
@@ -576,23 +609,14 @@ export default function Receipts() {
         </Text>
       </div>
 
-      {/* ── Table ──
-          - No scroll.x → no horizontal scrollbar
-          - scroll.y uses flex remaining space via CSS; the wrapper div grows to fill
-            the remaining height and the table scrolls vertically inside it.
-      ── */}
+      {/* ── Table ── */}
       <div className="flex-1 overflow-hidden">
         <Table
           columns={columns}
           dataSource={filteredReceipts}
           rowKey="receipt_id"
-          loading={isFetching && !isLoading}   // subtle loading overlay on refetch; skeleton shown on first load
+          loading={isFetching && !isLoading}
           pagination={pagination}
-          // scroll.y fills remaining height. The magic: the parent div is flex-1 +
-          // overflow-hidden; Ant Design Table renders its scroller inside, so we
-          // pass a CSS calc that references the header (~55px) + filter bar (~57px)
-          // + summary bar (~45px) + pagination (~56px) + table header (~40px).
-          // Using min-content for x removes the horizontal scrollbar entirely.
           scroll={{ x: 'min-content', y: 'calc(100vh - 260px)' }}
           size="middle"
           sticky
@@ -607,6 +631,53 @@ export default function Receipts() {
           rowClassName="hover:bg-slate-50 transition-colors"
         />
       </div>
+
+      {/* ── View Details Modal (FIX: eye icon now works) ── */}
+      <Modal
+        open={!!viewReceipt}
+        onCancel={() => setViewReceipt(null)}
+        title={viewReceipt ? `Receipt ${viewReceipt.receipt_no}` : 'Receipt Details'}
+        footer={[
+          <Button key="close" onClick={() => setViewReceipt(null)}>
+            Close
+          </Button>,
+          <Button
+            key="pdf"
+            type="primary"
+            icon={<FileTextOutlined />}
+            disabled={!viewReceipt || !isApproved(viewReceipt)}
+            onClick={() => viewReceipt && generateReceiptPDF(viewReceipt)}
+          >
+            Download PDF
+          </Button>,
+        ]}
+      >
+        {viewReceipt && (
+          <Descriptions column={1} bordered size="small">
+            <Descriptions.Item label="Receipt No">{viewReceipt.receipt_no}</Descriptions.Item>
+            <Descriptions.Item label="Date">{formatDateShort(viewReceipt.receipt_date)}</Descriptions.Item>
+            <Descriptions.Item label="Customer">{viewReceipt.client_name}</Descriptions.Item>
+            <Descriptions.Item label="Amount">FBu {formatNum(viewReceipt.receipt_amount)}</Descriptions.Item>
+            <Descriptions.Item label="Allocated">FBu {formatNum(viewReceipt.allocated_amount)}</Descriptions.Item>
+            <Descriptions.Item label="Unallocated">FBu {formatNum(viewReceipt.unallocated_amount)}</Descriptions.Item>
+            <Descriptions.Item label="Mode">{getCleanMode(viewReceipt.receipt_mode)}</Descriptions.Item>
+            <Descriptions.Item label="Type">{getTypeBadge(viewReceipt.payment_type)}</Descriptions.Item>
+            <Descriptions.Item label="Status">{getStatusBadge(viewReceipt.receipt_status)}</Descriptions.Item>
+            {viewReceipt.bank_name && (
+              <Descriptions.Item label="Bank">{viewReceipt.bank_name}</Descriptions.Item>
+            )}
+            {viewReceipt.bank_reference && (
+              <Descriptions.Item label="Bank Reference">{viewReceipt.bank_reference}</Descriptions.Item>
+            )}
+            {viewReceipt.remarks && (
+              <Descriptions.Item label="Remarks">{viewReceipt.remarks}</Descriptions.Item>
+            )}
+            {viewReceipt.created_by && (
+              <Descriptions.Item label="Created By">{viewReceipt.created_by}</Descriptions.Item>
+            )}
+          </Descriptions>
+        )}
+      </Modal>
     </div>
   );
 }

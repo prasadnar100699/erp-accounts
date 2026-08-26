@@ -45,7 +45,7 @@ export class ARReceipt {
   @Column({ name: 'receipt_amount', type: 'decimal', precision: 15, scale: 2 })
   receipt_amount: number;
 
-  @Column({ name: 'currency_code', default: 'USD' })
+  @Column({ name: 'currency_code', default: 'BIF' })
   currency_code: string;
 
   @Column({ name: 'exchange_rate', type: 'decimal', precision: 10, scale: 6, default: 1.000000 })

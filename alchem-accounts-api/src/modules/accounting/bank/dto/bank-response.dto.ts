@@ -1,8 +1,8 @@
 export class BankResponseDto {
-  company_bank_details_key?: number;
+  bank_details_key?: number;
   bank_key?: number;
   bank_name?: string;
-  account_no?: string;
+  account_number?: string;
   swift_code?: string;
   bank_currency?: string;
   readyForPayment?: boolean;

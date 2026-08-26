@@ -43,23 +43,35 @@ export interface SalesInvoice {
   customer_name: string;
   currency: string;
   invoice_amount: number;
+  discount_amount: number;
+  // Fix: SalesPostingTable already rendered these two columns
+  // (dataIndex 'final_amount' / 'tax_amount') but they were missing from
+  // this interface, silently defeating type-checking on the response shape.
+  final_amount?: number;
+  tax_amount?: number;
   posting_status: PostingStatus;
   voucher_number?: string;
   posted_at?: string;
 }
 
 // ─── Posting History ────────────────────────────────────────────────────────
+//
+// Fix: this interface previously declared snake_case fields
+// (posting_date, reference_type, reference_no, voucher_number,
+// journal_number, posted_by, duration_ms) but PostingHistoryTable.tsx has
+// always consumed the camelCase shape the API actually returns
+// (postingDate, referenceType, referenceNumber, voucherNumber, journalId,
+// postedBy, balanced). The type now matches what's actually used/returned.
 
 export interface PostingHistoryRecord {
-  posting_id: number;
-  posting_date: string;
-  reference_type: ReferenceType;
-  reference_no: string;
-  voucher_number: string;
-  journal_number: string;
-  posted_by: string;
-  duration_ms: number;
+  journalId: number;
+  postingDate: string;
+  referenceType: ReferenceType | string;
+  referenceNumber: string | null;
+  voucherNumber?: string | null;
+  postedBy?: string | null;
   status: PostingStatus;
+  balanced?: boolean;
 }
 
 // ─── Failed Posting ─────────────────────────────────────────────────────────
@@ -198,18 +210,7 @@ export interface PaginatedResponse<T> {
   limit: number;
 }
 
-
-// ─── Helper Functions ───────────────────────────────────────────────────────
-
-export const postingStatusTag = (status: PostingStatus) => {
-  const map: Record<PostingStatus, { color: string; label: string }> = {
-    PENDING: { color: 'orange', label: 'Pending' },
-    POSTING: { color: 'processing', label: 'Posting…' },
-    POSTED: { color: 'success', label: 'Posted' },
-    FAILED: { color: 'error', label: 'Failed' },
-    SKIPPED: { color: 'default', label: 'Skipped' },
-    ALREADY_POSTED: { color: 'cyan', label: 'Already Posted' },
-  };
-  const cfg = map[status] ?? { color: 'default', label: status };
-  return <Tag color={cfg.color}>{cfg.label}</Tag>;
-};
+// Note: `postingStatusTag` (a JSX-returning helper) previously lived in this
+// .ts file as well as in utils/postingUtils.tsx. A .ts file cannot contain
+// JSX, so that duplicate definition here was dead/erroring code and has been
+// removed — utils/postingUtils.tsx is the single source of truth for it.

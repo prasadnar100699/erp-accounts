@@ -82,7 +82,7 @@ export class ARInvoiceState {
 
   @Column({
     length: 3,
-    default: 'USD',
+    default: 'BIF',
   })
   currency_code: string;
 

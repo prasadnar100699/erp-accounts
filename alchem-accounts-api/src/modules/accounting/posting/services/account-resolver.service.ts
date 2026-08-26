@@ -29,25 +29,35 @@ export class AccountResolverService {
       context.reference_type === 'SALES_INVOICE' ||
       context.event_code === 'SALES_INVOICE';
 
+    // inside resolveCustomerOrCash()
+
+    const normalizedInvoiceType = String(context.invoice_type || '').toUpperCase().trim();
+
     if (isSalesInvoice) {
+      // Cash Invoice: debit Cash-in-Hand directly. Client ledger is never touched.
+      if (normalizedInvoiceType.includes('CASH')) {
+        const cash = await this.resolveCashAccount(context);
+        if (!cash) {
+          throw new BadRequestException(
+            'Cash Invoice posting failed: Cash-in-Hand account could not be resolved.',
+          );
+        }
+        return cash;
+      }
+
+      // Credit / any other type → customer ledger (strict, no silent fallback)
       return this.resolveCustomerLedger(context, queryRunner);
     }
 
+    // Non-sales-invoice callers keep the original resilient behavior.
     try {
       return await this.resolveCustomerLedger(context, queryRunner);
     } catch (e) {
-      this.logger.warn(
-        `Customer ledger failed. Falling back to Cash account. ${e.message}`,
-      );
-
+      this.logger.warn(`Customer ledger failed. Falling back to Cash account. ${e.message}`);
       const cash = await this.resolveCashAccount(context);
-
       if (!cash) {
-        throw new BadRequestException(
-          'Cash account could not be resolved.',
-        );
+        throw new BadRequestException('Cash account could not be resolved.');
       }
-
       return cash;
     }
   }
@@ -275,7 +285,38 @@ export class AccountResolverService {
   }
 
   public async resolveCashAccount(context: PostingContext): Promise<ChartOfAccount | null> {
-    return this.resolveFallbackByContextField(context, 'cash_account_id');
+    // Optional caller override (still not a hardcoded value in our code)
+    if (context.cash_account_id) {
+      return this.coaRepository.findOne({
+        where: { id: Number(context.cash_account_id) },
+      });
+    }
+
+    // Resolve the system default cash ledger by flags only
+    const cash = await this.coaRepository.findOne({
+      where: {
+        is_default_control: true,   // system-marked default
+        allow_posting: true,
+        is_group: false,
+        is_active: true,
+        account_type: 'ASSET',
+        normal_balance: 'DEBIT',
+      },
+    });
+
+    if (cash) {
+      return cash;
+    }
+
+    // Fallback: any active postable asset marked as default control
+    return this.coaRepository
+      .createQueryBuilder('coa')
+      .where('coa.is_default_control = 1')
+      .andWhere('coa.allow_posting = 1')
+      .andWhere('coa.is_group = 0')
+      .andWhere('coa.is_active = 1')
+      .andWhere('coa.account_type = :type', { type: 'ASSET' })
+      .getOne();
   }
 
   public async resolveBankAccount(context: PostingContext): Promise<ChartOfAccount | null> {
@@ -325,8 +366,8 @@ export class AccountResolverService {
 
     // Default fallback for cash when field is missing
     if (fieldKey === 'cash_account_id') {
-      this.logger.debug('cash_account_id missing in context → using default Cash-in-Hand (ID 6)');
-      return this.coaRepository.findOne({ where: { id: 6 } });
+      this.logger.debug('cash_account_id missing in context → using default Cash-in-Hand (ID 5)');
+      return this.coaRepository.findOne({ where: { id: 5 } });
     }
 
     this.logger.debug(`Dynamic path requested parameter field '${fieldKey}' but it was omitted from context.`);

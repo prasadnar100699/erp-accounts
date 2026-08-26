@@ -16,19 +16,50 @@ export class FiscalPeriodRepository {
     private readonly settingsRepo: Repository<CompanyFiscalSettings>,
   ) {}
 
-  async getCurrentFiscalPeriod() {
-    const settings =
-      await this.settingsRepo.findOne({
-        where: {},
+  async getCurrentFiscalPeriod(): Promise<FiscalPeriod | null> {
+    // First try to get the configured current fiscal period
+    const settings = await this.settingsRepo.findOne({
+      where: {},
+    });
+
+    if (settings?.current_fiscal_period_id) {
+      const currentPeriod = await this.fiscalRepo.findOne({
+        where: {
+          id: settings.current_fiscal_period_id,
+        },
       });
 
-    if (!settings?.current_fiscal_period_id) {
-      return null;
+      if (currentPeriod) {
+        return currentPeriod;
+      }
     }
 
+    // Fallback:
+    // Find the fiscal period containing today's date
+    const today = new Date();
+
+    const currentPeriod = await this.fiscalRepo
+      .createQueryBuilder('fp')
+      .where('fp.start_date <= :today', { today })
+      .andWhere('fp.end_date >= :today', { today })
+      .andWhere('fp.status = :status', { status: 'OPEN' })
+      .orderBy('fp.year', 'DESC')
+      .getOne();
+
+    if (currentPeriod) {
+      // Automatically save it as the current fiscal period
+      await this.setCurrentFiscalPeriod(currentPeriod.id);
+
+      return currentPeriod;
+    }
+
+    // Final fallback: latest open fiscal period
     return this.fiscalRepo.findOne({
       where: {
-        id: settings.current_fiscal_period_id,
+        status: 'OPEN',
+      },
+      order: {
+        year: 'DESC',
       },
     });
   }
@@ -81,22 +112,36 @@ export class FiscalPeriodRepository {
   }
 
   async setCurrentFiscalPeriod(fiscalPeriodId: number) {
-    const settings = await this.settingsRepo.findOne({
-      where: {},
+    const period = await this.fiscalRepo.findOne({
+      where: {
+        id: fiscalPeriodId,
+      },
+    });
+
+    if (!period) {
+      throw new Error(`Fiscal period ${fiscalPeriodId} not found`);
+    }
+
+    let settings = await this.settingsRepo.findOne({
+      where: {
+        company_key: period.company_key,
+      },
     });
 
     if (settings) {
       settings.current_fiscal_period_id = fiscalPeriodId;
       settings.updated_at = new Date();
+
       return this.settingsRepo.save(settings);
     }
 
     const newSettings = this.settingsRepo.create({
-      company_key: 1,
+      company_key: period.company_key,
       current_fiscal_period_id: fiscalPeriodId,
       fiscal_year_start_month: 1,
       fiscal_year_end_month: 12,
       created_at: new Date(),
+      updated_at: new Date(),
     });
 
     return this.settingsRepo.save(newSettings);

@@ -82,36 +82,37 @@ export class FxDailyRateRepository {
   }
 
   async findActiveCurrencies(): Promise<{ currency_code: string; currency_name: string }[]> {
-    const userDb = process.env.USER_DB_NAME?.trim();
+    const userDb =
+      process.env.USER_DB_NAME?.trim() ||
+      process.env.USER_SERVICE_DB_NAME?.trim() ||
+      'alchem_user_service';
 
-    console.log('[FX] USER_DB_NAME:', userDb || 'NOT SET');
+    console.log('[FX] USER_DB_NAME resolved to:', userDb);
 
     let result: any[] = [];
 
-    // Try master table first
-    if (userDb) {
-      try {
-        result = await this.dataSource.query(`
-          SELECT currency_code, currency_name 
-          FROM ${userDb}.currency_master 
-          WHERE delete_flag = 0 
-            AND active_status = 1 
-          ORDER BY currency_code
-        `);
-        console.log(`[FX] Found ${result.length} active currencies from currency_master`);
-      } catch (e: any) {
-        console.error('[FX] currency_master query failed:', e.message);
-      }
+    try {
+      result = await this.dataSource.query(
+        `
+        SELECT currency_code, currency_name
+        FROM \`${userDb}\`.currency_master
+        WHERE CAST(delete_flag AS UNSIGNED) = 0
+          AND IFNULL(active_status, 1) = 1
+        ORDER BY currency_code
+        `,
+      );
+      console.log(`[FX] Found ${result.length} active currencies from currency_master`);
+    } catch (e: any) {
+      console.error('[FX] currency_master query failed:', e.message);
     }
 
-    // Fallback: Use currencies that already have rates saved
     if (result.length === 0) {
-      console.log('[FX] No active currencies in master → using fallback from fx_daily_rates');
+      console.log('[FX] No active currencies in master → fallback fx_daily_rates');
       result = await this.dataSource.query(`
-        SELECT DISTINCT 
+        SELECT DISTINCT
           currency_code,
-          currency_code as currency_name 
-        FROM fx_daily_rates 
+          currency_code AS currency_name
+        FROM fx_daily_rates
         ORDER BY currency_code
       `);
       console.log(`[FX] Fallback found ${result.length} currencies`);

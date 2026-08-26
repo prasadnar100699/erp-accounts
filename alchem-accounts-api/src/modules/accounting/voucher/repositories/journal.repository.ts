@@ -23,9 +23,19 @@ export class JournalRepository extends Repository<JournalEntry> {
       });
     }
 
-    if (query.is_posted !== undefined) {
-      qb.andWhere('journal.is_posted = :isPosted', { 
-        isPosted: query.is_posted 
+    const normalizedStatus = (query.status || '').toLowerCase();
+    const isPostedValue =
+      query.is_posted !== undefined
+        ? query.is_posted
+        : normalizedStatus === 'posted'
+          ? true
+          : normalizedStatus === 'draft'
+            ? false
+            : undefined;
+
+    if (isPostedValue !== undefined) {
+      qb.andWhere('journal.is_posted = :isPosted', {
+        isPosted: isPostedValue,
       });
     }
 

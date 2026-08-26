@@ -1,29 +1,45 @@
-import { IsNotEmpty, IsOptional, IsString, IsNumber, IsArray } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, IsNumber, IsArray, IsBoolean } from 'class-validator';
 
+/**
+ * DTO aligned with alchem_user_inventory.bank_details
+ */
 export class CreateCompanyBankDto {
   @IsOptional()
   @IsNumber()
   bank_key?: number;
 
+  /** Required by bank_details schema */
   @IsNotEmpty()
-  @IsString()
-  bank_name: string;
+  @IsNumber()
+  module_key: number;
 
   @IsNotEmpty()
   @IsString()
-  bank_br_name: string;
+  module_name: string;
 
   @IsNotEmpty()
-  @IsString()
-  account_no: string;
+  @IsNumber()
+  company_key: number;
 
   @IsOptional()
   @IsString()
-  address?: string;
+  bank_branch_name?: string;
 
   @IsOptional()
   @IsString()
-  ifsc?: string;
+  bank_address?: string;
+
+  @IsOptional()
+  @IsString()
+  account_holder_name?: string;
+
+  @IsOptional()
+  @IsString()
+  account_number?: string;
+
+  @IsOptional()
+  @IsString()
+  ifsc_code?: string;
 
   @IsOptional()
   @IsString()
@@ -31,23 +47,30 @@ export class CreateCompanyBankDto {
 
   @IsOptional()
   @IsString()
-  ad_code?: string;
-
-  @IsOptional()
-  @IsString()
-  bsr_code?: string;
-
-  @IsOptional()
-  @IsString()
   iban_code?: string;
 
+  /** bank_currency is NOT NULL in the new schema */
   @IsNotEmpty()
   @IsString()
-  account_holder_name: string;
+  bank_currency: string;
 
   @IsOptional()
-  @IsNumber()
-  currency_key?: number;
+  @IsBoolean()
+  is_primary?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  active_status?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  is_verified_and_approved?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  include_in_invoice?: boolean;
+
+  // --- Accounts-side fields (not stored on bank_details) ---
 
   @IsOptional()
   @IsNumber()

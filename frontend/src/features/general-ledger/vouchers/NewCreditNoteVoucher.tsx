@@ -75,7 +75,7 @@ interface NewCreditNoteVoucherProps {
 const MOCK_SUPPLIERS: Supplier[] = [
   { id: 1, code: 'SUP001', name: 'Tata Steel Ltd',      currency: 'INR' },
   { id: 2, code: 'SUP002', name: 'Reliance Industries', currency: 'INR' },
-  { id: 3, code: 'SUP003', name: 'Infosys Limited',     currency: 'USD' },
+  { id: 3, code: 'SUP003', name: 'Infosys Limited',     currency: 'BIF' },
   { id: 4, code: 'SUP004', name: 'Hindustan Unilever',  currency: 'INR' },
 ];
 

@@ -16,6 +16,4 @@ export class BankMasterController {
   async create(@Body() body: any) {
     return this.service.create(body);
   }
-
-  
 }

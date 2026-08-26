@@ -8,6 +8,11 @@
       "description": "Triggered when a sales invoice is created"
     },
     {
+      "event_code": "CASH_SALES_INVOICE",
+      "event_name": "Cash Sales Invoice",
+      "description": "Triggered for cash sales invoices (inv_type contains CASH)"
+    },
+    {
       "event_code": "PURCHASE_INVOICE",
       "event_name": "Purchase Invoice",
       "description": "Triggered when a purchase bill is recorded"
@@ -21,16 +26,6 @@
       "event_code": "SUPPLIER_PAYMENT",
       "event_name": "Supplier Payment",
       "description": "Triggered when a supplier payment is made"
-    },
-    { 
-      "event_code": "AP_AGENT_EXPENSE_INVOICE", 
-      "event_name": "Agent Expense Invoice", 
-      "description": "Triggered when forwarding/logistics expense invoice is approved" 
-    }, 
-    { 
-      "event_code": "AP_AGENT_EXPENSE_PAYMENT", 
-      "event_name": "Agent Expense Payment", 
-      "description": "Triggered when forwarding/logistics expense payment is made" 
     },
     {
       "event_code": "EXPENSE",

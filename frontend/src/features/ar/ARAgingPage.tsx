@@ -461,6 +461,8 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
             onClick={() => {
               setSearch('');
               setAgingFilter('all');
+              setSortBy('outstanding');
+              setSortOrder('desc');
               setAsOfDate(null);
               setMinOutstanding(undefined);
             }}
@@ -580,7 +582,7 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
               loading={loading}
               pagination={false}
               size="small"
-              scroll={{ x: 'max-content' }}
+              scroll={{ x: 'max-content', y: 'calc(100vh - 280px)' }}
               onRow={(record) => ({
                 onClick: () => openInvoiceModal(record),
                 style: {

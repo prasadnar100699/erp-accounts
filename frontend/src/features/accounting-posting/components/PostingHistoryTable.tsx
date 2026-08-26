@@ -17,7 +17,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { DownloadOutlined, EyeOutlined, FileTextOutlined, ReloadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { fetchPostingHistory } from '../api/accountingPostingApi';
-import { postingStatusTag } from '../utils/postingUtils';
+import { exportToCsv, postingStatusTag } from '../utils/postingUtils';
 import type { PostingHistoryRecord, ReferenceType } from '../types/posting.types';
 
 const { Text } = Typography;
@@ -65,17 +65,58 @@ const PostingHistoryTable: React.FC<PostingHistoryTableProps> = ({
     [pagination.current, pagination.pageSize, dateRange, typeFilter],
   );
 
+  // Fetch whenever pagination changes or a manual refresh is triggered.
   useEffect(() => {
-    fetchData();
+    fetchData(pagination.current, pagination.pageSize);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshTrigger]);
+  }, [pagination.current, pagination.pageSize, refreshTrigger]);
 
-  // Reset to page 1 when filters change
+  // Fix: "Verify filter by date range — Records within selected date range
+  // are not displayed" (also affected Reference Type filter). This effect
+  // previously only reset `pagination.current` to 1 and relied on the effect
+  // above to notice that state change and refetch. If the user was already
+  // on page 1, `setPagination` was a no-op, React skipped the re-render, and
+  // the effect above never re-ran — so date range / type filter changes were
+  // silently ignored. Now we explicitly refetch page 1 with the new filters.
   useEffect(() => {
-    setPagination((prev) => ({ ...prev, current: 1 }));
+    fetchData(1, pagination.pageSize);
+    setPagination((prev) => (prev.current === 1 ? prev : { ...prev, current: 1 }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dateRange, typeFilter]);
 
-  const columns: ColumnsType<any> = [
+  // Fix: "Verify Invalid date range — Set End Date earlier than Start Date"
+  // was previously accepted with no validation.
+  const handleRangeChange = (dates: any) => {
+    const range = dates as [dayjs.Dayjs, dayjs.Dayjs] | null;
+
+    if (range && range[0] && range[1] && range[1].isBefore(range[0], 'day')) {
+      message.error('End date cannot be earlier than start date');
+      return;
+    }
+
+    setDateRange(range);
+  };
+
+  // Fix: "Verify Export data — Not working". Button previously had no
+  // onClick handler at all.
+  const handleExport = () => {
+    if (records.length === 0) {
+      message.info('No records to export');
+      return;
+    }
+    exportToCsv('posting-history', records, [
+      { header: 'Posting Date', accessor: (r) => dayjs(r.postingDate).format('DD-MMM-YYYY HH:mm') },
+      { header: 'Reference Type', accessor: (r) => r.referenceType },
+      { header: 'Reference No', accessor: (r) => r.referenceNumber ?? '' },
+      { header: 'Voucher Number', accessor: (r) => r.voucherNumber ?? '' },
+      { header: 'Journal ID', accessor: (r) => r.journalId },
+      { header: 'Posted By', accessor: (r) => r.postedBy ?? '' },
+      { header: 'Status', accessor: (r) => r.status },
+      { header: 'Balanced', accessor: (r) => (r.balanced ? 'Balanced' : 'Unbalanced') },
+    ]);
+  };
+
+  const columns: ColumnsType<PostingHistoryRecord> = [
     {
       title: 'Posting Date',
       dataIndex: 'postingDate',
@@ -130,7 +171,7 @@ const PostingHistoryTable: React.FC<PostingHistoryTableProps> = ({
       dataIndex: 'status',
       key: 'status',
       width: 100,
-      render: (v: string) => postingStatusTag(v),
+      render: (v: string) => postingStatusTag(v as any),
     },
     {
       title: 'Balanced',
@@ -195,7 +236,7 @@ const PostingHistoryTable: React.FC<PostingHistoryTableProps> = ({
               size="small"
               format="DD-MMM-YYYY"
               value={dateRange}
-              onChange={(dates) => setDateRange(dates as [dayjs.Dayjs, dayjs.Dayjs] | null)}
+              onChange={handleRangeChange}
               style={{ width: 260 }}
             />
           </Col>
@@ -208,7 +249,7 @@ const PostingHistoryTable: React.FC<PostingHistoryTableProps> = ({
               >
                 Refresh
               </Button>
-              <Button size="small" icon={<DownloadOutlined />}>
+              <Button size="small" icon={<DownloadOutlined />} onClick={handleExport}>
                 Export
               </Button>
             </Space>

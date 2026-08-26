@@ -102,4 +102,11 @@ export class EventPostingService {
       queryRunner,  // ← PASS IT
     );
   }
+
+  public async postCashSalesInvoice(
+    context: PostingContext,
+    queryRunner?: QueryRunner,
+  ): Promise<PostingResult> {
+    return this.postEvent('CASH_SALES_INVOICE', context, queryRunner);
+  }
 }

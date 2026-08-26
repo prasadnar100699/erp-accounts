@@ -128,7 +128,7 @@ export class JournalBuilderService {
     const journalHeader = new JournalEntry();
     journalHeader.date = transactionDate.toISOString().split('T')[0];
     journalHeader.description = context.narration || context.description || `${event.eventName} - ${context.reference_no || context.invoice_number}`;
-    journalHeader.currency = context.currency || 'USD';
+    journalHeader.currency = context.currency || 'BIF';
     journalHeader.exchange_rate = context.exchange_rate ? Number(context.exchange_rate) : 1;
     journalHeader.reference_type = eventCode;
     journalHeader.reference_id = context.reference_id;

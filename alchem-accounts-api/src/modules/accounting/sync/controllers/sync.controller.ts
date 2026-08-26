@@ -361,4 +361,22 @@ export class SyncController {
   ) {
     return this.postingHistoryService.getReferenceHistory(referenceType, referenceId);
   }
+
+  /**
+   * Get Single Purchase Invoice Details + Accounting Preview
+   */
+  @Get('purchase/:invoiceId/details')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Get Single Purchase Invoice Details + Accounting Preview',
+  })
+  @ApiParam({
+    name: 'invoiceId',
+    type: Number,
+  })
+  public async getPurchaseInvoiceDetails(
+    @Param('invoiceId', ParseIntPipe) invoiceId: number,
+  ) {
+    return this.fullSyncService.getPurchaseInvoiceDetails(invoiceId);
+  }
 }

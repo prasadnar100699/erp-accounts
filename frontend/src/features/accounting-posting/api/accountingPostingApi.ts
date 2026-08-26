@@ -171,7 +171,14 @@ export const fetchFailedPostings = (params: any = {}): Promise<PaginatedResponse
 export const fetchSalesInvoiceDetails = (invoiceId: number) =>
   axios.get(`${BASE}/accounting/sync/sales/${invoiceId}/details`).then(r => r.data);
 
+// ---------------------------------------------------------------------
+// PURCHASE INVOICE DETAILS (for preview)
+// ---------------------------------------------------------------------
 
+export const fetchPurchaseInvoiceDetails = (invoiceId: number) =>
+  axios
+    .get(`${BASE}/accounting/sync/purchase/${invoiceId}/details`)
+    .then((r) => r.data);
 
 export const fetchAgentInvoices = (
   params: FetchAgentParams = {},

@@ -173,7 +173,7 @@ const AccountModal: React.FC<AccountModalProps> = ({
     try {
       const values = await form.validateFields();
       setLoading(true);
-      
+
       const payload: Record<string, any> = {
         name: values.name.trim(),
         description: values.description?.trim() || null,
@@ -203,12 +203,29 @@ const AccountModal: React.FC<AccountModalProps> = ({
       onSuccess();
       onClose();
     } catch (err: any) {
-      if (err.name === 'ValidationError') return; // validation messages already covered on layout forms
-      
-      // NestJS error exception payloads read from response.data.message
+      if (err?.errorFields) return;
+
       const nestMsg = err.response?.data?.message;
-      const errorMsg = Array.isArray(nestMsg) ? nestMsg[0] : nestMsg;
-      message.error(errorMsg || 'Failed to save account');
+      let errorMsg = Array.isArray(nestMsg) ? nestMsg[0] : nestMsg;
+
+      // Default fallback
+      if (!errorMsg) {
+        errorMsg = 'Failed to save account';
+      }
+
+      // Detect which field the error belongs to
+      const isCodeError =
+        /code already exists|unique code/i.test(errorMsg);
+      const isNameError =
+        /name already exists|same parent/i.test(errorMsg);
+
+      if (isCodeError) {
+        form.setFields([{ name: 'code', errors: [errorMsg] }]);
+      } else if (isNameError) {
+        form.setFields([{ name: 'name', errors: [errorMsg] }]);
+      }
+
+      message.error(errorMsg);
     } finally {
       setLoading(false);
     }
@@ -435,8 +452,12 @@ const AccountRow: React.FC<AccountRowProps> = ({
         )}
       </div>
 
-      {/* Status icon */}
-      <div className="flex-shrink-0 w-12 flex items-center justify-center gap-1">
+      {/* Status icon — widened from w-12 (48px) to fixed 64px so "Sys" tag + lock/check
+          icon can render together without pushing into the Actions column */}
+      <div
+        className="flex-shrink-0 flex items-center justify-center gap-1 flex-nowrap overflow-hidden"
+        style={{ width: 64 }}
+      >
         {account.is_predefined && (
           <Tooltip title="System account">
             <Tag color="default" style={{ fontSize: 9, lineHeight: '14px', padding: '0 4px', margin: 0 }}>
@@ -444,19 +465,30 @@ const AccountRow: React.FC<AccountRowProps> = ({
             </Tag>
           </Tooltip>
         )}
+
         {account.is_locked ? (
           <Tooltip title="Locked">
             <LockOutlined style={{ fontSize: 11, color: '#ef4444', opacity: 0.7 }} />
           </Tooltip>
-        ) : (
+        ) : account.is_active ? (
           <Tooltip title="Active">
             <CheckCircleOutlined style={{ fontSize: 11, color: '#22c55e', opacity: 0.65 }} />
+          </Tooltip>
+        ) : (
+          <Tooltip title="Inactive">
+            {/* You can keep CheckCircle with muted color, or switch to a clearer inactive icon */}
+            <CheckCircleOutlined style={{ fontSize: 11, color: '#9ca3af', opacity: 0.6 }} />
+            {/* Alternative: <CloseCircleOutlined style={{ fontSize: 11, color: '#ef4444', opacity: 0.7 }} /> */}
           </Tooltip>
         )}
       </div>
 
-      {/* Hover actions */}
-      <div className="flex items-center gap-0.5 flex-shrink-0 w-32 justify-end">
+      {/* Hover actions — widened from w-32 (128px) to fixed 140px to comfortably fit
+          up to 4 buttons (Restore/Add, Edit, Lock, Delete), matching the wider Status column */}
+      <div
+        className="flex items-center gap-0.5 flex-shrink-0 justify-end"
+        style={{ width: 140 }}
+      >
         {!account.is_active && (
           <Tooltip title="Restore account">
             <Button
@@ -469,27 +501,33 @@ const AccountRow: React.FC<AccountRowProps> = ({
           </Tooltip>
         )}
 
-        {account.is_active && account.is_group && (
+        {account.is_active && account.is_group && !account.is_locked && (
           <Tooltip title="Add sub-account">
             <Button
               type="text"
               size="small"
               style={{ padding: '0 4px', height: 22, fontSize: 11, color: '#16a34a' }}
-              onClick={(e) => { e.stopPropagation(); onAddChild(account); }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onAddChild(account);
+              }}
             >
               <PlusOutlined /> Add
             </Button>
           </Tooltip>
         )}
 
-        {account.is_active && (
+        {account.is_active && !account.is_locked && (
           <Tooltip title="Edit">
             <Button
               type="text"
               size="small"
               style={{ padding: '0 4px', height: 22 }}
               icon={<EditOutlined style={{ fontSize: 12, color: '#2563eb' }} />}
-              onClick={(e) => { e.stopPropagation(); onEdit(account); }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onEdit(account);
+              }}
             />
           </Tooltip>
         )}
@@ -666,7 +704,7 @@ const ChartOfAccounts: React.FC = () => {
 
   const handleRestore = async (account: Account) => {
     try {
-      await api.post(`/accounting/coa/${account.id}/activate`);
+      await api.post(`/accounting/coa/${account.id}/toggle-active`);
       message.success('Account restored');
       fetchAccounts();
     } catch (err: any) {
@@ -740,7 +778,19 @@ const ChartOfAccounts: React.FC = () => {
           </div>
         </div>
         <Space>
-          <Button icon={<ReloadOutlined />} onClick={fetchAccounts}>Refresh</Button>
+          <Button
+            icon={<ReloadOutlined />}
+            onClick={async () => {
+              try {
+                await fetchAccounts();
+                message.success('Chart of Accounts refreshed');
+              } catch {
+                // error already handled in fetchAccounts
+              }
+            }}
+          >
+            Refresh
+          </Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={openNewRoot}>
             New Group
           </Button>
@@ -873,10 +923,12 @@ const ChartOfAccounts: React.FC = () => {
             <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-center" style={{ width: 80 }}>
               Type
             </div>
-            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-center" style={{ width: 48 }}>
+            {/* Status header — widened from 48 to 64 to match the row's Status column */}
+            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-center" style={{ width: 64 }}>
               Status
             </div>
-            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-right" style={{ width: 112 }}>
+            {/* Actions header — widened from 112 to 140 to match the row's Actions column */}
+            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-right" style={{ width: 140 }}>
               Actions
             </div>
           </div>
@@ -909,7 +961,6 @@ const ChartOfAccounts: React.FC = () => {
                     onDelete={handleDelete}
                     onRestore={handleRestore}
                     onLock={handleLock}
-                    onHealthyFlow={() => {}}
                     onAddChild={openNewChild}
                   />
                 ))

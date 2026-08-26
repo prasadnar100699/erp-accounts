@@ -358,4 +358,29 @@ export class PostingHistoryRepository {
       postedAt: entry.postedAt,
     }));
   }
+
+  public async getPostedTodayCount(): Promise<number> {
+    const row = await this.dataSource.query(
+      `
+      SELECT COUNT(*) AS cnt
+      FROM journal_entries
+      WHERE is_posted = 1
+        AND DATE(COALESCE(posted_at, date)) = CURDATE()
+      `,
+    );
+    return Number(row?.[0]?.cnt ?? 0);
+  }
+
+  public async getFailedCount(): Promise<number> {
+    // Optional: if you track failures in accounting_sync_log
+    const row = await this.dataSource.query(
+      `
+      SELECT COUNT(*) AS cnt
+      FROM accounting_sync_log
+      WHERE status = 'FAILED'
+        AND DATE(COALESCE(updated_at, created_at)) = CURDATE()
+      `,
+    );
+    return Number(row?.[0]?.cnt ?? 0);
+  }
 }

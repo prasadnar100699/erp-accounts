@@ -1,5 +1,4 @@
 // src/modules/accounting/ar/controllers/ar.controller.ts
-
 import {
   Controller,
   Get,
@@ -126,7 +125,7 @@ export class ARController {
     @Headers('authorization') authorization?: string,
   ) {
     dto.auth_token = authorization;
-    const performedBy = 'system';
+    const performedBy = dto.created_by?.trim() || 'system';
     return this.arService.manualAdjustOnAccountToInvoice(dto, performedBy);
   }
 

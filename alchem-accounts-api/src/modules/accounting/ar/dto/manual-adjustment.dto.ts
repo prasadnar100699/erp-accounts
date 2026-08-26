@@ -33,5 +33,9 @@ export class ManualAdjustmentDto {
 
   @IsOptional()
   @IsString()
+  created_by?: string; 
+
+  @IsOptional()
+  @IsString()
   auth_token?: string;
 }

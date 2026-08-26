@@ -66,22 +66,31 @@ export class SalesSyncService {
 
       this.validateInvoice(invoice, lines);
 
-      await this.customerLedgerService.ensureCustomerLedger(
-        Number(invoice.clientId),
-        String(invoice.companyKey),
-        queryRunner,   // ← pass it through
-      );
+      const isCashInvoice = String(
+        (invoice as any).invType ?? (invoice as any).inv_type ?? '',
+      )
+        .toUpperCase()
+        .includes('CASH');
+
+      // Only provision customer ledger for credit sales
+      if (!isCashInvoice) {
+        await this.customerLedgerService.ensureCustomerLedger(
+          Number(invoice.clientId),
+          String(invoice.companyKey),
+          queryRunner,
+        );
+      }
 
       const postingContext = this.buildPostingContext(invoice, lines, discountAmount);
 
-      const operationalPostingResult =
-        await this.eventPostingService.postSalesInvoice(
-          postingContext,
-          queryRunner,
-        );
+      const operationalPostingResult = isCashInvoice
+        ? await this.eventPostingService.postCashSalesInvoice(postingContext, queryRunner)
+        : await this.eventPostingService.postSalesInvoice(postingContext, queryRunner);
 
       if (!operationalPostingResult?.journalEntryId) {
-        throw new Error(`Accounting Core Engine Error: No journal entry id returned for invoice ${invoiceId}`);
+        throw new Error(
+          `Accounting Core Engine Error: No journal entry id returned for invoice ${invoiceId}`,
+        );
       }
 
       await this.salesRepository.markPosted(invoiceId, operationalPostingResult.journalEntryId);
@@ -95,12 +104,13 @@ export class SalesSyncService {
         status: 'SUCCESS',
         journalEntryId: operationalPostingResult.journalEntryId,
       };
-
     } catch (error: any) {
       await queryRunner.rollbackTransaction();
 
       const exceptionMessage = error.message || 'Unknown integration mapping pipeline error context';
-      this.logger.error(`Failed to complete structural accounting synchronization for Invoice ID: ${invoiceId}. Error: ${exceptionMessage}`);
+      this.logger.error(
+        `Failed to complete structural accounting synchronization for Invoice ID: ${invoiceId}. Error: ${exceptionMessage}`,
+      );
 
       await this.salesRepository.markFailed(invoiceId, exceptionMessage);
 
@@ -153,26 +163,25 @@ export class SalesSyncService {
 
   public async getInvoiceDetails(invoiceId: number) {
     const invoice = await this.salesRepository.getInvoiceDetails(invoiceId);
-    if (!invoice) {
-      throw new NotFoundException(`Invoice ${invoiceId} not found`);
-    }
+    if (!invoice) throw new NotFoundException(`Invoice ${invoiceId} not found`);
 
     const totalAmount = Number(invoice.total_amount);
     const netAmount = Number(invoice.net_amount);
     const taxAmount = Number(invoice.tax_amount);
     const discountAmount = await this.salesRepository.getInvoiceDiscount(invoiceId);
 
-    // When there's a discount, it gets its own ledger line (Discount Allowed),
-    // and Sales Revenue is grossed up to balance. With no discount, Revenue = net_amount.
+    const isCashInvoice = String(invoice.invoice_type || '').toUpperCase().trim().includes('CASH');
     const revenueAmount = netAmount;
     const customerLedgerAmount = totalAmount + taxAmount;
 
     const accountingPreview: any[] = [
       {
         entry_type: 'DEBIT',
-        account: 'Customer / Accounts Receivable',
+        account: isCashInvoice ? 'Cash In Hand' : 'Customer / Accounts Receivable',
         amount: customerLedgerAmount,
-        description: `Receivable from ${invoice.customer_name} (incl. tax)`,
+        description: isCashInvoice
+          ? `Cash received from ${invoice.customer_name} (incl. tax)`
+          : `Receivable from ${invoice.customer_name} (incl. tax)`,
       },
     ];
 
@@ -206,6 +215,7 @@ export class SalesSyncService {
         tax_amount: taxAmount,
         discount_amount: discountAmount,
         customer_ledger_amount: customerLedgerAmount,
+        invoice_type: invoice.invoice_type,
         posting_status: invoice.accounting_posted === 1 ? 'POSTED' : 'PENDING',
       },
       accountingPreview,
@@ -234,7 +244,9 @@ export class SalesSyncService {
     return {
       reference_id: Number(invoice.salesInvId),
       reference_no: invoice.salesInvNo || '',
+      reference_type: 'SALES_INVOICE',
       invoice_number: invoice.salesInvNo,
+      invoice_type: (invoice as any).invType,
 
       invoice_date: invoice.invoiceDate ? new Date(invoice.invoiceDate) : new Date(),
       due_date: (invoice as any).due_date || (invoice as any).dueDate
@@ -262,7 +274,7 @@ export class SalesSyncService {
       debit_account_id: undefined,
 
       fiscal_period_id: undefined,
-      currency: 'USD',
+      currency: 'BIF',
       exchange_rate: 1.0000,
 
       description: `Sales Invoice - ${invoice.salesInvNo}`,

@@ -5,7 +5,7 @@ import { EyeOutlined, SyncOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import PostingToolbar from './PostingToolbar';
 import { fetchSalesInvoices, syncSalesInvoice } from '../api/accountingPostingApi';
-import { postingStatusTag } from '../utils/postingUtils';
+import { exportToCsv, postingStatusTag } from '../utils/postingUtils';
 import type { SalesInvoice, PostingStatus } from '../types/posting.types';
 
 const { Text } = Typography;
@@ -29,7 +29,6 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
 
   const [searchInvoice, setSearchInvoice] = useState('');
   const [searchCustomer, setSearchCustomer] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string | undefined>();
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
 
   const [postingId, setPostingId] = useState<number | null>(null);
@@ -43,7 +42,6 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
           limit: pageSize,
           search_invoice: searchInvoice || undefined,
           search_customer: searchCustomer || undefined,
-          status: statusFilter,
           date_from: dateRange?.[0]?.format('YYYY-MM-DD'),
           date_to: dateRange?.[1]?.format('YYYY-MM-DD'),
         });
@@ -55,17 +53,21 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         setLoading(false);
       }
     },
-    [pagination.current, pagination.pageSize, searchInvoice, searchCustomer, statusFilter, dateRange],
+    [pagination.current, pagination.pageSize, searchInvoice, searchCustomer, dateRange],
   );
 
+  // Fetch whenever pagination changes or a manual refresh is triggered.
   useEffect(() => {
     fetchData(pagination.current, pagination.pageSize);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pagination.current, pagination.pageSize, refreshTrigger]);
 
+  // Refetch when search / date filters change
   useEffect(() => {
-    setPagination((p) => ({ ...p, current: 1 }));
-  }, [searchInvoice, searchCustomer, statusFilter, dateRange]);
+    fetchData(1, pagination.pageSize);
+    setPagination((p) => (p.current === 1 ? p : { ...p, current: 1 }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchInvoice, searchCustomer, dateRange]);
 
   const handlePost = async (invoiceId: number) => {
     setPostingId(invoiceId);
@@ -82,6 +84,25 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
     } finally {
       setPostingId(null);
     }
+  };
+
+  const handleExport = () => {
+    if (invoices.length === 0) {
+      message.info('No records to export');
+      return;
+    }
+    exportToCsv('sales-postings', invoices, [
+      { header: 'Invoice No', accessor: (r) => r.invoice_no },
+      { header: 'Invoice Date', accessor: (r) => dayjs(r.invoice_date).format('DD-MMM-YYYY') },
+      { header: 'Customer', accessor: (r) => r.customer_name },
+      { header: 'Currency', accessor: (r) => r.currency },
+      { header: 'Invoice Amount', accessor: (r) => fmt(r.invoice_amount) },
+      { header: 'Net Amount', accessor: (r) => fmt(r.final_amount) },
+      { header: 'Tax Amount', accessor: (r) => fmt(r.tax_amount) },
+      { header: 'Posting Status', accessor: (r) => r.posting_status },
+      { header: 'Voucher Number', accessor: (r) => r.voucher_number ?? '' },
+      { header: 'Posted At', accessor: (r) => (r.posted_at ? dayjs(r.posted_at).format('DD-MMM-YYYY HH:mm') : '') },
+    ]);
   };
 
   const columns: ColumnsType<SalesInvoice> = useMemo(
@@ -107,19 +128,6 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         render: (v: string) => <Text strong style={{ fontSize: 13 }}>{v}</Text>,
       },
       {
-        title: 'CCY',
-        dataIndex: 'currency',
-        key: 'currency',
-        width: 72,
-        render: (v: string) => (
-          <Tag color="purple" style={{ fontFamily: 'monospace', fontWeight: 700 }}>
-            {v}
-          </Tag>
-        ),
-      },
-
-      // ── Amount Columns ─────────────────────────────────────
-      {
         title: 'Invoice Amount',
         dataIndex: 'invoice_amount',
         key: 'invoice_amount',
@@ -144,6 +152,18 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         ),
       },
       {
+        title: 'Discount Amount',
+        dataIndex: 'discount_amount',
+        key: 'discount_amount',
+        align: 'right',
+        width: 150,
+        render: (v: number, row: SalesInvoice) => (
+          <Text style={{ fontFamily: 'monospace', color: '#fa8c16' }}>
+            {row.currency} {fmt(v)}
+          </Text>
+        ),
+      },
+      {
         title: 'Tax Amount',
         dataIndex: 'tax_amount',
         key: 'tax_amount',
@@ -155,7 +175,6 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
           </Text>
         ),
       },
-
       {
         title: 'Posting Status',
         dataIndex: 'posting_status',
@@ -240,11 +259,10 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         onSearchInvoiceChange={setSearchInvoice}
         searchParty={searchCustomer}
         onSearchPartyChange={setSearchCustomer}
-        statusFilter={statusFilter}
-        onStatusFilterChange={setStatusFilter}
         dateRange={dateRange}
         onDateRangeChange={setDateRange}
         onRefresh={() => fetchData(pagination.current, pagination.pageSize)}
+        onExport={handleExport}
       />
 
       <Card size="small" bodyStyle={{ padding: 0 }}>

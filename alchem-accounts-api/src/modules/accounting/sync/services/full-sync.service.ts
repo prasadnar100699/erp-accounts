@@ -6,6 +6,7 @@ import {
 import { PurchaseSyncService } from './purchase-sync.service';
 import { SalesSyncService, BulkSyncSummary } from './sales-sync.service';
 import { AgentInvoiceSyncService } from './agent-invoice-sync.service';
+import { PostingHistoryService } from './posting-history.service';
 
 export enum SyncReferenceType {
   PURCHASE = 'PURCHASE',
@@ -49,6 +50,7 @@ export class FullSyncService {
     private readonly purchaseSyncService: PurchaseSyncService,
     private readonly salesSyncService: SalesSyncService,
     private readonly agentInvoiceSyncService: AgentInvoiceSyncService,
+    private readonly postingHistoryService: PostingHistoryService,
   ) {}
 
   /**
@@ -181,39 +183,55 @@ export class FullSyncService {
    * Matches frontend PostingStatusSummary expectations.
    */
   public async getStatus(): Promise<EngineStatusSummary> {
-    this.logger.debug('Aggregating low-latency metric snapshots across downstream ledger storage boundaries...');
-
     let pendingPurchaseCount = 0;
     let pendingSalesCount = 0;
     let pendingAgentCount = 0;
+    let postedToday = 0;
+    let failedCount = 0;
 
     try {
       pendingPurchaseCount = await (this.purchaseSyncService as any).getPendingCount();
-    } catch (error) {
-      this.logger.warn('Unable to pull accurate queue tracking numbers from the Purchase module.', error.message);
+    } catch (e: any) {
+      this.logger.warn('Purchase pending count failed', e.message);
     }
 
     try {
       pendingSalesCount = await this.salesSyncService.getPendingCount();
-    } catch (error) {
-      this.logger.warn('Unable to pull accurate queue tracking numbers from the Sales module.', error.message);
+    } catch (e: any) {
+      this.logger.warn('Sales pending count failed', e.message);
     }
 
     try {
       pendingAgentCount = await this.agentInvoiceSyncService.getPendingCount();
-    } catch (error) {
-      this.logger.warn('Unable to pull pending agent invoice count.', error.message);
+    } catch (e: any) {
+      this.logger.warn('Agent pending count failed', e.message);
+    }
+
+    try {
+      postedToday = await this.postingHistoryService.getPostedTodayCount();
+    } catch (e: any) {
+      this.logger.warn('Posted-today count failed', e.message);
+    }
+
+    try {
+      failedCount = await this.postingHistoryService.getFailedCount();
+    } catch (e: any) {
+      this.logger.warn('Failed count failed', e.message);
     }
 
     return {
       pending_purchase_count: pendingPurchaseCount,
       pending_sales_count: pendingSalesCount,
       pending_agent_count: pendingAgentCount,
-      posted_today: 0,                    
-      failed_count: 0,                    
+      posted_today: postedToday,
+      failed_count: failedCount,
       total_pending: pendingPurchaseCount + pendingSalesCount + pendingAgentCount,
       last_posting_time: this.lastGlobalExecutionTimestamp,
       system_status: 'HEALTHY' as const,
     };
+  }
+
+  public async getPurchaseInvoiceDetails(invoiceId: number) {
+    return this.purchaseSyncService.getInvoiceDetails(invoiceId);
   }
 }

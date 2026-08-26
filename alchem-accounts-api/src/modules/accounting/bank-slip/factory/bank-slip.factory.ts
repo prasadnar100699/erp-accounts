@@ -37,6 +37,23 @@ export class BankSlipFactory {
     ['ECOBANK', ECOBankSlip],
   ]);
 
+  private readonly modulePathMap: Record<string, string> = {
+    bcb_slip: 'BCB',
+    'bcb-slip': 'BCB',
+    ibb_slip: 'IBB',
+    'ibb-slip': 'IBB',
+    crdb_slip: 'CRDB',
+    'crdb-slip': 'CRDB',
+    ecobank_slip: 'ECOBANK',
+    'ecobank-slip': 'ECOBANK',
+    dtb_slip: 'DTB',
+    'dtb-slip': 'DTB',
+    bbci_slip: 'BBCI',
+    'bbci-slip': 'BBCI',
+    bancobu_slip: 'BANCOBU',
+    'bancobu-slip': 'BANCOBU',
+  };
+
   private readonly legacyTemplateMap: Record<string, string> = {
     template_0001: 'BCB',
     template_0002: 'IBB',
@@ -45,16 +62,6 @@ export class BankSlipFactory {
     template_0005: 'DTB',
     template_0006: 'BBCI',
     template_0007: 'BANCOBU',
-  };
-
-  private readonly modulePathMap: Record<string, string> = {
-    bcb_slip: 'BCB',
-    ibb_slip: 'IBB',
-    crdb_slip: 'CRDB',
-    ecobank_slip: 'ECOBANK',
-    dtb_slip: 'DTB',
-    bbci_slip: 'BBCI',
-    bancobu_slip: 'BANCOBU',
   };
 
   /**
@@ -87,9 +94,8 @@ export class BankSlipFactory {
       );
     }
 
-    const normalizedUid = templateUid
-      .trim()
-      .toLowerCase();
+    const originalUid = templateUid.trim().toLowerCase();
+    const normalizedUid = originalUid.replace(/_/g, '-');
 
     const moduleKey = normalizedUid
       .split('.')
@@ -98,8 +104,10 @@ export class BankSlipFactory {
       .trim() || normalizedUid;
 
     const mappedUid =
+      this.legacyTemplateMap[originalUid] ||
       this.legacyTemplateMap[normalizedUid] ||
       this.modulePathMap[normalizedUid] ||
+      this.modulePathMap[originalUid] ||
       this.modulePathMap[moduleKey] ||
       templateUid.toUpperCase();
 

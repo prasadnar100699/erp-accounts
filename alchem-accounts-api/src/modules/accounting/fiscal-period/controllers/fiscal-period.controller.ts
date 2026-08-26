@@ -9,14 +9,13 @@ import {
 
 import { FiscalPeriodService } from '../services/fiscal-period.service';
 
-@Controller('/api/v1/fiscal-periods')
+@Controller('fiscal-periods')
 export class FiscalPeriodController {
   constructor(
     private readonly fiscalPeriodService: FiscalPeriodService,
   ) {}
 
   /**
-   * Get all fiscal periods
    * GET /api/v1/fiscal-periods
    */
   @Get()
@@ -25,7 +24,6 @@ export class FiscalPeriodController {
   }
 
   /**
-   * Get current fiscal period
    * GET /api/v1/fiscal-periods/current
    */
   @Get('current')
@@ -34,7 +32,6 @@ export class FiscalPeriodController {
   }
 
   /**
-   * Get fiscal period by id
    * GET /api/v1/fiscal-periods/:id
    */
   @Get(':id')
@@ -45,7 +42,6 @@ export class FiscalPeriodController {
   }
 
   /**
-   * Create Fiscal Period
    * POST /api/v1/fiscal-periods
    */
   @Post()
@@ -63,7 +59,6 @@ export class FiscalPeriodController {
   }
 
   /**
-   * Close Fiscal Period
    * POST /api/v1/fiscal-periods/:id/close
    */
   @Post(':id/close')
@@ -79,7 +74,6 @@ export class FiscalPeriodController {
   }
 
   /**
-   * Reopen Fiscal Period
    * POST /api/v1/fiscal-periods/:id/reopen
    */
   @Post(':id/reopen')
@@ -95,7 +89,6 @@ export class FiscalPeriodController {
   }
 
   /**
-   * Set Current Fiscal Period
    * POST /api/v1/fiscal-periods/current
    */
   @Post('current')

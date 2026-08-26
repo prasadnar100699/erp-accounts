@@ -22,7 +22,7 @@ import { CreateAgentPaymentDto } from '../dto/agent/create-agent-payment.dto';
 import { CreateInternationalAgentPaymentDto } from '../dto/agent/create-international-agent-payment.dto';
 import { ConfirmAgentPaymentDto } from '../dto/agent/confirm-agent-payment.dto';
 
-const AGENT_PAYMENT_EVENT_CODE = 'SUPPLIER_PAYMENT';
+const AGENT_PAYMENT_EVENT_CODE = 'AP_AGENT_EXPENSE_PAYMENT';
 
 // Python's generate_bank_slip() always hardcoded bank_template='bcb' and
 // never required a bank_id. bank_id is only ever populated by the
@@ -117,7 +117,7 @@ export class AgentPaymentService {
           reference_no: dto.reference_no,
           narration: dto.narration,
           fiscal_period_id: fiscalPeriodId,
-          currency_code: isInternational ? (currencyCode || 'USD') : currencyCode,
+          currency_code: isInternational ? (currencyCode || 'BIF') : currencyCode,
           exchange_rate: 1,
           payment_status: 'PAYMENT_CREATED',
           created_by: createdBy ?? dto.created_by ?? 1,
@@ -250,7 +250,7 @@ export class AgentPaymentService {
           payment_mode: dto.payment_mode,
           ledger_account_id: dto.ledger_account_id,
           bank_id: dto.bank_id,
-          currency_code: 'USD',
+          currency_code: 'BIF',
           exchange_rate: 1,
           payment_status: 'PAYMENT_CREATED',
           created_by: createdBy ?? 1,
@@ -682,8 +682,8 @@ export class AgentPaymentService {
       swift_bic: agentDetails?.swift_code ?? '',
       account_iban: agentDetails?.iban_code || agentDetails?.account_number || '',
       amount_figures: amount.toFixed(2),
-      amount_letters: numberToWords(amount, 'USD'),
-      currency: 'USD',
+      amount_letters: numberToWords(amount, 'BIF'),
+      currency: 'BIF',
       sender_name: companyBank?.company_name ?? 'ALCHEM LTD',
       sender_address: companyBank?.company_address ?? '',
       sender_account: companyBank?.account_number ?? '',

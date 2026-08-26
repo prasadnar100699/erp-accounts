@@ -11,7 +11,7 @@ export class BankSlipTemplate {
 
   // Maps directly to a factory key, e.g. 'BCB', 'CRDB' — NOT a python module path anymore
   @Column({ name: 'slip_module', type: 'varchar', length: 50, unique: true, nullable: true })
-  bank_code: string;
+  slip_module: string;
 
   @Column({ type: 'int', unique: true })
   template_no: number;

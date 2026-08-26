@@ -559,7 +559,7 @@ export default function SupplierDetailPage() {
               { label: "Supplier Name", value: supplier.name, bold: true },
               { label: "Supplier Code", value: supplier.supplier_code },
               { label: "Category", value: supplier.supplier_category, bold: true },
-              { label: "Contact", value: supplier.contact },
+              // { label: "Contact", value: supplier.contact },
               { label: "Address", value: supplier.address || "N/A" },
               { label: "Tax Number", value: supplier.tax_number || "N/A" },
             ].map(({ label, value, bold }) => (

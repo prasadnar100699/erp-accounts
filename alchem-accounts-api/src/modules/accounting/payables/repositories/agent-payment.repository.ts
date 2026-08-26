@@ -51,14 +51,14 @@ export class AgentPaymentRepository {
 
   async findCurrencyCode(agentKey: number) {
     const sql = `
-      SELECT COALESCE(cm.currency_code,'USD') currency_code
+      SELECT COALESCE(cm.currency_code,'BIF') currency_code
       FROM ${this.inventoryDb}.supporting_accounts sa
       LEFT JOIN ${this.userDb}.currency_master cm ON cm.currency_key=sa.currency_key
       WHERE sa.supporting_accounts_key=?
       LIMIT 1
     `;
     const rows = await this.inventoryDataSource.query(sql, [agentKey]);
-    return rows[0]?.currency_code ?? 'USD';
+    return rows[0]?.currency_code ?? 'BIF';
   }
 
   /** Runs inside the caller's QueryRunner transaction. */

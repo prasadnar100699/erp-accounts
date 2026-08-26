@@ -146,24 +146,25 @@ api.interceptors.request.use(
         config.url?.includes(ep)
       );
 
-    if (!isManagementEndpoint) {
-      const fiscalPeriodId =
-        localStorage.getItem('current_fiscal_period_id');
+    if (!isManagementEndpoint && config.url) {
+      const requestedFiscalPeriodId =
+        (config.params && 'fiscal_period_id' in config.params)
+          ? Number((config.params as any).fiscal_period_id)
+          : Number(localStorage.getItem('current_fiscal_period_id'));
 
-      if (fiscalPeriodId && config.url) {
-        const url = new URL(
-          config.url,
-          window.location.origin
-        );
+      if (
+        Number.isFinite(requestedFiscalPeriodId) &&
+        requestedFiscalPeriodId > 0
+      ) {
+        const url = new URL(config.url, window.location.origin);
 
-        if (!url.searchParams.has('fiscal_period_id')) {
-          url.searchParams.append(
-            'fiscal_period_id',
-            fiscalPeriodId
-          );
-        }
-
+        url.searchParams.delete('fiscal_period_id');
         config.url = url.pathname + url.search;
+
+        config.params = {
+          ...(config.params ?? {}),
+          fiscal_period_id: requestedFiscalPeriodId,
+        };
       }
     }
 

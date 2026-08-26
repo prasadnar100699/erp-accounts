@@ -190,4 +190,12 @@ export class PostingHistoryService {
       referenceId,
     );
   }
+
+  public async getPostedTodayCount(): Promise<number> {
+    return this.postingHistoryRepository.getPostedTodayCount();
+  }
+
+  public async getFailedCount(): Promise<number> {
+    return this.postingHistoryRepository.getFailedCount();
+  }
 }

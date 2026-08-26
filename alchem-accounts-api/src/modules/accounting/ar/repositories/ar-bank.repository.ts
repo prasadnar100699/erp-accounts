@@ -5,24 +5,21 @@ import { BankMappingResponseDto } from '../dto/bank-mapping-response.dto';
 
 @Injectable()
 export class ARBankRepository {
-  constructor(
-    private readonly dataSource: DataSource,
-  ) {}
+  constructor(private readonly dataSource: DataSource) {}
 
   async getMappedBanks(): Promise<BankMappingResponseDto[]> {
-
-    const userDb =
-      process.env.USER_DB_NAME ||
-      process.env.MAIN_USER_DB_NAME;
+    // bank_details lives in INVENTORY DB; bank_master lives in USERS DB
+    const inventoryDb =
+      process.env.INVENTORY_DB_NAME || process.env.USER_INVENTORY_DB_NAME;
+    const userDb = process.env.USER_DB_NAME || process.env.MAIN_USER_DB_NAME;
 
     const rows = await this.dataSource.query(
       `
       SELECT DISTINCT
-
           blm.bank_id,
 
           COALESCE(
-              cbd.bank_name,
+              bm.bank_name,
               coa.name,
               CONCAT('Bank #', blm.bank_id)
           ) AS bank_name,
@@ -38,30 +35,26 @@ export class ARBankRepository {
           coa.currency,
 
           COALESCE(
-
               (
-
                   SELECT SUM(gle.debit - gle.credit)
-
                   FROM general_ledger_entries gle
-
                   WHERE gle.account_id = blm.ledger_account_id
-
               ),
-
               0
-
           ) AS balance
 
       FROM bank_ledger_mapping blm
 
       LEFT JOIN chart_of_accounts coa
-
              ON coa.id = blm.ledger_account_id
 
-      LEFT JOIN ${userDb}.company_bank_details cbd
-
+      LEFT JOIN ${inventoryDb}.bank_details cbd
              ON cbd.bank_key = blm.bank_id
+            AND (cbd.active_status = 1 OR cbd.active_status IS NULL)
+
+      LEFT JOIN ${userDb}.bank_master bm
+             ON bm.bank_key = blm.bank_id
+            AND (bm.delete_flag = 0 OR bm.delete_flag IS NULL)
 
       WHERE blm.is_default = 1
 
@@ -91,11 +84,9 @@ export class ARBankRepository {
       throw new BadRequestException('Bank ID is required');
     }
 
-    const userDb = process.env.USER_DB_NAME || process.env.MAIN_USER_DB_NAME;
-
     const rows = await this.dataSource.query(
       `
-      SELECT 
+      SELECT
         blm.bank_id,
         blm.ledger_account_id,
         coa.code AS ledger_code,
@@ -106,7 +97,7 @@ export class ARBankRepository {
         AND blm.is_default = 1
       LIMIT 1
       `,
-      [bankId]
+      [bankId],
     );
 
     if (!rows || rows.length === 0) {

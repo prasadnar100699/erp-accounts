@@ -17,7 +17,7 @@ import {
   BankSlipTemplateSeed,
 } from '../types/seed-config.types';
 
-import { BankSlipTemplate } from '../../modules/accounting/entities/bank-slip-template.entity';
+import { BankSlipTemplate } from '../../modules/accounting/bank-slip/entities/bank-slip-template.entity';
 
 @Injectable()
 export class BankSlipTemplateSeeder extends BaseSeeder {

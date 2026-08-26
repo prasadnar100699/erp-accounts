@@ -10,6 +10,11 @@ export class BankMasterService {
   }
 
   async create(data: any) {
-    return this.repo.create(data);
+    return this.repo.create({
+      ...data,
+      date_of_creation: data.date_of_creation ?? new Date(),
+      delete_flag: data.delete_flag ?? false,
+      active_status: data.active_status ?? true,
+    });
   }
 }

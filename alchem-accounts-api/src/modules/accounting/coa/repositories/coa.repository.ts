@@ -174,4 +174,20 @@ export class CoaRepository {
       where: { id },
     });
   }
+
+  async findByNameAndParent(
+    name: string,
+    parentId: number | null,
+  ): Promise<ChartOfAccount | null> {
+    return this.repo
+      .createQueryBuilder('coa')
+      .where('LOWER(coa.name) = LOWER(:name)', { name })
+      .andWhere(
+        parentId === null
+          ? 'coa.parent_id IS NULL'
+          : 'coa.parent_id = :parentId',
+        { parentId },
+      )
+      .getOne();
+  }
 }

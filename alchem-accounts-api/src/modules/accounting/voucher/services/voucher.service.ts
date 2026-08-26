@@ -200,16 +200,52 @@ export class VoucherService {
       throw new NotFoundException(`Journal ${id} not found`);
     }
 
+    const isReversal =
+      !!journal.reference_number?.startsWith('REV-') ||
+      journal.voucher_type === 'REVERSAL' ||
+      (journal as any).source === 'MANUAL_REVERSE';
+
+    const isPosted = journal.is_posted ?? false;
+
+    const status = isReversal
+      ? 'reversed'
+      : isPosted
+        ? 'posted'
+        : 'draft';
+
+    // Calculate totals (same logic as list)
+    const debitTotal = (journal.lines || []).reduce(
+      (sum, line) => sum + Number(line.debit || 0),
+      0,
+    );
+    const creditTotal = (journal.lines || []).reduce(
+      (sum, line) => sum + Number(line.credit || 0),
+      0,
+    );
+    const amount = Math.max(debitTotal, creditTotal);
+
     return {
       id: journal.id,
       date: journal.date,
+      voucher_number: journal.voucher_number,
+      voucher_type: journal.voucher_type || 'JOURNAL',
       description: journal.description,
+      narration: journal.description,                 // alias for UI
       reference_type: journal.reference_type,
       reference_id: journal.reference_id,
-      is_posted: journal.is_posted,
-      is_system_generated: journal.is_system_generated,
+      reference_number: journal.reference_number,
+      source: journal.reference_type,                 // alias used by list/UI
+      is_posted: isPosted,
+      is_system_generated: journal.is_system_generated ?? false,
+      is_reversal: isReversal,
+      status,
       posted_at: journal.posted_at ? journal.posted_at.toString() : null,
       posted_by: journal.posted_by,
+      amount,
+      fiscal_period_id: journal.fiscal_period_id,
+      company_id: (journal as any).company_id ?? null,
+      branch_id: (journal as any).branch_id ?? null,
+      currency: (journal as any).currency ?? null,
       lines: (journal.lines || []).map((line) => ({
         id: line.id,
         account_id: line.account_id,
@@ -218,6 +254,7 @@ export class VoucherService {
         debit: Number(line.debit || 0),
         credit: Number(line.credit || 0),
         description: line.line_description || '',
+        line_narration: line.line_description || '',  // alias
       })),
     };
   }
