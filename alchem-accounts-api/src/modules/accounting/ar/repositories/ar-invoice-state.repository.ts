@@ -187,4 +187,45 @@ export class ARInvoiceStateRepository {
       } as any,
     );
   }
+
+  /**
+   * Applies a credit note against an invoice's outstanding balance. Reduces
+   * invoice_amount and outstanding_amount by min(creditAmount, outstanding);
+   * anything beyond what's still outstanding is returned as `excess` for the
+   * caller to park as an ON_ACCOUNT balance instead of going negative.
+   */
+  async applyCreditNote(
+    sourceInvoiceId: number,
+    creditAmount: number,
+    queryRunner?: QueryRunner,
+  ): Promise<{ appliedToInvoice: number; excess: number }> {
+    const manager = this.getManager(queryRunner);
+    const invoice = await manager.findOne(ARInvoiceState, {
+      where: { source_invoice_id: sourceInvoiceId } as any,
+    });
+
+    if (!invoice) {
+      this.logger.warn(
+        `[CREDIT NOTE] No ar_invoice_state row for source_invoice_id=${sourceInvoiceId}; entire amount treated as excess.`,
+      );
+      return { appliedToInvoice: 0, excess: creditAmount };
+    }
+
+    const outstanding = Number(invoice.outstanding_amount || 0);
+    const appliedToInvoice = Math.min(creditAmount, outstanding);
+    const excess = creditAmount - appliedToInvoice;
+
+    invoice.invoice_amount = Number(invoice.invoice_amount) - creditAmount;
+    invoice.outstanding_amount = Math.max(0, outstanding - appliedToInvoice);
+    invoice.payment_status =
+      invoice.outstanding_amount <= 0.01
+        ? 'PAID'
+        : Number(invoice.received_amount || 0) > 0
+        ? 'PARTIAL'
+        : invoice.payment_status;
+
+    await manager.save(invoice);
+
+    return { appliedToInvoice, excess };
+  }
 }

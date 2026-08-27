@@ -93,6 +93,8 @@ import { FxDailyRate } from '../fx/entities/fx-daily-rate.entity';
   exports: [
     FullSyncService,
     AgentInvoiceSyncService,
+    SalesRepository, // ✅ NEW — CreditNoteSyncService (sales-credit-note module) needs this
+                      //    for applyCreditedAmount() / sales_head sync, same as ARModule does
   ],
 })
 export class SyncModule {}

@@ -135,6 +135,7 @@ export class PurchaseSyncService {
       total_amount: totalAmount,
       net_amount: netAmount,
       tax_amount: taxAmount,
+      cogs_amount: netAmount > 0 ? netAmount : 0,
 
       fiscal_period_id: undefined,
       description: `Purchase Invoice - ${invoiceNo}`,
@@ -233,32 +234,34 @@ export class PurchaseSyncService {
     const grossAmount = Number(invoice.gross_amount ?? 0);
     const taxAmount = Number(invoice.tax_amount ?? 0);
     const netAmount = grossAmount - taxAmount;
+    const cogsAmount = netAmount > 0 ? netAmount : 0;
+
     const supplierName =
       (supplier as any)?.supplier_name ??
       (supplier as any)?.supplierName ??
       '—';
 
-    // Typical purchase journal preview
+    // Match PURCHASE_INVOICE mapping lines (seq 10 / 20 / 30)
     const accountingPreview = [
       {
         entry_type: 'DEBIT',
-        account: 'Inventory / Purchases',
+        account: 'Stock-in-Hand',
         amount: netAmount,
-        description: `Purchase - ${invoice.invoice_number}`,
+        description: 'Debit Stock In Hand',
       },
       {
         entry_type: 'DEBIT',
-        account: 'Input Tax (TVA)',
+        account: 'Input TVA',
         amount: taxAmount,
-        description: 'Input Tax Recoverable',
+        description: 'Debit Input TVA',
       },
       {
         entry_type: 'CREDIT',
         account: 'Supplier / Accounts Payable',
         amount: grossAmount,
-        description: `Payable to ${supplierName}`,
+        description: `Credit Supplier Ledger — ${supplierName}`,
       },
-    ];
+    ].filter((row) => Number(row.amount) > 0);
 
     const totalDebit = netAmount + taxAmount;
     const totalCredit = grossAmount;
@@ -275,6 +278,7 @@ export class PurchaseSyncService {
         net_amount: netAmount,
         tax_amount: taxAmount,
         discount_amount: 0,
+        cogs_amount: cogsAmount,
         posting_status: invoice.accounting_posted ? 'POSTED' : 'PENDING',
       },
       accountingPreview,
