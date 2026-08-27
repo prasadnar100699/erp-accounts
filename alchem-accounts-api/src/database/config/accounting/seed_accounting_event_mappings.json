@@ -38,6 +38,24 @@
           "source_field": "revenue_amount",
           "is_dynamic": false,
           "description": "Credit Sales Account"
+        },
+        {
+          "sequence": 40,
+          "entry_type": "DEBIT",
+          "account_code": "5150",
+          "source_field": "cogs_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Debit Cost of Goods Sold"
+        },
+        {
+          "sequence": 45,
+          "entry_type": "CREDIT",
+          "account_code": "1161",
+          "source_field": "cogs_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Credit Stock-in-Hand (COGS)"
         }
       ]
     },
@@ -78,6 +96,24 @@
           "source_field": "revenue_amount",
           "is_dynamic": false,
           "description": "Credit Sales Account"
+        },
+        {
+          "sequence": 40,
+          "entry_type": "DEBIT",
+          "account_code": "5150",
+          "source_field": "cogs_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Debit Cost of Goods Sold"
+        },
+        {
+          "sequence": 45,
+          "entry_type": "CREDIT",
+          "account_code": "1161",
+          "source_field": "cogs_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Credit Stock-in-Hand (COGS)"
         }
       ]
     },

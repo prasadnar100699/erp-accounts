@@ -103,7 +103,7 @@ export class VoucherNumberService {
       case 'CONTRA': return 'CV';
       case 'JOURNAL': return 'JV';
       case 'SALES': return 'SV';
-      case 'CASH_SALES': return 'CSV';
+      case 'CASH_SALES': return 'CSH';
       case 'PURCHASE': return 'PV';
       default: return 'JV';
     }

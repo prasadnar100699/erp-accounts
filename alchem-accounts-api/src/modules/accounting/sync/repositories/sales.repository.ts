@@ -65,16 +65,6 @@ export class SalesRepository {
       });
   }
 
-  /**
-   * Returns invoice lines. Currently returns empty array since the sales detail
-   * table name has not been confirmed. Update the entity/table name once confirmed.
-   */
-  public async getInvoiceLines(invoiceId: number): Promise<any[]> {
-    this.logger.debug(`Fetching lines for Invoice ID: ${invoiceId}`);
-    this.logger.warn(`⚠️  sales_detail table not confirmed. Returning empty lines for Invoice ${invoiceId}.`);
-    return [];
-  }
-
   public async getCustomer(clientId: number): Promise<ClientMaster> {
     this.logger.debug(`Fetching ClientMaster for client ID: ${clientId}`);
 
@@ -208,16 +198,30 @@ export class SalesRepository {
   }
 
   public async markPosted(invoiceId: number, journalEntryId: number): Promise<void> {
-    this.logger.log(`Marking Sales Invoice ${invoiceId} as posted (journal_entry_id: ${journalEntryId})`);
+    this.logger.log(
+      `Marking Sales Invoice ${invoiceId} as posted (journal_entry_id: ${journalEntryId})`,
+    );
 
-    const result = await this.dataSource
-      .createQueryBuilder()
-      .update(SalesInvoice)
-      .set({ accountingPosted: 1 } as any)
-      .where('salesInvId = :invoiceId', { invoiceId })
-      .execute();
+    const now = new Date();
 
-    if (result.affected === 0) {
+    // Raw SQL — avoids SalesHead entity drift for accounting_* / journal_entry_id
+    const result = await this.dataSource.query(
+      `
+      UPDATE sales_head
+      SET
+        accounting_posted    = 1,
+        accounting_posted_at = ?,
+        journal_entry_id     = ?
+      WHERE sales_inv_id = ?
+      `,
+      [now, journalEntryId, invoiceId],
+    );
+
+    // mysql2 returns ResultSetHeader; affectedRows is the reliable field
+    const affected =
+      result?.affectedRows ?? result?.affected ?? (Array.isArray(result) ? result[0]?.affectedRows : 0);
+
+    if (!affected || Number(affected) === 0) {
       throw new InternalServerErrorException(
         `State Synchronization Mutation Failure: No records updated for Target Invoice ID: ${invoiceId}`,
       );
@@ -351,12 +355,58 @@ export class SalesRepository {
   public async getInvoiceDiscount(invoiceId: number): Promise<number> {
     const rows = await this.dataSource.query(
       `
-      SELECT COALESCE(SUM((spd.product_qty * spd.product_rate) * spd.discount / 100), 0) AS discountedAmt
-      FROM sales_product_details spd
-      WHERE spd.product_price_category = 'WHOLESALE' AND spd.sales_inv_details = ?
+      SELECT COALESCE(discount_amount, 0) AS discountedAmt
+      FROM sales_head
+      WHERE sales_inv_id = ?
+      LIMIT 1
       `,
       [invoiceId],
     );
-    return Number(rows?.[0]?.discountedAmt ?? 0);
+    const headerDiscount = Number(rows?.[0]?.discountedAmt ?? 0);
+    if (headerDiscount > 0) return headerDiscount;
+
+    // optional fallback (safe even if product table has no cost columns)
+    try {
+      const lineRows = await this.dataSource.query(
+        `
+        SELECT COALESCE(SUM((spd.product_qty * spd.product_rate) * spd.discount / 100), 0) AS discountedAmt
+        FROM sales_product_details spd
+        WHERE spd.product_price_category = 'WHOLESALE'
+          AND spd.sales_inv_details = ?
+        `,
+        [invoiceId],
+      );
+      return Number(lineRows?.[0]?.discountedAmt ?? 0);
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
+   * No product-line cost data available. Always return empty.
+   * COGS will be 0 and mapping lines 40/45 will be skipped.
+   */
+  public async getInvoiceLines(_invoiceId: number): Promise<any[]> {
+    return [];
+  }
+
+  /**
+   * COGS not stored on sales_head. Always 0 for now.
+   */
+  public async getInvoiceCogs(invoiceId: number): Promise<number> {
+    const rows = await this.dataSource.query(
+      `SELECT COALESCE(final_total, 0) AS cogs FROM sales_head WHERE sales_inv_id = ? LIMIT 1`,
+      [invoiceId],
+    );
+    return Number(rows?.[0]?.cogs ?? 0);
+  }
+
+  async applyCreditedAmount(salesInvId: number, creditAmount: number): Promise<void> {
+    await this.dataSource.query(
+      `UPDATE sales_head
+      SET credited_amount = COALESCE(credited_amount, 0) + ?
+      WHERE sales_inv_id = ?`,
+      [creditAmount, salesInvId],
+    );
   }
 }

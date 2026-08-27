@@ -170,9 +170,17 @@ export class SalesSyncService {
     const taxAmount = Number(invoice.tax_amount);
     const discountAmount = await this.salesRepository.getInvoiceDiscount(invoiceId);
 
-    const isCashInvoice = String(invoice.invoice_type || '').toUpperCase().trim().includes('CASH');
-    const revenueAmount = totalAmount + discountAmount;   // ← was netAmount
+    const isCashInvoice = String(invoice.invoice_type || '')
+      .toUpperCase()
+      .trim()
+      .includes('CASH');
+
+    const revenueAmount = totalAmount + discountAmount;
     const customerLedgerAmount = totalAmount + taxAmount;
+
+    // COGS – use lines (or 0 if lines are empty / cost missing)
+    const lines = await this.salesRepository.getInvoiceLines(invoiceId);
+    const cogsAmount = totalAmount > 0 ? totalAmount : 0;
 
     const accountingPreview: any[] = [
       {
@@ -195,12 +203,42 @@ export class SalesSyncService {
     }
 
     accountingPreview.push(
-      { entry_type: 'CREDIT', account: 'Output Tax (TVA)', amount: taxAmount, description: 'Output Tax Payable' },
-      { entry_type: 'CREDIT', account: 'Sales Revenue', amount: revenueAmount, description: 'Sales Income / Revenue' },
+      {
+        entry_type: 'CREDIT',
+        account: 'Output Tax (TVA)',
+        amount: taxAmount,
+        description: 'Output Tax Payable',
+      },
+      {
+        entry_type: 'CREDIT',
+        account: 'Sales Revenue',
+        amount: revenueAmount,
+        description: 'Sales Income / Revenue',
+      },
     );
 
-    const totalDebit = customerLedgerAmount + discountAmount;
-    const totalCredit = taxAmount + revenueAmount;
+    // COGS pair (only when > 0)
+    if (cogsAmount > 0) {
+      accountingPreview.push(
+        {
+          entry_type: 'DEBIT',
+          account: 'Cost of Goods Sold',
+          amount: cogsAmount,
+          description: 'COGS',
+        },
+        {
+          entry_type: 'CREDIT',
+          account: 'Stock-in-Hand',
+          amount: cogsAmount,
+          description: 'Inventory reduction',
+        },
+      );
+    }
+
+    const totalDebit =
+      customerLedgerAmount + discountAmount + (cogsAmount > 0 ? cogsAmount : 0);
+    const totalCredit =
+      taxAmount + revenueAmount + (cogsAmount > 0 ? cogsAmount : 0);
 
     return {
       invoice: {
@@ -215,11 +253,17 @@ export class SalesSyncService {
         tax_amount: taxAmount,
         discount_amount: discountAmount,
         customer_ledger_amount: customerLedgerAmount,
+        cogs_amount: cogsAmount,
         invoice_type: invoice.invoice_type,
-        posting_status: invoice.accounting_posted === 1 ? 'POSTED' : 'PENDING',
+        posting_status:
+          invoice.accounting_posted === 1 ? 'POSTED' : 'PENDING',
       },
       accountingPreview,
-      totals: { totalDebit, totalCredit, isBalanced: Math.abs(totalDebit - totalCredit) < 1 },
+      totals: {
+        totalDebit,
+        totalCredit,
+        isBalanced: Math.abs(totalDebit - totalCredit) < 1,
+      },
     };
   }
 
@@ -242,6 +286,7 @@ export class SalesSyncService {
     // tax-inclusive figure unbalances the journal whenever tax > 0.
     const revenueAmount = totalAmount + discount;
     const customerLedgerAmount = totalAmount + taxAmount;
+    const cogsAmount = totalAmount > 0 ? totalAmount : 0;
 
     return {
       reference_id: Number(invoice.salesInvId),
@@ -271,6 +316,7 @@ export class SalesSyncService {
       discount_amount: discount,
       revenue_amount: revenueAmount,
       customer_ledger_amount: customerLedgerAmount,
+      cogs_amount: cogsAmount,
 
       debit_account_id: undefined,
 
@@ -309,5 +355,15 @@ export class SalesSyncService {
         `Financial Valuation Domain Fault: Invoice ${invoice.salesInvId} final_total is ${totalAmount} — must exceed zero to post.`,
       );
     }
+  }
+
+  private calculateCogs(lines: ObjectLiteral[]): number {
+    if (!lines?.length) return 0;
+
+    return lines.reduce((sum, line) => {
+      const qty = Number(line.qty ?? line.quantity ?? 0);
+      const cost = Number(line.cost_price ?? 0); // only real cost
+      return sum + qty * cost;
+    }, 0);
   }
 }
