@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button, Col, DatePicker, Input, Row, Select, Space, message } from 'antd';
+import { Button, Checkbox, Col, DatePicker, Input, Row, Select, Space, message } from 'antd';
 import { DownloadOutlined, ReloadOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 
@@ -16,6 +16,10 @@ interface PostingToolbarProps {
   /** Optional — omit both to hide the Status filter */
   statusFilter?: string;
   onStatusFilterChange?: (v: string | undefined) => void;
+  /** Optional — Amount Type multi-select with checkboxes */
+  amountTypes?: string[];
+  onAmountTypesChange?: (values: string[]) => void;
+  amountTypeOptions?: { label: string; value: string }[];
   dateRange: [dayjs.Dayjs, dayjs.Dayjs] | null;
   onDateRangeChange: (v: [dayjs.Dayjs, dayjs.Dayjs] | null) => void;
   onRefresh: () => void;
@@ -42,6 +46,9 @@ const PostingToolbar: React.FC<PostingToolbarProps> = ({
   onSearchPartyChange,
   statusFilter,
   onStatusFilterChange,
+  amountTypes,
+  onAmountTypesChange,
+  amountTypeOptions,
   dateRange,
   onDateRangeChange,
   onRefresh,
@@ -61,13 +68,11 @@ const PostingToolbar: React.FC<PostingToolbarProps> = ({
     const [from, to] = range;
     const today = dayjs().startOf('day');
 
-    // Block future dates
     if (from.isAfter(today, 'day') || to.isAfter(today, 'day')) {
       message.error('Future dates are not allowed');
-      return; // keep previous valid range
+      return;
     }
 
-    // Block End < Start
     if (to.isBefore(from, 'day')) {
       message.error('End date cannot be earlier than start date');
       return;
@@ -77,6 +82,8 @@ const PostingToolbar: React.FC<PostingToolbarProps> = ({
   };
 
   const showStatusFilter = typeof onStatusFilterChange === 'function';
+  const showAmountTypeFilter =
+    typeof onAmountTypesChange === 'function' && Array.isArray(amountTypeOptions) && amountTypeOptions.length > 0;
 
   return (
     <div
@@ -111,7 +118,6 @@ const PostingToolbar: React.FC<PostingToolbarProps> = ({
           />
         </Col>
 
-        {/* Status filter — only rendered when parent provides the handler */}
         {showStatusFilter && (
           <Col>
             <Select
@@ -131,6 +137,30 @@ const PostingToolbar: React.FC<PostingToolbarProps> = ({
           </Col>
         )}
 
+        {showAmountTypeFilter && (
+          <Col>
+            <Select
+              mode="multiple"
+              allowClear
+              placeholder="Amount Type"
+              value={amountTypes}
+              onChange={onAmountTypesChange}
+              style={{ minWidth: 180 }}
+              size="small"
+              maxTagCount="responsive"
+              options={amountTypeOptions}
+              optionRender={(option) => (
+                <Checkbox
+                  checked={amountTypes?.includes(String(option.value))}
+                  style={{ pointerEvents: 'none' }}
+                >
+                  {option.label}
+                </Checkbox>
+              )}
+            />
+          </Col>
+        )}
+
         <Col>
           <RangePicker
             size="small"
@@ -138,12 +168,10 @@ const PostingToolbar: React.FC<PostingToolbarProps> = ({
             value={dateRange}
             onChange={handleRangeChange}
             style={{ width: 240 }}
-            disabledDate={(current) => {
-              // Grey out every date after today
-              return !!current && current.isAfter(dayjs(), 'day');
-            }}
+            disabledDate={(current) => !!current && current.isAfter(dayjs(), 'day')}
           />
         </Col>
+
         <Col style={{ marginLeft: 'auto' }}>
           <Space>
             <Button size="small" icon={<ReloadOutlined />} onClick={onRefresh}>

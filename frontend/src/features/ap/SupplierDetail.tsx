@@ -89,6 +89,12 @@ const formatAmount = (amount: number, decimals: number, showSeparator: boolean):
     useGrouping: showSeparator,
   });
 
+const formatRate = (rate: number): string =>
+  rate.toLocaleString(undefined, {
+    minimumFractionDigits: 4,
+    maximumFractionDigits: 6,
+  });
+
 const getPaymentStatusTag = (status: string | undefined) => {
   const s = status || "";
   const label = s.replace(/_/g, " ") || "Pending";
@@ -128,6 +134,36 @@ export default function SupplierDetailPage() {
   const [addPaymentOpen, setAddPaymentOpen] = useState(false);
   const [addPaymentInvoice, setAddPaymentInvoice] = useState<CommercialInvoice | null>(null);
 
+  // ── Today's FX Rate (for the supplier's invoice currency) ──
+  const [todayFxRate, setTodayFxRate] = useState<number | null>(null);
+  const [fxRateLoading, setFxRateLoading] = useState(false);
+  const [fxRateSource, setFxRateSource] = useState<string | null>(null);
+
+  const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
+
+  const fetchTodayFxRate = async (currency: string) => {
+    if (!currency || currency === "N/A") {
+      setTodayFxRate(null);
+      setFxRateSource(null);
+      return;
+    }
+
+    setFxRateLoading(true);
+    try {
+      const res = await api.get("/fx/suggested-rate", {
+        params: { currency, rate_date: todayStr },
+      });
+      const rate = Number(res.data?.suggested_rate ?? res.data?.rate);
+      setTodayFxRate(rate > 0 ? rate : null);
+      setFxRateSource(res.data?.source ?? null);
+    } catch {
+      setTodayFxRate(null);
+      setFxRateSource(null);
+    } finally {
+      setFxRateLoading(false);
+    }
+  };
+
   const fetchData = async () => {
     if (!id) return;
     try {
@@ -144,6 +180,15 @@ export default function SupplierDetailPage() {
 
   useEffect(() => { fetchData(); }, [id, currentFiscalPeriod]);
   useEffect(() => { setPage(1); }, [searchQuery, statusFilter, sortOrder]);
+
+  // Fetch today's FX rate whenever the supplier's currency becomes known/changes
+  useEffect(() => {
+    if (data?.supplier?.currency) {
+      const currency = data.supplier.currency.split(",")[0].trim();
+      fetchTodayFxRate(currency);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data?.supplier?.currency]);
 
   const processedInvoices = useMemo(() => {
     if (!data) return [];
@@ -276,6 +321,31 @@ export default function SupplierDetailPage() {
           {data?.supplier.currency.split(",")[0].trim() || "—"}
         </Tag>
       ),
+    },
+    {
+      title: "TODAY'S FX RATE",
+      key: "today_fx_rate",
+      align: "center" as const,
+      render: () => {
+        if (fxRateLoading) {
+          return <span className="text-xs text-slate-400">Loading…</span>;
+        }
+        if (todayFxRate == null) {
+          return (
+            <Tag color="error" className="text-xs" title="No rate found for today. Add it in Daily FX Rates.">
+              Not set
+            </Tag>
+          );
+        }
+        return (
+          <span
+            className="font-mono text-xs text-slate-700 dark:text-slate-300"
+            title={fxRateSource ? `Source: ${fxRateSource}` : undefined}
+          >
+            {formatRate(todayFxRate)}
+          </span>
+        );
+      },
     },
     {
       title: "BANK",
@@ -466,6 +536,12 @@ export default function SupplierDetailPage() {
             <Text>
               Invoices: <Text strong>{processedInvoices.length}</Text>
             </Text>
+            {!fxRateLoading && (
+              <Text className="text-xs">
+                Today's FX Rate ({supplier.currency.split(",")[0].trim()}):{" "}
+                <Text strong>{todayFxRate != null ? formatRate(todayFxRate) : "Not set"}</Text>
+              </Text>
+            )}
             <Text type="secondary" className="ml-auto text-xs">
               {searchQuery && processedInvoices.length === 0
                 ? `No invoices found for "${searchQuery}"`
@@ -591,6 +667,27 @@ export default function SupplierDetailPage() {
               <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                 {formatAmount(supplier.credit_limit, 2, true)}
               </p>
+            </div>
+
+            {/* Today's FX Rate */}
+            <div>
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">
+                Today's FX Rate
+              </p>
+              {fxRateLoading ? (
+                <p className="text-xs text-slate-400">Loading…</p>
+              ) : todayFxRate != null ? (
+                <p className="text-xs font-mono font-semibold text-slate-900 dark:text-slate-100">
+                  1 {supplier.currency.split(",")[0].trim()} = {formatRate(todayFxRate)}
+                  {fxRateSource ? (
+                    <span className="ml-1 text-[10px] text-slate-400 font-sans font-normal">
+                      ({fxRateSource})
+                    </span>
+                  ) : null}
+                </p>
+              ) : (
+                <Tag color="error" className="text-xs">Rate not set</Tag>
+              )}
             </div>
 
             {/* Quick stats */}

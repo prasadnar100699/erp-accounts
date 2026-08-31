@@ -16,6 +16,7 @@ export class ApPayment {
 
   @Column({ type: 'timestamp', nullable: true })
   created_at!: Date | null;
+
   @Column({ type: 'int', nullable: true })
   ledger_account_id!: number | null;
 
@@ -70,10 +71,6 @@ export class ApPayment {
   @Column({ type: 'varchar', length: 100, nullable: true })
   bank_reference?: string | null;
 
-  // currency is not stored on ap_payments in this schema;
-  // the API falls back to INR when missing.
-  currency?: string | null;
-
   @Column({ type: 'varchar', length: 50, nullable: true })
   payment_status!: string | null;
 
@@ -97,4 +94,17 @@ export class ApPayment {
 
   @Column({ type: 'int', nullable: true })
   created_by?: number | null;
+
+  // ── FX snapshot locked at voucher creation (domestic + international) ──
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  currency: string | null;
+
+  @Column({ type: 'decimal', precision: 18, scale: 6, nullable: true })
+  payment_fx_rate: number | null;
+
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  local_currency: string | null;
+
+  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
+  local_amount: number | null;
 }

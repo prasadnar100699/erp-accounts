@@ -82,8 +82,8 @@ export interface FetchSalesParams {
 }
 
 export const fetchSalesInvoices = (
-  params: FetchSalesParams = {}
-): Promise<SalesInvoice[]> =>
+  params: FetchSalesParams = {},
+): Promise<PaginatedResponse<SalesInvoice>> =>
   axios
     .get(`${BASE}/accounting/sync/sales/pending`, { params })
     .then((r) => r.data);
@@ -196,9 +196,17 @@ export const fetchAgentInvoices = (
         grossAmount: row.invoice_amount ?? row.total_amount,
         totalAmount: row.total_amount,
         companyKey: row.company_key,
-        currencyCode: row.currency_code,
         paymentStatus: row.payment_status,
         accountingPosted: row.payment_status === 'ACCOUNTED' ? 1 : 0,
+        currencyCode: row.currencyCode ?? row.currency_code ?? null,
+        localCurrency: row.localCurrency ?? row.local_currency ?? null,
+        invoiceFxRate:
+          row.invoiceFxRate != null
+            ? Number(row.invoiceFxRate)
+            : row.invoice_fx_rate != null
+              ? Number(row.invoice_fx_rate)
+              : null,
+        fxRateMissing: !!(row.fxRateMissing ?? row.fx_rate_missing),
       })),
     );
 

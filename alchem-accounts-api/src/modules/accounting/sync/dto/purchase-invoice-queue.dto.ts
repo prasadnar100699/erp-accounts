@@ -1,3 +1,4 @@
+// src/modules/accounting/sync/dto/purchase-invoice-queue.dto.ts
 export class PurchaseInvoiceQueueDto {
   invoiceId: number;
 
@@ -26,4 +27,20 @@ export class PurchaseInvoiceQueueDto {
   paymentApprovalStatus?: string;
 
   shipmentStatus?: string;
+
+  /** Invoice currency code (from PO → currency_master). */
+  currencyCode?: string | null;
+
+  /** Company local currency code (from company_master.default_currency). */
+  localCurrency?: string | null;
+
+  /**
+   * FX rate: local currency units per 1 unit of invoice currency.
+   * 1 when currencyCode === localCurrency.
+   * null when rate is missing for the invoice date.
+   */
+  invoiceFxRate?: number | null;
+
+  /** True when foreign currency and no rate found for (or before) invoice date. */
+  fxRateMissing?: boolean;
 }

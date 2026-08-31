@@ -35,7 +35,6 @@ import { ApInvoiceState } from '../entities/ap-invoice-state.entity';
 import { ApLedger } from '../entities/ap-ledger.entity';
 import { ApSupplierAccount } from '../entities/ap-supplier-account.entity';
 import { AccountingSyncLog } from '../entities/accounting-sync-log.entity';
-import { FxDailyRate } from '../fx/entities/fx-daily-rate.entity';
 
 @Module({
   imports: [
@@ -63,7 +62,6 @@ import { FxDailyRate } from '../fx/entities/fx-daily-rate.entity';
         ApLedger,
         ApSupplierAccount,
         AccountingSyncLog,
-        FxDailyRate,
       ],
       'default',
     ),

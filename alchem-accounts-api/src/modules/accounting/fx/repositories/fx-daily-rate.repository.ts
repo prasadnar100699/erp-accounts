@@ -1,67 +1,128 @@
 // src/modules/accounting/fx/repositories/fx-daily-rate.repository.ts
 import { Injectable } from '@nestjs/common';
-import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
-import { Repository, DataSource } from 'typeorm';
-import { FxDailyRate } from '../entities/fx-daily-rate.entity';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 
-// company_key is NOT NULL on fx_daily_rates but the app has no real
-// multi-company concept wired through this module yet — default matches
-// the same placeholder company id (1) used elsewhere (e.g. FxRevaluationService).
 const DEFAULT_COMPANY_KEY = 1;
 
 @Injectable()
 export class FxDailyRateRepository {
   constructor(
-    @InjectRepository(FxDailyRate)
-    private readonly repo: Repository<FxDailyRate>,
+    @InjectDataSource('inventory')
+    private readonly inventoryDs: DataSource,
 
+    // accounts DS still used for cross-DB currency_master (user DB)
     @InjectDataSource()
-    private readonly dataSource: DataSource,
+    private readonly accountsDs: DataSource,
   ) {}
 
+  private get userDb(): string {
+    return (
+      process.env.USER_DB_NAME?.trim() ||
+      process.env.USER_SERVICE_DB_NAME?.trim() ||
+      'alchem_user_service'
+    );
+  }
+
+  private get inventoryDb(): string {
+    return process.env.INVENTORY_DB_NAME?.trim() || 'alchem_user_inventory';
+  }
+
+  /** Prefer market_rate, then avg */
+  private pickRate(row: any): number | null {
+    if (row?.market_rate != null && Number(row.market_rate) > 0) {
+      return Number(row.market_rate);
+    }
+    if (row?.forex_rate_avg != null && Number(row.forex_rate_avg) > 0) {
+      return Number(row.forex_rate_avg);
+    }
+    return null;
+  }
+
   async count(): Promise<number> {
-    return this.repo.count();
+    const rows = await this.inventoryDs.query(
+      `
+      SELECT COUNT(*) AS cnt
+      FROM forex_rate_master
+      WHERE IFNULL(is_delete, 0) = 0
+      `,
+    );
+    return Number(rows[0]?.cnt ?? 0);
   }
 
-  async findPaginated(skip: number, limit: number): Promise<FxDailyRate[]> {
-    return this.repo.find({
-      order: { rate_date: 'DESC', currency_code: 'ASC' },
-      skip,
-      take: limit,
-    });
+  async findPaginated(skip: number, limit: number): Promise<any[]> {
+    const rows = await this.inventoryDs.query(
+      `
+      SELECT
+        f.forex_rate_key AS rate_id,
+        f.company_key,
+        DATE(f.forex_rate_date) AS rate_date,
+        cm.currency_code,
+        COALESCE(f.market_rate, f.forex_rate_avg) AS exchange_rate,
+        f.forex_rate_date AS created_at,
+        f.forex_rate_date AS updated_at
+      FROM forex_rate_master f
+      LEFT JOIN \`${this.userDb}\`.currency_master cm
+        ON cm.currency_key = f.currency_key
+      WHERE IFNULL(f.is_delete, 0) = 0
+      ORDER BY f.forex_rate_date DESC, cm.currency_code ASC
+      LIMIT ? OFFSET ?
+      `,
+      [limit, skip],
+    );
+    return rows;
   }
 
-  async findByCurrencyAndDate(currencyCode: string, rateDate: string): Promise<FxDailyRate | null> {
-    return this.repo.findOne({ where: { currency_code: currencyCode, rate_date: rateDate } });
+  async findByCurrencyAndDate(
+    currencyCode: string,
+    rateDate: string,
+  ): Promise<{ exchange_rate: number; rate_date: string; currency_code: string } | null> {
+    const rows = await this.inventoryDs.query(
+      `
+      SELECT
+        DATE(f.forex_rate_date) AS rate_date,
+        cm.currency_code,
+        COALESCE(f.market_rate, f.forex_rate_avg) AS exchange_rate
+      FROM forex_rate_master f
+      INNER JOIN \`${this.userDb}\`.currency_master cm
+        ON cm.currency_key = f.currency_key
+      WHERE UPPER(TRIM(cm.currency_code)) = ?
+        AND DATE(f.forex_rate_date) = ?
+        AND IFNULL(f.is_delete, 0) = 0
+      ORDER BY f.forex_rate_key DESC
+      LIMIT 1
+      `,
+      [currencyCode.toUpperCase().trim(), rateDate],
+    );
+    return rows[0] ?? null;
+  }
+
+  async findLatestBeforeDate(
+    currencyCode: string,
+    beforeDate: string,
+  ): Promise<{ exchange_rate: number } | null> {
+    const rows = await this.inventoryDs.query(
+      `
+      SELECT COALESCE(f.market_rate, f.forex_rate_avg) AS exchange_rate
+      FROM forex_rate_master f
+      INNER JOIN \`${this.userDb}\`.currency_master cm
+        ON cm.currency_key = f.currency_key
+      WHERE UPPER(TRIM(cm.currency_code)) = ?
+        AND DATE(f.forex_rate_date) < ?
+        AND IFNULL(f.is_delete, 0) = 0
+        AND COALESCE(f.market_rate, f.forex_rate_avg) IS NOT NULL
+      ORDER BY f.forex_rate_date DESC
+      LIMIT 1
+      `,
+      [currencyCode.toUpperCase().trim(), beforeDate],
+    );
+    return rows[0] ?? null;
   }
 
   /**
-   * Most recent saved rate strictly before the given date, used to prefill
-   * "previous rate" in the daily-rates setup screen.
-   */
-  async findLatestBeforeDate(currencyCode: string, beforeDate: string): Promise<FxDailyRate | null> {
-    return this.repo.findOne({
-      where: { currency_code: currencyCode },
-      order: { rate_date: 'DESC' },
-      // TypeORM QueryBuilder needed for the strict "<" comparison; using
-      // the query builder directly here for clarity.
-    }).then(async () => {
-      const rows = await this.dataSource.query(
-        `
-        SELECT * FROM fx_daily_rates
-        WHERE currency_code = ? AND rate_date < ?
-        ORDER BY rate_date DESC
-        LIMIT 1
-        `,
-        [currencyCode, beforeDate],
-      );
-      return rows[0] ?? null;
-    });
-  }
-
-  /**
-   * MySQL upsert equivalent of Python's
-   * INSERT ... ON DUPLICATE KEY UPDATE exchange_rate = VALUES(exchange_rate)
+   * Upsert by (company_key, currency_key, DATE(forex_rate_date)).
+   * Soft-deletes any prior row for that day, then inserts.
+   * (No unique key guaranteed on the table, so we soft-delete + insert.)
    */
   async upsert(
     rateDate: string,
@@ -69,61 +130,98 @@ export class FxDailyRateRepository {
     exchangeRate: number,
     companyKey: number = DEFAULT_COMPANY_KEY,
   ): Promise<void> {
-    await this.dataSource.query(
+    const currencyKey = await this.resolveCurrencyKey(currencyCode);
+    if (currencyKey == null) {
+      throw new Error(`Currency not found in currency_master: ${currencyCode}`);
+    }
+
+    // Soft-delete existing rows for same company + currency + date
+    await this.inventoryDs.query(
       `
-      INSERT INTO fx_daily_rates (company_key, rate_date, currency_code, exchange_rate)
-      VALUES (?, ?, ?, ?)
-      ON DUPLICATE KEY UPDATE
-          exchange_rate = VALUES(exchange_rate),
-          updated_at = NOW()
+      UPDATE forex_rate_master
+      SET is_delete = 1
+      WHERE company_key = ?
+        AND currency_key = ?
+        AND DATE(forex_rate_date) = ?
+        AND IFNULL(is_delete, 0) = 0
       `,
-      [companyKey, rateDate, currencyCode, exchangeRate],
+      [companyKey, currencyKey, rateDate],
+    );
+
+    await this.inventoryDs.query(
+      `
+      INSERT INTO forex_rate_master
+        (active_status, company_key, currency_key, market_rate, forex_rate_avg,
+         forex_rate_date, is_delete)
+      VALUES (1, ?, ?, ?, ?, ?, 0)
+      `,
+      [companyKey, currencyKey, exchangeRate, exchangeRate, rateDate],
     );
   }
 
+  private async resolveCurrencyKey(currencyCode: string): Promise<number | null> {
+    const rows = await this.accountsDs.query(
+      `
+      SELECT currency_key
+      FROM \`${this.userDb}\`.currency_master
+      WHERE UPPER(TRIM(currency_code)) = ?
+        AND CAST(IFNULL(delete_flag, 0) AS UNSIGNED) = 0
+      LIMIT 1
+      `,
+      [currencyCode.toUpperCase().trim()],
+    );
+    return rows[0]?.currency_key != null ? Number(rows[0].currency_key) : null;
+  }
+
   async findActiveCurrencies(): Promise<{ currency_code: string; currency_name: string }[]> {
-    const userDb =
-      process.env.USER_DB_NAME?.trim() ||
-      process.env.USER_SERVICE_DB_NAME?.trim() ||
-      'alchem_user_service';
-
-    console.log('[FX] USER_DB_NAME resolved to:', userDb);
-
     let result: any[] = [];
 
     try {
-      result = await this.dataSource.query(
+      result = await this.accountsDs.query(
         `
         SELECT currency_code, currency_name
-        FROM \`${userDb}\`.currency_master
-        WHERE CAST(delete_flag AS UNSIGNED) = 0
+        FROM \`${this.userDb}\`.currency_master
+        WHERE CAST(IFNULL(delete_flag, 0) AS UNSIGNED) = 0
           AND IFNULL(active_status, 1) = 1
         ORDER BY currency_code
         `,
       );
-      console.log(`[FX] Found ${result.length} active currencies from currency_master`);
     } catch (e: any) {
       console.error('[FX] currency_master query failed:', e.message);
     }
 
     if (result.length === 0) {
-      console.log('[FX] No active currencies in master → fallback fx_daily_rates');
-      result = await this.dataSource.query(`
+      // Fallback: distinct currencies that already have rates in forex_rate_master
+      result = await this.inventoryDs.query(
+        `
         SELECT DISTINCT
-          currency_code,
-          currency_code AS currency_name
-        FROM fx_daily_rates
-        ORDER BY currency_code
-      `);
-      console.log(`[FX] Fallback found ${result.length} currencies`);
+          cm.currency_code,
+          COALESCE(cm.currency_name, cm.currency_code) AS currency_name
+        FROM forex_rate_master f
+        INNER JOIN \`${this.userDb}\`.currency_master cm
+          ON cm.currency_key = f.currency_key
+        WHERE IFNULL(f.is_delete, 0) = 0
+        ORDER BY cm.currency_code
+        `,
+      );
     }
 
     return result;
   }
 
-  async findDistinctCurrenciesForDate(rateDate: string): Promise<{ currency_code: string }[]> {
-    return this.dataSource.query(
-      `SELECT DISTINCT currency_code FROM fx_daily_rates WHERE rate_date = ?`,
+  async findDistinctCurrenciesForDate(
+    rateDate: string,
+  ): Promise<{ currency_code: string }[]> {
+    return this.inventoryDs.query(
+      `
+      SELECT DISTINCT cm.currency_code
+      FROM forex_rate_master f
+      INNER JOIN \`${this.userDb}\`.currency_master cm
+        ON cm.currency_key = f.currency_key
+      WHERE DATE(f.forex_rate_date) = ?
+        AND IFNULL(f.is_delete, 0) = 0
+        AND COALESCE(f.market_rate, f.forex_rate_avg) IS NOT NULL
+      `,
       [rateDate],
     );
   }

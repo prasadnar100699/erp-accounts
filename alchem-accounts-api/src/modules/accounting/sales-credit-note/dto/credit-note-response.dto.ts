@@ -20,4 +20,12 @@ export class CreditNoteResponseDto {
   company_key: number | null;
   obr_status: string | null;
   obr_invoice_no: string | null;
+  accounting_posted?: boolean;
+  journal_entry_id?: number | null;
+  accounting_posted_at?: string | null;
+
+  /** Source sales invoice has a posted accounting voucher */
+  source_invoice_posted?: boolean;
+  source_voucher_number?: string | null;
+  source_journal_id?: number | null;
 }

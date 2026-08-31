@@ -1,9 +1,10 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { Table, Input, Button, Tag, Typography, Space, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { SearchOutlined, ReloadOutlined, DownloadOutlined, EyeOutlined } from '@ant-design/icons';
+import { SearchOutlined, ReloadOutlined, DownloadOutlined, EyeOutlined, BookOutlined } from '@ant-design/icons';
 import { getSalesCreditNotes, SalesCreditNote } from '../../lib/salesCreditNoteApi';
 import SalesCreditNoteDetailsModal from './SalesCreditNoteDetailsModal';
+import SalesCreditNoteAccountingModal from './SalesCreditNoteAccountingModal';
 
 const { Text } = Typography;
 
@@ -30,6 +31,9 @@ const SalesCreditNotes: React.FC = () => {
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [selectedNo, setSelectedNo] = useState('');
+
+  // NEW — accounting preview/posting modal
+  const [accountingModalId, setAccountingModalId] = useState<number | null>(null);
 
   const fetchNotes = useCallback(async () => {
     setLoading(true);
@@ -74,7 +78,7 @@ const SalesCreditNotes: React.FC = () => {
   };
 
   const exportCSV = () => {
-    const headers = ['Credit Note No', 'Date', 'Client', 'Sales Invoice No', 'Total', 'Tax', 'Discount', 'Final', 'Status', 'Reason'];
+    const headers = ['Credit Note No', 'Date', 'Client', 'Sales Invoice No', 'Total', 'Tax', 'Discount', 'Final', 'Status', 'Posting', 'Reason'];
     const rows = filtered.map((n) => [
       n.credit_note_no || '',
       formatDate(n.credit_note_date),
@@ -85,6 +89,7 @@ const SalesCreditNotes: React.FC = () => {
       Number(n.discount_amount ?? 0).toFixed(2),
       Number(n.final_amount ?? 0).toFixed(2),
       n.approval_status ?? '',
+      n.accounting_posted ? 'POSTED' : 'PENDING',
       n.reason ?? '',
     ]);
     const csv = [headers, ...rows].map((r) => r.map((v) => `"${v}"`).join(',')).join('\n');
@@ -152,7 +157,7 @@ const SalesCreditNotes: React.FC = () => {
       dataIndex: 'approval_status',
       key: 'approval_status',
       align: 'center',
-      width: 130,
+      width: 110,
       filters: [
         { text: 'Approved', value: 'APPROVED' },
         { text: 'Pending', value: 'PENDING' },
@@ -166,6 +171,28 @@ const SalesCreditNotes: React.FC = () => {
       },
     },
     {
+      // NEW — posting status, independent of approval status
+      title: 'Posting',
+      dataIndex: 'accounting_posted',
+      key: 'accounting_posted',
+      align: 'center',
+      width: 110,
+      filters: [
+        { text: 'Posted', value: true },
+        { text: 'Pending', value: false },
+      ],
+      onFilter: (value, record) => Boolean(record.accounting_posted) === value,
+      render: (posted: boolean, record) => {
+        if (posted) {
+          return <Tag color="blue" style={{ fontSize: 11, fontWeight: 500 }}>POSTED</Tag>;
+        }
+        if ((record.approval_status ?? '').toUpperCase() !== 'APPROVED') {
+          return <Tag color="default" style={{ fontSize: 11 }}>—</Tag>;
+        }
+        return <Tag color="gold" style={{ fontSize: 11, fontWeight: 500 }}>PENDING</Tag>;
+      },
+    },
+    {
       title: 'Reason',
       dataIndex: 'reason',
       key: 'reason',
@@ -176,18 +203,30 @@ const SalesCreditNotes: React.FC = () => {
       title: 'Actions',
       key: 'actions',
       align: 'center',
-      width: 80,
+      width: 110,
       render: (_, record) => (
-        <Tooltip title="View Details">
-          <Button
-            type="text"
-            shape="circle"
-            size="small"
-            icon={<EyeOutlined />}
-            style={actionBtnStyle('#64748B')}
-            onClick={() => openDetailsModal(record)}
-          />
-        </Tooltip>
+        <Space size={4}>
+          <Tooltip title="View Details">
+            <Button
+              type="text"
+              shape="circle"
+              size="small"
+              icon={<EyeOutlined />}
+              style={actionBtnStyle('#64748B')}
+              onClick={() => openDetailsModal(record)}
+            />
+          </Tooltip>
+          <Tooltip title="Accounting Entry">
+            <Button
+              type="text"
+              shape="circle"
+              size="small"
+              icon={<BookOutlined />}
+              style={actionBtnStyle(record.accounting_posted ? '#2563EB' : '#0EA5E9')}
+              onClick={() => setAccountingModalId(record.credit_note_id)}
+            />
+          </Tooltip>
+        </Space>
       ),
     },
   ];
@@ -282,6 +321,14 @@ const SalesCreditNotes: React.FC = () => {
           creditNoteId={selectedId}
           creditNoteNo={selectedNo}
           onClose={closeDetailsModal}
+        />
+      )}
+
+      {accountingModalId !== null && (
+        <SalesCreditNoteAccountingModal
+          creditNoteId={accountingModalId}
+          onClose={() => setAccountingModalId(null)}
+          onPosted={() => fetchNotes()}
         />
       )}
     </div>

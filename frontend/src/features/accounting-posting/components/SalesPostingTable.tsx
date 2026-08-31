@@ -13,7 +13,6 @@ const { Text } = Typography;
 const fmt = (n: number | null | undefined, d = 2) =>
   (n ?? 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 
-
 interface SalesPostingTableProps {
   onViewDetails: (invoiceId: number, type: 'SALES') => void;
   refreshTrigger?: number;
@@ -21,8 +20,8 @@ interface SalesPostingTableProps {
 
 const invoiceTypeLabel = (invoiceType?: string) => {
   const t = String(invoiceType || '').toUpperCase();
-  if (t.includes('CASH')) return 'Cash SI';
-  return 'Sales Invoice';
+  if (t.includes('CASH')) return 'Cash Sales Invoice';
+  return 'Credit Sales Invoice';
 };
 
 const invoiceTypeColor = (invoiceType?: string) => {
@@ -30,6 +29,15 @@ const invoiceTypeColor = (invoiceType?: string) => {
   if (t.includes('CASH')) return 'cyan';
   return 'blue';
 };
+
+const AMOUNT_TYPE_OPTIONS = [
+  { label: 'Invoice Amount', value: 'invoice_amount' },
+  { label: 'Net Amount', value: 'final_amount' },
+  { label: 'Discount Amount', value: 'discount_amount' },
+  { label: 'Tax Amount', value: 'tax_amount' },
+] as const;
+
+type AmountType = (typeof AMOUNT_TYPE_OPTIONS)[number]['value'];
 
 const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
   onViewDetails,
@@ -43,6 +51,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
   const [searchInvoice, setSearchInvoice] = useState('');
   const [searchCustomer, setSearchCustomer] = useState('');
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
+  const [amountTypes, setAmountTypes] = useState<AmountType[]>([]);
 
   const [postingId, setPostingId] = useState<number | null>(null);
 
@@ -69,42 +78,67 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
     [pagination.current, pagination.pageSize, searchInvoice, searchCustomer, dateRange],
   );
 
-  // Fetch whenever pagination changes or a manual refresh is triggered.
   useEffect(() => {
     fetchData(pagination.current, pagination.pageSize);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pagination.current, pagination.pageSize, refreshTrigger]);
 
-  // Refetch when search / date filters change
   useEffect(() => {
     fetchData(1, pagination.pageSize);
     setPagination((p) => (p.current === 1 ? p : { ...p, current: 1 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchInvoice, searchCustomer, dateRange]);
 
+  // Only invoices that have non-zero values for every selected amount type
+  const filteredInvoices = useMemo(() => {
+    if (amountTypes.length === 0) return invoices;
+
+    return invoices.filter((inv) =>
+      amountTypes.every((key) => {
+        const val = inv[key as keyof SalesInvoice];
+        const num = typeof val === 'number' ? val : Number(val);
+        return !Number.isNaN(num) && num !== 0;
+      }),
+    );
+  }, [invoices, amountTypes]);
+
   const handlePost = async (invoiceId: number) => {
     setPostingId(invoiceId);
     try {
       const result = await syncSalesInvoice(invoiceId);
-      if (result.status === 'SUCCESS') {
-        message.success(`Posted — Voucher: ${result.voucherNumber}`);
+
+      if (result.status === 'SUCCESS' || result.status === 'ALREADY_POSTED') {
+        const label = result.voucherNumber
+          ? `Posted — Voucher: ${result.voucherNumber}`
+          : result.journalEntryId
+            ? `Posted successfully (Journal #${result.journalEntryId})`
+            : 'Posted successfully';
+        message.success(label);
+      } else if (result.status === 'FAILED') {
+        message.error(result.error ?? result.message ?? 'Posting failed');
       } else {
-        message.warning(result.message);
+        message.warning(result.message ?? result.reason ?? result.status);
       }
+
       fetchData(pagination.current, pagination.pageSize);
     } catch (err: any) {
-      message.error(err?.response?.data?.detail ?? 'Posting failed');
+      message.error(
+        err?.response?.data?.message ??
+          err?.response?.data?.detail ??
+          err?.message ??
+          'Posting failed',
+      );
     } finally {
       setPostingId(null);
     }
   };
 
   const handleExport = () => {
-    if (invoices.length === 0) {
+    if (filteredInvoices.length === 0) {
       message.info('No records to export');
       return;
     }
-    exportToCsv('sales-postings', invoices, [
+    exportToCsv('sales-postings', filteredInvoices, [
       { header: 'Invoice No', accessor: (r) => r.invoice_no },
       { header: 'Invoice Type', accessor: (r) => invoiceTypeLabel(r.invoice_type) },
       { header: 'Invoice Date', accessor: (r) => dayjs(r.invoice_date).format('DD-MMM-YYYY') },
@@ -112,6 +146,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
       { header: 'Currency', accessor: (r) => r.currency },
       { header: 'Invoice Amount', accessor: (r) => fmt(r.invoice_amount) },
       { header: 'Net Amount', accessor: (r) => fmt(r.final_amount) },
+      { header: 'Discount Amount', accessor: (r) => fmt(r.discount_amount) },
       { header: 'Tax Amount', accessor: (r) => fmt(r.tax_amount) },
       { header: 'Posting Status', accessor: (r) => r.posting_status },
       { header: 'Voucher Number', accessor: (r) => r.voucher_number ?? '' },
@@ -132,7 +167,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         title: 'Invoice Type',
         dataIndex: 'invoice_type',
         key: 'invoice_type',
-        width: 120,
+        width: 170,
         render: (v?: string) => (
           <Tag color={invoiceTypeColor(v)}>{invoiceTypeLabel(v)}</Tag>
         ),
@@ -284,6 +319,9 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         onSearchPartyChange={setSearchCustomer}
         dateRange={dateRange}
         onDateRangeChange={setDateRange}
+        amountTypes={amountTypes}
+        onAmountTypesChange={(values) => setAmountTypes(values as AmountType[])}
+        amountTypeOptions={[...AMOUNT_TYPE_OPTIONS]}
         onRefresh={() => fetchData(pagination.current, pagination.pageSize)}
         onExport={handleExport}
       />
@@ -291,7 +329,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
       <Card size="small" bodyStyle={{ padding: 0 }}>
         <Table<SalesInvoice>
           columns={columns}
-          dataSource={invoices}
+          dataSource={filteredInvoices}
           rowKey="invoice_id"
           loading={loading}
           size="small"
@@ -299,7 +337,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
           pagination={{
             current: pagination.current,
             pageSize: pagination.pageSize,
-            total,
+            total: amountTypes.length === 0 ? total : filteredInvoices.length,
             showSizeChanger: true,
             pageSizeOptions: ['10', '20', '50', '100'],
             onChange: (page, pageSize) => setPagination({ current: page, pageSize: pageSize ?? 20 }),

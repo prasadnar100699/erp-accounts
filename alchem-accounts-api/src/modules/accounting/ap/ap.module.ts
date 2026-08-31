@@ -10,7 +10,7 @@ import { CurrenciesModule } from '../currency/currency.module';
 import { BankModule } from '../bank/bank.module';
 import { BankSlipModule } from '../bank-slip/bank-slip.module';
 import { CoaModule } from '../coa/coa.module';
-
+import { CompanyModule } from '../company/company.module';
 // Entities
 import { ApPayment } from '../entities/ap-payment.entity';
 import { ApPaymentAudit } from '../entities/ap-payment-audit.entity';
@@ -48,7 +48,7 @@ import { BankSlipService } from './services/bank-slip.service';
 
     BankModule,
     CoaModule,
-
+    CompanyModule,
     forwardRef(() => BankSlipModule),
   ],
 

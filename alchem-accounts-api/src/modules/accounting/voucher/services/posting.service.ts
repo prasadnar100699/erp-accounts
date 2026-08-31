@@ -1,11 +1,12 @@
 // src/modules/accounting/voucher/services/posting.service.ts
-import { Injectable, BadRequestException, NotFoundException, Logger  } from '@nestjs/common';
-import { DataSource, EntityManager } from 'typeorm';
+import { Injectable, BadRequestException, NotFoundException, Logger } from '@nestjs/common';
+import { DataSource, EntityManager, QueryRunner, In } from 'typeorm';
 
 import { JournalEntry } from '../../entities/journal-entry.entity';
 import { JournalLine } from '../../entities/journal-line.entity';
 import { ChartOfAccount } from '../../entities/coa.entity';
 import { GeneralLedgerEntry } from '../../entities/general-ledger-entry.entity';
+import { VoucherNumberService } from './voucher-number.service';
 
 interface PostJournalResult {
   status: string;
@@ -15,10 +16,45 @@ interface PostJournalResult {
   reference: string;
 }
 
+export interface JournalLineView {
+  account_id: number;
+  account_code: string | null;
+  account_name: string | null;
+  debit: number;
+  credit: number;
+  description: string | null;
+}
+
+export interface ManualJournalLineInput {
+  accountId: number;
+  debit: number;
+  credit: number;
+  narration?: string;
+}
+
+export interface CreateManualJournalInput {
+  referenceType: string;
+  referenceId: number;
+  referenceNo?: string;
+  date: Date;
+  companyKey?: string;
+  narration: string;
+  fiscalPeriodId?: number;
+  lines: ManualJournalLineInput[];
+}
+
+export interface ManualJournalResult {
+  id: number;
+  voucher_number: string;
+}
+
 @Injectable()
 export class PostingService {
   private readonly logger = new Logger(PostingService.name);
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly voucherNumberService: VoucherNumberService,
+  ) {}
 
   /**
    * Standalone entry point — opens and manages its own transaction.
@@ -176,6 +212,179 @@ export class PostingService {
       posted_at: postingDate.toISOString(),
       reference: `JRN-${String(journal.id).padStart(6, '0')}`,
     };
+  }
+
+  /**
+   * Returns the Dr/Cr lines (with resolved account code/name) for a journal —
+   * used by read-only "show me what this voucher posted" views, e.g. the
+   * Sales Credit Note accounting modal displaying the linked invoice's
+   * voucher entries alongside the credit note's own suggested lines.
+   */
+  async getJournalLines(journalId: number): Promise<JournalLineView[]> {
+    const lineRepo = this.dataSource.getRepository(JournalLine);
+    const coaRepo = this.dataSource.getRepository(ChartOfAccount);
+
+    const lines = await lineRepo.find({
+      where: { journal_id: journalId },
+      order: { id: 'ASC' },
+    });
+
+    if (lines.length === 0) return [];
+
+    const accountIds = [...new Set(lines.map((l) => l.account_id))];
+    const accounts = await coaRepo.find({ where: { id: In(accountIds) } });
+    const accountMap = new Map(accounts.map((a) => [a.id, a]));
+
+    return lines.map((l) => {
+      const acc = accountMap.get(l.account_id);
+      return {
+        account_id: l.account_id,
+        account_code: acc?.code ?? null,
+        account_name: acc?.name ?? null,
+        debit: Number(l.debit || 0),
+        credit: Number(l.credit || 0),
+        description: l.line_description || null,
+      };
+    });
+  }
+
+  /**
+   * Creates AND immediately posts a manual, caller-supplied Dr/Cr journal entry
+   * inside the given transaction.
+   *
+   * Used by flows (e.g. Sales Credit Note posting via
+   * CreditNoteSyncService.createManualJournalEntry) where the accounting lines
+   * are confirmed by the user up front in an "Accounting Entry" modal, rather
+   * than derived from an event/event-mapping table.
+   *
+   * Unlike VoucherService.createManualJournal (which creates a DRAFT for the
+   * "New Journal Voucher" screen, posted later via POST
+   * /journals/vouchers/:voucher_number/post), this method creates the journal
+   * and posts it to the GL in the same call, since these callers have no
+   * separate "post draft" UI step — the caller's confirmation IS the post
+   * action. Must be called with a queryRunner that is already inside an open
+   * transaction; this method does not commit/rollback.
+   */
+  async createManualJournal(
+    input: CreateManualJournalInput,
+    queryRunner: QueryRunner,
+  ): Promise<ManualJournalResult> {
+    if (!input.lines || input.lines.length < 2) {
+      throw new BadRequestException('At least two accounting lines are required to create a manual journal.');
+    }
+
+    const coaRepo = queryRunner.manager.getRepository(ChartOfAccount);
+
+    let totalDebit = 0;
+    let totalCredit = 0;
+
+    for (const line of input.lines) {
+      const debit = Number(line.debit) || 0;
+      const credit = Number(line.credit) || 0;
+
+      if (!line.accountId) {
+        throw new BadRequestException('Every manual journal line must have an account_id.');
+      }
+      if (debit > 0 && credit > 0) {
+        throw new BadRequestException('A manual journal line cannot have both a debit and a credit amount.');
+      }
+      if (debit <= 0 && credit <= 0) {
+        throw new BadRequestException('Every manual journal line must have a debit or credit amount greater than zero.');
+      }
+
+      const account = await coaRepo.findOne({ where: { id: line.accountId } });
+      if (!account) {
+        throw new BadRequestException(`Account ${line.accountId} not found`);
+      }
+      if (account.is_group || !account.allow_posting) {
+        throw new BadRequestException(
+          `Account [${account.code}] '${account.name}' is not a valid posting ledger.`,
+        );
+      }
+
+      totalDebit += debit;
+      totalCredit += credit;
+    }
+
+    if (Math.abs(totalDebit - totalCredit) > 0.01) {
+      throw new BadRequestException(
+        `Manual journal is unbalanced: total debit ${totalDebit.toFixed(2)} vs total credit ${totalCredit.toFixed(2)}.`,
+      );
+    }
+
+    const fiscalPeriodId = input.fiscalPeriodId
+      ? Number(input.fiscalPeriodId)
+      : await this.resolveCurrentFiscalPeriodId(queryRunner.manager);
+
+    const voucherNumber = await this.voucherNumberService.generateVoucherNumber(
+      'JOURNAL',
+      input.date,
+      queryRunner,
+    );
+
+    // Mirrors the exact create()/save() pattern used by
+    // VoucherService.createReceipt/createPayment/createContra/createManualJournal
+    // (queryRunner.manager.create + queryRunner.manager.save on the class token)
+    // rather than going through a repo variable — that combination is what
+    // resolves cleanly to the single-entity save() overload.
+    const journal = queryRunner.manager.create(JournalEntry, {
+      date: input.date.toISOString().split('T')[0],
+      description: input.narration,
+      voucher_type: 'JOURNAL',
+      voucher_number: voucherNumber,
+      reference_type: input.referenceType,
+      reference_id: input.referenceId,
+      reference_number: input.referenceNo || voucherNumber,
+      fiscal_period_id: fiscalPeriodId,
+      is_posted: false,
+      is_system_generated: true,
+    });
+
+    const savedJournal = await queryRunner.manager.save(JournalEntry, journal);
+
+    const journalLines = input.lines.map((line) =>
+      queryRunner.manager.create(JournalLine, {
+        journal_id: savedJournal.id,
+        account_id: line.accountId,
+        debit: Number(line.debit) || 0,
+        credit: Number(line.credit) || 0,
+        line_description: line.narration?.trim() || input.narration,
+        fiscal_period_id: fiscalPeriodId,
+      }),
+    );
+
+    await queryRunner.manager.save(JournalLine, journalLines);
+
+    this.logger.log(
+      `Manual journal drafted for ${input.referenceType}:${input.referenceId} — ` +
+      `Voucher ${voucherNumber}, Journal ID ${savedJournal.id}`,
+    );
+
+    // Immediately post to the general ledger — see method doc above.
+    await this.postJournalWithManager(savedJournal.id, queryRunner.manager);
+
+    return {
+      id: savedJournal.id,
+      voucher_number: savedJournal.voucher_number,
+    };
+  }
+
+  /**
+   * Fallback fiscal-period resolver for manual-journal callers that don't
+   * carry a fiscal_period_id in their own DTO (e.g. PostCreditNoteDto).
+   * Mirrors JournalBuilderService.resolveFiscalPeriodId() but reads via raw
+   * SQL so PostingService/VoucherModule doesn't need a TypeORM entity import
+   * for company_fiscal_settings.
+   */
+  private async resolveCurrentFiscalPeriodId(manager: EntityManager): Promise<number> {
+    const rows = await manager.query(
+      `SELECT current_fiscal_period_id FROM company_fiscal_settings ORDER BY id ASC LIMIT 1`,
+    );
+    const fiscalPeriodId = rows?.[0]?.current_fiscal_period_id;
+    if (!fiscalPeriodId) {
+      throw new BadRequestException('No active fiscal period configured.');
+    }
+    return Number(fiscalPeriodId);
   }
 
   async createDomesticPayment(
