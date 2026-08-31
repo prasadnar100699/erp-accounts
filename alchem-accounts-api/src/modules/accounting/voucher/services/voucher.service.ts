@@ -1,5 +1,6 @@
 // src/modules/accounting/voucher/services/voucher.service.ts
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+// top of file
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { DataSource, EntityManager  } from 'typeorm';
 
 import { JournalRepository } from '../repositories/journal.repository';
@@ -20,6 +21,8 @@ import * as crypto from 'crypto';
 
 @Injectable()
 export class VoucherService {
+  private readonly logger = new Logger(VoucherService.name);
+
   constructor(
     private readonly journalRepository: JournalRepository,
     private readonly voucherNumService: VoucherNumberService,
@@ -224,17 +227,19 @@ export class VoucherService {
     );
     const amount = Math.max(debitTotal, creditTotal);
 
+    const fx = await this.resolveFxDetails(journal);
+
     return {
       id: journal.id,
       date: journal.date,
       voucher_number: journal.voucher_number,
       voucher_type: journal.voucher_type || 'JOURNAL',
       description: journal.description,
-      narration: journal.description,                 // alias for UI
+      narration: journal.description,
       reference_type: journal.reference_type,
       reference_id: journal.reference_id,
       reference_number: journal.reference_number,
-      source: journal.reference_type,                 // alias used by list/UI
+      source: journal.reference_type,
       is_posted: isPosted,
       is_system_generated: journal.is_system_generated ?? false,
       is_reversal: isReversal,
@@ -246,6 +251,7 @@ export class VoucherService {
       company_id: (journal as any).company_id ?? null,
       branch_id: (journal as any).branch_id ?? null,
       currency: (journal as any).currency ?? null,
+      fx, // ← null when not applicable, otherwise conversion breakdown below
       lines: (journal.lines || []).map((line) => ({
         id: line.id,
         account_id: line.account_id,
@@ -254,7 +260,7 @@ export class VoucherService {
         debit: Number(line.debit || 0),
         credit: Number(line.credit || 0),
         description: line.line_description || '',
-        line_narration: line.line_description || '',  // alias
+        line_narration: line.line_description || '',
       })),
     };
   }
@@ -1740,6 +1746,98 @@ export class VoucherService {
       throw new BadRequestException(
         `Journal reversed with voucher ID ${savedReversal.voucher_number}, but ledger posting step failed: ${postError.message}`
       );
+    }
+  }
+
+  /**
+   * Resolves the FX conversion breakdown (invoice currency → local currency)
+   * for the source document behind this journal, when one exists.
+   *
+   * PURCHASE_INVOICE → ap_invoice_state (populated by PurchaseSyncService)
+   * SALES_INVOICE     → ar_invoice_state
+   *
+   * Both journal_entries.currency and the journal amounts are already stored
+   * in LOCAL currency (see PurchaseSyncService.syncInvoice), so we only need
+   * the original foreign-currency figure + rate to reconstruct the formula —
+   * we don't recompute the rate, we just surface what was used at posting time.
+   */
+  private async resolveFxDetails(journal: JournalEntry): Promise<{
+    invoiceCurrency: string;
+    localCurrency: string;
+    fxRate: number;
+    foreignAmount: number;
+    localAmount: number;
+    formula: string;
+  } | null> {
+    const refType = journal.reference_type;
+    const localCurrency = (journal as any).currency || 'BIF';
+
+    try {
+      if (refType === 'PURCHASE_INVOICE') {
+        const rows = await this.dataSource.query(
+          `
+          SELECT currency_code, invoice_fx_rate, total_amount
+          FROM ap_invoice_state
+          WHERE source_invoice_id = ?
+          LIMIT 1
+          `,
+          [journal.reference_id],
+        );
+        const row = rows?.[0];
+        if (!row || row.invoice_fx_rate == null) return null;
+
+        const fxRate = Number(row.invoice_fx_rate);
+        const foreignAmount = Number(row.total_amount ?? 0);
+        const invoiceCurrency = String(row.currency_code || localCurrency).toUpperCase();
+        const localAmount = foreignAmount * fxRate;
+
+        if (invoiceCurrency === localCurrency && fxRate === 1) return null; // nothing to show
+
+        return {
+          invoiceCurrency,
+          localCurrency,
+          fxRate,
+          foreignAmount,
+          localAmount,
+          formula: `${foreignAmount.toLocaleString()} ${invoiceCurrency} × ${fxRate} = ${localAmount.toLocaleString()} ${localCurrency}`,
+        };
+      }
+
+      if (refType === 'SALES_INVOICE') {
+        const rows = await this.dataSource.query(
+          `
+          SELECT currency_code, exchange_rate, invoice_amount
+          FROM ar_invoice_state
+          WHERE source_invoice_id = ?
+          LIMIT 1
+          `,
+          [journal.reference_id],
+        );
+        const row = rows?.[0];
+        if (!row || row.exchange_rate == null) return null;
+
+        const fxRate = Number(row.exchange_rate);
+        const foreignAmount = Number(row.invoice_amount ?? 0);
+        const invoiceCurrency = String(row.currency_code || localCurrency).toUpperCase();
+        const localAmount = foreignAmount * fxRate;
+
+        if (invoiceCurrency === localCurrency && fxRate === 1) return null;
+
+        return {
+          invoiceCurrency,
+          localCurrency,
+          fxRate,
+          foreignAmount,
+          localAmount,
+          formula: `${foreignAmount.toLocaleString()} ${invoiceCurrency} × ${fxRate} = ${localAmount.toLocaleString()} ${localCurrency}`,
+        };
+      }
+
+      return null;
+    } catch (err) {
+      // FX detail is enrichment, not core data — never fail the voucher view over it
+      this.logger?.warn?.(`FX detail lookup failed for journal ${journal.id}: ${err.message}`);
+      return null;
     }
   }
 }

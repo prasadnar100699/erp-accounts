@@ -1,13 +1,11 @@
 // src/modules/accounting/sync/repositories/ap-sync.repository.ts
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
 import { ApInvoiceState } from '../../entities/ap-invoice-state.entity';
 import { ApSupplierAccount } from '../../entities/ap-supplier-account.entity';
 import { AccountingSyncLog } from '../../entities/accounting-sync-log.entity';
-import { FxDailyRate } from '../../fx/entities/fx-daily-rate.entity';
-
 @Injectable()
 export class ApSyncRepository {
   private readonly logger = new Logger(ApSyncRepository.name);
@@ -15,9 +13,86 @@ export class ApSyncRepository {
   constructor(
     @InjectDataSource('default')
     private readonly dataSource: DataSource,
+
+    @InjectDataSource('inventory')
+    private readonly inventoryDs: DataSource,
+
+    @InjectDataSource('users')
+    private readonly usersDs: DataSource,
   ) {}
 
-  // ───────────────────────── Accounting Sync Log ─────────────────────────
+  private get userDb(): string {
+    return (
+      process.env.USER_DB_NAME?.trim() ||
+      process.env.USER_SERVICE_DB_NAME?.trim() ||
+      'alchem_user_service'
+    );
+  }
+
+  public async getCompanyLocalCurrency(companyKey?: number): Promise<string> {
+    const params: any[] = [];
+    let sql = `
+      SELECT company_key, default_currency
+      FROM company_master
+    `;
+    if (companyKey != null) {
+      sql += ` WHERE company_key = ?`;
+      params.push(companyKey);
+    }
+    sql += ` LIMIT 1`;
+
+    // Must use users connection — company_master lives in user DB
+    const rows = await this.usersDs.query(sql, params);
+    const row = rows?.[0];
+
+    if (!row) {
+      throw new BadRequestException(
+        'Company profile not found in company_master. Configure the company before posting.',
+      );
+    }
+
+    const raw = row.default_currency;
+    if (raw == null || String(raw).trim() === '') {
+      throw new BadRequestException(
+        'Company local currency (default_currency) is not configured in company_master. ' +
+          'Set default_currency (currency_key) on the company profile, then retry posting.',
+      );
+    }
+
+    const asString = String(raw).trim();
+
+    // Code form (rare — column is usually currency_key)
+    if (/^[A-Za-z]{3,10}$/.test(asString)) {
+      return asString.toUpperCase();
+    }
+
+    const key = Number(asString);
+    if (!Number.isFinite(key) || key <= 0) {
+      throw new BadRequestException(
+        `Invalid company default_currency value "${asString}". Expected currency_key.`,
+      );
+    }
+
+    const currencyRows = await this.usersDs.query(
+      `
+      SELECT currency_code
+      FROM currency_master
+      WHERE currency_key = ?
+        AND CAST(IFNULL(delete_flag, 0) AS UNSIGNED) = 0
+      LIMIT 1
+      `,
+      [key],
+    );
+
+    const code = currencyRows?.[0]?.currency_code;
+    if (!code) {
+      throw new BadRequestException(
+        `Company default_currency key ${key} has no matching active row in currency_master.`,
+      );
+    }
+
+    return String(code).trim().toUpperCase();
+  }
 
   public async createSyncLogProcessing(data: {
     sourceModule: string;
@@ -52,35 +127,60 @@ export class ApSyncRepository {
 
   public async getInvoiceFxRate(
     currencyCode: string,
-    invoiceDate: Date,
+    invoiceDate: Date | string,
+    companyKey?: number,
   ): Promise<number | null> {
+    if (!currencyCode) return null;
 
-    if (!currencyCode) {
-      return null;
+    const localCurrency = await this.getCompanyLocalCurrency(companyKey);
+    const code = currencyCode.trim().toUpperCase();
+    if (code === localCurrency) return 1;
+
+    const date = this.toRateDate(invoiceDate);
+
+    // currency_key from users DB
+    const ckRows = await this.usersDs.query(
+      `
+      SELECT currency_key
+      FROM currency_master
+      WHERE UPPER(TRIM(currency_code)) = ?
+        AND CAST(IFNULL(delete_flag, 0) AS UNSIGNED) = 0
+      LIMIT 1
+      `,
+      [code],
+    );
+    const currencyKey = ckRows?.[0]?.currency_key;
+    if (currencyKey == null) return null;
+
+    const rows = await this.inventoryDs.query(
+      `
+      SELECT
+        COALESCE(f.market_rate, f.forex_rate_avg) AS exchange_rate
+      FROM forex_rate_master f
+      WHERE f.currency_key = ?
+        AND DATE(f.forex_rate_date) <= ?
+        AND IFNULL(f.is_delete, 0) = 0
+        AND COALESCE(f.market_rate, f.forex_rate_avg) IS NOT NULL
+        AND COALESCE(f.market_rate, f.forex_rate_avg) > 0
+      ORDER BY f.forex_rate_date DESC, f.forex_rate_key DESC
+      LIMIT 1
+      `,
+      [currencyKey, date],
+    );
+
+    if (!rows[0]?.exchange_rate) return null;
+    return Number(rows[0].exchange_rate);
+  }
+
+  private toRateDate(invoiceDate: Date | string): string {
+    if (typeof invoiceDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(invoiceDate)) {
+      return invoiceDate.substring(0, 10);
     }
-
-    if (currencyCode.toUpperCase() === 'BIF') {
-      return 1;
-    }
-
-    const date =
-      invoiceDate instanceof Date
-        ? invoiceDate.toISOString().split('T')[0]
-        : String(invoiceDate).substring(0, 10);
-
-    const row = await this.dataSource
-      .createQueryBuilder(FxDailyRate, 'rate')
-      .where('UPPER(rate.currency_code)=UPPER(:currencyCode)', {
-        currencyCode,
-      })
-      .andWhere('DATE(rate.rate_date) <= :date', {
-        date,
-      })
-      .orderBy('rate.rate_date', 'DESC')
-      .limit(1)
-      .getOne();
-
-    return row ? Number(row.exchange_rate) : null;
+    const d = invoiceDate instanceof Date ? invoiceDate : new Date(invoiceDate);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
   }
 
   // ───────────────────────── AP Invoice State ─────────────────────────

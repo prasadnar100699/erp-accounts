@@ -379,6 +379,22 @@
     },
 
     {
+      "code": "5150",
+      "name": "Cost of Goods Sold",
+      "description": "Cost of goods sold / inventory cost at the time of sale",
+      "account_type": "EXPENSE",
+      "normal_balance": "DEBIT",
+      "allow_posting": true,
+      "is_group": false,
+      "is_locked": true,
+      "system_account": true,
+      "is_active": true,
+      "currency": "INR",
+      "parent_code": "5100",
+      "is_default_control": false
+    },
+
+    {
       "code": "5200",
       "name": "Freight & Clearing Charges",
       "account_type": "EXPENSE",

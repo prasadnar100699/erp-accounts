@@ -6,6 +6,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { CurrenciesService } from '../../currency/services/currencies.service';
 import { Supplier } from '../../integration/entities/supplier.entity';
 import { ApPayment } from '../../entities/ap-payment.entity';
+import { ApInvoiceState } from '../../entities/ap-invoice-state.entity';
 import { ChartOfAccount } from '../../entities/coa.entity';
 import { BankConfigurationService } from '../../bank/services/bank-configuration.service';
 import { PostingService } from '../../voucher/services/posting.service';
@@ -18,6 +19,7 @@ import { BankSlipService } from './bank-slip.service';
 import { CompletePaymentDto } from '../dto/complete-payment.dto';
 import { PaymentWaitingRepository } from '../repositories/payment-waiting.repository';
 import { PurchaseRepository } from '../repositories/purchase.repository';
+import { CompanyService } from '../../company/company.service';
 
 
 export interface SupplierPaymentResponse {
@@ -29,6 +31,18 @@ export interface SupplierPaymentResponse {
   payment_mode: string;
   amount: number;
   currency: string;
+  /** Same as `amount` — the amount in the invoice/payment currency. Included
+   *  explicitly alongside `local_amount` so consumers don't have to guess
+   *  which currency `amount` is expressed in. */
+  foreign_amount: number;
+  /** FX rate used to convert `foreign_amount` (invoice currency) into
+   *  `local_amount` (company local currency). Null when unresolved. */
+  exchange_rate: number | null;
+  /** Company's local/base currency (e.g. BIF). */
+  local_currency: string;
+  /** `foreign_amount` converted to `local_currency` using `exchange_rate`.
+   *  Null when no rate could be resolved for this invoice. */
+  local_amount: number | null;
   hasSlip: boolean;
   slipUrl: string | null;
   invoices_count: number;
@@ -136,7 +150,25 @@ export class ApService {
     private readonly bankSlipService: BankSlipService,
     private readonly paymentWaitingRepository: PaymentWaitingRepository,
     private readonly purchaseRepository: PurchaseRepository,
+    private readonly companyService: CompanyService,
   ) {}
+
+  /**
+   * Resolves the company's local/base currency (e.g. BIF), matching the
+   * fallback pattern used in SupplierPaymentService.resolveLocalCurrency().
+   */
+  private async resolveLocalCurrency(): Promise<string> {
+    try {
+      const profile = await this.companyService.getCompanyProfile();
+      const code = profile?.default_currency;
+      if (code && String(code).trim()) {
+        return String(code).trim().toUpperCase();
+      }
+    } catch (e) {
+      this.logger.warn('Could not load company default_currency', e as any);
+    }
+    return 'BIF';
+  }
 
   async getSupplierPayments(fiscalPeriodId?: number): Promise<SupplierPaymentResponse[]> {
     this.logger.log('Loading supplier payments...');
@@ -177,6 +209,17 @@ export class ApService {
         ),
       );
 
+      // ── Invoice currency + FX rate: ap_payments has no currency/rate
+      // columns of its own — the authoritative source is ap_invoice_state,
+      // keyed by source_invoice_id = payment.source_payment_waiting_id. ──
+      const waitingIds = Array.from(
+        new Set(
+          payments
+            .map((payment) => payment.source_payment_waiting_id)
+            .filter((waitingId): waitingId is number => waitingId != null),
+        ),
+      );
+
       const supplierPromise = supplierKeys.length
         ? this.purchaseDataSource
             .getRepository(Supplier)
@@ -205,15 +248,24 @@ export class ApService {
           )
         : Promise.resolve([] as Array<{ bank_key: number; bank_name: string }>);
 
-      const [suppliers, ledgers, banks] = await Promise.all([
+      const invoiceStatePromise = waitingIds.length
+        ? this.defaultDataSource.getRepository(ApInvoiceState).find({
+            where: { source_invoice_id: In(waitingIds) },
+          })
+        : Promise.resolve([] as ApInvoiceState[]);
+
+      const [suppliers, ledgers, banks, invoiceStates, localCurrency] = await Promise.all([
         supplierPromise,
         ledgerPromise,
         bankPromise,
+        invoiceStatePromise,
+        this.resolveLocalCurrency(),
       ]);
 
       this.logger.log('Loaded suppliers');
       this.logger.log('Loaded ledgers');
       this.logger.log('Loaded banks');
+      this.logger.log('Loaded invoice FX states');
 
       const supplierMap = new Map<number, { name: string; category: string }>();
       for (const supplier of suppliers) {
@@ -231,6 +283,11 @@ export class ApService {
       const bankMap = new Map<number, string>();
       for (const bankRow of banks) {
         bankMap.set(Number(bankRow.bank_key), bankRow.bank_name);
+      }
+
+      const invoiceStateMap = new Map<number, ApInvoiceState>();
+      for (const state of invoiceStates) {
+        invoiceStateMap.set(state.source_invoice_id, state);
       }
 
       const result: SupplierPaymentResponse[] = payments.map((payment) => {
@@ -254,6 +311,31 @@ export class ApService {
           accountDisplay = bankMap.get(payment.bank_id)!;
         }
 
+        // ── FX resolution ──
+        const invoiceState =
+          payment.source_payment_waiting_id != null
+            ? invoiceStateMap.get(payment.source_payment_waiting_id)
+            : undefined;
+
+        const foreignAmount = Number(payment.amount_need_to_pay ?? 0);
+
+        const invoiceCurrency = (invoiceState?.currency_code || localCurrency)
+          .toString()
+          .trim()
+          .toUpperCase();
+
+        const fxRate =
+          invoiceCurrency === localCurrency
+            ? 1
+            : invoiceState?.invoice_fx_rate != null
+              ? Number(invoiceState.invoice_fx_rate)
+              : invoiceState?.exchange_rate != null
+                ? Number(invoiceState.exchange_rate)
+                : null;
+
+        const localAmount =
+          fxRate != null ? Math.round(foreignAmount * fxRate * 100) / 100 : null;
+
         return {
           id: payment.id,
           ref: invoiceNumber,
@@ -261,8 +343,12 @@ export class ApService {
           supplier_name: supplierName,
           bank_name: accountDisplay,
           payment_mode: payment.payment_mode || '—',
-          amount: Number(payment.amount_need_to_pay ?? 0),
-          currency: payment.currency || 'INR',
+          amount: foreignAmount,
+          currency: invoiceCurrency,
+          foreign_amount: foreignAmount,
+          exchange_rate: fxRate,
+          local_currency: localCurrency,
+          local_amount: localAmount,
           invoices_count: 1,
           status: payment.payment_status ? payment.payment_status.toLowerCase() : 'unknown',
           payment_status: payment.payment_status,
@@ -579,6 +665,28 @@ export class ApService {
         )
       : null;
 
+    const invoiceState = payment.source_payment_waiting_id
+      ? await this.defaultDataSource.getRepository(ApInvoiceState).findOne({
+          where: { source_invoice_id: payment.source_payment_waiting_id },
+        })
+      : null;
+
+    const localCurrency = await this.resolveLocalCurrency();
+    const invoiceCurrency = (invoiceState?.currency_code || localCurrency)
+      .toString()
+      .trim()
+      .toUpperCase();
+    const fxRate =
+      invoiceCurrency === localCurrency
+        ? 1
+        : invoiceState?.invoice_fx_rate != null
+          ? Number(invoiceState.invoice_fx_rate)
+          : invoiceState?.exchange_rate != null
+            ? Number(invoiceState.exchange_rate)
+            : null;
+    const foreignAmount = Number(payment.amount_need_to_pay ?? 0);
+    const localAmount = fxRate != null ? Math.round(foreignAmount * fxRate * 100) / 100 : null;
+
     return {
       paymentId: payment.id,
       voucherNumber: payment.receipt_no,
@@ -595,6 +703,12 @@ export class ApService {
       totalAmount: payment.total_amount,
       partialPaidAmount: payment.partial_paid_amount,
       creditAmount: payment.credit_amount,
+
+      currency: invoiceCurrency,
+      foreignAmount,
+      exchangeRate: fxRate,
+      localCurrency,
+      localAmount,
 
       bank: {
         bankId: payment.bank_id,
@@ -760,6 +874,4 @@ export class ApService {
 
     return Array.from(bucketMap.values());
   }
-
-  
 }

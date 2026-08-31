@@ -11,6 +11,16 @@ export interface VoucherLine {
   remarks?: string | null;
 }
 
+// ← NEW: matches the `fx` block returned by VoucherService.resolveFxDetails()
+export interface VoucherFxDetails {
+  invoiceCurrency: string;
+  localCurrency: string;
+  fxRate: number;
+  foreignAmount: number;
+  localAmount: number;
+  formula: string;
+}
+
 export interface VoucherDetails {
   journal_id: number;
   voucher_no: string;
@@ -28,4 +38,5 @@ export interface VoucherDetails {
   total_credit: number;
   is_balanced: boolean;
   lines: VoucherLine[];
+  fx?: VoucherFxDetails | null;   // ← NEW
 }

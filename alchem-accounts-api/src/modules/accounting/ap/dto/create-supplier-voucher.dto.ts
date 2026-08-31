@@ -1,11 +1,12 @@
 // src/modules/accounting/ap/dto/create-supplier-voucher.dto.ts
 
-import { Expose } from 'class-transformer';
+import { Expose, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsDateString,
   IsNumber,
   IsOptional,
+  IsPositive,
   IsString,
 } from 'class-validator';
 
@@ -32,6 +33,7 @@ export class CreateSupplierVoucherDto {
   @IsString()
   paymentMode?: string;
 
+  /** Foreign (invoice) amount — operational amount */
   @IsNumber()
   amount!: number;
 
@@ -69,10 +71,29 @@ export class CreateSupplierVoucherDto {
   @IsBoolean()
   isInternational?: boolean;
 
+  /** Invoice / payment currency code (e.g. USD). Omit → local currency. */
   @Expose({ name: 'currency' })
   @IsOptional()
   @IsString()
   currency?: string;
+
+  /**
+   * Optional FX override (foreign → local).
+   * If omitted, server resolves from fx_daily_rates for `date`.
+   */
+  @Expose({ name: 'exchange_rate' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @IsPositive()
+  exchangeRate?: number;
+
+  @Expose({ name: 'payment_rate' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @IsPositive()
+  paymentRate?: number;
 
   @Expose({ name: 'account_id' })
   @IsOptional()

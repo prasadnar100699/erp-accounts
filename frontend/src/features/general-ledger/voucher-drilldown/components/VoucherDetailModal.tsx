@@ -7,6 +7,7 @@ import VoucherSummary from './VoucherSummary';
 import VoucherNarration from './VoucherNarration';
 import OpenLedgerConfirm from './OpenLedgerConfirm';
 import { VoucherLine } from '../types/voucher';
+import VoucherFxDetails from './VoucherFxDetails';
 
 interface Props {
   journalId: number | null;
@@ -117,6 +118,7 @@ const VoucherDetailModal: React.FC<Props> = ({
             {!loading && !error && voucher && (
               <div id="voucher-print-region">
                 <VoucherHeader voucher={voucher} />
+                <VoucherFxDetails fx={voucher.fx} />
                 <div className="p-4">
                   {voucher.lines.length === 0 ? (
                     <div className="py-10 text-center text-slate-400 text-sm">

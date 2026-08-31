@@ -8,6 +8,7 @@ import { CommercialInvoiceDetail } from '../../integration/entities/commercial-i
 import { PaymentWaitingList } from '../../integration/entities/payment-waiting-list.entity';
 import { SupplierMaster } from '../../integration/entities/supplier-master.entity';
 import { PurchaseInvoiceQueueDto } from '../dto/purchase-invoice-queue.dto';
+
 @Injectable()
 export class PurchaseRepository {
   private readonly logger = new Logger(PurchaseRepository.name);
@@ -20,6 +21,14 @@ export class PurchaseRepository {
     private readonly usersDataSource: DataSource,
   ) {}
 
+  private get userDb(): string {
+    return (
+      process.env.USER_DB_NAME?.trim() ||
+      process.env.USER_SERVICE_DB_NAME?.trim() ||
+      'alchem_user_service'
+    );
+  }
+
   /**
    * Retrieves a single Commercial Invoice header record, joining with Supplier metrics.
    */
@@ -31,7 +40,9 @@ export class PurchaseRepository {
       .getOne();
 
     if (!invoice) {
-      throw new NotFoundException(`Inventory Extraction Fault: Invoice key ${invoiceId} could not be resolved.`);
+      throw new NotFoundException(
+        `Inventory Extraction Fault: Invoice key ${invoiceId} could not be resolved.`,
+      );
     }
 
     return invoice;
@@ -40,7 +51,9 @@ export class PurchaseRepository {
   /**
    * Retrieves all granular line items referenced within an active invoice breakdown.
    */
-  public async getInvoiceLines(invoiceId: number): Promise<CommercialInvoiceDetail[]> {
+  public async getInvoiceLines(
+    invoiceId: number,
+  ): Promise<CommercialInvoiceDetail[]> {
     return this.dataSource
       .createQueryBuilder(CommercialInvoiceDetail, 'detail')
       .where('detail.commercial_invoice_key = :invoiceId', { invoiceId })
@@ -50,7 +63,9 @@ export class PurchaseRepository {
   /**
    * Directly extracts explicit vendor identities from corporate registries.
    */
-  public async getSupplier(supplierKey: number): Promise<SupplierMaster | null> {
+  public async getSupplier(
+    supplierKey: number,
+  ): Promise<SupplierMaster | null> {
     return this.dataSource
       .createQueryBuilder(SupplierMaster, 'supplier')
       .where('supplier.supplier_key = :supplierKey', { supplierKey })
@@ -69,7 +84,9 @@ export class PurchaseRepository {
         'pwl.invoice_number = invoice.invoice_number AND pwl.supplier_key = invoice.supplier_key',
       )
       .where('invoice.accounting_posted = :postedState', { postedState: 0 })
-      .andWhere('(pwl.deleted = :notDeleted OR pwl.deleted IS NULL)', { notDeleted: false })
+      .andWhere('(pwl.deleted = :notDeleted OR pwl.deleted IS NULL)', {
+        notDeleted: false,
+      })
       .andWhere(
         '(pwl.status = :approvedStatus OR pwl.payment_status = :readyStatus)',
         {
@@ -81,12 +98,17 @@ export class PurchaseRepository {
   }
 
   /**
-   * Flags downstream sub-ledger tables that corporate liabilities have been structured 
+   * Flags downstream sub-ledger tables that corporate liabilities have been structured
    * into immutable journal contexts, preventing overlapping double-posting updates.
    */
-  public async markPosted(invoiceId: number, journalEntryId: number): Promise<void> {
-    this.logger.log(`Securing idempotency boundaries for Invoice: ${invoiceId}. Linking Journal ID: ${journalEntryId}`);
-    
+  public async markPosted(
+    invoiceId: number,
+    journalEntryId: number,
+  ): Promise<void> {
+    this.logger.log(
+      `Securing idempotency boundaries for Invoice: ${invoiceId}. Linking Journal ID: ${journalEntryId}`,
+    );
+
     await this.dataSource
       .createQueryBuilder()
       .update(CommercialInvoice)
@@ -99,83 +121,119 @@ export class PurchaseRepository {
       .execute();
   }
 
+  /**
+   * Pending purchase queue for Posting Center.
+   * Includes invoice currency_code resolved via PO → currency_master.
+   * invoiceFxRate / localCurrency / fxRateMissing are filled by the service layer
+   * (ApSyncRepository) so FX logic stays in one place.
+   */
   public async getPendingInvoiceQueue(): Promise<PurchaseInvoiceQueueDto[]> {
+    const rows = await this.dataSource.query(
+      `
+      SELECT
+        ci.commercial_invoice_key AS invoiceId,
+        ci.invoice_number         AS invoiceNumber,
+        ci.invoice_date           AS invoiceDate,
+        ci.supplier_key           AS supplierKey,
+        supplier.supplier_name    AS supplierName,
+        ci.total_amount           AS totalAmount,
+        ci.tax_amount             AS taxAmount,
+        ci.gross_amount           AS grossAmount,
+        ci.company_key            AS companyKey,
+        ci.accounting_posted      AS accountingPosted,
+        ci.accounting_posted_at   AS accountingPostedAt,
+        ci.journal_entry_id       AS journalEntryId,
+        ci.payment_approval_status AS paymentApprovalStatus,
+        ci.shipment_status        AS shipmentStatus,
+        cm.currency_code          AS currencyCode
+      FROM commercial_invoice ci
+      LEFT JOIN supplier_master supplier
+        ON supplier.supplier_key = ci.supplier_key
+      LEFT JOIN sup_prof_inv spi
+        ON spi.sup_prof_inv_key = ci.sup_prof_inv_key
+      LEFT JOIN purchase_order po
+        ON po.purchase_order_key = spi.purchase_order_key
+      LEFT JOIN \`${this.userDb}\`.currency_master cm
+        ON cm.currency_key = po.currency_key
+      WHERE IFNULL(ci.accounting_posted, 0) = 0
+        AND ci.shipment_status = 'GRN-DONE'
+      ORDER BY ci.invoice_date DESC
+      `,
+    );
 
-      return this.dataSource
-          .createQueryBuilder(CommercialInvoice, 'ci')
-
-          .leftJoin(
-              SupplierMaster,
-              'supplier',
-              'supplier.supplier_key = ci.supplier_key',
-          )
-
-          .select([
-              'ci.commercial_invoice_key AS invoiceId',
-
-              'ci.invoice_number AS invoiceNumber',
-
-              'ci.invoice_date AS invoiceDate',
-
-              'ci.supplier_key AS supplierKey',
-
-              'supplier.supplier_name AS supplierName',
-
-              'ci.total_amount AS totalAmount',
-
-              'ci.tax_amount AS taxAmount',
-
-              'ci.gross_amount AS grossAmount',
-
-              'ci.company_key AS companyKey',
-
-              'ci.accounting_posted AS accountingPosted',
-
-              'ci.accounting_posted_at AS accountingPostedAt',
-
-              'ci.journal_entry_id AS journalEntryId',
-
-              'ci.payment_approval_status AS paymentApprovalStatus',
-
-              'ci.shipment_status AS shipmentStatus',
-          ])
-
-          .where('IFNULL(ci.accounting_posted,0)=0')
-
-          .andWhere('ci.shipment_status=:shipment', {
-
-              shipment: 'GRN-DONE',
-
-          })
-
-          .orderBy('ci.invoice_date', 'DESC')
-
-          .getRawMany();
+    return rows.map((row: any) => ({
+      invoiceId: Number(row.invoiceId),
+      invoiceNumber: row.invoiceNumber,
+      invoiceDate: row.invoiceDate,
+      supplierKey: Number(row.supplierKey),
+      supplierName: row.supplierName,
+      totalAmount: Number(row.totalAmount ?? 0),
+      taxAmount: Number(row.taxAmount ?? 0),
+      grossAmount: Number(row.grossAmount ?? 0),
+      companyKey: Number(row.companyKey ?? 0),
+      accountingPosted: !!row.accountingPosted,
+      accountingPostedAt: row.accountingPostedAt ?? undefined,
+      journalEntryId:
+        row.journalEntryId != null ? Number(row.journalEntryId) : undefined,
+      paymentApprovalStatus: row.paymentApprovalStatus ?? undefined,
+      shipmentStatus: row.shipmentStatus ?? undefined,
+      currencyCode: row.currencyCode
+        ? String(row.currencyCode).trim().toUpperCase()
+        : null,
+      // Enriched later by PurchaseSyncService
+      localCurrency: null,
+      invoiceFxRate: null,
+      fxRateMissing: false,
+    }));
   }
 
-  public async getInvoiceCurrency(invoiceId: number): Promise<string> {
+  /**
+   * Resolves invoice currency code via:
+   * commercial_invoice → sup_prof_inv → purchase_order.currency_key → currency_master.
+   * Returns null when unresolved (caller decides local-currency fallback — no hardcoded BIF).
+   */
+  public async getInvoiceCurrency(invoiceId: number): Promise<string | null> {
     const keyRow = await this.dataSource.query(
       `
       SELECT po.currency_key AS currencyKey
       FROM commercial_invoice ci
-      JOIN sup_prof_inv spi ON spi.sup_prof_inv_key = ci.sup_prof_inv_key
-      JOIN purchase_order po ON po.purchase_order_key = spi.purchase_order_key
+      JOIN sup_prof_inv spi
+        ON spi.sup_prof_inv_key = ci.sup_prof_inv_key
+      JOIN purchase_order po
+        ON po.purchase_order_key = spi.purchase_order_key
       WHERE ci.commercial_invoice_key = ?
+      LIMIT 1
       `,
       [invoiceId],
     );
 
     const currencyKey = keyRow?.[0]?.currencyKey;
-    if (!currencyKey) {
-      this.logger.warn(`No currency_key resolved for invoice ${invoiceId}; defaulting to BIF.`);
-      return 'BIF';
+    if (currencyKey == null) {
+      this.logger.warn(
+        `No currency_key resolved for invoice ${invoiceId}; caller will use company local currency.`,
+      );
+      return null;
     }
 
     const currencyRow = await this.usersDataSource.query(
-      `SELECT currency_code AS currencyCode FROM currency_master WHERE currency_key = ?`,
+      `
+      SELECT currency_code AS currencyCode
+      FROM currency_master
+      WHERE currency_key = ?
+        AND CAST(IFNULL(delete_flag, 0) AS UNSIGNED) = 0
+      LIMIT 1
+      `,
       [currencyKey],
     );
 
-    return currencyRow?.[0]?.currencyCode ?? 'BIF';
+    const code = currencyRow?.[0]?.currencyCode;
+    if (!code) {
+      this.logger.warn(
+        `currency_master has no code for currency_key=${currencyKey} (invoice ${invoiceId}).`,
+      );
+      return null;
+    }
+
+    return String(code).trim().toUpperCase();
   }
 }

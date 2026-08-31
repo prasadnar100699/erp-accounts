@@ -32,6 +32,11 @@ export interface PurchaseInvoice {
 
   paymentApprovalStatus?: string | null;
   shipmentStatus?: string | null;
+
+  currencyCode?: string | null;
+  localCurrency?: string | null;
+  invoiceFxRate?: number | null;
+  fxRateMissing?: boolean;
 }
 
 // ─── Sales Invoice ──────────────────────────────────────────────────────────
@@ -206,6 +211,19 @@ export interface PaginatedResponse<T> {
   total: number;
   skip: number;
   limit: number;
+}
+
+// ─── Single Sync Response ───────────────────────────────────────────────────
+
+export interface SingleSyncResult {
+  invoiceId: number | string;
+  invoiceNo?: string | null;
+  status: 'SUCCESS' | 'FAILED' | 'SKIPPED' | 'ALREADY_POSTED' | 'DUPLICATE';
+  journalEntryId?: number;
+  voucherNumber?: string;
+  error?: string;
+  message?: string;
+  reason?: string;
 }
 
 // Note: `postingStatusTag` (a JSX-returning helper) previously lived in this

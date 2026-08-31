@@ -9,7 +9,7 @@ import {
 import { DataSource, QueryRunner } from 'typeorm';
 
 import { CreditNoteRepository } from '../repositories/credit-note.repository';
-import { CreditNoteEntity } from '../../integration/entities/credit-note.entity';
+import { PostCreditNoteDto } from '../dto/credit-note-post.dto';
 
 import { ARInvoiceStateRepository } from '../../ar/repositories/ar-invoice-state.repository';
 import { ARDebtorAccountRepository } from '../../ar/repositories/ar-debtor-account.repository';
@@ -18,12 +18,11 @@ import { ARUnallocatedBalanceRepository } from '../../ar/repositories/ar-unalloc
 import { BalanceType } from '../../entities/ar-unallocated-balance.entity';
 
 import { SalesRepository } from '../../sync/repositories/sales.repository';
-import { EventPostingService } from '../../posting/services/event-posting.service';
-import { PostingContext } from '../../posting/interfaces/posting-context.interface';
 
-// NEW: reuse the existing journal lookup instead of re-querying JournalEntry
-// directly from this service. PostingService already exposes
-// getExistingJournal(referenceType, referenceId) — see voucher module.
+// NOTE: EventPostingService / PostingContext are gone from this file.
+// Credit notes no longer post through the event-mapping engine
+// (there is no more "SALES_CREDIT_NOTE" event-code mapping lookup) —
+// every debit/credit line now comes straight from the caller.
 import { PostingService } from '../../voucher/services/posting.service';
 
 export interface CreditNoteSyncResult {
@@ -36,14 +35,24 @@ export interface CreditNoteSyncResult {
   error?: string;
 }
 
-export interface BulkCreditNoteSyncSummary {
-  success: number;
-  failed: number;
-  total: number;
-  results: CreditNoteSyncResult[];
+export interface InvoiceVoucherStatus {
+  exists: boolean;
+  is_posted: boolean;
+  voucher_number: string | null;
+  journal_id: number | null;
+  posted_at: string | null;
+  // NEW
+  lines?: Array<{
+    account_id: number;
+    account_code: string | null;
+    account_name: string | null;
+    debit: number;
+    credit: number;
+    description: string | null;
+  }>;
 }
 
-// NEW: shape returned to the UI describing whether/how the source sales
+// NEW — shape returned to the UI describing whether/how the source sales
 // invoice has been posted to accounting, so the credit-note screen can
 // show "Invoice voucher SV-000482-2026 — Posted" (or block posting).
 export interface InvoiceVoucherStatus {
@@ -54,12 +63,9 @@ export interface InvoiceVoucherStatus {
   posted_at: string | null;
 }
 
-// TODO: confirm these are the exact event_code / reference_type strings used
-// when the sales-invoice flow calls postEvent(...). Inferred from the
+// TODO: confirm these are the exact reference_type strings used when the
+// sales-invoice flow posts its own voucher. Inferred from the
 // accounting_event table (event_code column): SALES_INVOICE / CASH_SALES_INVOICE.
-// If the sales-invoice sync service passes something else as reference_type
-// into EventPostingService, update INVOICE_REFERENCE_TYPES below to match —
-// otherwise this lookup will always report "not found".
 const INVOICE_REFERENCE_TYPES = ['SALES_INVOICE', 'CASH_SALES_INVOICE'] as const;
 
 @Injectable()
@@ -76,12 +82,17 @@ export class CreditNoteSyncService {
     private readonly unallocatedRepository: ARUnallocatedBalanceRepository,
 
     private readonly salesRepository: SalesRepository,
-    private readonly eventPostingService: EventPostingService,
-    private readonly postingService: PostingService, // NEW
+    private readonly postingService: PostingService,
   ) {}
 
-  // ==================== PREVIEW (read-only) ====================
+  // ==================== PREVIEW (read-only, suggestion only) ====================
 
+  /**
+   * Returns SUGGESTED entries only. Nothing here is binding — the user
+   * reviews/edits these in the Accounting Entry modal, and whatever they
+   * submit to POST /:id/post is what actually gets posted. This method
+   * must never be treated as the source of truth for what gets journaled.
+   */
   public async getAccountingPreview(creditNoteId: number) {
     const note = await this.creditNoteRepository.findById(creditNoteId);
     if (!note) throw new NotFoundException(`Credit note ${creditNoteId} not found`);
@@ -90,9 +101,6 @@ export class CreditNoteSyncService {
     const discount = Number(note.discount_amount ?? 0);
     const taxAmount = Number(note.tax_amount ?? 0);
     const finalAmount = Number(note.final_amount ?? 0);
-    const cogsAmount = Number(note.cogs_amount ?? 0);
-
-    // Same logic as buildPostingContext
     const revenueAmount = totalAmount + discount;
 
     let outstandingOnInvoice: number | null = null;
@@ -107,79 +115,141 @@ export class CreditNoteSyncService {
       outstandingOnInvoice !== null ? Math.min(finalAmount, outstandingOnInvoice) : finalAmount;
     const excessToOnAccount = finalAmount - appliedToInvoice;
 
-    // NEW: does the source sales invoice already have an accounting voucher,
-    // and is it posted? Surfaced to the UI so the credit note screen can show
-    // voucher status before the user tries to post the credit note.
     const invoiceVoucher = await this.getInvoiceVoucherStatus(
       note.sales_invoice_id != null ? Number(note.sales_invoice_id) : null,
     );
 
-    // Preview mirrors the real SALES_CREDIT_NOTE mapping lines
+    // ── Build suggested lines purely from the source invoice voucher ──────────
+    // Reverse each invoice line proportionally. No hardcoded account codes.
     const accountingPreview: Array<{
       entry_type: 'DEBIT' | 'CREDIT';
       account: string;
+      account_code: string | null;
+      account_id: number | null;
       amount: number;
       description: string;
     }> = [];
 
-    // 10  CREDIT Customer / AR
-    accountingPreview.push({
-      entry_type: 'CREDIT',
-      account: 'Customer / Accounts Receivable',
-      amount: finalAmount,
-      description: note.client_name
-        ? `Reduces amount owed by ${note.client_name}`
-        : 'Reduces amount owed by customer',
-    });
+    const invoiceLines = invoiceVoucher?.lines ?? [];
 
-    // 15  CREDIT Discount Allowed (only if > 0)
-    if (discount > 0) {
+    if (invoiceLines.length > 0) {
+      // Base for ratio = total of the larger side of the invoice voucher
+      const invDebit = invoiceLines.reduce((s, l) => s + Number(l.debit || 0), 0);
+      const invCredit = invoiceLines.reduce((s, l) => s + Number(l.credit || 0), 0);
+      const invoiceBase = Math.max(invDebit, invCredit);
+
+      // Prefer scaling by revenue side of the credit note when available
+      const ratio =
+        invoiceBase > 0
+          ? Math.min(1, (revenueAmount > 0 ? revenueAmount : finalAmount) / invoiceBase)
+          : 0;
+
+      for (const line of invoiceLines) {
+        const lineDebit = Number(line.debit || 0);
+        const lineCredit = Number(line.credit || 0);
+        const lineAmount = lineDebit > 0 ? lineDebit : lineCredit;
+        if (lineAmount <= 0) continue;
+
+        const scaled = Number((lineAmount * ratio).toFixed(2));
+        if (scaled < 0.005) continue;
+
+        // Reverse: invoice Debit → credit note Credit, and vice versa
+        const entry_type: 'DEBIT' | 'CREDIT' = lineDebit > 0 ? 'CREDIT' : 'DEBIT';
+
+        accountingPreview.push({
+          entry_type,
+          account: line.account_code
+            ? `${line.account_code} - ${line.account_name ?? ''}`.trim()
+            : line.account_name ?? 'Unknown account',
+          account_code: line.account_code ?? null,
+          account_id: line.account_id ?? null,
+          amount: scaled,
+          description:
+            line.description
+              ? `Reverse: ${line.description}`
+              : `Reverse invoice line (${line.account_code ?? line.account_name ?? 'N/A'})`,
+        });
+      }
+    } else {
+      // Fallback when there is no invoice voucher: minimal AR + Sales suggestion
+      // (still no hard-coded codes — only display labels; user must pick accounts)
       accountingPreview.push({
         entry_type: 'CREDIT',
-        account: 'Discount Allowed (5310)',
-        amount: discount,
-        description: 'Reverse Discount Allowed',
+        account: note.client_name
+          ? `Customer – ${note.client_name}`
+          : 'Customer / Accounts Receivable',
+        account_code: null,
+        account_id: null,
+        amount: finalAmount,
+        description: note.client_name
+          ? `Reduces amount owed by ${note.client_name}`
+          : 'Reduces amount owed by customer',
       });
-    }
 
-    // 20  DEBIT Output TVA
-    if (taxAmount > 0) {
+      if (discount > 0) {
+        accountingPreview.push({
+          entry_type: 'CREDIT',
+          account: 'Discount Allowed',
+          account_code: null,
+          account_id: null,
+          amount: discount,
+          description: 'Reverse Discount Allowed',
+        });
+      }
+
+      if (taxAmount > 0) {
+        accountingPreview.push({
+          entry_type: 'DEBIT',
+          account: 'Output Tax',
+          account_code: null,
+          account_id: null,
+          amount: taxAmount,
+          description: 'Reverse Output Tax',
+        });
+      }
+
       accountingPreview.push({
         entry_type: 'DEBIT',
-        account: 'Output Tax (TVA) (1310)',
-        amount: taxAmount,
-        description: 'Reverse Output TVA',
+        account: 'Sales Account',
+        account_code: null,
+        account_id: null,
+        amount: revenueAmount,
+        description: `Reverse sales on invoice ${note.sales_invoice_no ?? note.sales_invoice_id ?? 'N/A'}`,
       });
     }
 
-    // 30  DEBIT Sales Account
-    accountingPreview.push({
-      entry_type: 'DEBIT',
-      account: 'Sales Account (4110)',
-      amount: revenueAmount,
-      description: `Reverse sales on invoice ${note.sales_invoice_no ?? note.sales_invoice_id ?? 'N/A'}`,
-    });
+    const totalDebit = accountingPreview
+      .filter((l) => l.entry_type === 'DEBIT')
+      .reduce((s, l) => s + l.amount, 0);
+    const totalCredit = accountingPreview
+      .filter((l) => l.entry_type === 'CREDIT')
+      .reduce((s, l) => s + l.amount, 0);
 
-    // 40/45  COGS + Stock (only if goods are returned and cost is known)
-    if (cogsAmount > 0) {
-      accountingPreview.push({
-        entry_type: 'CREDIT',
-        account: 'Cost of Goods Sold (5150)',
-        amount: cogsAmount,
-        description: 'Reverse Cost of Goods Sold',
-      });
-      accountingPreview.push({
-        entry_type: 'DEBIT',
-        account: 'Stock-in-Hand (1161)',
-        amount: cogsAmount,
-        description: 'Restore Stock-in-Hand',
-      });
-    }
-
-    const totalDebit =
-      revenueAmount + taxAmount + (cogsAmount > 0 ? cogsAmount : 0);
-    const totalCredit =
-      finalAmount + discount + (cogsAmount > 0 ? cogsAmount : 0);
+    // Optional derived cogs for the response payload (informational only)
+    const cogsLine = invoiceLines.find(
+      (l) =>
+        Number(l.debit) > 0 &&
+        ((l.account_name || '').toLowerCase().includes('cost of goods') ||
+          (l.account_name || '').toLowerCase().includes('cogs')),
+    );
+    const cogsAmount = cogsLine
+      ? Number(
+          (
+            Number(cogsLine.debit || 0) *
+            (invoiceLines.length
+              ? Math.min(
+                  1,
+                  (revenueAmount > 0 ? revenueAmount : finalAmount) /
+                    Math.max(
+                      invoiceLines.reduce((s, l) => s + Number(l.debit || 0), 0),
+                      invoiceLines.reduce((s, l) => s + Number(l.credit || 0), 0),
+                      1,
+                    ),
+                )
+              : 0)
+          ).toFixed(2),
+        )
+      : 0;
 
     return {
       credit_note: {
@@ -199,7 +269,7 @@ export class CreditNoteSyncService {
         return_reason: note.return_reason,
         posting_status: note.accounting_posted ? 'POSTED' : 'PENDING',
       },
-      invoice_voucher: invoiceVoucher, // NEW
+      invoice_voucher: invoiceVoucher,
       allocation: {
         outstanding_on_invoice: outstandingOnInvoice,
         applied_to_invoice: appliedToInvoice,
@@ -224,9 +294,23 @@ export class CreditNoteSyncService {
     return this.creditNoteRepository.getPendingCount();
   }
 
-  // ==================== SYNC / POSTING ====================
+  // ==================== SYNC / POSTING (manual, line-driven) ====================
 
-  public async syncCreditNote(creditNoteId: number): Promise<CreditNoteSyncResult> {
+  /**
+   * Posts EXACTLY the lines supplied in `payload.lines`. There is no
+   * automatic derivation of entries from an event/event-mapping table —
+   * the caller (Accounting Entry modal) is the source of truth for what
+   * gets journaled. This method only:
+   *  - validates the credit note is postable (approved, not already posted)
+   *  - validates the supplied lines are structurally sound and balanced
+   *  - enforces that the source invoice already has a posted voucher
+   *  - creates the journal entry from those lines
+   *  - runs the same AR side effects as before (apply to invoice / on-account)
+   */
+  public async syncCreditNote(
+    creditNoteId: number,
+    payload: PostCreditNoteDto,
+  ): Promise<CreditNoteSyncResult> {
     this.logger.log(`Initiating accounting sync for Credit Note ID: ${creditNoteId}`);
 
     const queryRunner: QueryRunner = this.dataSource.createQueryRunner();
@@ -240,28 +324,20 @@ export class CreditNoteSyncService {
       }
 
       this.validateCreditNote(note);
+      this.validatePostingLines(payload);
 
-      // NEW: a credit note may only be posted against an invoice that
-      // already has a posted accounting voucher. This both prevents
-      // posting a return before the underlying sale is in the ledger,
-      // and gives us the voucher number to thread into the credit note's
-      // own journal narration below.
+      // A credit note may only be posted against an invoice that already
+      // has a posted accounting voucher.
       const invoiceVoucher = await this.requireInvoiceVoucherForPosting(note);
 
       const finalAmount = Number(note.final_amount ?? 0);
-      const context = this.buildPostingContext(note, invoiceVoucher?.voucher_number ?? null);
 
-      const postingResult = await this.eventPostingService.postEvent(
-        'SALES_CREDIT_NOTE',
-        context,
+      const journalEntryId = await this.createManualJournalEntry(
+        note,
+        payload,
+        invoiceVoucher,
         queryRunner,
       );
-
-      if (!postingResult?.journalEntryId) {
-        throw new Error(
-          `Accounting Core Engine Error: No journal entry id returned for credit note ${creditNoteId}`,
-        );
-      }
 
       let appliedToInvoice = 0;
       let excessToOnAccount = 0;
@@ -273,7 +349,7 @@ export class CreditNoteSyncService {
           note.company_key != null ? String(note.company_key) : undefined,
           finalAmount,
           note,
-          postingResult.journalEntryId,
+          journalEntryId,
           queryRunner,
         );
         appliedToInvoice = result.appliedToInvoice;
@@ -298,20 +374,20 @@ export class CreditNoteSyncService {
         );
       }
 
-      await this.markCreditNotePostedBestEffort(creditNoteId, postingResult.journalEntryId, finalAmount);
+      await this.markCreditNotePostedBestEffort(creditNoteId, journalEntryId, finalAmount);
 
       await queryRunner.commitTransaction();
 
       this.logger.log(
         `Successfully synchronized Credit Note ID: ${creditNoteId} ` +
-        `(applied=${appliedToInvoice}, excess=${excessToOnAccount}, journal=${postingResult.journalEntryId})`,
+        `(applied=${appliedToInvoice}, excess=${excessToOnAccount}, journal=${journalEntryId})`,
       );
 
       return {
         creditNoteId,
         creditNoteNo: note.credit_note_no,
         status: 'SUCCESS',
-        journalEntryId: postingResult.journalEntryId,
+        journalEntryId,
         appliedToInvoice,
         excessToOnAccount,
       };
@@ -334,28 +410,120 @@ export class CreditNoteSyncService {
     }
   }
 
-  public async syncPendingCreditNotes(): Promise<BulkCreditNoteSyncSummary> {
-    this.logger.log('Starting sweep of pending sales credit notes...');
+  // NOTE: syncPendingCreditNotes() (bulk auto-sync sweep) has been removed.
+  // It relied on the event-mapping engine to derive lines with no human
+  // review, which is exactly what this change eliminates — there is no
+  // way to "auto post" a credit note anymore since posting requires
+  // caller-supplied, balanced Dr/Cr lines. If you have a cron job or
+  // scheduler calling syncPendingCreditNotes(), remove/rework that caller
+  // too (it can no longer run unattended).
 
-    const pending = await this.creditNoteRepository.getAllPendingCreditNotes();
+  // ==================== MANUAL JOURNAL CREATION ====================
 
-    const results: CreditNoteSyncResult[] = [];
-    let successCount = 0;
-    let failedCount = 0;
+  /**
+   * TODO — CONFIRM AGAINST YOUR ACTUAL PostingService:
+   * This assumes PostingService (voucher module) exposes a method for
+   * creating a free-form, already-balanced Dr/Cr journal entry — the same
+   * kind of call the "New Journal Voucher" screen makes when a user posts
+   * manually. I only have `getExistingJournal(referenceType, referenceId)`
+   * from what you shared, so the method name/signature below
+   * (`createManualJournal`) is a placeholder — rename it to whatever your
+   * PostingService actually calls it, and adjust the input shape
+   * (accountId/debit/credit/narration per line, referenceType/referenceId/
+   * referenceNo/date/narration at the header level) to match.
+   *
+   * If PostingService doesn't have anything suitable yet, the cleanest fix
+   * is to add one method there (e.g. `createManualJournal`) that both this
+   * flow and the New Journal Voucher screen call, rather than duplicating
+   * journal-entry/journal-entry-line persistence logic here.
+   */
+  private async createManualJournalEntry(
+    note: any,
+    payload: PostCreditNoteDto,
+    invoiceVoucher: { voucher_number: string | null } | null,
+    qr: QueryRunner,
+  ): Promise<number> {
+    const entryDate = payload.date
+      ? new Date(payload.date)
+      : note.credit_note_date
+      ? new Date(note.credit_note_date)
+      : new Date();
 
-    for (const note of pending) {
-      const outcome = await this.syncCreditNote(note.credit_note_id);
-      results.push(outcome);
-      if (outcome.status === 'SUCCESS') successCount++;
-      else failedCount++;
+    const invoiceRef =
+      invoiceVoucher?.voucher_number || note.sales_invoice_no || note.sales_invoice_id || 'N/A';
+
+    const narration =
+      payload.narration?.trim() ||
+      (note.return_reason
+        ? `Credit Note ${note.credit_note_no} — ${note.return_reason} (against voucher ${invoiceRef})`
+        : `Credit Note ${note.credit_note_no} against invoice voucher ${invoiceRef}`);
+
+    const journal = await this.postingService.createManualJournal(
+      {
+        referenceType: 'SALES_CREDIT_NOTE',
+        referenceId: Number(note.credit_note_id),
+        referenceNo: payload.reference?.trim() || note.credit_note_no || '',
+        date: entryDate,
+        companyKey: note.company_key != null ? String(note.company_key) : undefined,
+        narration,
+        lines: payload.lines.map((l) => ({
+          accountId: l.account_id,
+          debit: Number(l.debit) || 0,
+          credit: Number(l.credit) || 0,
+          narration: l.line_narration?.trim() || narration,
+        })),
+      },
+      qr,
+    );
+
+    if (!journal?.id) {
+      throw new Error(
+        `Accounting Core Engine Error: no journal entry id returned for credit note ${note.credit_note_id}`,
+      );
     }
 
-    return {
-      success: successCount,
-      failed: failedCount,
-      total: pending.length,
-      results,
-    };
+    return journal.id;
+  }
+
+  /**
+   * Server-side re-validation of the lines the client sent — never trust
+   * the frontend's balance check alone. class-validator on PostCreditNoteDto
+   * already enforces shape/types; this enforces the accounting rules.
+   */
+  private validatePostingLines(payload: PostCreditNoteDto): void {
+    const lines = payload.lines ?? [];
+
+    if (lines.length < 2) {
+      throw new BadRequestException('At least two accounting lines are required to post a credit note.');
+    }
+
+    for (const line of lines) {
+      const debit = Number(line.debit) || 0;
+      const credit = Number(line.credit) || 0;
+
+      if (!line.account_id) {
+        throw new BadRequestException('Every line must have an account selected.');
+      }
+      if (debit > 0 && credit > 0) {
+        throw new BadRequestException('A line cannot have both a debit and a credit amount.');
+      }
+      if (debit <= 0 && credit <= 0) {
+        throw new BadRequestException('Every line must have a debit or a credit amount greater than zero.');
+      }
+    }
+
+    const totalDebit = lines.reduce((s, l) => s + (Number(l.debit) || 0), 0);
+    const totalCredit = lines.reduce((s, l) => s + (Number(l.credit) || 0), 0);
+
+    if (Math.abs(totalDebit - totalCredit) >= 0.01) {
+      throw new BadRequestException(
+        `Entries are not balanced: total debit ${totalDebit.toFixed(2)} vs total credit ${totalCredit.toFixed(2)}.`,
+      );
+    }
+
+    if (!payload.narration?.trim()) {
+      throw new BadRequestException('Narration is required to post a credit note.');
+    }
   }
 
   // ==================== AR SIDE-EFFECTS ====================
@@ -472,13 +640,8 @@ export class CreditNoteSyncService {
     }
   }
 
-  // ==================== INVOICE VOUCHER LOOKUP (NEW) ====================
+  // ==================== INVOICE VOUCHER LOOKUP ====================
 
-  /**
-   * Read-only lookup used by getAccountingPreview() so the UI can display
-   * whether the source sales invoice has an accounting voucher yet, and
-   * whether that voucher is posted, without blocking anything.
-   */
   private async getInvoiceVoucherStatus(
     salesInvoiceId: number | null,
   ): Promise<InvoiceVoucherStatus | null> {
@@ -500,28 +663,23 @@ export class CreditNoteSyncService {
       };
     }
 
+    // NEW — only fetch lines once we know the voucher exists; posted or draft, either is useful context
+    const lines = await this.postingService.getJournalLines(journal.id);
+
     return {
       exists: true,
       is_posted: !!journal.is_posted,
       voucher_number: journal.voucher_number,
       journal_id: journal.id,
       posted_at: journal.posted_at ? journal.posted_at.toString() : null,
+      lines,
     };
   }
 
-  /**
-   * Enforcement version used inside syncCreditNote(). Throws instead of
-   * returning a "not found" status, so a credit note can never be posted
-   * against an invoice that has no voucher, or one that's still a draft.
-   * Returns the invoice's journal so the caller can thread its voucher
-   * number into the credit note's own posting context/narration.
-   */
   private async requireInvoiceVoucherForPosting(
     note: any,
   ): Promise<{ voucher_number: string | null } | null> {
     if (!note.sales_invoice_id) {
-      // No linked invoice at all — credit note posts as a standalone
-      // ON_ACCOUNT credit, nothing to require here.
       return null;
     }
 
@@ -549,61 +707,7 @@ export class CreditNoteSyncService {
     return { voucher_number: journal.voucher_number };
   }
 
-  // ==================== PRIVATE HELPERS ====================
-
-  private buildPostingContext(note: any, invoiceVoucherNumber: string | null): PostingContext {
-    const totalAmount = Number(note.total_amount ?? 0);
-    const discount = Number(note.discount_amount ?? 0);
-    const taxAmount = Number(note.tax_amount ?? 0);
-    const finalAmount = Number(note.final_amount ?? 0);
-    const cogsAmount = Number(note.cogs_amount ?? 0);
-
-    // Mirrors SalesSyncService: total_amount is already post-discount,
-    // so the gross figure being reversed is total_amount + discount.
-    const revenueAmount = totalAmount + discount;
-
-    const invoiceRef =
-      invoiceVoucherNumber || note.sales_invoice_no || note.sales_invoice_id || 'N/A';
-
-    return {
-      reference_id: Number(note.credit_note_id),
-      reference_no: note.credit_note_no || '',
-      reference_type: 'SALES_CREDIT_NOTE',
-
-      invoice_date: note.credit_note_date ? new Date(note.credit_note_date) : new Date(),
-      client_id: Number(note.client_id),
-      company_key: note.company_key != null ? String(note.company_key) : undefined,
-
-      amount: finalAmount,
-      grand_total: finalAmount,
-
-      customer_ledger_amount: finalAmount,   // CREDIT — reduces AR
-      revenue_amount: revenueAmount,          // DEBIT  — reverses Sales Account
-      tax_amount: taxAmount,                  // DEBIT  — reverses Output TVA
-      discount_amount: discount,              // CREDIT — reverses Discount Allowed
-      cogs_amount: cogsAmount,                // CREDIT COGS + DEBIT Stock
-      total_amount: totalAmount,
-
-      currency: 'BIF',
-      exchange_rate: 1.0,
-
-      description: `Sales Credit Note - ${note.credit_note_no}`,
-      // NEW: narration now always names the specific invoice VOUCHER NUMBER
-      // (falling back to invoice no / id if no voucher was found), so the
-      // credit note's journal is traceably linked to the voucher it's
-      // reversing, not just the invoice record.
-      narration: note.return_reason
-        ? `Credit Note ${note.credit_note_no} — ${note.return_reason} (against voucher ${invoiceRef})`
-        : `Credit Note ${note.credit_note_no} against invoice voucher ${invoiceRef}`,
-
-      // If PostingContext / JournalEntry gains a dedicated
-      // "related_voucher_number" (or similar) column, set it explicitly
-      // here instead of relying on narration text — that would let you
-      // query "all credit notes against voucher X" directly. Wire it up
-      // once that column exists; share the entity/interface and I'll
-      // update this.
-    } as PostingContext;
-  }
+  // ==================== VALIDATION ====================
 
   private validateCreditNote(note: any): void {
     if (note.accounting_posted === 1 || note.accounting_posted === true) {

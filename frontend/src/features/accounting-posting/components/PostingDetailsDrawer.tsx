@@ -7,6 +7,7 @@ import {
   Space,
   Spin,
   Table,
+  Tooltip,
   Tag,
   Typography,
   message,
@@ -16,14 +17,17 @@ import { ThunderboltOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import {
   fetchSalesInvoiceDetails,
-  fetchPurchaseInvoiceDetails, // add this in your API module
+  fetchPurchaseInvoiceDetails,
 } from '../api/accountingPostingApi';
 import { postingStatusTag } from '../utils/postingUtils';
 
 const { Text } = Typography;
 
 const fmt = (n: number | null | undefined, d = 2) =>
-  (n ?? 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+  (n ?? 0).toLocaleString('en-US', {
+    minimumFractionDigits: d,
+    maximumFractionDigits: d,
+  });
 
 interface PostingDetailsDrawerProps {
   open: boolean;
@@ -39,27 +43,37 @@ const previewColumns: ColumnsType<any> = [
     key: 'entry_type',
     width: 80,
     render: (v: string) => (
-      <Tag color={v === 'DEBIT' ? 'red' : 'green'} style={{ marginRight: 0 }}>{v}</Tag>
+      <Tag color={v === 'DEBIT' ? 'red' : 'green'} style={{ marginRight: 0 }}>
+        {v}
+      </Tag>
     ),
   },
   {
     title: 'Account',
     dataIndex: 'account',
     key: 'account',
-    render: (v: string) => <Text strong style={{ fontSize: 13 }}>{v}</Text>,
+    render: (v: string) => (
+      <Text strong style={{ fontSize: 13 }}>
+        {v}
+      </Text>
+    ),
   },
   {
     title: 'Description',
     dataIndex: 'description',
     key: 'description',
-    render: (v: string) => <Text type="secondary" style={{ fontSize: 12 }}>{v}</Text>,
+    render: (v: string) => (
+      <Text type="secondary" style={{ fontSize: 12 }}>
+        {v}
+      </Text>
+    ),
   },
   {
     title: 'Amount',
     dataIndex: 'amount',
     key: 'amount',
     align: 'right',
-    width: 110,
+    width: 130,
     render: (v: number) => (
       <Text strong style={{ fontFamily: 'monospace', fontSize: 13 }}>
         {fmt(v)}
@@ -89,11 +103,9 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
     const load = async () => {
       try {
         if (referenceType === 'SALES') {
-          const data = await fetchSalesInvoiceDetails(referenceId);
-          setDetails(data);
+          setDetails(await fetchSalesInvoiceDetails(referenceId));
         } else if (referenceType === 'PURCHASE') {
-          const data = await fetchPurchaseInvoiceDetails(referenceId);
-          setDetails(data);
+          setDetails(await fetchPurchaseInvoiceDetails(referenceId));
         }
       } catch (err) {
         console.error(err);
@@ -107,10 +119,9 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
     load();
   }, [open, referenceId, referenceType]);
 
-  // Loading / empty state
   if (!details) {
     return (
-      <Drawer open={open} onClose={onClose} width={680} title="Posting Details">
+      <Drawer open={open} onClose={onClose} width={720} title="Posting Details">
         <Spin spinning={loading}>
           <div style={{ textAlign: 'center', padding: '60px 0', color: '#8c8c8c' }}>
             {loading ? 'Loading invoice details...' : 'No details available'}
@@ -120,7 +131,6 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
     );
   }
 
-  // Normalise fields so both SALES and PURCHASE work
   const invoice = details.invoice ?? details;
   const accountingPreview = details.accountingPreview ?? details.ledger_lines ?? [];
   const totals = details.totals ?? {
@@ -128,26 +138,76 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
     totalCredit: details.credit_total,
     isBalanced: details.debit_total === details.credit_total,
   };
+  const fxMessage = details.message as string | undefined;
 
   const isPurchase = referenceType === 'PURCHASE';
   const partyLabel = isPurchase ? 'Supplier' : 'Customer';
   const partyName = isPurchase
     ? (invoice?.supplier_name ?? invoice?.supplierName ?? '—')
     : (invoice?.customer_name ?? invoice?.customerName ?? '—');
-  const invoiceNo = invoice?.invoice_no ?? invoice?.invoiceNumber ?? invoice?.invoice_number ?? '—';
+  const invoiceNo =
+    invoice?.invoice_no ?? invoice?.invoiceNumber ?? invoice?.invoice_number ?? '—';
   const invoiceDate = invoice?.invoice_date ?? invoice?.invoiceDate;
-  const discountAmount = Number(invoice?.discount_amount ?? invoice?.discountAmount ?? 0);
 
-  const grandTotal = invoice?.total_amount ?? invoice?.grossAmount ?? invoice?.totalAmount;
-  const netAmount = invoice?.net_amount ?? invoice?.netAmount;
-  const taxAmount = invoice?.tax_amount ?? invoice?.taxAmount;
-  const status = invoice?.posting_status ?? (invoice?.accountingPosted ? 'POSTED' : 'PENDING');
+  const currencyCode =
+    invoice?.currency_code ?? invoice?.currencyCode ?? invoice?.currency ?? null;
+  const localCurrency =
+    invoice?.local_currency ?? invoice?.localCurrency ?? null;
+  const invoiceFxRate =
+    invoice?.invoice_fx_rate ?? invoice?.invoiceFxRate ?? null;
+  const fxRateMissing = !!(
+    invoice?.fx_rate_missing ??
+    invoice?.fxRateMissing ??
+    false
+  );
+
+  const grossSource = Number(
+    invoice?.total_amount ?? invoice?.grossAmount ?? invoice?.totalAmount ?? 0,
+  );
+  const netSource = Number(invoice?.net_amount ?? invoice?.netAmount ?? 0);
+  const taxSource = Number(invoice?.tax_amount ?? invoice?.taxAmount ?? 0);
+  const discountAmount = Number(
+    invoice?.discount_amount ?? invoice?.discountAmount ?? 0,
+  );
+  const cogsAmount = Number(invoice?.cogs_amount ?? invoice?.cogsAmount ?? 0);
+
+  const grossLocal =
+    invoice?.total_amount_local != null
+      ? Number(invoice.total_amount_local)
+      : invoiceFxRate != null
+        ? grossSource * Number(invoiceFxRate)
+        : null;
+  const netLocal =
+    invoice?.net_amount_local != null
+      ? Number(invoice.net_amount_local)
+      : invoiceFxRate != null
+        ? netSource * Number(invoiceFxRate)
+        : null;
+  const taxLocal =
+    invoice?.tax_amount_local != null
+      ? Number(invoice.tax_amount_local)
+      : invoiceFxRate != null
+        ? taxSource * Number(invoiceFxRate)
+        : null;
+
+  const status =
+    invoice?.posting_status ??
+    (invoice?.accountingPosted ? 'POSTED' : 'PENDING');
+
+  const previewRows = (accountingPreview as any[]).filter(
+    (row) => Number(row?.amount ?? 0) > 0,
+  );
+
+  const rateLabel =
+    invoiceFxRate != null && currencyCode && localCurrency
+      ? `1 ${currencyCode} = ${Number(invoiceFxRate).toLocaleString()} ${localCurrency}`
+      : null;
 
   return (
     <Drawer
       open={open}
       onClose={onClose}
-      width={700}
+      width={720}
       styles={{ body: { padding: 16 } }}
       title={
         <Space size={8}>
@@ -161,7 +221,7 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
     >
       <Spin spinning={loading}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-
+          {/* Header */}
           <Card size="small" bodyStyle={{ padding: 12 }}>
             <Descriptions
               column={3}
@@ -177,71 +237,179 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
                 {invoiceDate ? dayjs(invoiceDate).format('DD-MMM-YYYY') : '—'}
               </Descriptions.Item>
 
-              <Descriptions.Item label="Grand Total">
+              {isPurchase && (
+                <>
+                  <Descriptions.Item label="Invoice currency">
+                    <Text code>{currencyCode ?? '—'}</Text>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Local currency">
+                    <Text code>{localCurrency ?? '—'}</Text>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Invoice FX rate">
+                    {fxRateMissing ? (
+                      <Tag color="error">Missing</Tag>
+                    ) : invoiceFxRate != null ? (
+                      <Tooltip title={rateLabel ?? undefined}>
+                        <Text strong style={{ fontFamily: 'monospace' }}>
+                          {Number(invoiceFxRate).toLocaleString(undefined, {
+                            maximumFractionDigits: 6,
+                          })}
+                        </Text>
+                      </Tooltip>
+                    ) : (
+                      '—'
+                    )}
+                  </Descriptions.Item>
+
+                  {rateLabel && (
+                    <Descriptions.Item label="Conversion" span={3}>
+                      <Text style={{ fontFamily: 'monospace', fontSize: 12 }}>
+                        {rateLabel}
+                        {'  ·  '}
+                        Local = Invoice amount × FX rate
+                      </Text>
+                    </Descriptions.Item>
+                  )}
+                </>
+              )}
+
+              <Descriptions.Item label="Grand total (invoice)">
                 <Text strong style={{ fontFamily: 'monospace' }}>
-                  {fmt(grandTotal)}
+                  {currencyCode ? `${currencyCode} ` : ''}
+                  {fmt(grossSource)}
                 </Text>
               </Descriptions.Item>
-              <Descriptions.Item label="Net Amount">
+              <Descriptions.Item label="Net (invoice)">
                 <Text style={{ fontFamily: 'monospace', color: '#52c41a' }}>
-                  {fmt(netAmount)}
+                  {fmt(netSource)}
                 </Text>
               </Descriptions.Item>
-              <Descriptions.Item label="Tax Amount">
+              <Descriptions.Item label="Tax (invoice)">
                 <Text style={{ fontFamily: 'monospace', color: '#fa8c16' }}>
-                  {fmt(taxAmount)}
+                  {fmt(taxSource)}
                 </Text>
               </Descriptions.Item>
 
+              {isPurchase && grossLocal != null && (
+                <>
+                  <Descriptions.Item label="Grand total (local)">
+                    <Text strong style={{ fontFamily: 'monospace', color: '#1677ff' }}>
+                      {localCurrency ? `${localCurrency} ` : ''}
+                      {fmt(grossLocal)}
+                    </Text>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Net (local)">
+                    <Text style={{ fontFamily: 'monospace', color: '#1677ff' }}>
+                      {fmt(netLocal)}
+                    </Text>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Tax (local)">
+                    <Text style={{ fontFamily: 'monospace', color: '#1677ff' }}>
+                      {fmt(taxLocal)}
+                    </Text>
+                  </Descriptions.Item>
+                  {invoiceFxRate != null && (
+                    <Descriptions.Item label="Formula" span={3}>
+                      <Text type="secondary" style={{ fontSize: 12, fontFamily: 'monospace' }}>
+                        {fmt(grossSource)} × {Number(invoiceFxRate).toLocaleString()} ={' '}
+                        {fmt(grossLocal)} {localCurrency}
+                      </Text>
+                    </Descriptions.Item>
+                  )}
+                </>
+              )}
+
               {discountAmount > 0 && (
-                <Descriptions.Item label="Discount Amount" span={3}>
+                <Descriptions.Item label="Discount" span={3}>
                   <Text style={{ fontFamily: 'monospace', color: '#f5222d' }}>
                     {fmt(discountAmount)}
+                  </Text>
+                </Descriptions.Item>
+              )}
+
+              {cogsAmount > 0 && (
+                <Descriptions.Item label="COGS (local)" span={3}>
+                  <Text style={{ fontFamily: 'monospace', color: '#722ed1' }}>
+                    {fmt(cogsAmount)}
                   </Text>
                 </Descriptions.Item>
               )}
             </Descriptions>
           </Card>
 
+          {fxRateMissing && (
+            <Alert
+              type="error"
+              showIcon
+              message="Exchange rate missing"
+              description={
+                fxMessage ||
+                `Add a daily FX rate for ${currencyCode ?? 'this currency'} on (or before) the invoice date before posting. Journals are posted in local currency only.`
+              }
+            />
+          )}
+
+          {/* Accounting preview = LOCAL currency amounts when rate exists */}
           <Card
             size="small"
             bodyStyle={{ padding: 8 }}
             title={
               <Space size={6}>
-                <Text style={{ fontSize: 13 }}>Accounting Preview</Text>
+                <Text style={{ fontSize: 13 }}>
+                  Accounting Preview
+                  {isPurchase && localCurrency ? ` (${localCurrency})` : ''}
+                </Text>
                 {totals.isBalanced && (
-                  <Tag color="success" style={{ marginRight: 0 }}>Balanced</Tag>
+                  <Tag color="success" style={{ marginRight: 0 }}>
+                    Balanced
+                  </Tag>
                 )}
               </Space>
             }
           >
-            <Table
-              columns={previewColumns}
-              dataSource={accountingPreview}
-              rowKey={(_, i) => String(i)}
-              pagination={false}
-              size="small"
-              summary={() => (
-                <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 600 }}>
-                  <Table.Summary.Cell index={0} colSpan={2}>
-                    <Text strong style={{ fontSize: 12 }}>TOTAL</Text>
-                  </Table.Summary.Cell>
-                  <Table.Summary.Cell index={2} align="right">
-                    <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
-                      {fmt(totals.totalDebit)}
-                    </Text>
-                  </Table.Summary.Cell>
-                  <Table.Summary.Cell index={3} align="right">
-                    <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
-                      {fmt(totals.totalCredit)}
-                    </Text>
-                  </Table.Summary.Cell>
-                </Table.Summary.Row>
-              )}
-            />
+            {previewRows.length === 0 ? (
+              <Text type="secondary" style={{ fontSize: 12, padding: 8, display: 'block' }}>
+                {fxRateMissing
+                  ? 'No journal lines until an FX rate is available.'
+                  : 'No preview lines.'}
+              </Text>
+            ) : (
+              <Table
+                columns={previewColumns}
+                dataSource={previewRows}
+                rowKey={(_, i) => String(i)}
+                pagination={false}
+                size="small"
+                summary={() => (
+                  <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 600 }}>
+                    <Table.Summary.Cell index={0} colSpan={3}>
+                      <Space size={16}>
+                        <Text strong style={{ fontSize: 12 }}>
+                          TOTAL
+                          {localCurrency ? ` (${localCurrency})` : ''}
+                        </Text>
+                        <Text type="secondary" style={{ fontSize: 12 }}>
+                          Dr {fmt(totals.totalDebit)} · Cr {fmt(totals.totalCredit)}
+                        </Text>
+                      </Space>
+                    </Table.Summary.Cell>
+                    <Table.Summary.Cell index={3} align="right">
+                      <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
+                        {fmt(
+                          Math.max(
+                            Number(totals.totalDebit ?? 0),
+                            Number(totals.totalCredit ?? 0),
+                          ),
+                        )}
+                      </Text>
+                    </Table.Summary.Cell>
+                  </Table.Summary.Row>
+                )}
+              />
+            )}
           </Card>
 
-          {!totals.isBalanced && (
+          {!totals.isBalanced && previewRows.length > 0 && (
             <Alert
               type="warning"
               showIcon
