@@ -11,7 +11,8 @@ import { EventPostingService } from '../../posting/services/event-posting.servic
 import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
 import { PostingContext } from '../../posting/interfaces/posting-context.interface';
 
-const AGENT_EVENT_CODE = 'PURCHASE_INVOICE';
+/** Dedicated event: Dr Freight & Clearing (amount) / Cr Agent ledger (amount) */
+const AGENT_EVENT_CODE = 'AGENT_INVOICE';
 
 @Injectable()
 export class AgentInvoiceSyncService {
@@ -25,7 +26,57 @@ export class AgentInvoiceSyncService {
   ) {}
 
   async getPendingQueue() {
-    return this.agentInvoiceSyncRepository.getPendingQueue();
+    const queue = await this.agentInvoiceSyncRepository.getPendingQueue();
+
+    const enriched = await Promise.all(
+      queue.map(async (item) => {
+        const companyKey = Number(item.company_key) || 0;
+
+        let localCurrency: string | null = null;
+        try {
+          localCurrency = await this.apSyncRepository.getCompanyLocalCurrency(
+            companyKey || undefined,
+          );
+        } catch {
+          localCurrency = null;
+        }
+
+        const currencyCode = (item.currency_code || localCurrency || '')
+          .toString()
+          .trim()
+          .toUpperCase() || null;
+
+        let invoiceFxRate: number | null = null;
+        let fxRateMissing = false;
+
+        if (currencyCode && localCurrency) {
+          if (currencyCode === localCurrency) {
+            invoiceFxRate = 1;
+            fxRateMissing = false;
+          } else {
+            invoiceFxRate = await this.apSyncRepository.getInvoiceFxRate(
+              currencyCode,
+              item.invoice_date,
+              companyKey || undefined,
+            );
+            fxRateMissing = invoiceFxRate == null;
+          }
+        } else if (currencyCode && !localCurrency) {
+          fxRateMissing = true;
+          invoiceFxRate = null;
+        }
+
+        return {
+          ...item,
+          currency_code: currencyCode,
+          local_currency: localCurrency,
+          invoice_fx_rate: invoiceFxRate,
+          fx_rate_missing: fxRateMissing,
+        };
+      }),
+    );
+
+    return enriched;
   }
 
   async getPendingCount(): Promise<number> {
@@ -33,11 +84,131 @@ export class AgentInvoiceSyncService {
   }
 
   /**
-   * Post a single agent invoice (same responsibility as
-   * ExpenseAccountingService.createAgentVoucher, now owned by sync).
+   * Details + accounting preview for Posting Center drawer.
+   * Single amount only (invoice total → local currency).
+   * Endpoint: GET /accounting/sync/agent/:id/accounting-preview
    */
+  async getInvoiceDetails(paymentWaitingId: number) {
+    const invoice =
+      await this.agentInvoiceSyncRepository.findById(paymentWaitingId);
+
+    if (!invoice) {
+      throw new NotFoundException(
+        `Agent invoice ${paymentWaitingId} not found`,
+      );
+    }
+
+    const amountForeign = Number(
+      invoice.total_amount ?? invoice.amount_need_to_pay ?? 0,
+    );
+
+    const companyId = Number(invoice.company_key) || 1;
+    const invoiceDate =
+      invoice.invoice_date instanceof Date
+        ? invoice.invoice_date
+        : invoice.invoice_date
+          ? new Date(invoice.invoice_date)
+          : new Date();
+
+    const rawCurrency =
+      (await this.agentInvoiceSyncRepository.getInvoiceCurrency(
+        paymentWaitingId,
+      )) ??
+      (await this.agentInvoiceSyncRepository.findCurrencyCode(
+        invoice.forwarding_agent_key,
+      )) ??
+      invoice.currency_code;
+
+    const currencyCode = (rawCurrency || '').toString().trim().toUpperCase();
+    const localCurrency =
+      await this.apSyncRepository.getCompanyLocalCurrency(companyId);
+    const effectiveCurrency = currencyCode || localCurrency;
+
+    const invoiceFxRate = await this.apSyncRepository.getInvoiceFxRate(
+      effectiveCurrency,
+      invoiceDate,
+      companyId,
+    );
+
+    const fx = invoiceFxRate != null ? Number(invoiceFxRate) : null;
+    const fxRateMissing =
+      fx == null && effectiveCurrency !== localCurrency;
+
+    const amountLocal = fx != null ? amountForeign * fx : null;
+
+    const agentName = invoice.agent_name ?? '—';
+    const isPosted = invoice.payment_status === 'ACCOUNTED';
+
+    // Mirrors AGENT_INVOICE mapping: Dr expense (amount) / Cr agent ledger (amount)
+    const accountingPreview =
+      fx != null && amountLocal != null && amountLocal > 0
+        ? [
+            {
+              entry_type: 'DEBIT',
+              account: 'Freight & Clearing Charges',
+              amount: amountLocal,
+              description: `Debit agent expense — ${invoice.invoice_number}`,
+            },
+            {
+              entry_type: 'CREDIT',
+              account: `${agentName} Ledger`,
+              amount: amountLocal,
+              description: `Credit agent ledger — ${agentName}`,
+            },
+          ]
+        : [];
+
+    const totalDebit = amountLocal ?? 0;
+    const totalCredit = amountLocal ?? 0;
+
+    const dateStr =
+      invoiceDate instanceof Date
+        ? invoiceDate.toISOString().slice(0, 10)
+        : String(invoiceDate).substring(0, 10);
+
+    return {
+      invoice: {
+        invoice_id: paymentWaitingId,
+        invoice_no: invoice.invoice_number,
+        invoice_date: invoice.invoice_date,
+        supplier_name: agentName,
+        supplier_key: invoice.forwarding_agent_key,
+        agent_key: invoice.forwarding_agent_key,
+        company_key: invoice.company_key,
+        currency_code: effectiveCurrency,
+        local_currency: localCurrency,
+        invoice_fx_rate: fx,
+        fx_rate_missing: fxRateMissing,
+        total_amount: amountForeign,
+        total_amount_local: amountLocal,
+        // Kept for UI compatibility; posting uses single `amount` only
+        net_amount: amountForeign,
+        tax_amount: 0,
+        net_amount_local: amountLocal,
+        tax_amount_local: 0,
+        discount_amount: 0,
+        cogs_amount: 0,
+        posting_status: isPosted ? 'POSTED' : 'PENDING',
+        payment_status: invoice.payment_status,
+        remark: invoice.remark ?? null,
+        order_for: invoice.order_for ?? null,
+      },
+      accountingPreview,
+      totals: {
+        totalDebit,
+        totalCredit,
+        isBalanced: fx != null && Math.abs(totalDebit - totalCredit) < 0.01,
+      },
+      message: fxRateMissing
+        ? `Exchange rate not found for ${effectiveCurrency} on ${dateStr}. Please add the conversion rate in Daily FX Rates before posting.`
+        : undefined,
+    };
+  }
+
   async syncInvoice(paymentWaitingId: number, createdBy?: number) {
-    this.logger.log(`Syncing agent invoice payment_waiting_id=${paymentWaitingId}`);
+    this.logger.log(
+      `Syncing agent invoice payment_waiting_id=${paymentWaitingId}`,
+    );
 
     const invoice =
       await this.agentInvoiceSyncRepository.findById(paymentWaitingId);
@@ -57,10 +228,10 @@ export class AgentInvoiceSyncService {
       };
     }
 
-    const amount = Number(
+    const amountForeign = Number(
       invoice.total_amount ?? invoice.amount_need_to_pay ?? 0,
     );
-    if (amount <= 0) {
+    if (amountForeign <= 0) {
       throw new BadRequestException(
         `Agent invoice ${paymentWaitingId} has zero/negative amount`,
       );
@@ -72,10 +243,9 @@ export class AgentInvoiceSyncService {
     }
     await this.fiscalPeriodService.validateFiscalPeriod(period.id);
 
-    const currencyCode =
-      (await this.agentInvoiceSyncRepository.findCurrencyCode(
-        invoice.forwarding_agent_key,
-      )) ?? invoice.currency_code ?? 'BIF';
+    const companyId = Number(invoice.company_key) || 1;
+    const companyKeyStr =
+      invoice.company_key != null ? String(invoice.company_key) : '1';
 
     const invoiceDate =
       invoice.invoice_date instanceof Date
@@ -84,30 +254,71 @@ export class AgentInvoiceSyncService {
           ? new Date(invoice.invoice_date)
           : new Date();
 
+    const rawCurrency =
+      (await this.agentInvoiceSyncRepository.getInvoiceCurrency(
+        paymentWaitingId,
+      )) ??
+      (await this.agentInvoiceSyncRepository.findCurrencyCode(
+        invoice.forwarding_agent_key,
+      )) ??
+      invoice.currency_code;
+
+    const currencyCode = (rawCurrency || '').toString().trim().toUpperCase();
+
+    const localCurrency =
+      await this.apSyncRepository.getCompanyLocalCurrency(companyId);
+
+    const effectiveCurrency = currencyCode || localCurrency;
+
+    const invoiceFxRate = await this.apSyncRepository.getInvoiceFxRate(
+      effectiveCurrency,
+      invoiceDate,
+      companyId,
+    );
+
+    if (invoiceFxRate == null) {
+      const dateStr =
+        invoiceDate instanceof Date
+          ? invoiceDate.toISOString().slice(0, 10)
+          : String(invoiceDate).substring(0, 10);
+
+      throw new BadRequestException(
+        `Exchange rate not found for ${effectiveCurrency} on ${dateStr}. ` +
+          `Please add the conversion rate in Daily FX Rates (forex_rate_master) for this date before posting.`,
+      );
+    }
+
+    const fx = Number(invoiceFxRate);
+    const amountLocal = amountForeign * fx;
+
+    // Single amount only — mapping reads `amount` for both Dr expense and Cr agent ledger
     const context: PostingContext = {
       reference_id: paymentWaitingId,
       reference_no: invoice.invoice_number,
       invoice_number: invoice.invoice_number,
       invoice_date: invoiceDate,
 
-      amount,
-      total_amount: amount,
-      net_amount: amount,
-      tax_amount: 0,
+      amount: amountLocal,
+      total_amount: amountLocal,
 
       supplier_id: invoice.forwarding_agent_key,
       supplier_key: invoice.forwarding_agent_key,
       agent_key: invoice.forwarding_agent_key,
       reference_type: 'AGENT_INVOICE',
 
-      company_key:
-        invoice.company_key != null ? String(invoice.company_key) : undefined,
-      company_id: Number(invoice.company_key) || 1,
+      company_key: companyKeyStr,
+      company_id: companyId,
 
       fiscal_period_id: period.id,
       narration: `Agent expense invoice ${invoice.invoice_number}`,
-      currency: currencyCode,
-      exchange_rate: 1,
+      description: `Agent Invoice - ${invoice.invoice_number}`,
+
+      currency: localCurrency,
+      exchange_rate: fx,
+      foreign_currency:
+        effectiveCurrency !== localCurrency ? effectiveCurrency : undefined,
+      foreign_amount:
+        effectiveCurrency !== localCurrency ? amountForeign : undefined,
       created_by: createdBy,
     };
 
@@ -122,26 +333,24 @@ export class AgentInvoiceSyncService {
       );
     }
 
-    // AP invoice state (idempotent)
     await this.apSyncRepository.createInvoiceStateIfNotExists({
       source_invoice_id: paymentWaitingId,
       supplier_key: invoice.forwarding_agent_key,
       invoice_number: invoice.invoice_number,
       invoice_date: invoiceDate,
-      currency_code: currencyCode,
-      total_amount: amount,
-      outstanding_amount: amount,
-      exchange_rate: 1,
-      invoice_fx_rate: 1,
+      currency_code: effectiveCurrency,
+      total_amount: amountForeign,
+      outstanding_amount: amountForeign,
+      exchange_rate: fx,
+      invoice_fx_rate: fx,
       payment_fx_rate: null,
       payment_date: null,
-      base_outstanding: amount,
+      base_outstanding: amountLocal,
       status: 'OPEN',
       is_closed: 'N',
-      company_key: Number(invoice.company_key) || undefined,
+      company_key: companyId,
     });
 
-    // Mark source as accounted (inventory DB)
     await this.agentInvoiceSyncRepository.markAsAccounted(paymentWaitingId);
 
     return {
@@ -152,11 +361,15 @@ export class AgentInvoiceSyncService {
       journal_entry_id: result.journalEntryId,
       voucher_number: result.voucherNumber,
       fiscal_period_id: period.id,
+      currency: effectiveCurrency,
+      local_currency: localCurrency,
+      invoice_fx_rate: fx,
+      total_amount: amountForeign,
+      total_amount_local: amountLocal,
       message: 'Agent Expense Invoice posted successfully',
     };
   }
 
-  /** Batch: post all pending agent invoices. */
   async syncPending(): Promise<{
     success: number;
     failed: number;

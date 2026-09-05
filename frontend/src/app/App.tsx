@@ -50,11 +50,11 @@ const NotFound = () => (
 const Dashboard                 = lazy(() => import('../features/dashboard/Dashboard'));
 const ChartOfAccounts           = lazy(() => import('../features/chart-of-accounts/ChartOfAccounts'));
 const GeneralLedger             = lazy(() => import('../features/general-ledger/GeneralLedger'));
-const VouchersList              = lazy(() => import('../features/general-ledger/VouchersList'));
-const NewJournalVoucher         = lazy(() => import('../features/general-ledger/vouchers/NewJournalVoucher'));
-const NewReceiptVoucher         = lazy(() => import('../features/general-ledger/vouchers/NewReceiptVoucher'));
-const NewPaymentVoucher         = lazy(() => import('../features/general-ledger/vouchers/NewPaymentVoucher'));
-const ContraVoucher             = lazy(() => import('../features/general-ledger/vouchers/ContraVoucher'));
+const VouchersList              = lazy(() => import('../features/vouchers/components/VouchersList'));
+const NewJournalVoucher         = lazy(() => import('../features/vouchers/components/NewJournalVoucher'));
+const NewReceiptVoucher         = lazy(() => import('../features/vouchers/components/NewReceiptVoucher'));
+const NewPaymentVoucher         = lazy(() => import('../features/vouchers/components/NewPaymentVoucher'));
+const ContraVoucher             = lazy(() => import('../features/vouchers/components/ContraVoucher'));
 const FXRevaluation             = lazy(() => import('../features/fx-revaluation/FXRevaluation'));
 
 // ── NEW ──

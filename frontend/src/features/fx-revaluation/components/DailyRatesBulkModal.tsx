@@ -15,6 +15,7 @@ import {
   Alert,
   Spin,
   message,
+  Tooltip,
 } from 'antd';
 
 import {
@@ -27,9 +28,17 @@ const { Text } = Typography;
 interface CurrencyRateRow {
   currency: string;
   currency_name?: string;
+  /** AP / supplier (forex_rate_byr) */
+  rate_byr: number | null;
+  /** AR / client (forex_rate_slr) */
+  rate_slr: number | null;
+  previous_rate_byr?: number | null;
+  previous_rate_slr?: number | null;
   previous_rate?: number | null;
   live_rate?: number | null;
-  rate: number | null;
+  live_rate_byr?: number | null;
+  live_rate_slr?: number | null;
+  rate?: number | null;
 }
 
 interface DailyRatesBulkModalProps {
@@ -60,23 +69,46 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
     base_currency?: string;
   } | null>(null);
 
+  const [localCurrency, setLocalCurrency] = useState('BIF');
+
+  /** Match currency_master codes (EURO → EUR) */
+  const normalizeCode = (code: string) => {
+    const c = (code || '').trim().toUpperCase();
+    return c === 'EURO' ? 'EUR' : c;
+  };
+
   const loadCurrencies = async (selectedDate?: Dayjs) => {
     setLoading(true);
 
     try {
       const dateToUse = selectedDate || rateDate;
 
-      const { data } = await axios.get(
-        '/api/v1/fx/daily-rates/setup',
-        {
-          params: {
-            company_key: companyKey,
-            rate_date: dateToUse.format('YYYY-MM-DD'),
-          },
-        }
-      );
+      const { data } = await axios.get('/api/v1/fx/daily-rates/setup', {
+        params: {
+          company_key: companyKey,
+          rate_date: dateToUse.format('YYYY-MM-DD'),
+        },
+      });
 
-      setRows(data?.currencies || []);
+      if (data?.local_currency) {
+        setLocalCurrency(normalizeCode(data.local_currency));
+      }
+
+      setRows(
+        (data?.currencies || []).map((c: any) => {
+          const code = normalizeCode(c.currency);
+          return {
+            currency: code,
+            currency_name: c.currency_name,
+            rate_byr: c.rate_byr ?? c.rate ?? null,
+            rate_slr: c.rate_slr ?? c.rate ?? null,
+            previous_rate_byr: c.previous_rate_byr ?? c.previous_rate ?? null,
+            previous_rate_slr: c.previous_rate_slr ?? c.previous_rate ?? null,
+            previous_rate: c.previous_rate ?? null,
+            rate: c.rate ?? null,
+          };
+        }),
+      );
     } catch (error) {
       console.error(error);
       message.error('Failed to load currencies');
@@ -86,84 +118,90 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
   };
 
   const loadLiveRates = async () => {
+    setLiveLoading(true);
     try {
-        const { data } = await axios.get(
-        '/api/v1/fx/daily-rates/live',
-        {
-            params: {
-            company_key: companyKey,
-            },
-        }
-        );
+      const { data } = await axios.get('/api/v1/fx/daily-rates/live', {
+        params: {
+          company_key: companyKey,
+        },
+      });
 
-        setLiveInfo({
+      setLiveInfo({
         provider: data.provider,
         updated_at: data.updated_at,
         base_currency: data.base_currency,
-        });
+      });
 
-        setRows((prev) =>
+      setRows((prev) =>
         prev.map((row) => {
-            const liveRate = data.currencies.find(
-            (c: any) =>
-                c.currency === row.currency
-            );
+          const live = data.currencies?.find(
+            (c: any) => normalizeCode(c.currency) === normalizeCode(row.currency),
+          );
+          const liveByr = live?.live_rate_byr ?? live?.live_rate ?? null;
+          const liveSlr = live?.live_rate_slr ?? live?.live_rate ?? null;
 
-            return {
+          return {
             ...row,
-            live_rate:
-                liveRate?.live_rate ?? null,
-
-            rate:
-                row.rate ??
-                liveRate?.live_rate ??
-                null,
-            };
-        })
-        );
+            live_rate: live?.live_rate ?? null,
+            live_rate_byr: liveByr,
+            live_rate_slr: liveSlr,
+            // Prefill empty cells with live rates
+            rate_byr: row.rate_byr ?? liveByr ?? null,
+            rate_slr: row.rate_slr ?? liveSlr ?? null,
+          };
+        }),
+      );
     } catch (error) {
-        console.error(error);
+      console.error(error);
+    } finally {
+      setLiveLoading(false);
     }
-    };
+  };
 
   const copyPreviousRates = () => {
     setRows((prev) =>
       prev.map((row) => ({
         ...row,
-        rate: row.previous_rate ?? row.rate,
-      }))
+        rate_byr: row.previous_rate_byr ?? row.rate_byr,
+        rate_slr: row.previous_rate_slr ?? row.rate_slr,
+      })),
     );
 
-    message.success('Previous rates copied');
+    message.success('Previous BYR & SLR rates copied');
   };
 
   useEffect(() => {
     if (!open) return;
     const load = async () => {
-        await loadCurrencies();
-        await loadLiveRates();
+      await loadCurrencies();
+      await loadLiveRates();
     };
     load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const updateRate = (currency: string, value: number | null) => {
+  const updateRate = (
+    currency: string,
+    field: 'rate_byr' | 'rate_slr',
+    value: number | null,
+  ) => {
     setRows((prev) =>
-      prev.map((row) =>
-        row.currency === currency ? { ...row, rate: value } : row
-      )
+      prev.map((row) => (row.currency === currency ? { ...row, [field]: value } : row)),
     );
   };
 
   const validate = () => {
-    const missing = rows.filter(
-      (x) => x.rate === null || x.rate === undefined || x.rate <= 0
-    );
+    const missing = rows.filter((x) => {
+      if (x.currency === localCurrency) return false;
+      const byrOk = x.rate_byr != null && x.rate_byr > 0;
+      const slrOk = x.rate_slr != null && x.rate_slr > 0;
+      return !byrOk && !slrOk;
+    });
 
     if (missing.length > 0) {
       message.error(
-        `${missing.length} currencies have missing exchange rates`
+        `${missing.length} currencies need at least one of BYR (AP) or SLR (AR) rate`,
       );
-
       return false;
     }
 
@@ -181,11 +219,12 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
         rate_date: rateDate.format('YYYY-MM-DD'),
         rates: rows.map((row) => ({
           currency: row.currency,
-          rate: row.rate,
+          rate_byr: row.rate_byr,
+          rate_slr: row.rate_slr,
         })),
       });
 
-      message.success('Daily exchange rates saved successfully');
+      message.success('Daily exchange rates (BYR + SLR) saved successfully');
 
       onSuccess();
       onClose();
@@ -193,18 +232,29 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
       console.error(error);
 
       message.error(
-        error?.response?.data?.detail || 'Failed to save exchange rates'
+        error?.response?.data?.message ||
+          error?.response?.data?.detail ||
+          'Failed to save exchange rates',
       );
     } finally {
       setSaving(false);
     }
   };
 
+  const fmtRate = (value: number | null | undefined) =>
+    value != null
+      ? Number(value).toLocaleString('en-US', {
+          minimumFractionDigits: 6,
+          maximumFractionDigits: 6,
+        })
+      : null;
+
   const columns = [
     {
       title: 'Currency',
       dataIndex: 'currency',
-      width: 120,
+      width: 100,
+      fixed: 'left' as const,
       render: (value: string) => (
         <Tag
           color="blue"
@@ -220,83 +270,121 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
     {
       title: 'Currency Name',
       dataIndex: 'currency_name',
+      width: 140,
+      ellipsis: true,
     },
     {
-      title: 'Previous Rate',
-      dataIndex: 'previous_rate',
+      title: (
+        <Tooltip title="Previous AP / Supplier rate (forex_rate_byr)">
+          Prev BYR (AP)
+        </Tooltip>
+      ),
+      dataIndex: 'previous_rate_byr',
       align: 'right' as const,
+      width: 130,
       render: (value: number) =>
         value ? (
-          <Text style={{ fontFamily: 'monospace' }}>
-            {Number(value).toLocaleString('en-US', {
-              minimumFractionDigits: 6,
-              maximumFractionDigits: 6,
-            })}
-          </Text>
+          <Text style={{ fontFamily: 'monospace', fontSize: 12 }}>{fmtRate(value)}</Text>
         ) : (
-          <Text type="secondary">No Previous Rate</Text>
+          <Text type="secondary" style={{ fontSize: 11 }}>
+            —
+          </Text>
         ),
     },
     {
-      title: `Live Market Rate (1 Currency = ${liveInfo?.base_currency || 'BIF'})`,
+      title: (
+        <Tooltip title="Previous AR / Client rate (forex_rate_slr)">
+          Prev SLR (AR)
+        </Tooltip>
+      ),
+      dataIndex: 'previous_rate_slr',
+      align: 'right' as const,
+      width: 130,
+      render: (value: number) =>
+        value ? (
+          <Text style={{ fontFamily: 'monospace', fontSize: 12 }}>{fmtRate(value)}</Text>
+        ) : (
+          <Text type="secondary" style={{ fontSize: 11 }}>
+            —
+          </Text>
+        ),
+    },
+    {
+      title: (
+        <Tooltip title={`Live mid market rate (1 CCY = ${liveInfo?.base_currency || 'BIF'})`}>
+          Live Market
+        </Tooltip>
+      ),
       dataIndex: 'live_rate',
       align: 'right' as const,
-
-      render: (
-        value: number,
-        row: CurrencyRateRow
-      ) => {
-
-        if (row.currency === 'BIF') {
-          return (
-            <Tag color="blue">
-              Local Currency
-            </Tag>
-          );
+      width: 130,
+      render: (value: number, row: CurrencyRateRow) => {
+        if (row.currency === localCurrency) {
+          return <Tag color="blue">Local</Tag>;
         }
-
         if (!value) {
-          return (
-            <Tag color="default">
-              Not Available
-            </Tag>
-          );
+          return <Tag color="default">N/A</Tag>;
         }
-
         return (
-          <Tag color="green">
-            {Number(value).toLocaleString(
-              'en-US',
-              {
-                minimumFractionDigits: 6,
-                maximumFractionDigits: 6,
-              }
-            )}
+          <Tag color="green" style={{ fontFamily: 'monospace' }}>
+            {fmtRate(value)}
           </Tag>
         );
       },
     },
     {
-      title: 'Today Rate',
-      dataIndex: 'rate',
-      align: 'right' as const,
-      render: (value: number, row: CurrencyRateRow) => (
-        <InputNumber
-          value={value}
-          min={0}
-          precision={6}
-          style={{ width: 180 }}
-          onChange={(v) => updateRate(row.currency, v as number | null)}
-        />
+      title: (
+        <Tooltip title="AP / Supplier rate → forex_rate_byr">
+          Today BYR (AP) *
+        </Tooltip>
       ),
+      dataIndex: 'rate_byr',
+      align: 'right' as const,
+      width: 160,
+      render: (value: number, row: CurrencyRateRow) =>
+        row.currency === localCurrency ? (
+          <Tag color="blue">1.000000</Tag>
+        ) : (
+          <InputNumber
+            value={value}
+            min={0}
+            precision={6}
+            style={{ width: 140 }}
+            placeholder="AP rate"
+            onChange={(v) => updateRate(row.currency, 'rate_byr', v as number | null)}
+          />
+        ),
+    },
+    {
+      title: (
+        <Tooltip title="AR / Client rate → forex_rate_slr">
+          Today SLR (AR) *
+        </Tooltip>
+      ),
+      dataIndex: 'rate_slr',
+      align: 'right' as const,
+      width: 160,
+      render: (value: number, row: CurrencyRateRow) =>
+        row.currency === localCurrency ? (
+          <Tag color="blue">1.000000</Tag>
+        ) : (
+          <InputNumber
+            value={value}
+            min={0}
+            precision={6}
+            style={{ width: 140 }}
+            placeholder="AR rate"
+            onChange={(v) => updateRate(row.currency, 'rate_slr', v as number | null)}
+          />
+        ),
     },
   ];
 
   return (
     <Modal
       open={open}
-      width={1000}
-      title="Daily Exchange Rates"
+      width={1100}
+      title="Daily Exchange Rates (BYR + SLR)"
       onCancel={onClose}
       confirmLoading={saving}
       onOk={handleSave}
@@ -304,22 +392,54 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
       destroyOnClose
     >
       <Space direction="vertical" size={16} style={{ width: '100%' }}>
-        <div>
-          <Text strong style={{ display: 'block', marginBottom: 8 }}>
-            Rate Date
-          </Text>
+        <Alert
+          type="info"
+          showIcon
+          message={
+            <span>
+              <strong>BYR</strong> = AP / Supplier rate (<code>forex_rate_byr</code>)
+              &nbsp;·&nbsp;
+              <strong>SLR</strong> = AR / Client rate (<code>forex_rate_slr</code>).
+              Both are stored on the same <code>forex_rate_master</code> row for the date.
+            </span>
+          }
+        />
 
-          <DatePicker
-            value={rateDate}
-            format="DD-MMM-YYYY"
-            style={{ width: 250 }}
-            onChange={(d) => {
-              if (!d) return;
+        <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          <div>
+            <Text strong style={{ display: 'block', marginBottom: 8 }}>
+              Rate Date
+            </Text>
+            <DatePicker
+              value={rateDate}
+              format="DD-MMM-YYYY"
+              style={{ width: 220 }}
+              onChange={(d) => {
+                if (!d) return;
+                setRateDate(d);
+                loadCurrencies(d);
+              }}
+            />
+          </div>
 
-              setRateDate(d);
-              loadCurrencies(d);
-            }}
-          />
+          <Button icon={<CopyOutlined />} onClick={copyPreviousRates}>
+            Copy Previous BYR & SLR
+          </Button>
+
+          <Button
+            icon={<CloudDownloadOutlined />}
+            loading={liveLoading}
+            onClick={loadLiveRates}
+          >
+            Load Live Rates
+          </Button>
+
+          {liveInfo?.provider && (
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              Live: {liveInfo.provider}
+              {liveInfo.updated_at ? ` · ${liveInfo.updated_at}` : ''}
+            </Text>
+          )}
         </div>
 
         <Spin spinning={loading}>
@@ -329,7 +449,7 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
             dataSource={rows}
             pagination={false}
             size="small"
-            scroll={{ y: 450 }}
+            scroll={{ y: 420, x: 1000 }}
           />
         </Spin>
       </Space>

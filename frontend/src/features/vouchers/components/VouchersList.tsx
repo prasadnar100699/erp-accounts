@@ -44,13 +44,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import api from '@/lib/api';
 import { useFiscalPeriod } from '@/context/FiscalPeriodContext';
-import NewReceiptVoucher from './vouchers/NewReceiptVoucher';
-import NewPaymentVoucher from './vouchers/NewPaymentVoucher';
-import ContraVoucher from './vouchers/ContraVoucher';
-import NewJournalVoucher from './vouchers/NewJournalVoucher';
-import NewCreditNoteVoucher from './vouchers/NewCreditNoteVoucher';
-import NewDebitNoteVoucher from './vouchers/NewDebitNoteVoucher';
-import { useVoucherViewDialog } from './useVoucherViewDialog';
+import NewReceiptVoucher from './NewReceiptVoucher';
+import NewPaymentVoucher from './NewPaymentVoucher';
+import ContraVoucher from './ContraVoucher';
+import NewJournalVoucher from './NewJournalVoucher';
+import NewCreditNoteVoucher from './NewCreditNoteVoucher';
+import NewDebitNoteVoucher from './NewDebitNoteVoucher';
+import { useVoucherViewDialog } from '../hooks/useVoucherViewDialog';
 
 const { Title, Text } = Typography;
 

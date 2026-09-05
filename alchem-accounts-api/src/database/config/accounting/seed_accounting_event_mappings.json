@@ -1,6 +1,6 @@
 {
   "template_name": "Default Accounting Event Mappings",
-  "version": "3.1",
+  "version": "3.2",
   "mappings": [
     {
       "event_code": "SALES_INVOICE",
@@ -59,7 +59,6 @@
         }
       ]
     },
-
     {
       "event_code": "CASH_SALES_INVOICE",
       "lines": [
@@ -117,7 +116,6 @@
         }
       ]
     },
-
     {
       "event_code": "PURCHASE_INVOICE",
       "lines": [
@@ -140,6 +138,7 @@
         {
           "sequence": 30,
           "entry_type": "CREDIT",
+          "account_code": null,
           "source_field": "total_amount",
           "is_dynamic": true,
           "dynamic_source": "supplier_ledger",
@@ -147,7 +146,6 @@
         }
       ]
     },
-
     {
       "event_code": "CUSTOMER_PAYMENT",
       "lines": [
@@ -171,7 +169,6 @@
         }
       ]
     },
-
     {
       "event_code": "SUPPLIER_PAYMENT",
       "lines": [
@@ -195,7 +192,6 @@
         }
       ]
     },
-
     {
       "event_code": "CREDIT_NOTE",
       "lines": [
@@ -228,7 +224,6 @@
         }
       ]
     },
-
     {
       "event_code": "DEBIT_NOTE",
       "lines": [
@@ -261,7 +256,6 @@
         }
       ]
     },
-
     {
       "event_code": "AP_CREDIT_NOTE",
       "lines": [
@@ -294,7 +288,6 @@
         }
       ]
     },
-
     {
       "event_code": "AP_DEBIT_NOTE",
       "lines": [
@@ -327,7 +320,6 @@
         }
       ]
     },
-
     {
       "event_code": "EXPENSE",
       "lines": [
@@ -348,6 +340,52 @@
           "is_dynamic": true,
           "dynamic_source": "bank_ledger",
           "description": "Credit Bank Ledger"
+        }
+      ]
+    },
+    {
+      "event_code": "AGENT_INVOICE",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": "5200",
+          "source_field": "amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Debit Freight & Clearing Charges"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "CREDIT",
+          "account_code": null,
+          "source_field": "amount",
+          "is_dynamic": true,
+          "dynamic_source": "supplier_ledger",
+          "description": "Credit Agent Ledger"
+        }
+      ]
+    },
+    {
+      "event_code": "AGENT_PAYMENT",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": null,
+          "source_field": "amount",
+          "is_dynamic": true,
+          "dynamic_source": "supplier_ledger",
+          "description": "Debit Agent Ledger"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "CREDIT",
+          "account_code": null,
+          "source_field": "amount",
+          "is_dynamic": true,
+          "dynamic_source": "bank_ledger",
+          "description": "Credit Bank / Cash Ledger"
         }
       ]
     }

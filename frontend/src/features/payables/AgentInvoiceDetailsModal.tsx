@@ -1,7 +1,7 @@
 // frontend/src/features/expenses/AgentInvoiceDetailsModal.tsx
 
 import { useEffect, useState } from 'react';
-import { X, Loader2, AlertCircle } from 'lucide-react';
+import { X, Loader2, AlertCircle, Banknote, ArrowRightLeft, FileText, Package } from 'lucide-react';
 import { getAgentInvoiceDetail, AgentInvoiceDetail } from '../../lib/agentInvoiceApi';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -16,25 +16,78 @@ function formatDate(val: string | null | undefined): string {
 }
 
 function formatAmount(val: string | number | null | undefined): string {
-  const n = Number(val ?? 0);
+  if (val == null) return '—';
+  const n = Number(val);
   return isNaN(n) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function formatMoney(val: string | number | null | undefined, currency?: string | null): string {
+  const amt = formatAmount(val);
+  if (amt === '—') return '—';
+  return currency ? `${currency} ${amt}` : amt;
 }
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 
-function SectionTitle({ children }: { children: React.ReactNode }) {
+function SectionHeader({
+  icon: Icon,
+  title,
+}: {
+  icon: React.ElementType;
+  title: string;
+}) {
   return (
-    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200 pb-1.5 mb-3">
-      {children}
-    </h3>
+    <div className="flex items-center gap-2 mb-4">
+      <div className="flex h-6 w-6 items-center justify-center rounded-md bg-slate-100 text-slate-500">
+        <Icon size={13} />
+      </div>
+      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+        {title}
+      </h3>
+      <div className="h-px flex-1 bg-slate-100" />
+    </div>
   );
 }
 
 function KVRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex gap-2 py-1 border-b border-slate-50 last:border-0">
-      <span className="w-44 flex-shrink-0 text-xs text-slate-500">{label}</span>
-      <span className="text-xs font-medium text-slate-800 break-all">{value ?? '—'}</span>
+    <div className="flex gap-2 py-1.5 border-b border-slate-50 last:border-0">
+      <span className="w-40 flex-shrink-0 text-xs text-slate-500">{label}</span>
+      <span className="text-xs font-medium text-slate-800 break-all">
+        {value === '' || value === undefined || value === null ? '—' : value}
+      </span>
+    </div>
+  );
+}
+
+function StatCard({
+  label,
+  value,
+  sub,
+  tone = 'default',
+}: {
+  label: string;
+  value: React.ReactNode;
+  sub?: React.ReactNode;
+  tone?: 'default' | 'warning' | 'positive';
+}) {
+  const toneClasses: Record<string, string> = {
+    default: 'bg-slate-50 border-slate-200',
+    warning: 'bg-red-50 border-red-200',
+    positive: 'bg-emerald-50 border-emerald-200',
+  };
+  const valueTone: Record<string, string> = {
+    default: 'text-slate-900',
+    warning: 'text-red-700',
+    positive: 'text-emerald-700',
+  };
+  return (
+    <div className={`rounded-lg border px-3.5 py-2.5 ${toneClasses[tone]}`}>
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
+        {label}
+      </p>
+      <p className={`text-sm font-semibold font-mono ${valueTone[tone]}`}>{value}</p>
+      {sub && <p className="text-[11px] text-slate-500 mt-0.5">{sub}</p>}
     </div>
   );
 }
@@ -48,6 +101,7 @@ function StatusBadge({ value }: { value: string }) {
     UNPAID:    'bg-red-100 text-red-700',
     PARTIAL:   'bg-orange-100 text-orange-800',
     PAID:      'bg-emerald-100 text-emerald-800',
+    MISSING:   'bg-red-100 text-red-700',
   };
   const cls = map[value] ?? 'bg-slate-100 text-slate-600';
   return (
@@ -108,6 +162,10 @@ const AgentInvoiceDetailsModal: React.FC<AgentInvoiceDetailsModalProps> = ({
   const ci  = detail?.commercial_invoice;
   const items = detail?.commercial_invoice_items ?? [];
 
+  const isForeign = !!pw?.currency_code && !!pw?.local_currency && pw.currency_code !== pw.local_currency;
+
+  const itemsTotal = items.reduce((sum: number, it: any) => sum + Number(it.net_amount ?? it.amount ?? 0), 0);
+
   return (
     /* Backdrop */
     <div
@@ -115,13 +173,20 @@ const AgentInvoiceDetailsModal: React.FC<AgentInvoiceDetailsModalProps> = ({
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       {/* Panel */}
-      <div className="relative w-full max-w-4xl bg-white rounded-lg shadow-2xl flex flex-col">
+      <div className="relative w-full max-w-4xl bg-white rounded-xl shadow-2xl flex flex-col">
 
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 flex-shrink-0">
-          <div>
-            <p className="text-xs text-slate-500 uppercase tracking-wide font-medium">Agent Invoice</p>
-            <h2 className="text-base font-semibold text-slate-900 font-mono">{invoiceNo}</h2>
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+              <Banknote size={17} />
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-500 uppercase tracking-wide font-medium">Agent Invoice</p>
+              <h2 className="text-base font-semibold text-slate-900 font-mono leading-tight">{invoiceNo}</h2>
+            </div>
+            {pw?.status && <StatusBadge value={pw.status} />}
+            {pw?.payment_status && <StatusBadge value={pw.payment_status} />}
           </div>
           <button
             onClick={onClose}
@@ -153,15 +218,54 @@ const AgentInvoiceDetailsModal: React.FC<AgentInvoiceDetailsModalProps> = ({
 
           {/* Content */}
           {detail && !loading && (
-            <div className="space-y-6">
+            <div className="space-y-7">
+
+              {/* ── Summary strip: amount / currency / fx / local ─────────── */}
+              <div className={`grid gap-3 ${isForeign ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3'}`}>
+                <StatCard
+                  label="Invoice Amount"
+                  value={formatMoney(pw?.total_amount, pw?.currency_code)}
+                />
+                {isForeign && (
+                  <StatCard
+                    label="Exchange Rate"
+                    value={
+                      pw?.fx_rate_missing
+                        ? <StatusBadge value="MISSING" />
+                        : pw?.invoice_fx_rate != null
+                          ? `1 ${pw.currency_code} = ${pw.invoice_fx_rate} ${pw.local_currency}`
+                          : '—'
+                    }
+                    tone={pw?.fx_rate_missing ? 'warning' : 'default'}
+                  />
+                )}
+                <StatCard
+                  label={isForeign ? `Local Value (${pw?.local_currency ?? ''})` : 'Local Currency'}
+                  value={isForeign ? formatMoney(pw?.total_amount_local, pw?.local_currency) : (pw?.local_currency ?? '—')}
+                />
+                <StatCard
+                  label="Outstanding"
+                  value={formatMoney(pw?.amount_need_to_pay, pw?.currency_code)}
+                  sub={isForeign ? formatMoney(pw?.amount_need_to_pay_local, pw?.local_currency) : undefined}
+                  tone={Number(pw?.amount_need_to_pay ?? 0) > 0 ? 'warning' : 'positive'}
+                />
+              </div>
+
+              {pw?.fx_rate_missing && (
+                <div className="flex items-center gap-2 rounded-md bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+                  <AlertCircle size={14} className="flex-shrink-0" />
+                  Exchange rate is missing for {pw?.currency_code} on {formatDate(pw?.invoice_date)}. Add a Daily FX Rate before posting payment.
+                </div>
+              )}
 
               {/* 1 ── Payment Waiting Details */}
               <div>
-                <SectionTitle>Payment Waiting Details</SectionTitle>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8">
+                <SectionHeader icon={ArrowRightLeft} title="Payment Waiting Details" />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 rounded-lg border border-slate-100 p-4">
                   <div>
                     <KVRow label="Invoice Number"  value={pw?.invoice_number} />
                     <KVRow label="Invoice Date"    value={formatDate(pw?.invoice_date)} />
+                    <KVRow label="Currency"        value={pw?.currency_code} />
                     <KVRow label="Total Amount"    value={formatAmount(pw?.total_amount)} />
                     <KVRow label="Amount to Pay"   value={formatAmount(pw?.amount_need_to_pay)} />
                     <KVRow label="Partial Paid"    value={formatAmount(pw?.partial_paid_amount)} />
@@ -171,6 +275,7 @@ const AgentInvoiceDetailsModal: React.FC<AgentInvoiceDetailsModalProps> = ({
                     <KVRow label="Payment Status"  value={pw?.payment_status ? <StatusBadge value={pw.payment_status} /> : '—'} />
                     <KVRow label="Against Type"    value={pw?.against_type} />
                     <KVRow label="Order For"       value={pw?.order_for} />
+                    <KVRow label="Bank"            value={pw?.bank_name} />
                     <KVRow label="Remark"          value={pw?.remark} />
                   </div>
                 </div>
@@ -179,16 +284,19 @@ const AgentInvoiceDetailsModal: React.FC<AgentInvoiceDetailsModalProps> = ({
               {/* 2 ── Forwarding Agent Invoice */}
               {fai && (
                 <div>
-                  <SectionTitle>Forwarding Agent Invoice</SectionTitle>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8">
+                  <SectionHeader icon={FileText} title="Forwarding Agent Invoice" />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 rounded-lg border border-slate-100 p-4">
                     <div>
-                      <KVRow label="Description"          value={fai.description} />
-                      <KVRow label="Type"                 value={fai.type} />
-                      <KVRow label="Payment Date"         value={formatDate(fai.payment_date)} />
+                      <KVRow label="Agent Name"            value={fai.agent_name} />
+                      <KVRow label="Description"           value={fai.description} />
+                      <KVRow label="Type"                  value={fai.type} />
+                      <KVRow label="Payment Date"          value={formatDate(fai.payment_date)} />
                     </div>
                     <div>
-                      <KVRow label="Shipment Details Key" value={fai.shipment_details_key} />
-                      <KVRow label="Supplier Keys"        value={
+                      <KVRow label="Transaction Type"      value={fai.transaction_type} />
+                      <KVRow label="Currency"              value={fai.currency_code} />
+                      <KVRow label="Shipment Details Key"  value={fai.shipment_details_key} />
+                      <KVRow label="Supplier Keys"         value={
                         Array.isArray(fai.supplier_keys)
                           ? fai.supplier_keys.join(', ') || '—'
                           : fai.supplier_keys
@@ -201,8 +309,8 @@ const AgentInvoiceDetailsModal: React.FC<AgentInvoiceDetailsModalProps> = ({
               {/* 3 ── Commercial Invoice */}
               {ci && (
                 <div>
-                  <SectionTitle>Commercial Invoice</SectionTitle>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8">
+                  <SectionHeader icon={Package} title="Commercial Invoice" />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 rounded-lg border border-slate-100 p-4">
                     <div>
                       <KVRow label="Invoice Number"   value={ci.commercial_invoice_number ?? ci.invoice_number} />
                       <KVRow label="Invoice Date"     value={formatDate(ci.invoice_date)} />
@@ -222,11 +330,13 @@ const AgentInvoiceDetailsModal: React.FC<AgentInvoiceDetailsModalProps> = ({
 
               {/* 4 ── Commercial Invoice Items */}
               <div>
-                <SectionTitle>Commercial Invoice Items</SectionTitle>
+                <SectionHeader icon={Package} title="Commercial Invoice Items" />
                 {items.length === 0 ? (
-                  <p className="text-xs text-slate-400 py-3">No line items available.</p>
+                  <div className="rounded-lg border border-dashed border-slate-200 py-8 text-center">
+                    <p className="text-xs text-slate-400">No line items available.</p>
+                  </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-md border border-slate-200">
+                  <div className="overflow-x-auto rounded-lg border border-slate-200">
                     <table className="min-w-full divide-y divide-slate-200 text-xs">
                       <thead className="bg-slate-50">
                         <tr>
@@ -270,6 +380,17 @@ const AgentInvoiceDetailsModal: React.FC<AgentInvoiceDetailsModalProps> = ({
                           </tr>
                         ))}
                       </tbody>
+                      <tfoot>
+                        <tr className="bg-slate-50 border-t border-slate-200">
+                          <td colSpan={5} className="px-3 py-2 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                            Total
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono font-semibold text-slate-900">
+                            {formatAmount(itemsTotal)}
+                          </td>
+                          <td colSpan={2} />
+                        </tr>
+                      </tfoot>
                     </table>
                   </div>
                 )}

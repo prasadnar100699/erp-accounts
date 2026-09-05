@@ -6,6 +6,14 @@ import { EntityManager, Repository } from 'typeorm';
 
 import { ApPaymentAudit } from '../../entities/ap-payment-audit.entity';
 
+export interface AuditFxSnapshot {
+  invoice_currency?: string | null;
+  foreign_amount?: number | null;
+  fx_rate?: number | null;
+  local_currency?: string | null;
+  local_amount?: number | null;
+}
+
 @Injectable()
 export class ApAuditRepository {
   constructor(
@@ -40,7 +48,9 @@ export class ApAuditRepository {
   }
 
   /**
-   * Generic audit logger
+   * Generic audit logger.
+   * `fx` is optional — pass an AuditFxSnapshot to record the invoice
+   * currency / foreign amount / rate / local amount at this event.
    */
   async logAction(
     paymentId: number,
@@ -48,6 +58,7 @@ export class ApAuditRepository {
     performedBy: number,
     oldStatus?: string,
     newStatus?: string,
+    fx?: AuditFxSnapshot,
     manager?: EntityManager,
   ): Promise<ApPaymentAudit> {
     return this.createAudit(
@@ -58,6 +69,11 @@ export class ApAuditRepository {
         new_status: newStatus,
         performed_by: performedBy,
         performed_at: new Date(),
+        invoice_currency: fx?.invoice_currency ?? null,
+        foreign_amount: fx?.foreign_amount ?? null,
+        fx_rate: fx?.fx_rate ?? null,
+        local_currency: fx?.local_currency ?? null,
+        local_amount: fx?.local_amount ?? null,
       },
       manager,
     );
@@ -69,6 +85,7 @@ export class ApAuditRepository {
   async logVoucherCreated(
     paymentId: number,
     performedBy: number,
+    fx?: AuditFxSnapshot,
     manager?: EntityManager,
   ): Promise<ApPaymentAudit> {
     return this.logAction(
@@ -77,6 +94,7 @@ export class ApAuditRepository {
       performedBy,
       'READY_FOR_PAYMENT',
       'PAYMENT_CREATED',
+      fx,
       manager,
     );
   }
@@ -87,6 +105,7 @@ export class ApAuditRepository {
   async logSlipGenerated(
     paymentId: number,
     performedBy: number,
+    fx?: AuditFxSnapshot,
     manager?: EntityManager,
   ): Promise<ApPaymentAudit> {
     return this.logAction(
@@ -95,6 +114,7 @@ export class ApAuditRepository {
       performedBy,
       'PAYMENT_CREATED',
       'BANK_SLIP_CREATED',
+      fx,
       manager,
     );
   }
@@ -105,6 +125,7 @@ export class ApAuditRepository {
   async logPaymentConfirmed(
     paymentId: number,
     performedBy: number,
+    fx?: AuditFxSnapshot,
     manager?: EntityManager,
   ): Promise<ApPaymentAudit> {
     return this.logAction(
@@ -113,6 +134,7 @@ export class ApAuditRepository {
       performedBy,
       'BANK_SLIP_CREATED',
       'PAID',
+      fx,
       manager,
     );
   }
@@ -125,6 +147,7 @@ export class ApAuditRepository {
     performedBy: number,
     oldStatus: string,
     newStatus: string,
+    fx?: AuditFxSnapshot,
     manager?: EntityManager,
   ): Promise<ApPaymentAudit> {
     return this.logAction(
@@ -133,6 +156,7 @@ export class ApAuditRepository {
       performedBy,
       oldStatus,
       newStatus,
+      fx,
       manager,
     );
   }

@@ -30,6 +30,12 @@ export class CoaRepository {
     });
   }
 
+  async existsById(id: number): Promise<boolean> {
+    return this.repo.exists({
+      where: { id },
+    });
+  }
+
   async findChildren(parentId: number): Promise<ChartOfAccount[]> {
     return this.repo.find({
       where: {
@@ -39,6 +45,39 @@ export class CoaRepository {
         code: 'ASC',
       },
     });
+  }
+
+  async findActiveChildren(parentId: number): Promise<ChartOfAccount[]> {
+    return this.repo.find({
+      where: {
+        parent_id: parentId,
+        is_active: true,
+      },
+      order: {
+        code: 'ASC',
+      },
+    });
+  }
+
+  async getAncestorIds(accountId: number): Promise<number[]> {
+    const ancestorIds: number[] = [];
+    let currentId: number | null = accountId;
+
+    while (currentId !== null) {
+      ancestorIds.push(currentId);
+
+      const account = await this.repo.findOne({
+        select: {
+          id: true,
+          parent_id: true,
+        },
+        where: { id: currentId },
+      });
+
+      currentId = account?.parent_id ?? null;
+    }
+
+    return ancestorIds;
   }
 
   async findTree(): Promise<any[]> {

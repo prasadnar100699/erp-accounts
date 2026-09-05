@@ -12,7 +12,7 @@ import { PostingContext } from '../../posting/interfaces/posting-context.interfa
 import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
 
 const AGENT_EVENT_CODE = 'AP_AGENT_EXPENSE_INVOICE';
-
+  
 @Injectable()
 export class ExpenseAccountingService {
   constructor(

@@ -34,6 +34,10 @@ export interface PostingContext {
 
   exchange_rate?: number;
 
+  foreign_currency?: string;
+
+  foreign_amount?: number;
+
   fiscal_period_id?: number;
 
   narration?: string;

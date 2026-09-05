@@ -1,5 +1,11 @@
-// src/modules/accounting/expenses/services/agent-payment.service.ts
-import { Injectable, BadRequestException, NotFoundException, Logger, StreamableFile } from '@nestjs/common';
+// src/modules/accounting/payables/services/agent-payment.service.ts
+import {
+  Injectable,
+  BadRequestException,
+  NotFoundException,
+  Logger,
+  StreamableFile,
+} from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as fs from 'fs';
@@ -22,12 +28,7 @@ import { CreateAgentPaymentDto } from '../dto/agent/create-agent-payment.dto';
 import { CreateInternationalAgentPaymentDto } from '../dto/agent/create-international-agent-payment.dto';
 import { ConfirmAgentPaymentDto } from '../dto/agent/confirm-agent-payment.dto';
 
-const AGENT_PAYMENT_EVENT_CODE = 'AP_AGENT_EXPENSE_PAYMENT';
-
-// Python's generate_bank_slip() always hardcoded bank_template='bcb' and
-// never required a bank_id. bank_id is only ever populated by the
-// international-payment flow; domestic payments legitimately have none.
-const DEFAULT_BANK_SLIP_TEMPLATE_UID = 'BCB';
+const AGENT_PAYMENT_EVENT_CODE = 'AGENT_PAYMENT';
 
 @Injectable()
 export class AgentPaymentService {
@@ -38,6 +39,8 @@ export class AgentPaymentService {
   constructor(
     @InjectDataSource()
     private readonly dataSource: DataSource,
+    @InjectDataSource('inventory')
+    private readonly inventoryDataSource: DataSource,
     private readonly agentPaymentRepository: AgentPaymentRepository,
     private readonly eventPostingService: EventPostingService,
     private readonly fiscalPeriodService: FiscalPeriodService,
@@ -80,10 +83,25 @@ export class AgentPaymentService {
       };
     }
 
-    const amount = Number(invoice.total_amount ?? invoice.amount_need_to_pay ?? 0);
-    const currencyCode = await this.agentPaymentRepository.findCurrencyCode(
+    const amountForeign = Number(invoice.total_amount ?? invoice.amount_need_to_pay ?? 0);
+    if (amountForeign <= 0) {
+      throw new BadRequestException('Agent invoice has zero/negative amount');
+    }
+
+    const paymentCurrency = String(await this.agentPaymentRepository.findCurrencyCode(
       invoice.forwarding_agent_key,
-    );
+    )).trim().toUpperCase();
+    const invoiceDate = invoice.invoice_date ? new Date(invoice.invoice_date) : new Date();
+    const localCurrency = await this.resolveLocalCurrency(invoice.company_key);
+    const paymentFxRate = await this.resolveFxRate(paymentCurrency, invoiceDate, localCurrency);
+    if (paymentFxRate == null) {
+      const dateStr = invoiceDate.toISOString().slice(0, 10);
+      throw new BadRequestException(
+        `Exchange rate not found for ${paymentCurrency} on ${dateStr}. ` +
+          'Add the rate in Daily FX Rates before creating the payment.',
+      );
+    }
+    const amountLocal = Math.round(amountForeign * paymentFxRate * 100) / 100;
 
     // Detect international the same way the list/UI does
     const isInternational =
@@ -111,14 +129,16 @@ export class AgentPaymentService {
           company_key: invoice.company_key,
           invoice_number: invoice.invoice_number,
           invoice_date: invoice.invoice_date,
-          amount,
+          amount: amountForeign,
           payment_mode: dto.payment_mode,
           ledger_account_id: dto.ledger_account_id,
           reference_no: dto.reference_no,
           narration: dto.narration,
           fiscal_period_id: fiscalPeriodId,
-          currency_code: isInternational ? (currencyCode || 'BIF') : currencyCode,
-          exchange_rate: 1,
+          currency_code: paymentCurrency,
+          exchange_rate: paymentFxRate,
+          local_currency: localCurrency,
+          local_amount: amountLocal,
           payment_status: 'PAYMENT_CREATED',
           created_by: createdBy ?? dto.created_by ?? 1,
           is_posted: false,
@@ -134,20 +154,24 @@ export class AgentPaymentService {
           reference_id: paymentId,
           reference_no: invoice.invoice_number,
           invoice_number: invoice.invoice_number,
-          date: invoice.invoice_date,
-          payment_date: invoice.invoice_date,
+          date: invoiceDate,
+          payment_date: invoiceDate,
           supplier_key: invoice.forwarding_agent_key,
           supplier_id: invoice.forwarding_agent_key,
           agent_key: invoice.forwarding_agent_key,
           company_key: invoice.company_key ? String(invoice.company_key) : undefined,
-          amount,
-          total_amount: amount,
-          net_amount: amount,
+          company_id: Number(invoice.company_key) || 1,
+          amount: amountLocal,
+          total_amount: amountLocal,
+          net_amount: amountLocal,
           debit_account_id: dto.ledger_account_id,
           payment_mode: dto.payment_mode,
           fiscal_period_id: fiscalPeriodId,
-          currency: currencyCode,
-          exchange_rate: 1,
+          currency: localCurrency,
+          exchange_rate: paymentFxRate,
+          foreign_currency: paymentCurrency !== localCurrency ? paymentCurrency : undefined,
+          foreign_amount: paymentCurrency !== localCurrency ? amountForeign : undefined,
+          narration: dto.narration || `Agent payment ${invoice.invoice_number}`,
           created_by: createdBy,
         } as PostingContext;
 
@@ -231,7 +255,25 @@ export class AgentPaymentService {
       };
     }
 
-    const amount = Number(invoice.total_amount ?? invoice.amount_need_to_pay ?? 0);
+    const amountForeign = Number(invoice.total_amount ?? invoice.amount_need_to_pay ?? 0);
+    if (amountForeign <= 0) {
+      throw new BadRequestException('Agent invoice has zero/negative amount');
+    }
+
+    const paymentCurrency = String(await this.agentPaymentRepository.findCurrencyCode(
+      invoice.forwarding_agent_key,
+    )).trim().toUpperCase();
+    const invoiceDate = invoice.invoice_date ? new Date(invoice.invoice_date) : new Date();
+    const localCurrency = await this.resolveLocalCurrency(invoice.company_key);
+    const paymentFxRate = await this.resolveFxRate(paymentCurrency, invoiceDate, localCurrency);
+    if (paymentFxRate == null) {
+      const dateStr = invoiceDate.toISOString().slice(0, 10);
+      throw new BadRequestException(
+        `Exchange rate not found for ${paymentCurrency} on ${dateStr}. ` +
+          'Add the rate in Daily FX Rates before creating the payment.',
+      );
+    }
+    const amountLocal = Math.round(amountForeign * paymentFxRate * 100) / 100;
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -246,12 +288,14 @@ export class AgentPaymentService {
           company_key: invoice.company_key,
           invoice_number: invoice.invoice_number,
           invoice_date: invoice.invoice_date,
-          amount,
+          amount: amountForeign,
           payment_mode: dto.payment_mode,
           ledger_account_id: dto.ledger_account_id,
           bank_id: dto.bank_id,
-          currency_code: 'BIF',
-          exchange_rate: 1,
+          currency_code: paymentCurrency,
+          exchange_rate: paymentFxRate,
+          local_currency: localCurrency,
+          local_amount: amountLocal,
           payment_status: 'PAYMENT_CREATED',
           created_by: createdBy ?? 1,
           is_posted: false,
@@ -272,7 +316,7 @@ export class AgentPaymentService {
     // later via POST /agent-payments/:paymentId/generate-bank-slip.
     let filepath: string;
     try {
-      filepath = await this.generateAgentBankSlip(paymentId, dto.bank_id, invoice, amount);
+      filepath = await this.generateAgentBankSlip(paymentId, dto.bank_id, invoice, amountForeign);
     } catch (error) {
       this.logger.error(
         `Auto bank-slip generation failed for international agent payment ${paymentId}`,
@@ -331,13 +375,13 @@ export class AgentPaymentService {
     if (!payment) throw new NotFoundException(`Payment ${paymentId} not found`);
 
     if (payment.payment_status === 'BANK_SLIP_GENERATED') {
-        return this.regenerateBankSlip(paymentId);
+      return this.regenerateBankSlip(paymentId);
     }
 
     if (payment.payment_status !== 'PAYMENT_CREATED') {
-        throw new BadRequestException(
-            `Cannot generate slip. Current status: ${payment.payment_status}`,
-        );
+      throw new BadRequestException(
+        `Cannot generate slip. Current status: ${payment.payment_status}`,
+      );
     }
 
     // FIX: Python's generate_bank_slip() never required a bank_id — it always
@@ -407,7 +451,9 @@ export class AgentPaymentService {
     }
 
     if (!dto.utr_no?.trim() || !dto.transaction_no?.trim() || !dto.transaction_date) {
-      throw new BadRequestException('UTR number, transaction number and transaction date are required.');
+      throw new BadRequestException(
+        'UTR number, transaction number and transaction date are required.',
+      );
     }
 
     // Write proof to disk first (filesystem writes can't be part of the DB
@@ -441,9 +487,21 @@ export class AgentPaymentService {
 
       // Built entirely from the payment row saved at voucher-creation time —
       // no new inputs needed from the confirm step besides UTR/txn/proof.
-      const context: PostingContext = {
-        reference_type: 'AGENT_INVOICE',   // ← same fix for the confirm path
+      const amountForeign = Number(payment.amount ?? 0);
+      const paymentCurrency = String(payment.currency_code || 'BIF').trim().toUpperCase();
+      const localCurrency = await this.resolveLocalCurrency(payment.company_key);
+      let paymentFxRate = payment.exchange_rate != null ? Number(payment.exchange_rate) : null;
+      if (paymentFxRate == null || paymentFxRate <= 0) {
+        paymentFxRate = await this.resolveFxRate(paymentCurrency, transactionDate, localCurrency);
+      }
+      if (paymentFxRate == null) {
+        const dateStr = transactionDate.toISOString().slice(0, 10);
+        throw new BadRequestException(`Exchange rate not found for ${paymentCurrency} on ${dateStr}.`);
+      }
+      const amountLocal = Math.round(amountForeign * paymentFxRate * 100) / 100;
 
+      const context: PostingContext = {
+        reference_type: 'AGENT_INVOICE',
         reference_id: payment.id,
         reference_no: payment.invoice_number,
         invoice_number: payment.invoice_number,
@@ -453,15 +511,18 @@ export class AgentPaymentService {
         supplier_id: payment.agent_key,
         agent_key: payment.agent_key,
         company_key: payment.company_key ? String(payment.company_key) : undefined,
-        amount: Number(payment.amount ?? 0),
-        total_amount: Number(payment.amount ?? 0),
-        net_amount: Number(payment.amount ?? 0),
+        company_id: Number(payment.company_key) || 1,
+        amount: amountLocal,
+        total_amount: amountLocal,
+        net_amount: amountLocal,
         debit_account_id: payment.ledger_account_id,
         bank_id: payment.bank_id ?? undefined,
         payment_mode: payment.payment_mode,
         fiscal_period_id: fiscalPeriodId,
-        currency: payment.currency_code,
-        exchange_rate: Number(payment.exchange_rate ?? 1),
+        currency: localCurrency,
+        exchange_rate: paymentFxRate,
+        foreign_currency: paymentCurrency !== localCurrency ? paymentCurrency : undefined,
+        foreign_amount: paymentCurrency !== localCurrency ? amountForeign : undefined,
         narration: dto.remarks || payment.narration || `Agent Payment - UTR ${dto.utr_no}`,
         created_by: userId,
       } as PostingContext;
@@ -479,7 +540,12 @@ export class AgentPaymentService {
       journalEntryId = result.journalEntryId;
       voucherNumber = result.voucherNumber ?? payment.voucher_number ?? '';
 
-      await this.agentPaymentRepository.finalizePosting(paymentId, journalEntryId, voucherNumber, queryRunner);
+      await this.agentPaymentRepository.finalizePosting(
+        paymentId,
+        journalEntryId,
+        voucherNumber,
+        queryRunner,
+      );
 
       await this.agentPaymentRepository.updateConfirmedPayment(
         {
@@ -490,6 +556,9 @@ export class AgentPaymentService {
           proofPath: proofRelativePath,
           remarks: dto.remarks ?? '',
           userId,
+          localCurrency,
+          localAmount: amountLocal,
+          exchangeRate: paymentFxRate,
         },
         queryRunner,
       );
@@ -638,6 +707,48 @@ export class AgentPaymentService {
   }
 
   /**
+   * Resolve bank-slip template without hardcoding a UID.
+   * 1) Assigned template for bank_id (if present)
+  * 2) Else first configured template from bank_slip_templates
+   *
+   * bankId is nullable: domestic payments never carry a bank_id (mirroring
+   * Python, where generate_bank_slip() always hardcoded bank_template='bcb'
+   * regardless of any bank assignment). When null, we skip the
+   * template-assignment lookup entirely and fall back to the first active
+   * template — no hardcoded 'BCB' UID — so template selection stays
+   * data-driven rather than tied to one bank's code.
+   */
+  private async resolveBankSlipTemplateUid(bankId: number | null): Promise<string> {
+    if (bankId != null) {
+      const assigned = await this.bankSlipTemplateRepository.findAssignedTemplate(bankId);
+      if (assigned?.template_uid) {
+        return String(assigned.template_uid);
+      }
+    }
+
+    // Fallback: first configured template (no hardcoded BCB / default UID)
+    const rows = await this.dataSource.query(
+      `
+      SELECT template_uid
+      FROM bank_slip_templates
+      ORDER BY id ASC
+      LIMIT 1
+      `,
+    );
+
+    const uid = rows?.[0]?.template_uid;
+    if (!uid) {
+      throw new BadRequestException(
+        bankId != null
+          ? `No bank slip template assigned for bank_id=${bankId}, and no template is configured.`
+          : 'No bank slip template configured. Assign a template to a bank or add one to bank_slip_templates.',
+      );
+    }
+
+    return String(uid);
+  }
+
+  /**
    * Builds the bank slip for an Agent Payment using the same generic
    * primitives BankSlipGeneratorService uses internally (BankSlipFactory +
    * PdfService + BankSlipTemplateRepository). BankSlipGeneratorService itself
@@ -647,9 +758,9 @@ export class AgentPaymentService {
    * bankId is nullable: domestic payments never carry a bank_id (mirroring
    * Python, where generate_bank_slip() always hardcoded bank_template='bcb'
    * regardless of any bank assignment). When null, we skip the
-   * template-assignment lookup and company-bank lookup — both of which
-   * require a real bank_id — and fall back to the default template with
-   * placeholder sender details, exactly as Python did.
+   * company-bank lookup — which requires a real bank_id — and fall back to
+   * placeholder sender details, exactly as Python did; the template itself
+   * still comes from resolveBankSlipTemplateUid()'s dynamic default.
    */
   private async generateAgentBankSlip(
     paymentId: number,
@@ -657,23 +768,20 @@ export class AgentPaymentService {
     invoice: { invoice_number?: string },
     amount: number,
   ): Promise<string> {
-    let templateUid = DEFAULT_BANK_SLIP_TEMPLATE_UID;
-    let companyBank: any = null;
+    const templateUid = await this.resolveBankSlipTemplateUid(bankId);
+    const template = this.bankSlipFactory.getTemplate(templateUid);
 
+    let companyBank: any = null;
     if (bankId != null) {
-      const templateRecord = await this.bankSlipTemplateRepository.findAssignedTemplate(bankId);
-      if (templateRecord) {
-        templateUid = templateRecord.template_uid;
-      }
       companyBank = await this.agentPaymentRepository.findCompanyBankAccount(bankId);
     }
-
-    const template = this.bankSlipFactory.getTemplate(templateUid);
 
     const paymentRow = await this.agentPaymentRepository.findPaymentById(paymentId);
     const agentDetails = await this.agentPaymentRepository.findAgentBankDetails(
       paymentRow.agent_key,
     );
+
+    const currency = paymentRow?.currency_code || 'BIF';
 
     const slipData: SlipData = {
       beneficiary_name: agentDetails?.name ?? 'N/A',
@@ -682,8 +790,8 @@ export class AgentPaymentService {
       swift_bic: agentDetails?.swift_code ?? '',
       account_iban: agentDetails?.iban_code || agentDetails?.account_number || '',
       amount_figures: amount.toFixed(2),
-      amount_letters: numberToWords(amount, 'BIF'),
-      currency: 'BIF',
+      amount_letters: numberToWords(amount, currency),
+      currency,
       sender_name: companyBank?.company_name ?? 'ALCHEM LTD',
       sender_address: companyBank?.company_address ?? '',
       sender_account: companyBank?.account_number ?? '',
@@ -706,5 +814,83 @@ export class AgentPaymentService {
     const relativePath = path.join('agent-bank-slips', fileName);
     await this.agentPaymentRepository.saveBankSlip(paymentId, relativePath);
     return relativePath;
+  }
+
+  private async resolveLocalCurrency(companyKey?: number | string | null): Promise<string> {
+    try {
+      // Prefer your existing ApSyncRepository / CompanyService if injected
+      const rows = await this.dataSource.query(
+        `SELECT default_currency FROM company_fiscal_settings ORDER BY id ASC LIMIT 1`,
+      );
+      // Or company profile — adapt to whatever you already use in AP
+      const code = rows?.[0]?.default_currency;
+      if (code && String(code).trim()) return String(code).trim().toUpperCase();
+    } catch {
+      /* fall through */
+    }
+    return 'BIF';
+  }
+
+  private async resolveFxRate(
+    currencyCode: string,
+    rateDate: Date,
+    localCurrency: string,
+    companyKey?: number,
+  ): Promise<number | null> {
+    const code = (currencyCode || localCurrency).toUpperCase();
+    if (code === localCurrency.toUpperCase()) return 1;
+
+    const dateStr =
+      rateDate instanceof Date
+        ? rateDate.toISOString().slice(0, 10)
+        : String(rateDate).substring(0, 10);
+
+    const userDb =
+      process.env.USER_DB_NAME?.trim() ||
+      process.env.USER_SERVICE_DB_NAME?.trim() ||
+      'alchem_user_service';
+    const exact = await this.inventoryDataSource.query(
+      `
+      SELECT COALESCE(f.market_rate, f.forex_rate_avg) AS exchange_rate
+      FROM forex_rate_master f
+      INNER JOIN \`${userDb}\`.currency_master cm
+        ON cm.currency_key = f.currency_key
+       AND CAST(IFNULL(cm.delete_flag, 0) AS UNSIGNED) = 0
+      WHERE UPPER(TRIM(cm.currency_code)) = ?
+        AND DATE(f.forex_rate_date) = DATE(?)
+        AND IFNULL(f.is_delete, 0) = 0
+        AND IFNULL(f.active_status, 1) = 1
+      ORDER BY f.forex_rate_key DESC
+      LIMIT 1
+      `,
+      [code, dateStr],
+    );
+
+    if (exact?.length && Number(exact[0].exchange_rate) > 0) {
+      return Number(exact[0].exchange_rate);
+    }
+
+    const fallback = await this.inventoryDataSource.query(
+      `
+      SELECT COALESCE(f.market_rate, f.forex_rate_avg) AS exchange_rate
+      FROM forex_rate_master f
+      INNER JOIN \`${userDb}\`.currency_master cm
+        ON cm.currency_key = f.currency_key
+       AND CAST(IFNULL(cm.delete_flag, 0) AS UNSIGNED) = 0
+      WHERE UPPER(TRIM(cm.currency_code)) = ?
+        AND DATE(f.forex_rate_date) <= DATE(?)
+        AND IFNULL(f.is_delete, 0) = 0
+        AND IFNULL(f.active_status, 1) = 1
+      ORDER BY f.forex_rate_date DESC, f.forex_rate_key DESC
+      LIMIT 1
+      `,
+      [code, dateStr],
+    );
+
+    if (fallback?.length && Number(fallback[0].exchange_rate) > 0) {
+      return Number(fallback[0].exchange_rate);
+    }
+
+    return null;
   }
 }

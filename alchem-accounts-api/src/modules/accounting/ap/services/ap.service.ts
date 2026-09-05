@@ -38,6 +38,8 @@ export interface SupplierPaymentResponse {
   /** FX rate used to convert `foreign_amount` (invoice currency) into
    *  `local_amount` (company local currency). Null when unresolved. */
   exchange_rate: number | null;
+  payment_fx_rate?: number | null;
+  invoice_fx_rate?: number | null;
   /** Company's local/base currency (e.g. BIF). */
   local_currency: string;
   /** `foreign_amount` converted to `local_currency` using `exchange_rate`.
@@ -170,6 +172,16 @@ export class ApService {
     return 'BIF';
   }
 
+  /**
+ * Drop-in replacement for ApService.getSupplierPayments()
+ *
+ * FX priority:
+ *   1. ap_payments.currency / payment_fx_rate / local_currency / local_amount
+ *      (locked at voucher create)
+ *   2. ap_invoice_state.payment_fx_rate
+ *   3. ap_invoice_state.invoice_fx_rate / exchange_rate
+ */
+
   async getSupplierPayments(fiscalPeriodId?: number): Promise<SupplierPaymentResponse[]> {
     this.logger.log('Loading supplier payments...');
 
@@ -209,9 +221,8 @@ export class ApService {
         ),
       );
 
-      // ── Invoice currency + FX rate: ap_payments has no currency/rate
-      // columns of its own — the authoritative source is ap_invoice_state,
-      // keyed by source_invoice_id = payment.source_payment_waiting_id. ──
+      // ap_invoice_state used as fallback when payment row has no FX snapshot
+      // (legacy rows before currency/payment_fx_rate columns existed).
       const waitingIds = Array.from(
         new Set(
           payments
@@ -291,18 +302,24 @@ export class ApService {
       }
 
       const result: SupplierPaymentResponse[] = payments.map((payment) => {
-        const invoiceNumber = payment.invoice_number || `PV-${String(payment.id).padStart(6, '0')}`;
-        const supplierName = payment.supplier_key != null
-          ? supplierMap.get(payment.supplier_key)?.name ?? 'Unknown Supplier'
-          : 'Unknown Supplier';
-        const supplierCategoryRaw = payment.supplier_key != null
-          ? supplierMap.get(payment.supplier_key)?.category
-          : undefined;
+        const invoiceNumber =
+          payment.invoice_number || `PV-${String(payment.id).padStart(6, '0')}`;
+        const supplierName =
+          payment.supplier_key != null
+            ? supplierMap.get(payment.supplier_key)?.name ?? 'Unknown Supplier'
+            : 'Unknown Supplier';
+        const supplierCategoryRaw =
+          payment.supplier_key != null
+            ? supplierMap.get(payment.supplier_key)?.category
+            : undefined;
 
-        const supplierCategory = supplierCategoryRaw &&
-          ['INTERNATIONAL', 'FOREIGN', 'IMPORT'].includes(String(supplierCategoryRaw).toUpperCase())
-          ? 'INTERNATIONAL'
-          : 'DOMESTIC';
+        const supplierCategory =
+          supplierCategoryRaw &&
+          ['INTERNATIONAL', 'FOREIGN', 'IMPORT'].includes(
+            String(supplierCategoryRaw).toUpperCase(),
+          )
+            ? 'INTERNATIONAL'
+            : 'DOMESTIC';
 
         let accountDisplay = '—';
         if (payment.ledger_account_id != null && ledgerMap.has(payment.ledger_account_id)) {
@@ -311,50 +328,104 @@ export class ApService {
           accountDisplay = bankMap.get(payment.bank_id)!;
         }
 
-        // ── FX resolution ──
         const invoiceState =
           payment.source_payment_waiting_id != null
             ? invoiceStateMap.get(payment.source_payment_waiting_id)
             : undefined;
 
-        const foreignAmount = Number(payment.amount_need_to_pay ?? 0);
+        const foreignAmount = Number(
+          payment.amount_need_to_pay ?? payment.total_amount ?? 0,
+        );
 
-        const invoiceCurrency = (invoiceState?.currency_code || localCurrency)
+        // ── FX: prefer snapshot locked on ap_payments at voucher create ──
+        const paymentAny = payment as any;
+
+        const paymentCurrency = (
+          paymentAny.currency ||
+          invoiceState?.currency_code ||
+          localCurrency
+        )
           .toString()
           .trim()
           .toUpperCase();
 
-        const fxRate =
-          invoiceCurrency === localCurrency
-            ? 1
-            : invoiceState?.invoice_fx_rate != null
-              ? Number(invoiceState.invoice_fx_rate)
-              : invoiceState?.exchange_rate != null
-                ? Number(invoiceState.exchange_rate)
-                : null;
+        const paymentLocalCurrency = (
+          paymentAny.local_currency || localCurrency
+        )
+          .toString()
+          .trim()
+          .toUpperCase();
+
+        let fxRate: number | null = null;
+        if (paymentCurrency === paymentLocalCurrency) {
+          fxRate = 1;
+        } else if (paymentAny.payment_fx_rate != null && Number(paymentAny.payment_fx_rate) > 0) {
+          fxRate = Number(paymentAny.payment_fx_rate);
+        } else if (
+          invoiceState?.payment_fx_rate != null &&
+          Number(invoiceState.payment_fx_rate) > 0
+        ) {
+          fxRate = Number(invoiceState.payment_fx_rate);
+        } else if (
+          invoiceState?.invoice_fx_rate != null &&
+          Number(invoiceState.invoice_fx_rate) > 0
+        ) {
+          fxRate = Number(invoiceState.invoice_fx_rate);
+        } else if (
+          invoiceState?.exchange_rate != null &&
+          Number(invoiceState.exchange_rate) > 0
+        ) {
+          fxRate = Number(invoiceState.exchange_rate);
+        }
 
         const localAmount =
-          fxRate != null ? Math.round(foreignAmount * fxRate * 100) / 100 : null;
+          paymentAny.local_amount != null && Number(paymentAny.local_amount) > 0
+            ? Number(paymentAny.local_amount)
+            : fxRate != null
+              ? Math.round(foreignAmount * fxRate * 100) / 100
+              : null;
+
+        const invoiceFxRate =
+          invoiceState?.invoice_fx_rate != null
+            ? Number(invoiceState.invoice_fx_rate)
+            : invoiceState?.exchange_rate != null
+              ? Number(invoiceState.exchange_rate)
+              : null;
+
+        // Prefer created_at; fall back to updated_at / invoice_date when null
+        const dateValue =
+          payment.created_at ??
+          paymentAny.updated_at ??
+          payment.invoice_date ??
+          null;
 
         return {
           id: payment.id,
           ref: invoiceNumber,
-          date: payment.created_at ? payment.created_at.toISOString() : null,
+          date: dateValue ? new Date(dateValue).toISOString() : null,
           supplier_name: supplierName,
           bank_name: accountDisplay,
           payment_mode: payment.payment_mode || '—',
           amount: foreignAmount,
-          currency: invoiceCurrency,
+          currency: paymentCurrency,
           foreign_amount: foreignAmount,
           exchange_rate: fxRate,
-          local_currency: localCurrency,
+          payment_fx_rate: fxRate,
+          invoice_fx_rate: invoiceFxRate,
+          local_currency: paymentLocalCurrency,
           local_amount: localAmount,
           invoices_count: 1,
-          status: payment.payment_status ? payment.payment_status.toLowerCase() : 'unknown',
+          status: payment.payment_status
+            ? payment.payment_status.toLowerCase()
+            : 'unknown',
           payment_status: payment.payment_status,
-          created_at: payment.created_at ? payment.created_at.toISOString() : null,
-          hasSlip: payment.payment_status === 'BANK_SLIP_CREATED' && Boolean(payment.slip_path),
-          slipUrl: payment.slip_path ? `/api/v1/ap/payments/${payment.id}/slip` : null,
+          created_at: dateValue ? new Date(dateValue).toISOString() : null,
+          hasSlip:
+            payment.payment_status === 'BANK_SLIP_CREATED' &&
+            Boolean(payment.slip_path),
+          slipUrl: payment.slip_path
+            ? `/api/v1/ap/payments/${payment.id}/slip`
+            : null,
           slip_path: Boolean(payment.slip_path),
           supplier_category: supplierCategory,
           ledger_account_id: payment.ledger_account_id ?? null,
@@ -368,6 +439,7 @@ export class ApService {
       throw new InternalServerErrorException('Failed to load supplier payments');
     }
   }
+
 
   async getSuppliers(): Promise<SupplierResponse[]> {
     const currencyMap: Record<string, string> = {};
@@ -627,10 +699,12 @@ export class ApService {
     }
   }
 
+/**
+ * Drop-in for ApService.getSupplierPaymentDetails(paymentId)
+ * Prefers FX snapshot on ap_payments; returns bank + FX for the detail popup.
+ */
   async getSupplierPaymentDetails(paymentId: number): Promise<any> {
-    this.logger.log(
-      `[GET PAYMENT DETAILS] Payment ID : ${paymentId}`,
-    );
+    this.logger.log(`[GET PAYMENT DETAILS] Payment ID : ${paymentId}`);
 
     const payment = await this.apPaymentRepository.findById(paymentId);
 
@@ -643,26 +717,19 @@ export class ApService {
       SELECT
           pw.*,
           sm.supplier_name
-
       FROM payment_waiting_list pw
-
       LEFT JOIN supplier_master sm
           ON pw.supplier_key = sm.supplier_key
-
       WHERE pw.payment_waiting_id = ?
-
       LIMIT 1
       `,
       [payment.source_payment_waiting_id],
     );
 
-    const waiting =
-      waitingRows.length > 0 ? waitingRows[0] : null;
+    const waiting = waitingRows.length > 0 ? waitingRows[0] : null;
 
     const ledger = payment.ledger_account_id
-      ? await this.coaRepository.findOne(
-          payment.ledger_account_id,
-        )
+      ? await this.coaRepository.findOne(payment.ledger_account_id)
       : null;
 
     const invoiceState = payment.source_payment_waiting_id
@@ -671,42 +738,82 @@ export class ApService {
         })
       : null;
 
-    const localCurrency = await this.resolveLocalCurrency();
-    const invoiceCurrency = (invoiceState?.currency_code || localCurrency)
+    const localCurrencyDefault = await this.resolveLocalCurrency();
+    const paymentAny = payment as any;
+
+    // Prefer FX locked on ap_payments at voucher create
+    const paymentCurrency = (
+      paymentAny.currency ||
+      invoiceState?.currency_code ||
+      localCurrencyDefault
+    )
       .toString()
       .trim()
       .toUpperCase();
-    const fxRate =
-      invoiceCurrency === localCurrency
-        ? 1
-        : invoiceState?.invoice_fx_rate != null
-          ? Number(invoiceState.invoice_fx_rate)
-          : invoiceState?.exchange_rate != null
-            ? Number(invoiceState.exchange_rate)
-            : null;
-    const foreignAmount = Number(payment.amount_need_to_pay ?? 0);
-    const localAmount = fxRate != null ? Math.round(foreignAmount * fxRate * 100) / 100 : null;
+
+    const localCurrency = (
+      paymentAny.local_currency || localCurrencyDefault
+    )
+      .toString()
+      .trim()
+      .toUpperCase();
+
+    let fxRate: number | null = null;
+    if (paymentCurrency === localCurrency) {
+      fxRate = 1;
+    } else if (paymentAny.payment_fx_rate != null && Number(paymentAny.payment_fx_rate) > 0) {
+      fxRate = Number(paymentAny.payment_fx_rate);
+    } else if (invoiceState?.payment_fx_rate != null && Number(invoiceState.payment_fx_rate) > 0) {
+      fxRate = Number(invoiceState.payment_fx_rate);
+    } else if (invoiceState?.invoice_fx_rate != null && Number(invoiceState.invoice_fx_rate) > 0) {
+      fxRate = Number(invoiceState.invoice_fx_rate);
+    } else if (invoiceState?.exchange_rate != null && Number(invoiceState.exchange_rate) > 0) {
+      fxRate = Number(invoiceState.exchange_rate);
+    }
+
+    const foreignAmount = Number(payment.amount_need_to_pay ?? payment.total_amount ?? 0);
+    const foreignTotal = Number(payment.total_amount ?? foreignAmount);
+
+    const localAmount =
+      paymentAny.local_amount != null && Number(paymentAny.local_amount) > 0
+        ? Number(paymentAny.local_amount)
+        : fxRate != null
+          ? Math.round(foreignAmount * fxRate * 100) / 100
+          : null;
+
+    const invoiceFxRate =
+      invoiceState?.invoice_fx_rate != null
+        ? Number(invoiceState.invoice_fx_rate)
+        : invoiceState?.exchange_rate != null
+          ? Number(invoiceState.exchange_rate)
+          : null;
+
+    const dateValue =
+      payment.created_at ?? paymentAny.updated_at ?? payment.invoice_date ?? null;
 
     return {
       paymentId: payment.id,
       voucherNumber: payment.receipt_no,
       paymentStatus: payment.payment_status,
       paymentMode: payment.payment_mode,
-      paymentDate: payment.created_at,
+      paymentDate: dateValue,
       invoiceNumber: payment.invoice_number,
       invoiceDate: payment.invoice_date,
 
       supplierKey: waiting?.supplier_key ?? payment.supplier_key,
       supplierName: waiting?.supplier_name ?? null,
 
-      amount: payment.amount_need_to_pay,
-      totalAmount: payment.total_amount,
+      amount: foreignAmount,
+      totalAmount: foreignTotal,
       partialPaidAmount: payment.partial_paid_amount,
       creditAmount: payment.credit_amount,
 
-      currency: invoiceCurrency,
+      // FX
+      currency: paymentCurrency,
       foreignAmount,
       exchangeRate: fxRate,
+      paymentFxRate: fxRate,
+      invoiceFxRate,
       localCurrency,
       localAmount,
 
@@ -734,27 +841,34 @@ export class ApService {
         licenseNumber: waiting?.license_number,
         orderFor: waiting?.order_for,
         currencyKey: waiting?.currency_key,
+        taxAmount: waiting?.tax_amount != null ? Number(waiting.tax_amount) : 0,
+        remark: waiting?.remark ?? payment.remark ?? null,
       },
 
       documents: {
-        hasSlip: payment.payment_status === 'BANK_SLIP_CREATED' && Boolean(payment.slip_path),
-        slipUrl: payment.slip_path ? `/api/v1/ap/payments/${payment.id}/slip` : null,
+        hasSlip:
+          payment.payment_status === 'BANK_SLIP_CREATED' &&
+          Boolean(payment.slip_path),
+        slipUrl: payment.slip_path
+          ? `/api/v1/ap/payments/${payment.id}/slip`
+          : null,
       },
 
-      createdAt: payment.created_at,
+      createdAt: dateValue,
       confirmedAt: payment.confirmed_at,
+      remark: payment.remark ?? waiting?.remark ?? null,
     };
   }
 
   async generateBankSlip(paymentId: number, currentUser: any) {
     const result = await this.bankSlipService.generateSlip(paymentId, currentUser);
-    await this.syncDownstreamTablesAfterSlip(paymentId);
+    await this.syncDownstreamTablesAfterSlip(paymentId, currentUser);
     return result;
   }
 
   async regenerateBankSlip(paymentId: number, currentUser: any) {
     const result = await this.bankSlipService.regenerateSlip(paymentId, currentUser);
-    await this.syncDownstreamTablesAfterSlip(paymentId);
+    await this.syncDownstreamTablesAfterSlip(paymentId, currentUser); // was missing currentUser
     return result;
   }
 
@@ -784,7 +898,10 @@ export class ApService {
    * After a bank slip is successfully generated, keep the source
    * payment_waiting_list (and optionally commercial_invoice) in sync.
    */
-  private async syncDownstreamTablesAfterSlip(paymentId: number): Promise<void> {
+  private async syncDownstreamTablesAfterSlip(
+    paymentId: number,
+    currentUser?: any,
+  ): Promise<void> {
     const payment = await this.apPaymentRepository.findById(paymentId);
     if (!payment?.source_payment_waiting_id) {
       this.logger.warn(
@@ -802,6 +919,22 @@ export class ApService {
     await this.purchaseRepository.markBankSlipGeneratedOnCommercialInvoice(
       payment.invoice_number,
       payment.supplier_key,
+    );
+
+    // 3. audit trail — FX snapshot as of slip generation
+    await this.apAuditRepository.logAction(
+      payment.id,
+      'BANK_SLIP_GENERATED',
+      currentUser?.id ?? 0,
+      payment.payment_status ?? undefined,
+      'BANK_SLIP_CREATED',
+      {
+        invoice_currency: (payment as any).currency ?? null,
+        foreign_amount: payment.amount_need_to_pay ?? null,
+        fx_rate: (payment as any).payment_fx_rate ?? null,
+        local_currency: (payment as any).local_currency ?? null,
+        local_amount: (payment as any).local_amount ?? null,
+      },
     );
 
     this.logger.log(

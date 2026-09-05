@@ -132,15 +132,17 @@ const AgentInvoices: React.FC = () => {
 
   const openPaymentModal = (inv: AgentInvoice) => {
     setSelectedPaymentData({
-      payment_waiting_id: inv.payment_waiting_id,
-      invoice_number: inv.invoice_number,
-      supplier_name: inv.agent_name || inv.supplier_name || 'Unknown Agent',
-      supplier_category: inv.transaction_type?.toUpperCase() === 'INTERNATIONAL' ? 'INTERNATIONAL' : 'DOMESTIC',
-      total_amount: inv.total_amount,
-      remaining_amount: inv.amount_need_to_pay,
-      currency: 'INR',
-      bank_key: (inv as any).bank_key ?? null,
-      bank_name: inv.bank_name ?? null,
+      ...inv,
+      remaining_amount: Number(inv.amount_need_to_pay ?? 0),
+      remaining_amount_local: inv.amount_need_to_pay_local,
+      currency_code: inv.currency_code,
+      local_currency: inv.local_currency,
+      invoice_fx_rate: inv.invoice_fx_rate,
+      fx_rate_missing: inv.fx_rate_missing,
+      supplier_category:
+        (inv.transaction_type ?? '').toLowerCase() === 'international'
+          ? 'INTERNATIONAL'
+          : 'LOCAL',
     });
     setPaymentModalOpen(true);
   };
@@ -200,14 +202,14 @@ const AgentInvoices: React.FC = () => {
         <Text className="font-mono text-blue-600 font-medium" style={{ fontSize: 12 }}>{val}</Text>
       ),
     },
-    {
-      title: 'Date',
-      dataIndex: 'invoice_date',
-      key: 'invoice_date',
-      align: 'center',
-      sorter: (a, b) => new Date(a.invoice_date ?? 0).getTime() - new Date(b.invoice_date ?? 0).getTime(),
-      render: (val) => <span style={{ fontSize: 12 }} className="text-slate-600">{formatDate(val)}</span>,
-    },
+    // {
+    //   title: 'Date',
+    //   dataIndex: 'invoice_date',
+    //   key: 'invoice_date',
+    //   align: 'center',
+    //   sorter: (a, b) => new Date(a.invoice_date ?? 0).getTime() - new Date(b.invoice_date ?? 0).getTime(),
+    //   render: (val) => <span style={{ fontSize: 12 }} className="text-slate-600">{formatDate(val)}</span>,
+    // },
     {
       title: 'Agent Name',
       dataIndex: 'agent_name',
@@ -225,6 +227,61 @@ const AgentInvoices: React.FC = () => {
       align: 'right',
       sorter: (a, b) => Number(a.total_amount ?? 0) - Number(b.total_amount ?? 0),
       render: (val) => <span className="font-mono text-slate-800" style={{ fontSize: 12 }}>{formatAmount(val)}</span>,
+    },
+    {
+      title: 'Currency',
+      dataIndex: 'currency_code',
+      key: 'currency_code',
+      align: 'center',
+      width: 80,
+      render: (val: string | null) => (
+        <span className="font-mono text-slate-700" style={{ fontSize: 12 }}>
+          {val || '—'}
+        </span>
+      ),
+    },
+    {
+      title: 'FX Rate',
+      dataIndex: 'invoice_fx_rate',
+      key: 'invoice_fx_rate',
+      align: 'right',
+      width: 100,
+      render: (val: number | null, record: any) => {
+        if (record.fx_rate_missing) {
+          return <Tag color="red" style={{ fontSize: 11 }}>Missing</Tag>;
+        }
+        if (val == null) return <span style={{ fontSize: 12 }}>—</span>;
+        if (Number(val) === 1) {
+          return <span style={{ fontSize: 12 }} className="text-slate-400">1.00</span>;
+        }
+        return (
+          <span className="font-mono text-slate-800" style={{ fontSize: 12 }}>
+            {Number(val).toLocaleString('en-US', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 6,
+            })}
+          </span>
+        );
+      },
+    },
+    {
+      title: 'Local Amt',
+      dataIndex: 'total_amount_local',
+      key: 'total_amount_local',
+      align: 'right',
+      render: (val: number | null, record: any) => {
+        if (val == null) return <span style={{ fontSize: 12 }}>—</span>;
+        const cur = record.local_currency || '';
+        return (
+          <span className="font-mono text-slate-800" style={{ fontSize: 12 }}>
+            {cur ? `${cur} ` : ''}
+            {Number(val).toLocaleString('en-US', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
+          </span>
+        );
+      },
     },
     {
       title: 'Outstanding',
@@ -292,13 +349,6 @@ const AgentInvoices: React.FC = () => {
           {val || ((record as any).bank_key ? `#${(record as any).bank_key}` : '—')}
         </span>
       ),
-    },
-    {
-      title: 'Remark',
-      dataIndex: 'remark',
-      key: 'remark',
-      ellipsis: true,
-      render: (val: string | null) => <span style={{ fontSize: 12 }} className="text-slate-500">{val || '—'}</span>,
     },
     {
       title: 'Actions',

@@ -277,12 +277,20 @@ export class SupplierPaymentService {
       }
 
       // === Audit Log ===
+      // fx snapshot as of voucher creation, then the query-runner manager.
       await this.apAuditRepository.logAction(
         payment.id,
         'PAYMENT_CREATED',
         currentUser?.id ?? 0,
         'READY_FOR_PAYMENT',
         'PAYMENT_CREATED',
+        {
+          invoice_currency: paymentCurrency,
+          foreign_amount: foreignAmount,
+          fx_rate: paymentFxRate,
+          local_currency: localCurrency,
+          local_amount: localAmount,
+        },
         queryRunner.manager,
       );
 
@@ -441,6 +449,23 @@ export class SupplierPaymentService {
 
       const rateForPosting = paymentFxRate ?? 1;
 
+      // ── FX amounts, computed once here — used by the ap_payments update
+      // below, the audit log, and the GL posting further down. Must be
+      // declared before completePayment() since local_amount needs it. ──
+      const foreignAmount =
+        payment.amount_need_to_pay != null
+          ? Number(payment.amount_need_to_pay)
+          : 0;
+      const foreignTotal =
+        payment.total_amount != null
+          ? Number(payment.total_amount)
+          : foreignAmount;
+
+      const amountForPosting =
+        Math.round(foreignAmount * rateForPosting * 100) / 100;
+      const totalAmountForPosting =
+        Math.round(foreignTotal * rateForPosting * 100) / 100;
+
       await this.apPaymentRepository.completePayment(
         paymentId,
         {
@@ -456,6 +481,7 @@ export class SupplierPaymentService {
           payment_fx_rate: rateForPosting,
           currency: paymentCurrency,
           local_currency: localCurrency,
+          local_amount: amountForPosting,
         } as any,
         queryRunner.manager,
       );
@@ -479,29 +505,26 @@ export class SupplierPaymentService {
         );
       }
 
+      // fx snapshot as of completion, then the query-runner manager.
       await this.apAuditRepository.logAction(
         paymentId,
         'PAYMENT_COMPLETED',
         currentUser?.id ?? 0,
         oldStatus,
         'PAID',
+        {
+          invoice_currency: paymentCurrency,
+          foreign_amount: foreignAmount,
+          fx_rate: rateForPosting,
+          local_currency: localCurrency,
+          local_amount: amountForPosting,
+        },
         queryRunner.manager,
       );
 
       // ── FX conversion (journal/GL in local currency) ──
-      const foreignAmount =
-        payment.amount_need_to_pay != null
-          ? Number(payment.amount_need_to_pay)
-          : 0;
-      const foreignTotal =
-        payment.total_amount != null
-          ? Number(payment.total_amount)
-          : foreignAmount;
-
-      const amountForPosting =
-        Math.round(foreignAmount * rateForPosting * 100) / 100;
-      const totalAmountForPosting =
-        Math.round(foreignTotal * rateForPosting * 100) / 100;
+      // foreignAmount / foreignTotal / amountForPosting / totalAmountForPosting
+      // already computed above.
 
       const referenceNoForPosting =
         payment.receipt_no?.trim() || `AP-${payment.id}`;
@@ -530,8 +553,8 @@ export class SupplierPaymentService {
         company_id: companyIdForPosting,
         amount: amountForPosting,
         total_amount: totalAmountForPosting,
-        foreign_amount: foreignAmount,
-        foreign_currency: paymentCurrency,
+        foreign_currency: paymentCurrency !== localCurrency.toUpperCase() ? paymentCurrency : undefined,
+        foreign_amount: paymentCurrency !== localCurrency.toUpperCase() ? foreignAmount : undefined,
         exchange_rate: rateForPosting === 1 ? undefined : rateForPosting,
         payment_mode: payment.payment_mode ?? 'BANK',
         bank_id: payment.bank_id ?? undefined,

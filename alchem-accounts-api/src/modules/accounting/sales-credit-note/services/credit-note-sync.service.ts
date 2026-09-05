@@ -119,8 +119,6 @@ export class CreditNoteSyncService {
       note.sales_invoice_id != null ? Number(note.sales_invoice_id) : null,
     );
 
-    // ── Build suggested lines purely from the source invoice voucher ──────────
-    // Reverse each invoice line proportionally. No hardcoded account codes.
     const accountingPreview: Array<{
       entry_type: 'DEBIT' | 'CREDIT';
       account: string;
@@ -132,90 +130,205 @@ export class CreditNoteSyncService {
 
     const invoiceLines = invoiceVoucher?.lines ?? [];
 
-    if (invoiceLines.length > 0) {
-      // Base for ratio = total of the larger side of the invoice voucher
-      const invDebit = invoiceLines.reduce((s, l) => s + Number(l.debit || 0), 0);
-      const invCredit = invoiceLines.reduce((s, l) => s + Number(l.credit || 0), 0);
-      const invoiceBase = Math.max(invDebit, invCredit);
+    // ── Resolve which real invoice-voucher line is which ROLE — by matching
+    // its amount against the INVOICE's own header figures (sales_head), never
+    // by reading account_name / account_code text. This is unaffected by
+    // renaming or recoding any account in the COA.
+    type InvLine = (typeof invoiceLines)[number];
+    const usedIndexes = new Set<number>();
+    const TOL = 0.01;
 
-      // Prefer scaling by revenue side of the credit note when available
-      const ratio =
-        invoiceBase > 0
-          ? Math.min(1, (revenueAmount > 0 ? revenueAmount : finalAmount) / invoiceBase)
-          : 0;
-
-      for (const line of invoiceLines) {
-        const lineDebit = Number(line.debit || 0);
-        const lineCredit = Number(line.credit || 0);
-        const lineAmount = lineDebit > 0 ? lineDebit : lineCredit;
-        if (lineAmount <= 0) continue;
-
-        const scaled = Number((lineAmount * ratio).toFixed(2));
-        if (scaled < 0.005) continue;
-
-        // Reverse: invoice Debit → credit note Credit, and vice versa
-        const entry_type: 'DEBIT' | 'CREDIT' = lineDebit > 0 ? 'CREDIT' : 'DEBIT';
-
-        accountingPreview.push({
-          entry_type,
-          account: line.account_code
-            ? `${line.account_code} - ${line.account_name ?? ''}`.trim()
-            : line.account_name ?? 'Unknown account',
-          account_code: line.account_code ?? null,
-          account_id: line.account_id ?? null,
-          amount: scaled,
-          description:
-            line.description
-              ? `Reverse: ${line.description}`
-              : `Reverse invoice line (${line.account_code ?? line.account_name ?? 'N/A'})`,
-        });
+    const findLineIndex = (target: number, direction: 'DEBIT' | 'CREDIT'): number => {
+      if (target <= 0) return -1;
+      for (let i = 0; i < invoiceLines.length; i++) {
+        if (usedIndexes.has(i)) continue;
+        const l = invoiceLines[i];
+        const debit = Number(l.debit || 0);
+        const credit = Number(l.credit || 0);
+        if (direction === 'DEBIT' && !(debit > 0 && Math.abs(debit - target) < TOL)) continue;
+        if (direction === 'CREDIT' && !(credit > 0 && Math.abs(credit - target) < TOL)) continue;
+        return i;
       }
-    } else {
-      // Fallback when there is no invoice voucher: minimal AR + Sales suggestion
-      // (still no hard-coded codes — only display labels; user must pick accounts)
+      return -1;
+    };
+
+    let customerOrCashLine: InvLine | null = null;
+    let discountLine: InvLine | null = null;
+    let salesLine: InvLine | null = null;
+    let taxLine: InvLine | null = null;
+    let cogsLine: InvLine | null = null;
+    let stockLine: InvLine | null = null;
+
+    let invRevenue = 0;
+    let invoiceCogsAmount = 0;
+
+    if (note.sales_invoice_id) {
+      const invoiceId = Number(note.sales_invoice_id);
+      const [invoiceDetails, invoiceDiscount] = await Promise.all([
+        this.salesRepository.getInvoiceDetails(invoiceId),
+        this.salesRepository.getInvoiceDiscount(invoiceId),
+      ]);
+
+      if (invoiceDetails) {
+        const invCashOrCustomer = Number(invoiceDetails.total_amount ?? 0); // final_total
+        const invTax = Number(invoiceDetails.tax_amount ?? 0);
+        const invDiscount = Number(invoiceDiscount ?? 0);
+        invRevenue = invCashOrCustomer + invDiscount;
+
+        const cashIdx = findLineIndex(invCashOrCustomer, 'DEBIT');
+        if (cashIdx >= 0) {
+          customerOrCashLine = invoiceLines[cashIdx];
+          usedIndexes.add(cashIdx);
+        }
+
+        if (invDiscount > 0) {
+          const discIdx = findLineIndex(invDiscount, 'DEBIT');
+          if (discIdx >= 0) {
+            discountLine = invoiceLines[discIdx];
+            usedIndexes.add(discIdx);
+          }
+        }
+
+        const salesIdx = findLineIndex(invRevenue, 'CREDIT');
+        if (salesIdx >= 0) {
+          salesLine = invoiceLines[salesIdx];
+          usedIndexes.add(salesIdx);
+        }
+
+        if (invTax > 0) {
+          let taxIdx = findLineIndex(invTax, 'CREDIT');
+          if (taxIdx < 0) taxIdx = findLineIndex(invTax, 'DEBIT');
+          if (taxIdx >= 0) {
+            taxLine = invoiceLines[taxIdx];
+            usedIndexes.add(taxIdx);
+          }
+        }
+      }
+
+      // ── Identify COGS ↔ Stock-in-Hand pair from remaining unused lines ──
+      // We never look at account names/codes. We only look for a balanced
+      // DEBIT/CREDIT pair that was not already claimed by the revenue-side
+      // matching above. This is the classic perpetual-inventory movement.
+      for (let i = 0; i < invoiceLines.length; i++) {
+        if (usedIndexes.has(i)) continue;
+        const a = invoiceLines[i];
+        const aDebit = Number(a.debit || 0);
+        const aCredit = Number(a.credit || 0);
+
+        for (let j = i + 1; j < invoiceLines.length; j++) {
+          if (usedIndexes.has(j)) continue;
+          const b = invoiceLines[j];
+          const bDebit = Number(b.debit || 0);
+          const bCredit = Number(b.credit || 0);
+
+          // Case 1: a is Debit X, b is Credit X  →  a = COGS, b = Stock
+          if (aDebit > 0 && Math.abs(aDebit - bCredit) < TOL) {
+            cogsLine = a;
+            stockLine = b;
+            invoiceCogsAmount = aDebit;
+            usedIndexes.add(i);
+            usedIndexes.add(j);
+            break;
+          }
+
+          // Case 2: a is Credit X, b is Debit X  →  a = Stock, b = COGS
+          if (aCredit > 0 && Math.abs(aCredit - bDebit) < TOL) {
+            stockLine = a;
+            cogsLine = b;
+            invoiceCogsAmount = aCredit;
+            usedIndexes.add(i);
+            usedIndexes.add(j);
+            break;
+          }
+        }
+        if (cogsLine) break;
+      }
+    }
+
+    const labelFor = (line: InvLine | null, fallback: string): string =>
+      line
+        ? `${line.account_code ?? ''} - ${line.account_name ?? ''}`.replace(/^ - | - $/g, '').trim() ||
+          fallback
+        : fallback;
+
+    // 1. CREDIT — amount returned to customer (post-discount, incl. tax)
+    accountingPreview.push({
+      entry_type: 'CREDIT',
+      account: labelFor(
+        customerOrCashLine,
+        note.client_name ? `Customer – ${note.client_name}` : 'Customer / Accounts Receivable',
+      ),
+      account_code: customerOrCashLine?.account_code ?? null,
+      account_id: customerOrCashLine?.account_id ?? null,
+      amount: finalAmount,
+      description: note.client_name
+        ? `Reduces amount owed by ${note.client_name}`
+        : 'Reduces amount owed by customer',
+    });
+
+    // 2. CREDIT — discount reversal, only if a discount was actually applied
+    if (discount > 0) {
       accountingPreview.push({
         entry_type: 'CREDIT',
-        account: note.client_name
-          ? `Customer – ${note.client_name}`
-          : 'Customer / Accounts Receivable',
-        account_code: null,
-        account_id: null,
-        amount: finalAmount,
-        description: note.client_name
-          ? `Reduces amount owed by ${note.client_name}`
-          : 'Reduces amount owed by customer',
+        account: labelFor(discountLine, 'Discount Allowed'),
+        account_code: discountLine?.account_code ?? null,
+        account_id: discountLine?.account_id ?? null,
+        amount: discount,
+        description: 'Reverse Discount Allowed',
       });
+    }
 
-      if (discount > 0) {
-        accountingPreview.push({
-          entry_type: 'CREDIT',
-          account: 'Discount Allowed',
-          account_code: null,
-          account_id: null,
-          amount: discount,
-          description: 'Reverse Discount Allowed',
-        });
-      }
+    // 3. DEBIT — gross sales value being reversed
+    accountingPreview.push({
+      entry_type: 'DEBIT',
+      account: labelFor(salesLine, 'Sales Account'),
+      account_code: salesLine?.account_code ?? null,
+      account_id: salesLine?.account_id ?? null,
+      amount: revenueAmount,
+      description: `Reverse sales on invoice ${note.sales_invoice_no ?? note.sales_invoice_id ?? 'N/A'}`,
+    });
 
-      if (taxAmount > 0) {
-        accountingPreview.push({
-          entry_type: 'DEBIT',
-          account: 'Output Tax',
-          account_code: null,
-          account_id: null,
-          amount: taxAmount,
-          description: 'Reverse Output Tax',
-        });
-      }
-
+    // 4. DEBIT — tax reversal, only if tax was actually applied
+    if (taxAmount > 0) {
       accountingPreview.push({
         entry_type: 'DEBIT',
-        account: 'Sales Account',
-        account_code: null,
-        account_id: null,
-        amount: revenueAmount,
-        description: `Reverse sales on invoice ${note.sales_invoice_no ?? note.sales_invoice_id ?? 'N/A'}`,
+        account: labelFor(taxLine, 'Output Tax'),
+        account_code: taxLine?.account_code ?? null,
+        account_id: taxLine?.account_id ?? null,
+        amount: taxAmount,
+        description: 'Reverse Output Tax',
       });
+    }
+
+    // 5 & 6. Reverse inventory movement (perpetual system)
+    // Only when we successfully identified a COGS ↔ Stock pair on the
+    // original invoice voucher. Amount is scaled by the same revenue ratio
+    // used for the sales reversal so partial credit notes stay proportional.
+    if (cogsLine && stockLine && invoiceCogsAmount > 0 && invRevenue > 0) {
+      const cogsRatio = revenueAmount / invRevenue;
+      const creditNoteCogs = Math.round(invoiceCogsAmount * cogsRatio * 100) / 100;
+
+      if (creditNoteCogs > 0) {
+        // Debit Stock-in-Hand → restore goods to inventory
+        accountingPreview.push({
+          entry_type: 'DEBIT',
+          account: labelFor(stockLine, 'Stock-in-Hand'),
+          account_code: stockLine.account_code ?? null,
+          account_id: stockLine.account_id ?? null,
+          amount: creditNoteCogs,
+          description: `Restore stock for credit note ${note.credit_note_no ?? creditNoteId}`,
+        });
+
+        // Credit COGS → reverse the cost previously expensed
+        accountingPreview.push({
+          entry_type: 'CREDIT',
+          account: labelFor(cogsLine, 'Cost of Goods Sold'),
+          account_code: cogsLine.account_code ?? null,
+          account_id: cogsLine.account_id ?? null,
+          amount: creditNoteCogs,
+          description: `Reverse COGS on invoice ${note.sales_invoice_no ?? note.sales_invoice_id ?? 'N/A'}`,
+        });
+      }
     }
 
     const totalDebit = accountingPreview
@@ -224,32 +337,6 @@ export class CreditNoteSyncService {
     const totalCredit = accountingPreview
       .filter((l) => l.entry_type === 'CREDIT')
       .reduce((s, l) => s + l.amount, 0);
-
-    // Optional derived cogs for the response payload (informational only)
-    const cogsLine = invoiceLines.find(
-      (l) =>
-        Number(l.debit) > 0 &&
-        ((l.account_name || '').toLowerCase().includes('cost of goods') ||
-          (l.account_name || '').toLowerCase().includes('cogs')),
-    );
-    const cogsAmount = cogsLine
-      ? Number(
-          (
-            Number(cogsLine.debit || 0) *
-            (invoiceLines.length
-              ? Math.min(
-                  1,
-                  (revenueAmount > 0 ? revenueAmount : finalAmount) /
-                    Math.max(
-                      invoiceLines.reduce((s, l) => s + Number(l.debit || 0), 0),
-                      invoiceLines.reduce((s, l) => s + Number(l.credit || 0), 0),
-                      1,
-                    ),
-                )
-              : 0)
-          ).toFixed(2),
-        )
-      : 0;
 
     return {
       credit_note: {
@@ -264,7 +351,6 @@ export class CreditNoteSyncService {
         tax_amount: taxAmount,
         discount_amount: discount,
         final_amount: finalAmount,
-        cogs_amount: cogsAmount,
         approval_status: note.approval_status,
         return_reason: note.return_reason,
         posting_status: note.accounting_posted ? 'POSTED' : 'PENDING',
@@ -279,7 +365,7 @@ export class CreditNoteSyncService {
       totals: {
         totalDebit,
         totalCredit,
-        isBalanced: Math.abs(totalDebit - totalCredit) < 1,
+        isBalanced: Math.abs(totalDebit - totalCredit) < 0.01,
       },
     };
   }

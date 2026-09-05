@@ -56,6 +56,16 @@
       "event_code": "AP_DEBIT_NOTE",
       "event_name": "AP Supplier Debit Note",
       "description": "Triggered when supplier debit note is issued"
+    },
+    {
+      "event_code": "AGENT_INVOICE",
+      "event_name": "Agent Invoice",
+      "description": "Triggered when a forwarding-agent / supporting-account invoice is recorded"
+    },
+    {
+      "event_code": "AGENT_PAYMENT",
+      "event_name": "Agent Payment",
+      "description": "Triggered when a payment is made against an agent / supporting-account invoice"
     }
   ]
 }

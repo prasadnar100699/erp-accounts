@@ -35,9 +35,7 @@ export class ApInvoiceStateRepository {
     manager?: EntityManager,
   ): Promise<ApInvoiceState> {
     const repo = this.getRepository(manager);
-
     const entity = repo.create(payload);
-
     return repo.save(entity);
   }
 
@@ -83,19 +81,40 @@ export class ApInvoiceStateRepository {
     );
   }
 
+  /**
+   * Called when supplier payment is completed (PAID).
+   * Sets payment_fx_rate (NOT invoice_fx_rate), payment_date, clears outstanding,
+   * marks closed and status = PAID.
+   */
   async markClosed(
     sourceInvoiceId: number,
     closedAt: Date,
-    fxRate: number | null,
+    paymentFxRate: number | null | undefined,
     manager: EntityManager,
   ): Promise<void> {
-    await manager.update(ApInvoiceState, { source_invoice_id: sourceInvoiceId }, {
+    const patch: Partial<ApInvoiceState> = {
       is_closed: 'Y',
-      invoice_fx_rate: fxRate,
+      status: 'PAID',
+      outstanding_amount: 0,
+      payment_date: closedAt,
       updated_at: new Date(),
-    });
+    };
+
+    // Only set when we have a real number — never pass null
+    if (paymentFxRate != null && Number(paymentFxRate) > 0) {
+      patch.payment_fx_rate = Number(paymentFxRate);
+    }
+
+    await manager.update(
+      ApInvoiceState,
+      { source_invoice_id: sourceInvoiceId },
+      patch,
+    );
   }
 
+  /**
+   * Set / update payment FX rate only (e.g. at voucher create time).
+   */
   async updateFxRate(
     sourceInvoiceId: number,
     paymentFxRate: number,
@@ -107,6 +126,34 @@ export class ApInvoiceStateRepository {
       },
       {
         payment_fx_rate: paymentFxRate,
+        updated_at: new Date(),
+      },
+    );
+  }
+
+  /**
+   * Apply payment-side FX + status when voucher is created (not yet PAID).
+   * Keeps outstanding until completePayment; locks payment_fx_rate + payment_date.
+   */
+  async applyPaymentCreated(
+    sourceInvoiceId: number,
+    data: {
+      payment_fx_rate: number;
+      payment_date: Date;
+      currency_code: string;
+      outstanding_amount?: number;
+      status?: string;
+    },
+    manager?: EntityManager,
+  ): Promise<void> {
+    await this.getRepository(manager).update(
+      { source_invoice_id: sourceInvoiceId },
+      {
+        payment_fx_rate: data.payment_fx_rate,
+        payment_date: data.payment_date,
+        currency_code: data.currency_code,
+        outstanding_amount: data.outstanding_amount,
+        status: data.status ?? 'PAYMENT_CREATED',
         updated_at: new Date(),
       },
     );

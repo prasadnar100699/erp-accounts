@@ -17,6 +17,13 @@ export class SalesCreditNoteController {
     return this.salesCreditNoteService.list(query);
   }
 
+  // Must come BEFORE @Get(':id') — otherwise ParseIntPipe rejects
+  // "invoices" as a non-numeric id and this route is unreachable.
+  @Get('invoices')
+  listPostedInvoices(@Query() query: any) {
+    return this.salesCreditNoteService.listPostedInvoices(query);
+  }
+
   @Get(':id')
   getById(@Param('id', ParseIntPipe) id: number) {
     return this.salesCreditNoteService.getDetail(id);

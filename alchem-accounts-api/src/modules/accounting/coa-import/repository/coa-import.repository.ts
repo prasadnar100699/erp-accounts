@@ -1,0 +1,137 @@
+// src/modules/accounting/coa-import/repositories/coa-import.repository.ts
+import { Injectable } from '@nestjs/common';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
+import { ChartOfAccount } from '../../entities/coa.entity';
+import { CoaImportRowResultDto } from '../dto/coa-import-row.dto';
+import { ImportCoaOptionsDto } from '../dto/import-coa-options.dto';
+
+/**
+ * Persists validated COA rows in dependency order (parents before children)
+ * inside a single transaction.
+ *
+ * NOTE: Adjust the entity import path / field names if your ChartOfAccount
+ * entity uses different property names (e.g. account_type vs accountType).
+ * The mapping below matches the snake_case columns used elsewhere in this
+ * codebase (opening-balance, general-ledger).
+ */
+@Injectable()
+export class CoaImportRepository {
+  constructor(
+    @InjectRepository(ChartOfAccount)
+    private readonly coaRepo: Repository<ChartOfAccount>,
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
+  ) {}
+
+  async postBatch(
+    validRows: CoaImportRowResultDto[],
+    options: ImportCoaOptionsDto,
+  ): Promise<{ created: number; updated: number; accountIds: number[] }> {
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    try {
+      // code → id map built as we insert (covers both existing + newly created)
+      const codeToId = new Map<string, number>();
+
+      // Seed map with accounts that already exist and are being updated
+      for (const row of validRows) {
+        if (row.alreadyExists && row.existingAccountId) {
+          codeToId.set(row.accountCode.trim().toUpperCase(), row.existingAccountId);
+        }
+      }
+
+      // Topological-ish order: process rows with no parent (or parent already in map) first.
+      // Multiple passes until all are done (handles deep trees).
+      const pending = [...validRows];
+      const accountIds: number[] = [];
+      let created = 0;
+      let updated = 0;
+      let guard = 0;
+      const maxPasses = pending.length + 2;
+
+      while (pending.length > 0 && guard < maxPasses) {
+        guard++;
+        let progress = false;
+
+        for (let i = pending.length - 1; i >= 0; i--) {
+          const row = pending[i];
+          const codeKey = row.accountCode.trim().toUpperCase();
+
+          // Resolve parent
+          let parentId: number | null = null;
+          if (row.parentCode) {
+            const parentKey = row.parentCode.trim().toUpperCase();
+            const resolved = codeToId.get(parentKey);
+            if (resolved == null) {
+              // parent not yet created in this pass — skip for now
+              continue;
+            }
+            parentId = resolved;
+          }
+
+          const payload = {
+            code: row.accountCode.trim(),
+            name: row.accountName.trim(),
+            account_type: row.accountType,
+            is_group: row.isGroup,
+            parent_id: parentId,
+            normal_balance: row.normalBalance ?? null,
+            currency: row.currency || options.defaultCurrency || 'INR',
+            allow_posting: row.allowPosting ?? !row.isGroup,
+            description: row.description ?? null,
+            is_active: row.isActive !== false,
+            is_locked: false,
+          };
+
+          if (row.alreadyExists && row.existingAccountId && options.updateExisting) {
+            await queryRunner.manager.update(
+              ChartOfAccount,
+              { id: row.existingAccountId },
+              {
+                name: payload.name,
+                account_type: payload.account_type,
+                is_group: payload.is_group,
+                parent_id: payload.parent_id,
+                normal_balance: payload.normal_balance,
+                currency: payload.currency,
+                allow_posting: payload.allow_posting,
+                description: payload.description,
+                is_active: payload.is_active,
+              },
+            );
+            codeToId.set(codeKey, row.existingAccountId);
+            accountIds.push(row.existingAccountId);
+            updated++;
+          } else {
+            const entity = queryRunner.manager.create(ChartOfAccount, payload);
+            const saved = await queryRunner.manager.save(ChartOfAccount, entity);
+            codeToId.set(codeKey, saved.id);
+            accountIds.push(saved.id);
+            created++;
+          }
+
+          pending.splice(i, 1);
+          progress = true;
+        }
+
+        if (!progress && pending.length > 0) {
+          const codes = pending.map((r) => r.accountCode).join(', ');
+          throw new Error(
+            `Could not resolve parent hierarchy for: ${codes}. Check parent codes.`,
+          );
+        }
+      }
+
+      await queryRunner.commitTransaction();
+      return { created, updated, accountIds };
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+  }
+}

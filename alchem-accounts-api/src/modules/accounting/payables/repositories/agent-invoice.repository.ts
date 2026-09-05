@@ -14,11 +14,6 @@ export class AgentInvoiceRepository {
   ) {}
 
   async findAgentInvoices(): Promise<any[]> {
-    // NOTE: assumes the inventory DB's bank master table is named
-    // `bank_master` with key column `bank_key` and display column
-    // `bank_name`. Verify with `SHOW TABLES LIKE '%bank%'` / `DESC
-    // bank_master` against the actual schema and adjust the table/column
-    // names below if they differ.
     const sql = `
       SELECT
           p.payment_waiting_id,
@@ -71,15 +66,23 @@ export class AgentInvoiceRepository {
   }
 
   async findAgentInvoiceRaw(paymentWaitingId: number): Promise<any | null> {
-    // Same bank_master assumption as findAgentInvoices() above — verify
-    // table/column names against the actual schema.
+    // NOTE: assumes `forwarding_agent_payment` has columns `description`,
+    // `type`, `payment_date`, `shipment_details_key`, `supplier_keys` — the
+    // same table/alias (`fap`) findAgentInvoices() already joins on for
+    // supplier_name. Verify with `DESC forwarding_agent_payment` and adjust
+    // the fap.* column names below if they differ.
     const sql = `
       SELECT
           pwl.*,
           bm.bank_name,
           sa.name AS agent_name,
           sa.supporting_account_type AS transaction_type,
-          cm.currency_code
+          cm.currency_code,
+          fap.description        AS fap_description,
+          fap.type                AS fap_type,
+          fap.payment_date        AS fap_payment_date,
+          fap.shipment_details_key AS fap_shipment_details_key,
+          fap.supplier_keys        AS fap_supplier_keys
       FROM ${this.inventoryDb}.payment_waiting_list pwl
       LEFT JOIN ${this.inventoryDb}.supporting_accounts sa
           ON sa.supporting_accounts_key = pwl.forwarding_agent_key
@@ -87,6 +90,8 @@ export class AgentInvoiceRepository {
           ON cm.currency_key = sa.currency_key
       LEFT JOIN ${this.userDb}.bank_master bm
           ON bm.bank_key = pwl.bank_key
+      LEFT JOIN ${this.inventoryDb}.forwarding_agent_payment fap
+          ON fap.forwarding_agent_key = pwl.forwarding_agent_key
       WHERE pwl.payment_waiting_id = ?
       AND pwl.against_type = 'AGENT_INVOICE'
       LIMIT 1

@@ -21,14 +21,14 @@ export class ChartOfAccount {
   @Column({ length: 255 })
   name: string;
 
-  @Column({ length: 500, nullable: true, })
-  description: string;
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  description: string | null;
 
   @Column({ length: 50 })
   account_type: string;
 
-  @Column({ length: 10, nullable: true })
-  normal_balance: string;
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  normal_balance: string | null;
 
   @Column({ default: false })
   allow_posting: boolean;

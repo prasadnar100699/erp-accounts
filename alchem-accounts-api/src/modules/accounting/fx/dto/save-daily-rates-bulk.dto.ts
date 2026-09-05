@@ -1,5 +1,5 @@
 // src/modules/accounting/fx/dto/save-daily-rates-bulk.dto.ts
-import { IsDateString, IsArray, ValidateNested, ArrayMinSize } from 'class-validator';
+import { IsDateString, IsArray, ValidateNested, ArrayMinSize, IsOptional, IsInt } from 'class-validator';
 import { Type } from 'class-transformer';
 import { DailyRateItemDto } from './daily-rate-item.dto';
 
@@ -12,4 +12,8 @@ export class SaveDailyRatesBulkDto {
   @ValidateNested({ each: true })
   @Type(() => DailyRateItemDto)
   rates: DailyRateItemDto[];
+
+  @IsOptional()
+  @IsInt()
+  company_key?: number;
 }
