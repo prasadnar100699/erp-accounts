@@ -103,7 +103,9 @@ interface DailyRate {
   rate_id: number;
   rate_date: string;
   currency: string;
-  rate: number;
+  rate: number | null;
+  rate_byr: number | null;   // AP / supplier
+  rate_slr: number | null;   // AR / client
   source: string;
   created_by: string;
   created_at: string;
@@ -1013,11 +1015,36 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
       render: (v: string) => <Tag color="blue" style={{ fontFamily: 'monospace', fontWeight: 700 }}>{v}</Tag>,
     },
     {
-      title: 'Rate',
-      dataIndex: 'rate',
-      key: 'rate',
+      title: (
+        <Tooltip title="AP / Supplier rate (forex_rate_byr)">
+          BYR (AP)
+        </Tooltip>
+      ),
+      dataIndex: 'rate_byr',
+      key: 'rate_byr',
       align: 'right',
-      render: (v: number) => <Text strong style={{ fontFamily: 'monospace', color: '#1677ff' }}>{fmt(v, 4)}</Text>,
+      render: (v: number | null, row: DailyRate) => {
+        const val = v ?? row.rate;
+        return val != null
+          ? <Text strong style={{ fontFamily: 'monospace', color: '#1677ff' }}>{fmt(val, 4)}</Text>
+          : <Text type="secondary">—</Text>;
+      },
+    },
+    {
+      title: (
+        <Tooltip title="AR / Client rate (forex_rate_slr)">
+          SLR (AR)
+        </Tooltip>
+      ),
+      dataIndex: 'rate_slr',
+      key: 'rate_slr',
+      align: 'right',
+      render: (v: number | null, row: DailyRate) => {
+        const val = v ?? row.rate;
+        return val != null
+          ? <Text strong style={{ fontFamily: 'monospace', color: '#722ed1' }}>{fmt(val, 4)}</Text>
+          : <Text type="secondary">—</Text>;
+      },
     },
     {
       title: 'Source',

@@ -49,10 +49,29 @@ interface Account {
   is_group: boolean;
   is_active: boolean;
   is_locked: boolean;
-  is_predefined?: boolean;
+  // ── FIX: the API (raw entity via CoaRepository.findTree()) returns
+  // `system_account`, never `is_predefined`. The old field name meant this
+  // was always undefined, so the "Sys" tag never rendered and canDelete's
+  // `!is_predefined` check was a no-op. Renamed to match the real payload. ──
+  system_account?: boolean;
   parent_id: number | null;
   children?: Account[];
 }
+
+// ── FIX: canonical account_type values, matching CoaService's DB casing
+// (ASSET / LIABILITY / EQUITY / INCOME / EXPENSE). The old <Select.Option>
+// list used Title-case values ('Asset', 'Liability', ...) — CREATE happened
+// to survive that because the backend DTO uppercases before validating, but
+// EDIT was broken: form.setFieldsValue() loads the real uppercase value from
+// the API, which matched none of the Title-case options, so the dropdown
+// rendered as unselected every time you opened an existing root account. ──
+const ACCOUNT_TYPE_OPTIONS = [
+  { value: 'ASSET', label: 'Asset' },
+  { value: 'LIABILITY', label: 'Liability' },
+  { value: 'EQUITY', label: 'Equity' },
+  { value: 'INCOME', label: 'Income' },
+  { value: 'EXPENSE', label: 'Expense' },
+] as const;
 
 // Top-level category accent colors
 const CATEGORY_COLORS: Record<string, string> = {
@@ -140,7 +159,6 @@ const AccountModal: React.FC<AccountModalProps> = ({
     queryKey: ['currencies'],
     queryFn: async () => {
       const res = await api.get('/accounting/currencies');
-      console.log('Currencies API Response:', res.data);
       return res.data || [];
     },
     enabled: isOpen,
@@ -156,6 +174,8 @@ const AccountModal: React.FC<AccountModalProps> = ({
         description: editAccount.description || '',
         is_group: editAccount.is_group,
         currency: editAccount.currency || undefined,
+        // ── FIX: no longer needs a case-insensitive lookup — the value from
+        // the API (uppercase) now matches ACCOUNT_TYPE_OPTIONS directly. ──
         account_type: editAccount.account_type,
       });
       return;
@@ -178,7 +198,10 @@ const AccountModal: React.FC<AccountModalProps> = ({
         name: values.name.trim(),
         description: values.description?.trim() || null,
         is_group: values.is_group,
-        currency: values.currency || undefined,
+        // Group accounts never carry a currency — enforced again here on top
+        // of the disabled/cleared field, since CoaService is the real
+        // authority on this rule regardless of what the form sends.
+        currency: values.is_group ? undefined : values.currency || undefined,
       };
 
       if (!editAccount) {
@@ -276,24 +299,29 @@ const AccountModal: React.FC<AccountModalProps> = ({
             rules={[{ required: true, message: 'Account type is required' }]}
           >
             <Select placeholder="Select account type">
-              <Select.Option value="Asset">Asset</Select.Option>
-              <Select.Option value="Liability">Liability</Select.Option>
-              <Select.Option value="Equity">Equity</Select.Option>
-              <Select.Option value="Income">Income</Select.Option>
-              <Select.Option value="Expense">Expense</Select.Option>
+              {ACCOUNT_TYPE_OPTIONS.map((opt) => (
+                <Select.Option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </Select.Option>
+              ))}
             </Select>
           </Form.Item>
         )}
 
-        {/* Currency — Dynamically disabled if group account */}
-        <Form.Item
-          label="Currency"
-          name="currency"
-          rules={[{ required: !isGroupChecked, message: 'Currency is required' }]}
-        >
+        {/* Currency — Dynamically disabled if group account.
+            ── FIX: was previously `required: !isGroupChecked`, forcing every
+            ledger account to have a currency. The backend explicitly allows
+            a ledger with no currency (it falls back to the base currency),
+            so this only needs to be disabled for groups, never required. ── */}
+        <Form.Item label="Currency" name="currency">
           <Select
             showSearch
-            placeholder={isGroupChecked ? "Group accounts cannot have currency" : "Select currency"}
+            allowClear
+            placeholder={
+              isGroupChecked
+                ? 'Group accounts cannot have currency'
+                : 'Select currency (optional — defaults to base currency)'
+            }
             disabled={isGroupChecked}
             optionFilterProp="children"
             filterOption={(input, option) =>
@@ -363,7 +391,12 @@ const AccountRow: React.FC<AccountRowProps> = ({
   onAddChild,
 }) => {
   const hasKids = !!(account.children && account.children.length > 0);
-  const canDelete = !account.is_locked && !account.is_predefined;
+  // ── FIX: canDelete now checks the real `system_account` field (see Account
+  // interface note above) instead of the always-undefined `is_predefined`. ──
+  const canDelete = !account.is_locked && !account.system_account;
+  // ── FIX: editing is blocked by the backend for locked AND system
+  // accounts — the button should match that, not just `!is_locked`. ──
+  const canEdit = !account.is_locked && !account.system_account;
 
   return (
     <div
@@ -452,13 +485,12 @@ const AccountRow: React.FC<AccountRowProps> = ({
         )}
       </div>
 
-      {/* Status icon — widened from w-12 (48px) to fixed 64px so "Sys" tag + lock/check
-          icon can render together without pushing into the Actions column */}
+      {/* Status icon */}
       <div
         className="flex-shrink-0 flex items-center justify-center gap-1 flex-nowrap overflow-hidden"
         style={{ width: 64 }}
       >
-        {account.is_predefined && (
+        {account.system_account && (
           <Tooltip title="System account">
             <Tag color="default" style={{ fontSize: 9, lineHeight: '14px', padding: '0 4px', margin: 0 }}>
               Sys
@@ -476,15 +508,12 @@ const AccountRow: React.FC<AccountRowProps> = ({
           </Tooltip>
         ) : (
           <Tooltip title="Inactive">
-            {/* You can keep CheckCircle with muted color, or switch to a clearer inactive icon */}
             <CheckCircleOutlined style={{ fontSize: 11, color: '#9ca3af', opacity: 0.6 }} />
-            {/* Alternative: <CloseCircleOutlined style={{ fontSize: 11, color: '#ef4444', opacity: 0.7 }} /> */}
           </Tooltip>
         )}
       </div>
 
-      {/* Hover actions — widened from w-32 (128px) to fixed 140px to comfortably fit
-          up to 4 buttons (Restore/Add, Edit, Lock, Delete), matching the wider Status column */}
+      {/* Hover actions */}
       <div
         className="flex items-center gap-0.5 flex-shrink-0 justify-end"
         style={{ width: 140 }}
@@ -501,7 +530,14 @@ const AccountRow: React.FC<AccountRowProps> = ({
           </Tooltip>
         )}
 
-        {account.is_active && account.is_group && !account.is_locked && (
+        {/* ── FIX: "Add sub-account" used to also require `!account.is_locked`.
+            Locking protects the group's OWN fields from edits — it never
+            gated CoaService.create() for a new child (the service only
+            checks that the given parent_id exists, nothing about its lock
+            state). That made it impossible to add anything under exactly the
+            accounts you'd lock — your important top-level groups — via the
+            UI, even though the API always allowed it. ── */}
+        {account.is_active && account.is_group && (
           <Tooltip title="Add sub-account">
             <Button
               type="text"
@@ -517,7 +553,7 @@ const AccountRow: React.FC<AccountRowProps> = ({
           </Tooltip>
         )}
 
-        {account.is_active && !account.is_locked && (
+        {account.is_active && canEdit && (
           <Tooltip title="Edit">
             <Button
               type="text"
@@ -923,11 +959,9 @@ const ChartOfAccounts: React.FC = () => {
             <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-center" style={{ width: 80 }}>
               Type
             </div>
-            {/* Status header — widened from 48 to 64 to match the row's Status column */}
             <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-center" style={{ width: 64 }}>
               Status
             </div>
-            {/* Actions header — widened from 112 to 140 to match the row's Actions column */}
             <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-right" style={{ width: 140 }}>
               Actions
             </div>

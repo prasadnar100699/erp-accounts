@@ -92,4 +92,24 @@ export class GeneralLedgerEntry {
   @ManyToOne(() => JournalEntry)
   @JoinColumn({ name: 'journal_entry_id' })
   journalEntry: JournalEntry;
+
+  // Transaction/invoice currency when it differs from `currency` (local).
+  // e.g. 'USD' when this GL row's local currency is 'BIF'.
+  @Column({
+    name: 'foreign_currency',
+    type: 'varchar',
+    length: 10,
+    nullable: true,
+  })
+  foreign_currency: string | null;
+
+  // Amount in `foreign_currency`, before conversion via exchange_rate.
+  @Column({
+    name: 'foreign_amount',
+    type: 'decimal',
+    precision: 18,
+    scale: 2,
+    nullable: true,
+  })
+  foreign_amount: number | null;
 }

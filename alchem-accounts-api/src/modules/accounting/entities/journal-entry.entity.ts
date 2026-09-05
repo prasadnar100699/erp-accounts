@@ -145,4 +145,21 @@ export class JournalEntry {
     (line) => line.journal,
   )
   lines: JournalLine[];
+
+  @Column({
+    type: 'varchar',
+    length: 10,
+    name: 'foreign_currency',
+    nullable: true,
+  })
+  foreign_currency: string | null;
+
+  @Column({
+    type: 'decimal',
+    precision: 18,
+    scale: 2,
+    name: 'foreign_amount',
+    nullable: true,
+  })
+  foreign_amount: number | null;
 }

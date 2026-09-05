@@ -185,6 +185,8 @@ export class PostingService {
           branch_id: journal.branch_id,
           currency: journal.currency,
           exchange_rate: journal.exchange_rate,
+          foreign_currency: journal.foreign_currency,
+          foreign_amount: journal.foreign_amount,
           fiscal_period_id: journal.fiscal_period_id,
           posted_by: userId,
         });

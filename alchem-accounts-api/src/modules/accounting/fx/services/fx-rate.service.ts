@@ -44,7 +44,12 @@ export class FxRateService {
         rate_id: row.rate_id,
         rate_date: String(row.rate_date),
         currency: row.currency_code,
-        rate: Number(row.exchange_rate),
+        /** AP / supplier rate */
+        rate_byr: row.rate_byr != null ? Number(row.rate_byr) : null,
+        /** AR / client rate */
+        rate_slr: row.rate_slr != null ? Number(row.rate_slr) : null,
+        /** Legacy single rate (prefer market/avg, else byr, else slr) */
+        rate: row.exchange_rate != null ? Number(row.exchange_rate) : null,
         source: 'Manual',
         created_by: '',
         created_at: row.created_at ? String(row.created_at) : null,
@@ -56,9 +61,9 @@ export class FxRateService {
   }
 
   /**
-   * Returns the set of active currencies plus, for each, any existing rate
-   * on rateDate and the most recent rate before it — used to prefill the
-   * "Maintain Daily Rates" bulk-entry modal.
+   * Returns the set of active currencies plus, for each, any existing
+   * BYR (AP) / SLR (AR) rates on rateDate and the most recent rates before it —
+   * used to prefill the "Maintain Daily Rates" bulk-entry modal.
    */
   async getDailyRatesSetup(rateDate: string) {
     const localCurrency = getLocalCurrency();
@@ -73,7 +78,11 @@ export class FxRateService {
           return {
             currency: currencyCode,
             currency_name: currencyName,
+            rate_byr: 1,
+            rate_slr: 1,
             rate: 1,
+            previous_rate_byr: 1,
+            previous_rate_slr: 1,
             previous_rate: 1,
           };
         }
@@ -90,8 +99,12 @@ export class FxRateService {
         return {
           currency: currencyCode,
           currency_name: currencyName,
-          rate: existing ? Number(existing.exchange_rate) : null,
-          previous_rate: previous ? Number(previous.exchange_rate) : null,
+          rate_byr: existing?.rate_byr != null ? Number(existing.rate_byr) : null,
+          rate_slr: existing?.rate_slr != null ? Number(existing.rate_slr) : null,
+          rate: existing?.exchange_rate != null ? Number(existing.exchange_rate) : null,
+          previous_rate_byr: previous?.rate_byr != null ? Number(previous.rate_byr) : null,
+          previous_rate_slr: previous?.rate_slr != null ? Number(previous.rate_slr) : null,
+          previous_rate: previous?.exchange_rate != null ? Number(previous.exchange_rate) : null,
         };
       }),
     );
@@ -104,7 +117,7 @@ export class FxRateService {
     };
   }
 
-  async saveDailyRatesBulk(rateDate: string, rates: DailyRateItemDto[]) {
+  async saveDailyRatesBulk(rateDate: string, rates: DailyRateItemDto[], companyKey = 1) {
     const localCurrency = getLocalCurrency();
 
     if (!rates || rates.length === 0) {
@@ -115,21 +128,54 @@ export class FxRateService {
 
     for (const item of rates) {
       const currencyCode = item.currency.toUpperCase().trim();
-      let exchangeRate = Number(item.rate);
+
+      let rateByr = item.rate_byr != null ? Number(item.rate_byr) : null;
+      let rateSlr = item.rate_slr != null ? Number(item.rate_slr) : null;
+      let sharedRate = item.rate != null ? Number(item.rate) : null;
 
       if (currencyCode === localCurrency) {
-        exchangeRate = 1;
+        rateByr = 1;
+        rateSlr = 1;
+        sharedRate = 1;
       }
 
-      this.fxValidator.assertPositiveRate(exchangeRate, currencyCode);
+      // At least one rate must be present
+      if (
+        (rateByr == null || rateByr <= 0) &&
+        (rateSlr == null || rateSlr <= 0) &&
+        (sharedRate == null || sharedRate <= 0)
+      ) {
+        throw new BadRequestException(
+          `Invalid exchange rate for ${currencyCode}: provide rate_byr (AP) and/or rate_slr (AR)`,
+        );
+      }
 
-      await this.fxDailyRateRepository.upsert(rateDate, currencyCode, exchangeRate);
+      if (rateByr != null && rateByr > 0) {
+        this.fxValidator.assertPositiveRate(rateByr, `${currencyCode} BYR`);
+      }
+      if (rateSlr != null && rateSlr > 0) {
+        this.fxValidator.assertPositiveRate(rateSlr, `${currencyCode} SLR`);
+      }
+      if (sharedRate != null && sharedRate > 0) {
+        this.fxValidator.assertPositiveRate(sharedRate, currencyCode);
+      }
+
+      await this.fxDailyRateRepository.upsert(
+        rateDate,
+        currencyCode,
+        {
+          rate_byr: rateByr,
+          rate_slr: rateSlr,
+          rate: sharedRate,
+        },
+        companyKey,
+      );
       savedCount += 1;
     }
 
     return {
       success: true,
-      message: 'Daily rates saved successfully',
+      message: 'Daily rates saved successfully (BYR + SLR)',
       local_currency: localCurrency,
       count: savedCount,
     };
@@ -163,6 +209,8 @@ export class FxRateService {
           currency_name: currencyName,
           is_local_currency: true,
           live_rate: 1.0,
+          live_rate_byr: 1.0,
+          live_rate_slr: 1.0,
         };
       }
 
@@ -185,6 +233,9 @@ export class FxRateService {
         currency_name: currencyName,
         is_local_currency: false,
         live_rate: liveRate,
+        // Live API has a single mid rate; expose it for both sides as a starting point
+        live_rate_byr: liveRate,
+        live_rate_slr: liveRate,
       };
     });
 
@@ -209,7 +260,9 @@ export class FxRateService {
         currency: normalizedCurrency,
         rate_date: rateDate,
         source: 'DATABASE',
-        suggested_rate: Number(saved.exchange_rate),
+        suggested_rate: saved.exchange_rate != null ? Number(saved.exchange_rate) : null,
+        suggested_rate_byr: saved.rate_byr != null ? Number(saved.rate_byr) : null,
+        suggested_rate_slr: saved.rate_slr != null ? Number(saved.rate_slr) : null,
       };
     }
 
@@ -231,6 +284,8 @@ export class FxRateService {
         rate_date: rateDate,
         source: 'LIVE_API',
         suggested_rate: liveRate,
+        suggested_rate_byr: liveRate,
+        suggested_rate_slr: liveRate,
       };
     } catch {
       return {
@@ -239,6 +294,8 @@ export class FxRateService {
         rate_date: rateDate,
         source: 'NONE',
         suggested_rate: null,
+        suggested_rate_byr: null,
+        suggested_rate_slr: null,
       };
     }
   }
@@ -280,18 +337,23 @@ export class FxRateService {
 
     const oldRate = invoice.invoice_fx_rate != null ? Number(invoice.invoice_fx_rate) : null;
 
-    if (oldRate !== Number(dto.rate)) {
-      await this.fxRateHistoryRepository.record({
-        company_key: dto.company_key ?? 1,
-        source_type: 'AP',
-        source_invoice_id: dto.invoice_id,
-        currency_code: invoice.currency_code,
-        rate_type: 'INVOICE',
-        old_rate: oldRate,
-        new_rate: dto.rate,
-        changed_by: dto.changed_by ?? null,
-        change_reason: dto.notes ?? null,
-      });
+    // History table was dropped — skip audit insert if repository/table is unavailable
+    try {
+      if (oldRate !== Number(dto.rate)) {
+        await this.fxRateHistoryRepository.record({
+          company_key: dto.company_key ?? 1,
+          source_type: 'AP',
+          source_invoice_id: dto.invoice_id,
+          currency_code: invoice.currency_code,
+          rate_type: 'INVOICE',
+          old_rate: oldRate,
+          new_rate: dto.rate,
+          changed_by: dto.changed_by ?? null,
+          change_reason: dto.notes ?? null,
+        });
+      }
+    } catch (e: any) {
+      this.logger.warn(`[FX] rate history skip (table may be dropped): ${e.message}`);
     }
 
     await this.fxInvoiceRepository.updateApInvoiceFxRate(dto.invoice_id, dto.rate);
@@ -309,18 +371,22 @@ export class FxRateService {
 
     const oldRate = invoice.payment_fx_rate != null ? Number(invoice.payment_fx_rate) : null;
 
-    if (oldRate !== Number(dto.rate)) {
-      await this.fxRateHistoryRepository.record({
-        company_key: dto.company_key ?? 1,
-        source_type: 'AP',
-        source_invoice_id: dto.invoice_id,
-        currency_code: invoice.currency_code,
-        rate_type: 'PAYMENT',
-        old_rate: oldRate,
-        new_rate: dto.rate,
-        changed_by: dto.changed_by ?? null,
-        change_reason: dto.notes ?? null,
-      });
+    try {
+      if (oldRate !== Number(dto.rate)) {
+        await this.fxRateHistoryRepository.record({
+          company_key: dto.company_key ?? 1,
+          source_type: 'AP',
+          source_invoice_id: dto.invoice_id,
+          currency_code: invoice.currency_code,
+          rate_type: 'PAYMENT',
+          old_rate: oldRate,
+          new_rate: dto.rate,
+          changed_by: dto.changed_by ?? null,
+          change_reason: dto.notes ?? null,
+        });
+      }
+    } catch (e: any) {
+      this.logger.warn(`[FX] rate history skip (table may be dropped): ${e.message}`);
     }
 
     await this.fxInvoiceRepository.updateApPaymentFxRate(
@@ -343,22 +409,32 @@ export class FxRateService {
       dto.payment_date,
     );
 
-    const oldRate = existing ? Number(existing.exchange_rate) : null;
+    const oldRate = existing?.exchange_rate != null ? Number(existing.exchange_rate) : null;
 
-    if (oldRate !== Number(dto.rate)) {
-      await this.fxRateHistoryRepository.record({
-        company_key: companyKey,
-        source_type: 'DAILY_RATE',
-        source_invoice_id: null,
-        currency_code: currencyCode,
-        rate_type: 'REVALUATION',
-        old_rate: oldRate,
-        new_rate: dto.rate,
-        changed_by: dto.changed_by ?? null,
-        change_reason: dto.notes ?? null,
-      });
+    try {
+      if (oldRate !== Number(dto.rate)) {
+        await this.fxRateHistoryRepository.record({
+          company_key: companyKey,
+          source_type: 'DAILY_RATE',
+          source_invoice_id: null,
+          currency_code: currencyCode,
+          rate_type: 'REVALUATION',
+          old_rate: oldRate,
+          new_rate: dto.rate,
+          changed_by: dto.changed_by ?? null,
+          change_reason: dto.notes ?? null,
+        });
+      }
+    } catch (e: any) {
+      this.logger.warn(`[FX] rate history skip (table may be dropped): ${e.message}`);
     }
 
-    await this.fxDailyRateRepository.upsert(dto.payment_date, currencyCode, dto.rate, companyKey);
+    // Revaluation rate: apply same value to both BYR and SLR unless specified otherwise
+    await this.fxDailyRateRepository.upsert(
+      dto.payment_date,
+      currencyCode,
+      { rate: dto.rate, rate_byr: dto.rate, rate_slr: dto.rate },
+      companyKey,
+    );
   }
 }

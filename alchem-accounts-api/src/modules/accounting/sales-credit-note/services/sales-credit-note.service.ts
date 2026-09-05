@@ -40,13 +40,21 @@ export class SalesCreditNoteService {
     };
   }
 
+  async listPostedInvoices(params: any) {
+    return this.creditNoteRepository.getPostedInvoices(params);
+  }
+
   private computeLineTotal(line: any): string {
     const qty = Number(line.quantity ?? 0);
     const rate = Number(line.productRate ?? 0);
-    const discount = Number(line.discount ?? 0);
+    const discountPct = Number(line.discount ?? 0);
     const taxPct = Number(line.taxPercentage ?? 0);
-    const gross = qty * rate - discount;
-    const total = gross + gross * (taxPct / 100);
+
+    const gross = qty * rate;
+    const discountAmount = gross * (discountPct / 100);
+    const net = gross - discountAmount;
+    const total = net + net * (taxPct / 100);
+
     return total.toFixed(2);
   }
 

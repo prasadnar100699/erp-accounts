@@ -48,26 +48,16 @@ export class SyncController {
   // PURCHASE
   // ============================================================
 
-  /**
-   * List Pending Purchase Invoices
-   */
   @Get('purchase/pending')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Get Pending Purchase Invoices',
-  })
+  @ApiOperation({ summary: 'Get Pending Purchase Invoices' })
   public async getPendingPurchaseInvoices() {
     return this.fullSyncService.getPendingPurchaseInvoices();
   }
 
-  /**
-   * Post ALL Pending Purchase Invoices
-   */
   @Post('purchase/post/pending')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Synchronize all pending Purchase Invoices',
-  })
+  @ApiOperation({ summary: 'Synchronize all pending Purchase Invoices' })
   @ApiResponse({
     status: HttpStatus.OK,
     description: 'Completed batch purchase synchronization.',
@@ -76,25 +66,16 @@ export class SyncController {
     return this.fullSyncService.syncPurchase();
   }
 
-  /**
-   * Post Single Purchase Invoice
-   */
   @Post('purchase/:invoiceId')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Synchronize Single Purchase Invoice',
-  })
-  @ApiParam({
-    name: 'invoiceId',
-    type: Number,
-  })
+  @ApiOperation({ summary: 'Synchronize Single Purchase Invoice' })
+  @ApiParam({ name: 'invoiceId', type: Number })
   @ApiResponse({
     status: HttpStatus.OK,
     description: 'Purchase invoice posted successfully.',
   })
   public async syncPurchaseInvoice(
-    @Param('invoiceId', ParseIntPipe)
-    invoiceId: number,
+    @Param('invoiceId', ParseIntPipe) invoiceId: number,
   ): Promise<any> {
     return this.fullSyncService.syncReference(
       SyncReferenceType.PURCHASE,
@@ -102,44 +83,42 @@ export class SyncController {
     );
   }
 
-  /**
-   * Pending Purchase Count
-   */
   @Get('purchase/pending/count')
   @HttpCode(HttpStatus.OK)
   public async getPendingPurchaseCount(): Promise<{ count: number }> {
     const status = await this.fullSyncService.getStatus();
+    return { count: status.pending_purchase_count };
+  }
 
-    return {
-      count: status.pending_purchase_count,   // ← Fixed
-    };
+  @Get('purchase/:invoiceId/details')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Get Single Purchase Invoice Details + Accounting Preview',
+  })
+  @ApiParam({ name: 'invoiceId', type: Number })
+  public async getPurchaseInvoiceDetails(
+    @Param('invoiceId', ParseIntPipe) invoiceId: number,
+  ) {
+    return this.fullSyncService.getPurchaseInvoiceDetails(invoiceId);
   }
 
   // ============================================================
   // SALES
   // ============================================================
 
-@Post('sales/post/pending')
+  @Post('sales/post/pending')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Synchronize all pending Sales Invoices',
-  })
+  @ApiOperation({ summary: 'Synchronize all pending Sales Invoices' })
   public async syncPendingSales(): Promise<any> {
     return this.fullSyncService.syncSales();
   }
 
   @Post('sales/:invoiceId')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Synchronize Single Sales Invoice',
-  })
-  @ApiParam({
-    name: 'invoiceId',
-    type: Number,
-  })
+  @ApiOperation({ summary: 'Synchronize Single Sales Invoice' })
+  @ApiParam({ name: 'invoiceId', type: Number })
   public async syncSalesInvoice(
-    @Param('invoiceId', ParseIntPipe)
-    invoiceId: number,
+    @Param('invoiceId', ParseIntPipe) invoiceId: number,
   ): Promise<any> {
     return this.fullSyncService.syncReference(
       SyncReferenceType.SALES,
@@ -151,17 +130,12 @@ export class SyncController {
   @HttpCode(HttpStatus.OK)
   public async getPendingSalesCount(): Promise<{ count: number }> {
     const status = await this.fullSyncService.getStatus();
-
-    return {
-      count: status.pending_sales_count,   // ← Fixed
-    };
+    return { count: status.pending_sales_count };
   }
 
   @Get('sales/pending')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Get Pending Sales Invoices',
-  })
+  @ApiOperation({ summary: 'Get Pending Sales Invoices' })
   public async getPendingSalesInvoices(@Query() query: any) {
     return this.fullSyncService.getPendingSalesInvoices(query);
   }
@@ -171,10 +145,7 @@ export class SyncController {
   @ApiOperation({
     summary: 'Get Single Sales Invoice Details + Accounting Preview',
   })
-  @ApiParam({
-    name: 'invoiceId',
-    type: Number,
-  })
+  @ApiParam({ name: 'invoiceId', type: Number })
   public async getSalesInvoiceDetails(
     @Param('invoiceId', ParseIntPipe) invoiceId: number,
   ) {
@@ -197,6 +168,36 @@ export class SyncController {
   public async getPendingAgentCount(): Promise<{ count: number }> {
     const count = await this.agentInvoiceSyncService.getPendingCount();
     return { count };
+  }
+
+  /**
+   * Agent invoice details + FX + accounting preview (Posting Center drawer).
+   * Must be registered before POST agent/:paymentWaitingId is fine;
+   * path is distinct: .../agent/:id/accounting-preview
+   */
+  @Get('agent/:paymentWaitingId/accounting-preview')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Get Agent Invoice Details + Accounting Preview',
+    description:
+      'Returns invoice header, currency, invoice FX rate, local conversion, and journal preview lines for the Posting Center details drawer.',
+  })
+  @ApiParam({ name: 'paymentWaitingId', type: Number })
+  public async getAgentAccountingPreview(
+    @Param('paymentWaitingId', ParseIntPipe) paymentWaitingId: number,
+  ) {
+    return this.agentInvoiceSyncService.getInvoiceDetails(paymentWaitingId);
+  }
+
+  /** Alias matching purchase style: GET agent/:id/details */
+  @Get('agent/:paymentWaitingId/details')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get Agent Invoice Details (alias of accounting-preview)' })
+  @ApiParam({ name: 'paymentWaitingId', type: Number })
+  public async getAgentInvoiceDetails(
+    @Param('paymentWaitingId', ParseIntPipe) paymentWaitingId: number,
+  ) {
+    return this.agentInvoiceSyncService.getInvoiceDetails(paymentWaitingId);
   }
 
   @Post('agent/post/pending')
@@ -222,9 +223,7 @@ export class SyncController {
 
   @Post('full')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Synchronize Everything',
-  })
+  @ApiOperation({ summary: 'Synchronize Everything' })
   public async syncEverything(): Promise<any> {
     return this.fullSyncService.syncEverything();
   }
@@ -235,16 +234,9 @@ export class SyncController {
 
   @Post('reference')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Synchronize by Reference',
-  })
-  @ApiBody({
-    type: SyncReferenceDto,
-  })
-  public async syncByReference(
-    @Body()
-    dto: SyncReferenceDto,
-  ): Promise<any> {
+  @ApiOperation({ summary: 'Synchronize by Reference' })
+  @ApiBody({ type: SyncReferenceDto })
+  public async syncByReference(@Body() dto: SyncReferenceDto): Promise<any> {
     return this.fullSyncService.syncReference(
       dto.referenceType,
       dto.referenceId,
@@ -257,9 +249,7 @@ export class SyncController {
 
   @Get('status')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Synchronization Status',
-  })
+  @ApiOperation({ summary: 'Synchronization Status' })
   public async getEngineStatus(): Promise<any> {
     return this.fullSyncService.getStatus();
   }
@@ -268,21 +258,24 @@ export class SyncController {
   // POSTING HISTORY
   // ============================================================
 
-  /**
-   * Get Posting History with filters and pagination
-   */
   @Get('postings')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Get Posting History',
-    description: 'Retrieve paginated list of posted journal entries with filtering support',
+    description:
+      'Retrieve paginated list of posted journal entries with filtering support',
   })
   @ApiQuery({ name: 'skip', type: Number, required: false })
   @ApiQuery({ name: 'limit', type: Number, required: false })
   @ApiQuery({ name: 'search', type: String, required: false })
   @ApiQuery({ name: 'referenceType', type: String, required: false })
   @ApiQuery({ name: 'voucherType', type: String, required: false })
-  @ApiQuery({ name: 'status', type: String, required: false, enum: ['POSTED', 'DRAFT'] })
+  @ApiQuery({
+    name: 'status',
+    type: String,
+    required: false,
+    enum: ['POSTED', 'DRAFT'],
+  })
   @ApiQuery({ name: 'companyId', type: Number, required: false })
   @ApiQuery({ name: 'branchId', type: Number, required: false })
   @ApiQuery({ name: 'fromDate', type: String, required: false })
@@ -291,92 +284,43 @@ export class SyncController {
     return this.postingHistoryService.getPostingHistory(query);
   }
 
-  /**
-   * Get Single Journal Entry Details
-   */
   @Get('postings/:journalId')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Get Journal Entry Details',
-  })
-  @ApiParam({
-    name: 'journalId',
-    type: Number,
-  })
+  @ApiOperation({ summary: 'Get Journal Entry Details' })
+  @ApiParam({ name: 'journalId', type: Number })
   public async getPostingDetails(
     @Param('journalId', ParseIntPipe) journalId: number,
   ) {
     return this.postingHistoryService.getPostingDetails(journalId);
   }
 
-  /**
-   * Get Posting Summary Statistics
-   */
   @Get('postings/summary')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Get Posting Summary Statistics',
-  })
+  @ApiOperation({ summary: 'Get Posting Summary Statistics' })
   public async getPostingSummary() {
     return this.postingHistoryService.getPostingSummary();
   }
 
-  /**
-   * Get Voucher by Voucher Number
-   */
   @Get('postings/voucher/:voucherNumber')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Get Voucher by Voucher Number',
-  })
-  @ApiParam({
-    name: 'voucherNumber',
-    type: String,
-  })
-  public async getVoucher(
-    @Param('voucherNumber') voucherNumber: string,
-  ) {
+  @ApiOperation({ summary: 'Get Voucher by Voucher Number' })
+  @ApiParam({ name: 'voucherNumber', type: String })
+  public async getVoucher(@Param('voucherNumber') voucherNumber: string) {
     return this.postingHistoryService.getVoucher(voucherNumber);
   }
 
-  /**
-   * Get Posting History by Reference
-   */
   @Get('postings/reference/:referenceType/:referenceId')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Get Posting History by Reference',
-  })
-  @ApiParam({
-    name: 'referenceType',
-    type: String,
-  })
-  @ApiParam({
-    name: 'referenceId',
-    type: Number,
-  })
+  @ApiOperation({ summary: 'Get Posting History by Reference' })
+  @ApiParam({ name: 'referenceType', type: String })
+  @ApiParam({ name: 'referenceId', type: Number })
   public async getReferenceHistory(
     @Param('referenceType') referenceType: string,
     @Param('referenceId', ParseIntPipe) referenceId: number,
   ) {
-    return this.postingHistoryService.getReferenceHistory(referenceType, referenceId);
-  }
-
-  /**
-   * Get Single Purchase Invoice Details + Accounting Preview
-   */
-  @Get('purchase/:invoiceId/details')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Get Single Purchase Invoice Details + Accounting Preview',
-  })
-  @ApiParam({
-    name: 'invoiceId',
-    type: Number,
-  })
-  public async getPurchaseInvoiceDetails(
-    @Param('invoiceId', ParseIntPipe) invoiceId: number,
-  ) {
-    return this.fullSyncService.getPurchaseInvoiceDetails(invoiceId);
+    return this.postingHistoryService.getReferenceHistory(
+      referenceType,
+      referenceId,
+    );
   }
 }

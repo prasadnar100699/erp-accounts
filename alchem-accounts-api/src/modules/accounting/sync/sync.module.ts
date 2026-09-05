@@ -91,6 +91,7 @@ import { AccountingSyncLog } from '../entities/accounting-sync-log.entity';
   exports: [
     FullSyncService,
     AgentInvoiceSyncService,
+    ApSyncRepository,
     SalesRepository, // ✅ NEW — CreditNoteSyncService (sales-credit-note module) needs this
                       //    for applyCreditedAmount() / sales_head sync, same as ARModule does
   ],

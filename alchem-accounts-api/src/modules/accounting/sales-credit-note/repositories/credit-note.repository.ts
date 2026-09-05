@@ -52,11 +52,8 @@ export class CreditNoteRepository {
 
   async findAll(filters: CreditNoteListQueryDto): Promise<any[]> {
     const qb = this.baseQuery()
-      // Only approved credit notes
       .andWhere(`cn.approvalStatus = 'APPROVED'`)
-      // Source invoice must already be posted to accounting
       .andWhere(`sh.accounting_posted = 1`)
-      // Optional: skip zero-amount notes
       .andWhere(`COALESCE(cn.finalAmount, 0) > 0`)
       .orderBy('cn.creditNoteDate', 'DESC');
 
@@ -89,17 +86,6 @@ export class CreditNoteRepository {
       order: { creditNoteDetailId: 'ASC' },
     });
   }
-
-  // ==================== PENDING QUEUE (used by CreditNoteSyncService) ====================
-  //
-  // Uses raw SQL against the underlying `credit_note` / `sales_head` / `client_master`
-  // tables rather than TypeORM QueryBuilder-on-entity-properties — same reason
-  // SalesRepository.markPosted() does the same thing: it avoids drift between the
-  // TypeORM entity's declared properties and what actually exists on the row, since
-  // we don't want a guessed property name (e.g. accountingPosted vs accounting_posted)
-  // to blow up at runtime. Column names below match the snake_case aliases already
-  // used in baseQuery()'s select list, e.g. 'cn.approvalStatus AS approval_status'
-  // confirms the underlying column is approval_status.
 
   async getPendingCreditNotes(params: any = {}): Promise<{ data: any[]; total: number }> {
     const { skip = 0, limit = 20, search, companyKey, fromDate, toDate } = params;
@@ -183,12 +169,6 @@ export class CreditNoteRepository {
     return Number(rows?.[0]?.total ?? 0);
   }
 
-  /**
-   * Marks the credit note as posted and links the journal entry. Returns the
-   * refreshed row (via findById, same shape as everywhere else in this
-   * repository) so callers — e.g. CreditNoteSyncService.markCreditNotePostedBestEffort
-   * — can read note.sales_invoice_id etc. off the result without a second query.
-   */
   async markPosted(creditNoteId: number, journalEntryId: number): Promise<any | null> {
     const now = new Date();
 
@@ -207,12 +187,6 @@ export class CreditNoteRepository {
     return this.findById(creditNoteId);
   }
 
-  /**
-   * Best-effort failure marker — mirrors SalesRepository.markFailed(): just
-   * resets the posted flag so the credit note can be retried. Does not persist
-   * the error string (no error-message column confirmed on credit_note); the
-   * message is only logged here for diagnostics.
-   */
   async markFailed(creditNoteId: number, errorMessage: string): Promise<void> {
     this.logger.warn(`Recording sync failure for Credit Note ${creditNoteId}: ${errorMessage}`);
 
@@ -224,5 +198,74 @@ export class CreditNoteRepository {
       `,
       [creditNoteId],
     );
+  }
+
+  // ==================== ALL INVOICES (no posting-status filter) ====================
+  //
+  // Lists sales_head invoices — used by the credit-note screen. No accounting_posted
+  // filter is applied; caller can filter client-side via the returned
+  // accounting_posted/journal_entry_id fields if needed.
+
+  async getPostedInvoices(params: any = {}): Promise<{ data: any[]; total: number }> {
+    const { skip = 0, limit = 20, search, companyKey, fromDate, toDate } = params;
+
+    const conditions: string[] = [];
+    const values: any[] = [];
+
+    if (companyKey) {
+      conditions.push(`sh.company_key = ?`);
+      values.push(companyKey);
+    }
+    if (fromDate) {
+      conditions.push(`COALESCE(sh.invoice_date, sh.entry_date) >= ?`);
+      values.push(fromDate);
+    }
+    if (toDate) {
+      conditions.push(`COALESCE(sh.invoice_date, sh.entry_date) <= ?`);
+      values.push(toDate);
+    }
+    if (search) {
+      conditions.push(`(sh.sales_inv_no LIKE ? OR cm.client_name LIKE ?)`);
+      values.push(`%${search}%`, `%${search}%`);
+    }
+
+    const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+
+    const fromAndJoins = `
+      FROM sales_head sh
+      LEFT JOIN client_master cm ON cm.client_id = sh.client_id
+      ${whereClause}
+    `;
+
+    const countRows = await this.creditNoteRepo.manager.query(
+      `SELECT COUNT(*) AS total ${fromAndJoins}`,
+      values,
+    );
+    const total = Number(countRows?.[0]?.total ?? 0);
+
+    const data = await this.creditNoteRepo.manager.query(
+      `
+      SELECT
+        sh.sales_inv_id       AS sales_invoice_id,
+        sh.sales_inv_no       AS sales_invoice_no,
+        sh.inv_type           AS invoice_type,
+        COALESCE(sh.invoice_date, sh.entry_date) AS invoice_date,
+        sh.client_id          AS client_id,
+        cm.client_name        AS client_name,
+        sh.final_total          AS invoice_amount,
+        sh.final_amount         AS final_amount,
+        sh.tax_amount            AS tax_amount,
+        sh.company_key           AS company_key,
+        sh.accounting_posted     AS accounting_posted,
+        sh.accounting_posted_at  AS accounting_posted_at,
+        sh.journal_entry_id      AS journal_entry_id
+      ${fromAndJoins}
+      ORDER BY COALESCE(sh.invoice_date, sh.entry_date) DESC
+      LIMIT ? OFFSET ?
+      `,
+      [...values, Number(limit), Number(skip)],
+    );
+
+    return { data, total };
   }
 }

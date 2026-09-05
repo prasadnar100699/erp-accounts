@@ -33,7 +33,7 @@ export class GeneralLedgerService {
     rawBalances.forEach((row) => {
       const acc = accountMap.get(row.accountId);
       const normalBal = (acc?.normal_balance || 'DEBIT').toUpperCase();
-      
+
       result[row.accountId.toString()] = {
         balance: Math.abs(row.balance || 0),
         balance_type: this.getDrCrType(row.balance || 0, normalBal),
@@ -55,7 +55,7 @@ export class GeneralLedgerService {
   }
 
   async getFlatCoaWithBalances(isActive: boolean, fiscalPeriodId?: number) {
-    const accounts = await this.coaRepo.findAll(); 
+    const accounts = await this.coaRepo.findAll();
     const rawBalances = await this.glRepo.getRawBalancesByPeriod(fiscalPeriodId);
 
     const balanceMap = new Map<number, number>();
@@ -114,18 +114,26 @@ export class GeneralLedgerService {
 
     const normalBalance = (account.normal_balance || 'DEBIT').toUpperCase();
 
+    // Opening balance is always the TRUE account opening balance as of
+    // `startDate` — it is NOT affected by voucher-type/currency/amount
+    // filters (matches Tally: "Opening Balance" never reacts to filters).
     const openingBalance = await this.glRepo.getOpeningBalance(accountId, startDate);
 
-    const dateOnlyQuery: GeneralLedgerQueryDto = {
-      from: startDate,
-      to: endDate,
-      limit: query.limit,
-      offset: query.offset,
-    };
-
+    // All other filters (voucher type, currency, amount range, narration,
+    // search, entry side, voucher-no range, sort order) ARE applied here,
+    // server-side, against the actual entry query.
     const { entries: dbEntries, totalCount } = await this.glRepo.findLedgerEntries(
       accountId,
-      dateOnlyQuery,
+      query,
+      startDate,
+      endDate,
+    );
+
+    // Currency dropdown options should reflect the date range only, so it
+    // doesn't collapse to nothing once the user has already filtered by
+    // voucher type / currency.
+    const availableCurrencies = await this.glRepo.getDistinctCurrencies(
+      accountId,
       startDate,
       endDate,
     );
@@ -133,9 +141,20 @@ export class GeneralLedgerService {
     const ledgerEntries: any[] = [];
     let runningBalance = openingBalance;
 
-    const hasPhysicalOpeningRow = dbEntries.some(e => e.reference_type === 'OPENING_BALANCE');
+    const hasPhysicalOpeningRow = dbEntries.some(
+      (e) => e.reference_type === 'OPENING_BALANCE',
+    );
 
-    if (startDate && openingBalance !== 0 && !hasPhysicalOpeningRow) {
+    const showOpeningRow =
+      startDate &&
+      openingBalance !== 0 &&
+      !hasPhysicalOpeningRow &&
+      // Don't inject a synthetic opening row if the user has filtered down
+      // to specific voucher types / currency / debit-only etc. — Tally
+      // hides "Opening Balance" once you're looking at a filtered subset.
+      !this.hasNarrowingFilters(query);
+
+    if (showOpeningRow) {
       const opDebit = openingBalance > 0 ? Math.abs(openingBalance) : 0;
       const opCredit = openingBalance < 0 ? Math.abs(openingBalance) : 0;
 
@@ -148,6 +167,9 @@ export class GeneralLedgerService {
         narration: '',
         debit: opDebit,
         credit: opCredit,
+        foreign_currency: null,
+        foreign_amount: null,
+        exchange_rate: null,
         balance: Math.abs(openingBalance),
         balance_type: this.getDrCrType(openingBalance, normalBalance),
         posted_by_username: '',
@@ -162,12 +184,12 @@ export class GeneralLedgerService {
     let totalCredit = 0;
 
     dbEntries.forEach((e) => {
-      const debit = parseFloat(e.debit as any || 0);
-      const credit = parseFloat(e.credit as any || 0);
+      const debit = parseFloat((e.debit as any) || 0);
+      const credit = parseFloat((e.credit as any) || 0);
 
       totalDebit += debit;
       totalCredit += credit;
-      runningBalance += (debit - credit);
+      runningBalance += debit - credit;
 
       const journal = e.journalEntry;
       let particularsValue = '';
@@ -182,7 +204,9 @@ export class GeneralLedgerService {
           if (['stock-in-hand', 'stock in hand', 'inventory'].includes(lowerName)) {
             if (journal.reference_type === 'SALES_INVOICE') {
               counterAccounts.push('Sales');
-            } else if (['PURCHASE_INVOICE', 'SUPPLIER_INVOICE'].includes(journal.reference_type)) {
+            } else if (
+              ['PURCHASE_INVOICE', 'SUPPLIER_INVOICE'].includes(journal.reference_type)
+            ) {
               counterAccounts.push('Medicine Purchase');
             }
           } else {
@@ -191,15 +215,20 @@ export class GeneralLedgerService {
         }
       }
 
-      particularsValue = counterAccounts.length > 0 
-        ? Array.from(new Set(counterAccounts)).join(', ') 
-        : (journal?.description || e.description || 'Opening Balance');
+      particularsValue =
+        counterAccounts.length > 0
+          ? Array.from(new Set(counterAccounts)).join(', ')
+          : journal?.description || e.description || 'Opening Balance';
 
       const voucherTypeVal = journal?.voucher_type || e.reference_type || 'JOURNAL';
-      const voucherNo = journal?.voucher_number || journal?.reference_number || (journal ? `JRN-${journal.id}` : e.reference_number || '-');
-      const sourceLink = e.reference_type && e.reference_number 
-        ? `/${e.reference_type.toLowerCase().replace(/ /g, '-')}/${e.reference_number}` 
-        : '';
+      const voucherNo =
+        journal?.voucher_number ||
+        journal?.reference_number ||
+        (journal ? `JRN-${journal.id}` : e.reference_number || '-');
+      const sourceLink =
+        e.reference_type && e.reference_number
+          ? `/${e.reference_type.toLowerCase().replace(/ /g, '-')}/${e.reference_number}`
+          : '';
 
       ledgerEntries.push({
         id: e.id,
@@ -210,6 +239,11 @@ export class GeneralLedgerService {
         narration: journal?.description || e.description || '',
         debit,
         credit,
+        foreign_currency: e.foreign_currency ?? null,
+        foreign_amount:
+          e.foreign_amount != null ? Number(e.foreign_amount) : null,
+        exchange_rate:
+          e.exchange_rate != null ? Number(e.exchange_rate) : null,
         balance: Math.abs(runningBalance),
         balance_type: this.getDrCrType(runningBalance, normalBalance),
         posted_by_username: 'admin',
@@ -233,18 +267,40 @@ export class GeneralLedgerService {
       closing_balance_type: this.getDrCrType(runningBalance, normalBalance),
       total_count: totalCount + (ledgerEntries.length > dbEntries.length ? 1 : 0),
       entries: ledgerEntries,
+      available_currencies: availableCurrencies,
       summary: {
         total_debit: totalDebit,
         total_credit: totalCredit,
         net_change: totalDebit - totalCredit,
-        net_change_type: this.getDrCrType(totalDebit - totalCredit, normalBalance),
+        net_change_type: this.getDrCrType(
+          totalDebit - totalCredit,
+          normalBalance,
+        ),
       },
     };
   }
 
+  private hasNarrowingFilters(query: GeneralLedgerQueryDto): boolean {
+    return !!(
+      (query.voucherTypes && query.voucherTypes.length > 0) ||
+      query.currency ||
+      query.foreign_only ||
+      query.min_amount != null ||
+      query.max_amount != null ||
+      query.search ||
+      query.narration ||
+      query.voucher_no_from ||
+      query.voucher_no_to ||
+      (query.entry_side && query.entry_side !== 'ALL') ||
+      query.exclude_zero
+    );
+  }
+
   private getDrCrType(balance: number, normalBalance: string): 'DR' | 'CR' {
-    const isAssetOrExpense = ['DEBIT', 'ASSET', 'EXPENSE'].includes(normalBalance.toUpperCase());
-    
+    const isAssetOrExpense = ['DEBIT', 'ASSET', 'EXPENSE'].includes(
+      normalBalance.toUpperCase(),
+    );
+
     if (balance === 0) {
       return isAssetOrExpense ? 'DR' : 'CR';
     }

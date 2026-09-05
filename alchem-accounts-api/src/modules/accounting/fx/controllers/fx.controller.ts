@@ -44,7 +44,11 @@ export class FxController {
 
   @Post('daily-rates/bulk')
   async saveDailyRatesBulk(@Body() dto: SaveDailyRatesBulkDto) {
-    return this.fxRateService.saveDailyRatesBulk(dto.rate_date, dto.rates);
+    return this.fxRateService.saveDailyRatesBulk(
+      dto.rate_date,
+      dto.rates,
+      dto.company_key ?? 1,
+    );
   }
 
   @Get('daily-rates/live')

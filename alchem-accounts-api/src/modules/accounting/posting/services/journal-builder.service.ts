@@ -130,6 +130,8 @@ export class JournalBuilderService {
     journalHeader.description = context.narration || context.description || `${event.eventName} - ${context.reference_no || context.invoice_number}`;
     journalHeader.currency = context.currency || 'BIF';
     journalHeader.exchange_rate = context.exchange_rate ? Number(context.exchange_rate) : 1;
+    journalHeader.foreign_currency = context.foreign_currency ? String(context.foreign_currency).toUpperCase() : null;
+    journalHeader.foreign_amount = context.foreign_amount ? Number(context.foreign_amount) : null;
     journalHeader.reference_type = eventCode;
     journalHeader.reference_id = context.reference_id;
     journalHeader.reference_number = context.reference_no || context.invoice_number || '';
@@ -163,6 +165,10 @@ export class JournalBuilderService {
     }
 
     if (upperEvent === 'PURCHASE_INVOICE' || upperEvent === 'SUPPLIER_INVOICE') {
+      return 'PURCHASE';
+    }
+
+    if (upperEvent === 'AGENT_INVOICE') {
       return 'PURCHASE';
     }
 

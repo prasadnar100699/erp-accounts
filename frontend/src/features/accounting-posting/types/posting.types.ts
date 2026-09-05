@@ -127,17 +127,25 @@ export interface PostingDetails {
 
 export interface AgentInvoice {
   payment_waiting_id: number;
-  invoiceId: number;           // alias of payment_waiting_id for table rowKey/actions
+  invoiceId: number; // alias of payment_waiting_id for table rowKey/actions
   invoiceNumber: string;
   invoiceDate: string;
-  supplierName?: string;       // agent_name
+  supplierName?: string; // agent_name
   agentKey: number;
   grossAmount: number | string;
   totalAmount: number | string;
   companyKey: number;
-  currencyCode?: string;
-  paymentStatus: string;       // READY_FOR_PAYMENT | ACCOUNTED | ...
+  paymentStatus: string; // READY_FOR_PAYMENT | ACCOUNTED | ...
   accountingPosted: number | null; // derived: 1 if ACCOUNTED
+
+  /** Invoice currency (e.g. USD, EUR, BIF) */
+  currencyCode?: string | null;
+  /** Company local / base currency */
+  localCurrency?: string | null;
+  /** FX rate on invoice date (1 when local) */
+  invoiceFxRate?: number | null;
+  /** true when foreign currency has no daily rate for invoice date */
+  fxRateMissing?: boolean;
 }
 
 // ─── KPI / Status ───────────────────────────────────────────────────────────
@@ -152,8 +160,6 @@ export interface PostingStatusSummary {
   last_posting_time?: string | null;
   system_status?: 'HEALTHY' | 'DEGRADED' | 'ERROR';
 }
-
-
 
 // ─── Sync Responses ──────────────────────────────────────────────────────────
 //
@@ -224,9 +230,10 @@ export interface SingleSyncResult {
   error?: string;
   message?: string;
   reason?: string;
+  /** FX fields returned after agent/purchase post */
+  currency?: string;
+  local_currency?: string;
+  invoice_fx_rate?: number;
+  total_amount?: number;
+  total_amount_local?: number;
 }
-
-// Note: `postingStatusTag` (a JSX-returning helper) previously lived in this
-// .ts file as well as in utils/postingUtils.tsx. A .ts file cannot contain
-// JSX, so that duplicate definition here was dead/erroring code and has been
-// removed — utils/postingUtils.tsx is the single source of truth for it.

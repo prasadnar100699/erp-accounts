@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Card, Space, Table, Tooltip, Typography, message } from 'antd';
+import { Button, Card, Space, Table, Tag, Tooltip, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { EyeOutlined, SyncOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -11,15 +11,22 @@ import type { AgentInvoice, PostingStatus } from '../types/posting.types';
 
 const { Text } = Typography;
 
+const fmt = (n: number | null | undefined, d = 2) =>
+  (n ?? 0).toLocaleString('en-US', {
+    minimumFractionDigits: d,
+    maximumFractionDigits: d,
+  });
+
 interface AgentInvoicePostingTableProps {
   onViewDetails: (invoiceId: number, type: 'AGENT_INVOICE') => void;
   refreshTrigger?: number;
+  onPosted?: () => void;
 }
-
 
 const AgentInvoicePostingTable: React.FC<AgentInvoicePostingTableProps> = ({
   onViewDetails,
   refreshTrigger,
+  onPosted,
 }) => {
   const [invoices, setInvoices] = useState<AgentInvoice[]>([]);
   const [loading, setLoading] = useState(false);
@@ -40,8 +47,8 @@ const AgentInvoicePostingTable: React.FC<AgentInvoicePostingTableProps> = ({
         date_from: dateRange?.[0]?.format('YYYY-MM-DD'),
         date_to: dateRange?.[1]?.format('YYYY-MM-DD'),
       });
-      setInvoices(data);
-    } catch (err) {
+      setInvoices(Array.isArray(data) ? data : []);
+    } catch {
       message.error('Failed to load agent invoices');
     } finally {
       setLoading(false);
@@ -52,94 +59,232 @@ const AgentInvoicePostingTable: React.FC<AgentInvoicePostingTableProps> = ({
     fetchData();
   }, [fetchData, refreshTrigger]);
 
+  const filteredInvoices = useMemo(() => {
+    return invoices.filter((inv) => {
+      if (searchInvoice.trim()) {
+        const q = searchInvoice.trim().toLowerCase();
+        if (!(inv.invoiceNumber || '').toLowerCase().includes(q)) return false;
+      }
+      if (searchSupplier.trim()) {
+        const q = searchSupplier.trim().toLowerCase();
+        if (!(inv.supplierName || '').toLowerCase().includes(q)) return false;
+      }
+      if (statusFilter) {
+        const derived: PostingStatus = inv.accountingPosted ? 'POSTED' : 'PENDING';
+        if (statusFilter === 'POSTED' || statusFilter === 'ALREADY_POSTED') {
+          if (derived !== 'POSTED') return false;
+        } else if (statusFilter === 'PENDING') {
+          if (derived !== 'PENDING') return false;
+        } else {
+          return false;
+        }
+      }
+      if (dateRange?.[0] && dateRange?.[1]) {
+        const d = dayjs(inv.invoiceDate);
+        if (!d.isValid()) return false;
+        if (d.isBefore(dateRange[0], 'day') || d.isAfter(dateRange[1], 'day')) return false;
+      }
+      return true;
+    });
+  }, [invoices, searchInvoice, searchSupplier, statusFilter, dateRange]);
+
   const handlePost = async (invoiceId: number) => {
     setPostingId(invoiceId);
     try {
-      await syncAgentInvoice(invoiceId);
-      message.success('Invoice posted successfully');
+      const result = await syncAgentInvoice(invoiceId);
+      const rate =
+        result?.invoice_fx_rate != null
+          ? ` @ FX ${Number(result.invoice_fx_rate).toLocaleString()}`
+          : '';
+      const local =
+        result?.total_amount_local != null
+          ? ` → ${result.local_currency ?? ''} ${Number(result.total_amount_local).toLocaleString()}`
+          : '';
+      message.success(`Invoice posted successfully${rate}${local}`);
       fetchData();
+      onPosted?.();
     } catch (err: any) {
-      const msg = err?.response?.data?.detail || 'Posting failed';
-      message.error(msg);
+      const data = err?.response?.data;
+      let msg: string | undefined;
+      if (typeof data?.message === 'string') msg = data.message;
+      else if (Array.isArray(data?.message)) msg = data.message.join('; ');
+      else if (typeof data?.detail === 'string') msg = data.detail;
+      else if (typeof data?.error === 'string' && data.error !== 'Internal Server Error')
+        msg = data.error;
+      else if (typeof err?.message === 'string' && !err.message.includes('status code'))
+        msg = err.message;
+      message.error(msg || 'Posting failed');
     } finally {
       setPostingId(null);
     }
   };
 
   const handleExport = () => {
-    if (invoices.length === 0) {
+    if (filteredInvoices.length === 0) {
       message.info('No records to export');
       return;
     }
-    exportToCsv('agent-invoice-postings', invoices, [
+    exportToCsv('agent-invoice-postings', filteredInvoices, [
       { header: 'Invoice No', accessor: (r) => r.invoiceNumber },
       { header: 'Date', accessor: (r) => dayjs(r.invoiceDate).format('DD-MMM-YYYY') },
       { header: 'Service Provider Account', accessor: (r) => r.supplierName ?? '' },
       { header: 'Currency', accessor: (r) => r.currencyCode ?? '' },
-      { header: 'Amount', accessor: (r) => Number(r.grossAmount || 0).toLocaleString() },
+      { header: 'Local Currency', accessor: (r) => r.localCurrency ?? '' },
+      { header: 'Invoice FX Rate', accessor: (r) => r.invoiceFxRate ?? '' },
+      { header: 'Gross (Invoice)', accessor: (r) => Number(r.grossAmount || 0) },
+      {
+        header: 'Gross (Local)',
+        accessor: (r) => {
+          const g = Number(r.grossAmount || 0);
+          const rate = r.invoiceFxRate;
+          if (rate == null || r.fxRateMissing) return '';
+          return g * Number(rate);
+        },
+      },
       { header: 'Status', accessor: (r) => (r.accountingPosted ? 'POSTED' : 'PENDING') },
     ]);
   };
 
-  const columns: ColumnsType<AgentInvoice> = useMemo(() => [
-    {
-      title: 'Invoice No',
-      dataIndex: 'invoiceNumber',
-      key: 'invoiceNumber',
-      render: (v: string) => <Text code>{v}</Text>
-    },
-    {
-      title: 'Date',
-      dataIndex: 'invoiceDate',
-      key: 'invoiceDate',
-      render: (v: string) => dayjs(v).format('DD-MMM-YYYY')
-    },
-    {
-      title: 'Service Provider Account',
-      dataIndex: 'supplierName',
-      key: 'supplierName'
-    },
-    {
-      title: 'Amount',
-      dataIndex: 'grossAmount',
-      key: 'grossAmount',
-      align: 'right',
-      render: (v: any) => Number(v || 0).toLocaleString()
-    },
-    {
-      title: 'Status',
-      dataIndex: 'accountingPosted',
-      key: 'status',
-      render: (posted: number | null) =>
-        postingStatusTag(posted ? 'POSTED' : 'PENDING' as PostingStatus),
-    },
-    {
-      title: 'Action',
-      key: 'action',
-      fixed: 'right',
-      render: (_, row: AgentInvoice) => (
-        <Space>
-          <Tooltip title="View Details">
+  const columns: ColumnsType<AgentInvoice> = useMemo(
+    () => [
+      {
+        title: 'Invoice No',
+        dataIndex: 'invoiceNumber',
+        key: 'invoiceNumber',
+        width: 140,
+        render: (v: string) => (
+          <Text code style={{ fontSize: 12 }}>
+            {v}
+          </Text>
+        ),
+      },
+      {
+        title: 'Date',
+        dataIndex: 'invoiceDate',
+        key: 'invoiceDate',
+        width: 110,
+        render: (v: string) => dayjs(v).format('DD-MMM-YYYY'),
+      },
+      {
+        title: 'Service Provider Account',
+        dataIndex: 'supplierName',
+        key: 'supplierName',
+        ellipsis: true,
+      },
+      {
+        title: 'Currency',
+        dataIndex: 'currencyCode',
+        key: 'currencyCode',
+        width: 80,
+        render: (v: string | null | undefined) =>
+          v ? <Text code>{v}</Text> : <Text type="secondary">—</Text>,
+      },
+      {
+        title: 'Invoice FX Rate',
+        dataIndex: 'invoiceFxRate',
+        key: 'invoiceFxRate',
+        align: 'right',
+        width: 140,
+        render: (v: number | null | undefined, row: AgentInvoice) => {
+          if (row.fxRateMissing) {
+            return (
+              <Tooltip title="Add daily FX rate for this invoice date before posting">
+                <Tag color="error">Missing</Tag>
+              </Tooltip>
+            );
+          }
+          if (v == null) return <Text type="secondary">—</Text>;
+          return (
+            <Tooltip
+              title={
+                row.currencyCode && row.localCurrency
+                  ? `1 ${row.currencyCode} = ${Number(v).toLocaleString()} ${row.localCurrency}`
+                  : undefined
+              }
+            >
+              <span style={{ fontFamily: 'monospace' }}>
+                {Number(v).toLocaleString(undefined, {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 6,
+                })}
+              </span>
+            </Tooltip>
+          );
+        },
+      },
+      {
+        title: 'Total (Invoice)',
+        dataIndex: 'grossAmount',
+        key: 'grossAmount',
+        align: 'right',
+        width: 140,
+        render: (v: any, row: AgentInvoice) => (
+          <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>
+            {row.currencyCode ? `${row.currencyCode} ` : ''}
+            {fmt(Number(v || 0))}
+          </span>
+        ),
+      },
+      {
+        title: 'Total (Local)',
+        key: 'totalLocal',
+        align: 'right',
+        width: 150,
+        render: (_: unknown, row: AgentInvoice) => {
+          const gross = Number(row.grossAmount ?? row.totalAmount ?? 0);
+          const rate = row.invoiceFxRate;
+          if (rate == null || row.fxRateMissing) {
+            return <Text type="secondary">—</Text>;
+          }
+          const local = gross * Number(rate);
+          return (
+            <Tooltip title={`${fmt(gross)} × ${Number(rate).toLocaleString()}`}>
+              <Text strong style={{ fontFamily: 'monospace', color: '#1677ff' }}>
+                {row.localCurrency ? `${row.localCurrency} ` : ''}
+                {fmt(local)}
+              </Text>
+            </Tooltip>
+          );
+        },
+      },
+      {
+        title: 'Status',
+        dataIndex: 'accountingPosted',
+        key: 'status',
+        width: 110,
+        render: (posted: number | null) =>
+          postingStatusTag(posted ? 'POSTED' : ('PENDING' as PostingStatus)),
+      },
+      {
+        title: 'Action',
+        key: 'action',
+        fixed: 'right',
+        width: 140,
+        render: (_: unknown, row: AgentInvoice) => (
+          <Space size={4}>
+            <Tooltip title="View Details">
+              <Button
+                size="small"
+                icon={<EyeOutlined />}
+                onClick={() => onViewDetails(row.invoiceId, 'AGENT_INVOICE')}
+              />
+            </Tooltip>
             <Button
               size="small"
-              icon={<EyeOutlined />}
-              onClick={() => onViewDetails(row.invoiceId, 'AGENT_INVOICE')}
-            />
-          </Tooltip>
-          <Button
-            size="small"
-            type="primary"
-            icon={<SyncOutlined />}
-            loading={postingId === row.invoiceId}
-            disabled={!!row.accountingPosted}
-            onClick={() => handlePost(row.invoiceId)}
-          >
-            Post
-          </Button>
-        </Space>
-      ),
-    },
-  ], [onViewDetails, postingId]);
+              type="primary"
+              icon={<SyncOutlined />}
+              loading={postingId === row.invoiceId}
+              disabled={!!row.accountingPosted || !!row.fxRateMissing}
+              onClick={() => handlePost(row.invoiceId)}
+            >
+              Post
+            </Button>
+          </Space>
+        ),
+      },
+    ],
+    [onViewDetails, postingId],
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -161,7 +306,7 @@ const AgentInvoicePostingTable: React.FC<AgentInvoicePostingTableProps> = ({
       <Card size="small" styles={{ body: { padding: 0 } }}>
         <Table
           columns={columns}
-          dataSource={invoices}
+          dataSource={filteredInvoices}
           rowKey="invoiceId"
           loading={loading}
           size="small"

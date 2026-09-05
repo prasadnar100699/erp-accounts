@@ -18,6 +18,7 @@ import dayjs from 'dayjs';
 import {
   fetchSalesInvoiceDetails,
   fetchPurchaseInvoiceDetails,
+  fetchAgentInvoiceAccountingPreview,
 } from '../api/accountingPostingApi';
 import { postingStatusTag } from '../utils/postingUtils';
 
@@ -32,7 +33,7 @@ const fmt = (n: number | null | undefined, d = 2) =>
 interface PostingDetailsDrawerProps {
   open: boolean;
   referenceId: number | null;
-  referenceType: 'SALES' | 'PURCHASE' | null;
+  referenceType: 'SALES' | 'PURCHASE' | 'AGENT_INVOICE' | null;
   onClose: () => void;
 }
 
@@ -104,6 +105,9 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
       try {
         if (referenceType === 'SALES') {
           setDetails(await fetchSalesInvoiceDetails(referenceId));
+        } else if (referenceType === 'AGENT_INVOICE') {
+          const data = await fetchAgentInvoiceAccountingPreview(referenceId);
+          setDetails(data);
         } else if (referenceType === 'PURCHASE') {
           setDetails(await fetchPurchaseInvoiceDetails(referenceId));
         }

@@ -234,8 +234,8 @@ export class PurchaseSyncService {
 
       currency: localCurrency,
       exchange_rate: fx,
-      source_currency: effectiveCurrency,
-      source_amount: totalAmount,
+      foreign_currency: effectiveCurrency !== localCurrency ? effectiveCurrency : undefined,
+      foreign_amount: effectiveCurrency !== localCurrency ? totalAmount : undefined,
 
       fiscal_period_id: undefined,
       description: `Purchase Invoice - ${invoiceNo}`,

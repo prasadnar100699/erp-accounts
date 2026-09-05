@@ -32,6 +32,9 @@ import { CommercialInvoiceDetail } from './integration/entities/commercial-invoi
 import { AccountingEventsModule } from './events/events.module';
 import { CurrenciesModule } from './currency/currency.module';
 import { ExpenseModule } from './expenses/expense.module';
+import { OpeningBalanceModule } from './opening-balance/opening-balance.module';
+import { CoaImportModule } from './coa-import/coa-import.module';
+
 
 @Module({
   imports: [
@@ -59,6 +62,8 @@ import { ExpenseModule } from './expenses/expense.module';
 
     // ── NEW: Cashier ──
     CashierModule,
+    OpeningBalanceModule,
+    CoaImportModule,
 
     // Multi-database feature modules
     TypeOrmModule.forFeature([SalesHead, ClientMaster], 'sales'),
@@ -91,6 +96,8 @@ import { ExpenseModule } from './expenses/expense.module';
     // ── NEW: Cashier ──
     CashierModule,
     ExpenseModule,
+    OpeningBalanceModule,
+    CoaImportModule,
   ],
 })
 export class AccountingModule {}

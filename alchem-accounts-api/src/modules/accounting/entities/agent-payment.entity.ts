@@ -69,6 +69,21 @@ export class AgentPayment {
 
   @Column({
     type: 'varchar',
+    length: 10,
+    nullable: true,
+  })
+  local_currency: string | null;
+
+  @Column({
+    type: 'decimal',
+    precision: 18,
+    scale: 2,
+    nullable: true,
+  })
+  local_amount: string | null;
+
+  @Column({
+    type: 'varchar',
     length: 50,
     nullable: true,
   })
