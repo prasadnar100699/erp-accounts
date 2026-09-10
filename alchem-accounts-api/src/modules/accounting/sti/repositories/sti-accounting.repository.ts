@@ -8,7 +8,7 @@ import {
   StiExpenseDetails,
 } from '../../entities/sti_expense_details.entity';
 import { StiExpenseEntriesAudit } from '../../entities/sti_expense_entries_audit.entity';
-import { UpdateExpenseSummaryPayload } from '../interfaces/expense-accounting.interface';
+import { UpdateExpenseSummaryPayload } from '../interfaces/sti-accounting.interface';
 
 @Injectable()
 export class ExpenseAccountingRepository {

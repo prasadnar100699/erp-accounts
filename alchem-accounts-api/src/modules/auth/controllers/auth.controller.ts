@@ -1,5 +1,5 @@
 // src/modules/auth/controllers/auth.controller.ts
-import { Controller, Post, Body } from '@nestjs/common';
+import { Controller, Post, Get, Body, Param, ParseIntPipe } from '@nestjs/common';
 import { AuthService } from '../services/auth.service';
 import { LoginDto } from '../dto/login.dto';
 import { JwtResponseDto } from '../dto/jwt-response.dto';
@@ -16,5 +16,11 @@ export class AuthController {
   @ApiResponse({ status: 401, description: 'Invalid credentials' })
   async signin(@Body() dto: LoginDto): Promise<JwtResponseDto> {
     return this.authService.signin(dto);
+  }
+
+  @Get('user-profile/:userId')
+  @ApiOperation({ summary: 'Get full name + department for a user, by user_key' })
+  async getUserProfile(@Param('userId', ParseIntPipe) userId: number) {
+    return this.authService.getUserProfile(userId);
   }
 }

@@ -19,9 +19,9 @@ import { VoucherService } from '../../voucher/services/voucher.service';
 import { PostingService } from '../../voucher/services/posting.service';
 import { CreateJournalVoucherDto } from '../../voucher/dto/create-journal-voucher.dto';
 
-import { ExpenseAccountingRepository } from '../repositories/expense-accounting.repository';
-import { BookExpenseDto } from '../dto/book-expense.dto';
-import { BookExpenseResponseDto } from '../dto/book-expense-response.dto';
+import { ExpenseAccountingRepository } from '../repositories/sti-accounting.repository';
+import { BookExpenseDto } from '../dto/book-sti.dto';
+import { BookExpenseResponseDto } from '../dto/book-sti-response.dto';
 import {
   AccountingStatus,
 } from '../../entities/sti_expense_details.entity';

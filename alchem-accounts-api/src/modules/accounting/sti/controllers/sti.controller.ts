@@ -20,11 +20,11 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { ExpenseAccountingService, CurrentUser } from '../services/expense-accounting.service';
-import { BookExpenseDto } from '../dto/book-expense.dto';
-import { BookExpenseResponseDto } from '../dto/book-expense-response.dto';
+import { ExpenseAccountingService, CurrentUser } from '../services/sti-accounting.service';
+import { BookExpenseDto } from '../dto/book-sti.dto';
+import { BookExpenseResponseDto } from '../dto/book-sti-response.dto';
 
-@Controller('accounting/expenses')
+@Controller('accounting/sti')
 export class ExpenseController {
   constructor(private readonly expenseAccountingService: ExpenseAccountingService) {}
 
