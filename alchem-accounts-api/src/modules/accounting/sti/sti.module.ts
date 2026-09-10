@@ -2,9 +2,9 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
-import { ExpenseController } from './controllers/expense.controller';
-import { ExpenseAccountingService } from './services/expense-accounting.service';
-import { ExpenseAccountingRepository } from './repositories/expense-accounting.repository';
+import { ExpenseController } from './controllers/sti.controller';
+import { ExpenseAccountingService } from './services/sti-accounting.service';
+import { ExpenseAccountingRepository } from './repositories/sti-accounting.repository';
 
 import { StiExpenseDetails } from '../entities/sti_expense_details.entity';
 import { StiExpenseEntriesAudit } from '../entities/sti_expense_entries_audit.entity';
@@ -22,4 +22,4 @@ import { VoucherModule } from '../voucher/voucher.module';
   providers: [ExpenseAccountingService, ExpenseAccountingRepository],
   exports: [ExpenseAccountingService],
 })
-export class ExpenseModule {}
+export class StiModule {}

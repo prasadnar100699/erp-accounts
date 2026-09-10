@@ -18,4 +18,10 @@ export class JwtResponseDto {
     fiscal_period_id?: number;
     fiscal_year?: string;
   } | null;
+
+  fullName?: string | null;
+  department?: {
+    department_key: number;
+    department_name: string;
+  } | null;
 }

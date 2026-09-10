@@ -31,7 +31,7 @@ import { CommercialInvoice } from './integration/entities/commercial-invoice.ent
 import { CommercialInvoiceDetail } from './integration/entities/commercial-invoice-detail.entity';
 import { AccountingEventsModule } from './events/events.module';
 import { CurrenciesModule } from './currency/currency.module';
-import { ExpenseModule } from './expenses/expense.module';
+import { StiModule } from './sti/sti.module';
 import { OpeningBalanceModule } from './opening-balance/opening-balance.module';
 import { CoaImportModule } from './coa-import/coa-import.module';
 
@@ -57,7 +57,7 @@ import { CoaImportModule } from './coa-import/coa-import.module';
     CompanyModule,
     AccountingEventsModule,
     CurrenciesModule,
-    ExpenseModule,
+    StiModule,
     SalesCreditNoteModule,
 
     // ── NEW: Cashier ──
@@ -95,7 +95,7 @@ import { CoaImportModule } from './coa-import/coa-import.module';
 
     // ── NEW: Cashier ──
     CashierModule,
-    ExpenseModule,
+    StiModule,
     OpeningBalanceModule,
     CoaImportModule,
   ],
