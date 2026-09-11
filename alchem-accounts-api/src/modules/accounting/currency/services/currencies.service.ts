@@ -22,8 +22,8 @@ export class CurrenciesService {
 
   async create(dto: CreateCurrencyDto) {
     const exists = await this.currenciesRepo.findByCode(dto.currency_code);
+
     if (exists) {
-      // return existing
       return {
         currency_key: exists.currency_key,
         currency_code: exists.currency_code,
@@ -35,9 +35,8 @@ export class CurrenciesService {
     const created = await this.currenciesRepo.create({
       currency_name: dto.currency_name,
       currency_code: dto.currency_code,
-      symbol: dto.symbol || null,
+      symbol: dto.symbol || undefined,
       delete_flag: false,
-      active_status: true,
     });
 
     const rec = Array.isArray(created) ? created[0] : created;
@@ -52,7 +51,10 @@ export class CurrenciesService {
 
   async getCurrencyById(currency_key: number) {
     const currency = await this.currenciesRepo.findById(currency_key);
-    if (!currency) return null;
+
+    if (!currency) {
+      return null;
+    }
 
     return {
       currency_key: currency.currency_key,
@@ -64,13 +66,19 @@ export class CurrenciesService {
 
   async update(currency_key: number, dto: UpdateCurrencyDto) {
     const exists = await this.currenciesRepo.findById(currency_key);
+
     if (!exists) {
       throw new Error('Currency not found');
     }
 
-    // Check code uniqueness if changed
-    if (dto.currency_code && dto.currency_code !== exists.currency_code) {
-      const codeExists = await this.currenciesRepo.findByCode(dto.currency_code);
+    if (
+      dto.currency_code &&
+      dto.currency_code !== exists.currency_code
+    ) {
+      const codeExists = await this.currenciesRepo.findByCode(
+        dto.currency_code,
+      );
+
       if (codeExists) {
         throw new Error('Currency code already exists');
       }
@@ -80,7 +88,6 @@ export class CurrenciesService {
       currency_name: dto.currency_name,
       currency_code: dto.currency_code,
       symbol: dto.symbol,
-      active_status: dto.active_status,
     });
 
     if (!updated) {

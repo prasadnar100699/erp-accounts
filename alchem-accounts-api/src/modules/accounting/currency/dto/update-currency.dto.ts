@@ -1,4 +1,4 @@
-import { IsOptional, IsString, IsBoolean } from 'class-validator';
+import { IsOptional, IsString } from 'class-validator';
 
 export class UpdateCurrencyDto {
   @IsOptional()
@@ -12,8 +12,4 @@ export class UpdateCurrencyDto {
   @IsOptional()
   @IsString()
   symbol?: string;
-
-  @IsOptional()
-  @IsBoolean()
-  active_status?: boolean;
 }

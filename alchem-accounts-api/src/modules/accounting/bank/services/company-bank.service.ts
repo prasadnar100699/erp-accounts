@@ -103,7 +103,7 @@ export class CompanyBankService {
           bd.module_key,
           bd.module_name
         FROM ${this.inventoryDbName}.bank_details bd
-        WHERE (bd.active_status = 1 OR bd.active_status IS NULL)
+        WHERE 1 = 1
         ${companyKey != null ? 'AND bd.company_key = ?' : ''}
         ORDER BY bd.bank_key
       `;

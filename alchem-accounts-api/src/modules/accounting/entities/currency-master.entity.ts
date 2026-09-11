@@ -21,9 +21,9 @@ export class CurrencyMaster {
   @Column({ nullable: true })
   country_key: number;
 
-  @Column()
+  @Column({ default: false })
   delete_flag: boolean;
 
-  @Column()
-  active_status: boolean;
+  @Column({ type: 'bigint', nullable: true })
+  decimal_places: number | null;
 }
