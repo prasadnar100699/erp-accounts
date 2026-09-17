@@ -34,7 +34,7 @@ import { CurrenciesModule } from './currency/currency.module';
 import { StiModule } from './sti/sti.module';
 import { OpeningBalanceModule } from './opening-balance/opening-balance.module';
 import { CoaImportModule } from './coa-import/coa-import.module';
-
+import { PayrollModule } from './payroll/payroll.module';
 
 @Module({
   imports: [
@@ -64,6 +64,7 @@ import { CoaImportModule } from './coa-import/coa-import.module';
     CashierModule,
     OpeningBalanceModule,
     CoaImportModule,
+    PayrollModule,
 
     // Multi-database feature modules
     TypeOrmModule.forFeature([SalesHead, ClientMaster], 'sales'),
@@ -98,6 +99,7 @@ import { CoaImportModule } from './coa-import/coa-import.module';
     StiModule,
     OpeningBalanceModule,
     CoaImportModule,
+    PayrollModule,
   ],
 })
 export class AccountingModule {}

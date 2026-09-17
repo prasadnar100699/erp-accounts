@@ -244,6 +244,36 @@
     },
 
     {
+      "code": "2210",
+      "name": "Employee Social Security Payable",
+      "account_type": "LIABILITY",
+      "normal_balance": "CREDIT",
+      "allow_posting": true,
+      "is_group": false,
+      "parent_code": "2000"
+    },
+
+    {
+      "code": "2211",
+      "name": "Employer Social Security Payable",
+      "account_type": "LIABILITY",
+      "normal_balance": "CREDIT",
+      "allow_posting": true,
+      "is_group": false,
+      "parent_code": "2000"
+    },
+
+    {
+      "code": "2220",
+      "name": "IPR / TDS Payable",
+      "account_type": "LIABILITY",
+      "normal_balance": "CREDIT",
+      "allow_posting": true,
+      "is_group": false,
+      "parent_code": "2000"
+    },
+
+    {
       "code": "2300",
       "name": "Provisions",
       "account_type": "LIABILITY",
@@ -447,6 +477,111 @@
       "allow_posting": false,
       "is_group": true,
       "parent_code": null
+    },
+    {
+      "code": "5320",
+      "name": "Salary Expense",
+      "description": "Gross salary / payroll expense",
+      "account_type": "EXPENSE",
+      "normal_balance": "DEBIT",
+      "allow_posting": true,
+      "is_group": false,
+      "is_locked": false,
+      "system_account": true,
+      "is_active": true,
+      "currency": "BIF",
+      "parent_code": "5300",
+      "is_default_control": false
+    },
+    {
+      "code": "5321",
+      "name": "Employer Social Security Expense",
+      "description": "Employer SS contribution expense",
+      "account_type": "EXPENSE",
+      "normal_balance": "DEBIT",
+      "allow_posting": true,
+      "is_group": false,
+      "is_locked": false,
+      "system_account": true,
+      "is_active": true,
+      "currency": "BIF",
+      "parent_code": "5300",
+      "is_default_control": false
+    },
+    {
+      "code": "1151",
+      "name": "Staff Loan Recovery Clearing",
+      "description": "Clearing for loan installments recovered from salary",
+      "account_type": "ASSET",
+      "normal_balance": "DEBIT",
+      "allow_posting": true,
+      "is_group": false,
+      "is_locked": false,
+      "system_account": true,
+      "is_active": true,
+      "currency": "BIF",
+      "parent_code": "1150",
+      "is_default_control": false
+    },
+    {
+      "code": "2230",
+      "name": "Pension Payable",
+      "description": "Pension contribution withheld from salary",
+      "account_type": "LIABILITY",
+      "normal_balance": "CREDIT",
+      "allow_posting": true,
+      "is_group": false,
+      "is_locked": false,
+      "system_account": true,
+      "is_active": true,
+      "currency": "BIF",
+      "parent_code": "2000",
+      "is_default_control": false
+    },
+    {
+      "code": "2240",
+      "name": "Other Recovery Clearing",
+      "description": "Other monthly recoveries from salary",
+      "account_type": "LIABILITY",
+      "normal_balance": "CREDIT",
+      "allow_posting": true,
+      "is_group": false,
+      "is_locked": false,
+      "system_account": true,
+      "is_active": true,
+      "currency": "BIF",
+      "parent_code": "2000",
+      "is_default_control": false
+    },
+    {
+      "code": "2250",
+      "name": "Salary Payable (Employees)",
+      "description": "Control group for employee salary payable ledgers",
+      "account_type": "LIABILITY",
+      "normal_balance": "CREDIT",
+      "allow_posting": false,
+      "is_group": true,
+      "is_locked": true,
+      "system_account": true,
+      "is_active": true,
+      "currency": "BIF",
+      "parent_code": "2000",
+      "is_default_control": true
+    },
+    {
+      "code": "5390",
+      "name": "Rounding Off",
+      "description": "Rounding difference between net_salary and rounded_salary",
+      "account_type": "EXPENSE",
+      "normal_balance": "DEBIT",
+      "allow_posting": true,
+      "is_group": false,
+      "is_locked": false,
+      "system_account": true,
+      "is_active": true,
+      "currency": "BIF",
+      "parent_code": "5300",
+      "is_default_control": false
     }
   ]
 }

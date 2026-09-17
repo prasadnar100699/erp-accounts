@@ -22,6 +22,7 @@ import { CreateStiExpenseDetailsPayload } from '../interfaces/si-expense.interfa
 import { CashierSummaryResponseDto } from '../dto/cashier-summary-response.dto';
 import { SiExpenseDetailResponseDto, SiExpenseDetailDataDto, } from '../dto/si-expense-detail-response.dto';
 import { VoucherPrintResponseDto } from '../dto/voucher-print-response.dto';
+import { CashTransactionRepository } from '../repositories/cash-transaction.repository';
 
 export interface CurrentUser {
   id: number;
@@ -32,7 +33,10 @@ export interface CurrentUser {
 export class CashierService {
   private readonly logger = new Logger(CashierService.name);
 
-  constructor(private readonly cashierRepository: CashierRepository) {}
+  constructor(
+    private readonly cashierRepository: CashierRepository,
+    private readonly cashTxRepo: CashTransactionRepository,
+  ) {}
 
   async getSiExpenses(query: CashierQueryDto): Promise<SiExpenseListResponseDto> {
     try {
@@ -116,6 +120,25 @@ export class CashierService {
       };
 
       const saved = await this.cashierRepository.createPayment(payload);
+      await this.cashTxRepo.insert({
+        source_type: 'SI_EXPENSE',
+        source_id: expense.id,
+        source_ref: expense.salesInvoiceNo || expense.expenseNo,
+        company_key: expense.companyKey != null ? Number(expense.companyKey) : null,
+        payment_date: dto.paymentDate,
+        amount: Number(expense.expenseAmount ?? 0),
+        currency_code: 'BIF',
+        local_currency: 'BIF',
+        exchange_rate: 1,
+        local_amount: Number(expense.expenseAmount ?? 0),
+        payee_name: expense.clientName ?? null,
+        payee_key: expense.clientId ?? null,
+        narration: dto.remarks || `Cash paid - SI ${expense.salesInvoiceNo || expense.id}`,
+        remarks: dto.remarks ?? null,
+        paid_by: currentUser.id,
+        paid_by_name: currentUser.name,
+        sti_expense_details_id: saved.id,
+      });
 
       return new ConfirmPaymentResponseDto(
         {
@@ -311,5 +334,57 @@ export class CashierService {
       );
       throw new HttpException('Failed to fetch voucher print data', HttpStatus.INTERNAL_SERVER_ERROR);
     }
+  }
+
+  // Inject CashTransactionRepository in constructor
+
+  async getCashPaymentHistory(query: {
+    search?: string;
+    fromDate?: string;
+    toDate?: string;
+    sourceType?: string;
+    cashier?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const { rows, total } = await this.cashTxRepo.findHistory({
+      search: query.search,
+      fromDate: query.fromDate,
+      toDate: query.toDate,
+      sourceType: query.sourceType,
+      paidByName: query.cashier,
+      page: query.page ?? 1,
+      limit: query.limit ?? 50,
+    });
+
+    const data = rows.map((r) => ({
+      id: Number(r.id),
+      receiptNo: r.voucher_number || `CT-${r.id}`,
+      expenseNo: r.source_ref || String(r.source_id),
+      salesInvoice: r.source_type === 'SI_EXPENSE' ? (r.source_ref ?? '') : '',
+      client: r.payee_name ?? '',
+      contactPerson: '',
+      amount: Number(r.local_amount ?? r.amount ?? 0),
+      expenseType: r.source_type, // PURCHASE_EXPENSE | SI_EXPENSE | PAYROLL
+      paidDate: r.payment_date,
+      cashier: r.paid_by_name ?? '',
+      remarks: r.remarks ?? r.narration ?? null,
+      sourceType: r.source_type,
+      sourceId: Number(r.source_id),
+      currencyCode: r.currency_code,
+      status: r.status,
+    }));
+
+    return {
+      success: true,
+      message: 'Cash payment history fetched',
+      data,
+      pagination: {
+        page: query.page ?? 1,
+        limit: query.limit ?? 50,
+        total,
+        pages: Math.ceil(total / (query.limit ?? 50)) || 0,
+      },
+    };
   }
 }

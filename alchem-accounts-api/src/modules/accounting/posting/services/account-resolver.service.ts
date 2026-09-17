@@ -7,7 +7,7 @@ import { PostingContext } from '../interfaces/posting-context.interface';
 import { SupplierLedgerService } from './supplier-ledger.service';
 import { CustomerLedgerService } from './customer-ledger.service';
 import { ARBankRepository } from '../../ar/repositories/ar-bank.repository';
-
+import { EmployeeLedgerService } from './employee-ledger.service';
 @Injectable()
 export class AccountResolverService {
   private readonly logger = new Logger(AccountResolverService.name);
@@ -18,6 +18,7 @@ export class AccountResolverService {
     private readonly supplierLedgerService: SupplierLedgerService,
     private readonly customerLedgerService: CustomerLedgerService,
     private readonly bankRepository: ARBankRepository,
+    private readonly employeeLedgerService: EmployeeLedgerService,
   ) {}
 
   public async resolveCustomerOrCash(
@@ -112,6 +113,17 @@ export class AccountResolverService {
             this.logger.warn(`Customer resolution failed for seq ${mappingLine.sequence}, falling back to cash: ${e.message}`);
             account = await this.resolveCashAccount(context);
           }
+          break;
+
+        case 'EMPLOYEE_LEDGER':
+          account = await this.employeeLedgerService.resolveEmployeeLedger(context, queryRunner);
+          break;
+
+        case 'CASH_OR_BANK_LEDGER':
+          account =
+            context.payment_mode === 'CASH'
+              ? await this.resolveCashAccount(context)
+              : await this.resolveBankAccount(context);
           break;
 
         default:

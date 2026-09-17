@@ -10,8 +10,12 @@ export class CompanyService {
     private readonly configService: ConfigService,
   ) {}
 
-  async getCompanyProfile() {
+  async getCompanyProfile(companyKey?: number | string) {
     const userDbName = this.configService.get<string>('USER_DB_NAME');
+    const normalizedCompanyKey =
+      companyKey !== null && companyKey !== undefined && companyKey !== ''
+        ? Number(companyKey)
+        : null;
 
     const result = await this.userDb.query(
       `
@@ -49,8 +53,10 @@ export class CompanyService {
         sti_approval,
         sta_approval
       FROM ${userDbName}.company_master
+      ${normalizedCompanyKey !== null ? 'WHERE company_key = ?' : ''}
       LIMIT 1
       `,
+      normalizedCompanyKey !== null ? [normalizedCompanyKey] : [],
     );
 
     if (!result || result.length === 0) {

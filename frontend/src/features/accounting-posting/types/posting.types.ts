@@ -8,7 +8,7 @@ export type PostingStatus =
   | 'SKIPPED'
   | 'ALREADY_POSTED';
 
-export type ReferenceType = 'PURCHASE' | 'SALES' | 'AGENT_INVOICE';
+export type ReferenceType = 'PURCHASE' | 'SALES' | 'AGENT_INVOICE' | 'PURCHASE_EXPENSE';
 
 // ─── Purchase Invoice ───────────────────────────────────────────────────────
 
@@ -236,4 +236,27 @@ export interface SingleSyncResult {
   invoice_fx_rate?: number;
   total_amount?: number;
   total_amount_local?: number;
+}
+
+
+// ─── Purchase Expense ───────────────────────────────────────────────────────
+
+export interface PurchaseExpensePosting {
+  expenseId: number;
+  invoiceNumber: string;
+  invoiceDate: string;
+  supportingAccountName?: string;
+  supportingAccountsKey?: string | number;
+  amount: number | string;
+  transportMode?: string;
+  paymentMethod?: string;
+  companyKey: number;
+  currencyCode?: string | null;
+  localCurrency?: string | null;
+  invoiceFxRate?: number | null;
+  fxRateMissing?: boolean;
+  isLocal?: boolean;
+  // derived for table compatibility
+  accountingPosted?: number | null;
+  paymentStatus?: string;
 }

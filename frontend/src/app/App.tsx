@@ -63,6 +63,8 @@ const SalesCreditNotes          = lazy(() => import('../features/sales-credit-no
 // ── NEW: Cashier ──
 const SIExpenses                = lazy(() => import('../features/cashier/SIExpenses'));
 const PaymentHistory            = lazy(() => import('../features/cashier/PaymentHistory'));
+const PayrollPage               = lazy(() => import('../features/payroll/PayrollPage'));
+const PurchaseCashExpenses        = lazy(() => import('../features/cashier/PurchaseCashExpenses'));
 
 const ARReceipts                = lazy(() => import('../features/ar/Receipts'));
 const ARClientsPage             = lazy(() => import('../features/ar/ARClientsPage'));
@@ -78,11 +80,13 @@ const AccountingEventConfig     = lazy(() => import('../features/accounting/Acco
 const SupplierPayments          = lazy(() => import('../features/ap/SupplierPayments'));
 const AddPayment                = lazy(() => import('../features/ap/AddPayment'));
 const AgentInvoices             = lazy(() => import('../features/payables/AgentInvoices'));
-const STIExpensesPage = lazy(() => import('../features/expenses/sti-expense/STIExpenses'));
+const PurchaseExpenses          = lazy(() => import('../features/payables/purchase-expense/PurchaseExpenses'));
+const STIExpensesPage           = lazy(() => import('../features/expenses/sti-expense/STIExpenses'));
 const ProfitAndLoss             = lazy(() => import('../features/reports/ProfitAndLoss'));
 const BalanceSheet              = lazy(() => import('../features/reports/BalanceSheet'));
 const CashFlowStatement         = lazy(() => import('../features/reports/CashFlowStatement'));
-
+const CashPayroll               = lazy(() => import('@/features/cashier/CashPayroll'));
+const BankPayroll               = lazy(() => import('../features/payroll/BankPayroll'));
 // ─── App ──────────────────────────────────────────────────────────────────────
 
 const App: React.FC = () => {
@@ -150,8 +154,13 @@ const App: React.FC = () => {
               <Route path="posting-center"   element={<AccountingPostingCenter />} />
               <Route path="sales-credit-notes" element={<SalesCreditNotes />} />
 
+              {/* ── NEW: Payroll ── */}
+              <Route path="payroll"          element={<PayrollPage />} />
               {/* ── NEW: Cashier ── */}
               <Route path="cashier/si-expenses"      element={<SIExpenses />} />
+              <Route path="cashier/cash-payroll"      element={<CashPayroll />} />
+              <Route path="cashier/bank-payroll"    element={<BankPayroll />} />
+              <Route path="cashier/purchase-cash-expenses" element={<PurchaseCashExpenses />} />
               <Route path="cashier/payment-history"  element={<PaymentHistory />} />
             </Route>
 
@@ -171,6 +180,7 @@ const App: React.FC = () => {
               <Route path="payments/:id/add" element={<AddPayment />} />
               <Route path="aging"            element={<APAging />} />
               <Route path="agent-invoices"   element={<AgentInvoices />} />
+              <Route path="purchase-expenses" element={<PurchaseExpenses />} />
             </Route>
 
             {/* ── Reports ─────────────────────────────────────────────────── */}

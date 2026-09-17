@@ -96,3 +96,24 @@ export const getSalesDbConfig = (): TypeOrmModuleOptions => ({
     connectTimeout: 10000,
   },
 });
+
+export const getHrmsDbConfig = (): TypeOrmModuleOptions => ({
+  name: 'hrms',
+  type: 'mysql',
+
+  host: process.env.HRMS_DB_HOST,
+  port: Number(process.env.HRMS_DB_PORT),
+  username: process.env.HRMS_DB_USER,
+  password: process.env.HRMS_DB_PASSWORD,
+  database: process.env.HRMS_DB_NAME,
+
+  autoLoadEntities: true,
+
+  synchronize,
+  logging,
+
+  extra: {
+    connectionLimit: 5,
+    connectTimeout: 10000,
+  },
+});

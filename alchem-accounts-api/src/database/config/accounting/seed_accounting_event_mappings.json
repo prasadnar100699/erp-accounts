@@ -388,6 +388,170 @@
           "description": "Credit Bank / Cash Ledger"
         }
       ]
+    },
+    {
+      "event_code": "SALARY_ACCRUAL",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": "5320",
+          "source_field": "gross_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Debit Salary Expense (Gross)"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "DEBIT",
+          "account_code": "5321",
+          "source_field": "employer_ss_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Debit Employer Social Security Expense"
+        },
+        {
+          "sequence": 30,
+          "entry_type": "CREDIT",
+          "account_code": "2210",
+          "source_field": "employee_ss_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Credit Employee SS Payable"
+        },
+        {
+          "sequence": 40,
+          "entry_type": "CREDIT",
+          "account_code": "2211",
+          "source_field": "employer_ss_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Credit Employer SS Payable"
+        },
+        {
+          "sequence": 50,
+          "entry_type": "CREDIT",
+          "account_code": "2220",
+          "source_field": "tax_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Credit IPR / TDS Payable"
+        },
+        {
+          "sequence": 55,
+          "entry_type": "CREDIT",
+          "account_code": "2230",
+          "source_field": "pension_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Credit Pension Payable"
+        },
+        {
+          "sequence": 60,
+          "entry_type": "CREDIT",
+          "account_code": "1151",
+          "source_field": "loan_recovery_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Credit Staff Loan Recovery Clearing"
+        },
+        {
+          "sequence": 65,
+          "entry_type": "CREDIT",
+          "account_code": "2240",
+          "source_field": "monthly_recovery_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Credit Other Recovery Clearing"
+        },
+        {
+          "sequence": 68,
+          "entry_type": "DEBIT",
+          "account_code": "5390",
+          "source_field": "rounding_adjustment",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Rounding adjustment (rounded salary vs exact net)"
+        },
+        {
+          "sequence": 70,
+          "entry_type": "CREDIT",
+          "account_code": null,
+          "source_field": "net_amount",
+          "is_dynamic": true,
+          "dynamic_source": "EMPLOYEE_LEDGER",
+          "description": "Credit Salary Payable – Employee Ledger"
+        }
+      ]
+    },
+    {
+      "event_code": "SALARY_PAYMENT",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": null,
+          "source_field": "amount",
+          "is_dynamic": true,
+          "dynamic_source": "EMPLOYEE_LEDGER",
+          "description": "Debit Salary Payable – Employee Ledger"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "CREDIT",
+          "account_code": null,
+          "source_field": "amount",
+          "is_dynamic": true,
+          "dynamic_source": "CASH_OR_BANK_LEDGER",
+          "description": "Credit Bank / Cash Ledger"
+        }
+      ]
+    },
+    {
+      "event_code": "PURCHASE_EXPENSE",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": "5200",
+          "source_field": "amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Debit Purchase Expense / Landing Cost / Freight"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "CREDIT",
+          "account_code": null,
+          "source_field": "amount",
+          "is_dynamic": true,
+          "dynamic_source": "supplier_ledger",
+          "description": "Credit Supporting Account / Supplier Ledger"
+        }
+      ]
+    },
+    {
+      "event_code": "PURCHASE_EXPENSE_PAYMENT",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": null,
+          "source_field": "amount",
+          "is_dynamic": true,
+          "dynamic_source": "supplier_ledger",
+          "description": "Debit Supporting Account / Supplier Ledger"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "CREDIT",
+          "account_code": null,
+          "source_field": "amount",
+          "is_dynamic": true,
+          "dynamic_source": "bank_ledger",
+          "description": "Credit Bank / Cash Ledger"
+        }
+      ]
     }
   ]
 }
