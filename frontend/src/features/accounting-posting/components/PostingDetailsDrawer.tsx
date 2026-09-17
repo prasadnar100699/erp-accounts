@@ -18,9 +18,11 @@ import dayjs from 'dayjs';
 import {
   fetchSalesInvoiceDetails,
   fetchPurchaseInvoiceDetails,
+  fetchPurchaseExpenseDetails,
   fetchAgentInvoiceAccountingPreview,
 } from '../api/accountingPostingApi';
 import { postingStatusTag } from '../utils/postingUtils';
+import type { ReferenceType } from '../types/posting.types';
 
 const { Text } = Typography;
 
@@ -33,7 +35,7 @@ const fmt = (n: number | null | undefined, d = 2) =>
 interface PostingDetailsDrawerProps {
   open: boolean;
   referenceId: number | null;
-  referenceType: 'SALES' | 'PURCHASE' | 'AGENT_INVOICE' | null;
+  referenceType: ReferenceType | null;
   onClose: () => void;
 }
 
@@ -108,6 +110,36 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
         } else if (referenceType === 'AGENT_INVOICE') {
           const data = await fetchAgentInvoiceAccountingPreview(referenceId);
           setDetails(data);
+        } else if (referenceType === 'PURCHASE_EXPENSE') {
+          const data = await fetchPurchaseExpenseDetails(referenceId);
+          const accountingPreview = data.accountingPreview ?? [];
+
+          setDetails({
+            reference_type: 'PURCHASE_EXPENSE',
+            reference_no: data.expense?.invoice_number,
+            invoice_date: data.expense?.invoice_date,
+            party_name: data.expense?.supporting_account_name,
+            currency: data.expense?.currency_code,
+            invoice_amount: data.expense?.amount,
+            posting_status: 'PENDING',
+            accounting_event: 'PURCHASE_EXPENSE',
+            ledger_lines: accountingPreview.map((line: any) => ({
+              account_code: line.account,
+              account_name: line.account,
+              debit: line.entry_type === 'DEBIT' ? Number(line.amount || 0) : 0,
+              credit: line.entry_type === 'CREDIT' ? Number(line.amount || 0) : 0,
+            })),
+            debit_total: accountingPreview
+              .filter((line: any) => line.entry_type === 'DEBIT')
+              .reduce((sum: number, line: any) => sum + Number(line.amount || 0), 0),
+            credit_total: accountingPreview
+              .filter((line: any) => line.entry_type === 'CREDIT')
+              .reduce((sum: number, line: any) => sum + Number(line.amount || 0), 0),
+            fx_rate: data.expense?.invoice_fx_rate,
+            fx_rate_missing: data.expense?.fx_rate_missing,
+            local_amount: data.expense?.amount_local,
+            local_currency: data.expense?.local_currency,
+          });
         } else if (referenceType === 'PURCHASE') {
           setDetails(await fetchPurchaseInvoiceDetails(referenceId));
         }
@@ -145,12 +177,15 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
   const fxMessage = details.message as string | undefined;
 
   const isPurchase = referenceType === 'PURCHASE';
-  const partyLabel = isPurchase ? 'Supplier' : 'Customer';
+  const isPurchaseExpense = referenceType === 'PURCHASE_EXPENSE';
+  const partyLabel = isPurchase ? 'Supplier' : isPurchaseExpense ? 'Supporting Account' : 'Customer';
   const partyName = isPurchase
     ? (invoice?.supplier_name ?? invoice?.supplierName ?? '—')
-    : (invoice?.customer_name ?? invoice?.customerName ?? '—');
+    : isPurchaseExpense
+      ? (invoice?.party_name ?? '—')
+      : (invoice?.customer_name ?? invoice?.customerName ?? '—');
   const invoiceNo =
-    invoice?.invoice_no ?? invoice?.invoiceNumber ?? invoice?.invoice_number ?? '—';
+    invoice?.invoice_no ?? invoice?.invoiceNumber ?? invoice?.invoice_number ?? invoice?.reference_no ?? '—';
   const invoiceDate = invoice?.invoice_date ?? invoice?.invoiceDate;
 
   const currencyCode =
@@ -166,7 +201,7 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
   );
 
   const grossSource = Number(
-    invoice?.total_amount ?? invoice?.grossAmount ?? invoice?.totalAmount ?? 0,
+    invoice?.total_amount ?? invoice?.grossAmount ?? invoice?.totalAmount ?? invoice?.invoice_amount ?? 0,
   );
   const netSource = Number(invoice?.net_amount ?? invoice?.netAmount ?? 0);
   const taxSource = Number(invoice?.tax_amount ?? invoice?.taxAmount ?? 0);
@@ -198,9 +233,20 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
     invoice?.posting_status ??
     (invoice?.accountingPosted ? 'POSTED' : 'PENDING');
 
-  const previewRows = (accountingPreview as any[]).filter(
-    (row) => Number(row?.amount ?? 0) > 0,
-  );
+  const previewRows = (accountingPreview as any[])
+    .map((row) => {
+      if (row?.entry_type && row?.amount != null) return row;
+
+      const debit = Number(row?.debit ?? 0);
+      const credit = Number(row?.credit ?? 0);
+      return {
+        ...row,
+        entry_type: debit > 0 ? 'DEBIT' : 'CREDIT',
+        account: row?.account_name ?? row?.account_code,
+        amount: debit > 0 ? debit : credit,
+      };
+    })
+    .filter((row) => Number(row?.amount ?? 0) > 0);
 
   const rateLabel =
     invoiceFxRate != null && currencyCode && localCurrency
@@ -217,7 +263,7 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
         <Space size={8}>
           <ThunderboltOutlined />
           <Text strong>
-            {isPurchase ? 'Purchase' : 'Sales'} Invoice — {invoiceNo}
+            {isPurchaseExpense ? 'Purchase Expense' : isPurchase ? 'Purchase' : 'Sales'} Invoice — {invoiceNo}
           </Text>
           {postingStatusTag(status || 'PENDING')}
         </Space>

@@ -1,6 +1,6 @@
 // src/features/cashier/PaymentHistory.tsx
 import React, { useMemo, useState } from 'react';
-import { Table, Input, Select, DatePicker, Button, Space, Typography, Card } from 'antd';
+import { Table, Input, Select, DatePicker, Button, Space, Typography, Card, Tag } from 'antd';
 import { SearchOutlined, ReloadOutlined, DownloadOutlined, EyeOutlined, PrinterOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
@@ -57,6 +57,18 @@ const PaymentHistory: React.FC = () => {
 
   const columns: ColumnsType<PaymentHistoryRecord> = [
     { title: 'Receipt No', dataIndex: 'receiptNo', key: 'receiptNo', width: 130, fixed: 'left' },
+    {
+      title: 'Type',
+      dataIndex: 'expenseType',
+      width: 140,
+      render: (t: string) => {
+        const label =
+          t === 'PURCHASE_EXPENSE' ? 'Purchase Expense' :
+          t === 'SI_EXPENSE' ? 'SI Expense' :
+          t === 'PAYROLL' ? 'Payroll' : t || '—';
+        return <Tag>{label}</Tag>;
+      },
+    },
     { title: 'Expense No', dataIndex: 'expenseNo', key: 'expenseNo', width: 120 },
     { title: 'Sales Invoice', dataIndex: 'salesInvoice', key: 'salesInvoice', width: 120 },
     { title: 'Client', dataIndex: 'client', key: 'client', width: 180, ellipsis: true },

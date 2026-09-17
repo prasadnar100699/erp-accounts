@@ -83,6 +83,16 @@ import { HttpModule } from './infrastructure/http/http.module';
         SALES_DB_PASSWORD: Joi.string().allow('').required(),
         SALES_DB_NAME: Joi.string().required(),
 
+
+        // ---------------------------------------------------------------------
+        // HRMS DB
+        // ---------------------------------------------------------------------
+        HRMS_DB_HOST: Joi.string().required(),
+        HRMS_DB_PORT: Joi.number().required(),
+        HRMS_DB_USER: Joi.string().required(),
+        HRMS_DB_PASSWORD: Joi.string().allow('').required(),
+        HRMS_DB_NAME: Joi.string().required(),
+
       }),
     }),
 
@@ -212,6 +222,42 @@ import { HttpModule } from './infrastructure/http/http.module';
         username: config.get<string>('SALES_DB_USER'),
         password: config.get<string>('SALES_DB_PASSWORD'),
         database: config.get<string>('SALES_DB_NAME'),
+
+        autoLoadEntities: true,
+
+        synchronize: false,
+        migrationsRun: false,
+        dropSchema: false,
+
+        logging: false,
+
+        extra: {
+          connectionLimit: 5,
+          connectTimeout: 10000,
+        },
+      }),
+    }),
+
+
+    // -------------------------------------------------------------------------
+    // HRMS DATABASE
+    // READ ONLY (for salary sync)
+    // NEVER MODIFY SCHEMA
+    // -------------------------------------------------------------------------
+    TypeOrmModule.forRootAsync({
+      name: 'hrms',
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        name: 'hrms',
+
+        type: 'mysql',
+
+        host: config.get<string>('HRMS_DB_HOST'),
+        port: Number(config.get<number>('HRMS_DB_PORT')),
+
+        username: config.get<string>('HRMS_DB_USER'),
+        password: config.get<string>('HRMS_DB_PASSWORD'),
+        database: config.get<string>('HRMS_DB_NAME'),
 
         autoLoadEntities: true,
 

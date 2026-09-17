@@ -1,0 +1,954 @@
+// src/modules/accounting/payables/services/purchase-expense-payment.service.ts
+import {
+  Injectable,
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+  Logger,
+  StreamableFile,
+} from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import * as fs from 'fs';
+import * as fsp from 'fs/promises';
+import * as path from 'path';
+import PDFDocument from 'pdfkit';
+
+import { PurchaseExpensePaymentRepository } from '../repositories/purchase-expense-payment.repository';
+import { PurchaseExpenseRepository } from '../repositories/purchase-expense.repository';
+import { EventPostingService } from '../../posting/services/event-posting.service';
+import { PostingContext } from '../../posting/interfaces/posting-context.interface';
+import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
+import { BankSlipFactory } from '../../bank-slip/factory/bank-slip.factory';
+import { PdfService } from '../../bank-slip/services/pdf.service';
+import { BankSlipTemplateRepository } from '../../bank-slip/repositories/bank-slip-template.repository';
+import { SlipData } from '../../bank-slip/interfaces/slip-data.interface';
+import { numberToWords } from '../../bank-slip/utils/number-to-words';
+import { CashTransactionRepository } from '../../cashier/repositories/cash-transaction.repository';
+import { VoucherService } from '../../voucher/services/voucher.service';
+import { AllocateCashPaymentDto } from '../dto/purchase-expense/allocate-cash-payment.dto';
+
+import { CreatePurchaseExpensePaymentDto } from '../dto/purchase-expense/create-purchase-expense-payment.dto';
+import { CreateInternationalPurchaseExpensePaymentDto } from '../dto/purchase-expense/create-international-purchase-expense-payment.dto';
+import { ConfirmPurchaseExpensePaymentDto } from '../dto/purchase-expense/confirm-purchase-expense-payment.dto';
+import { CreateCashPurchaseExpensePaymentDto } from '../dto/purchase-expense/create-cash-purchase-expense-payment.dto';
+
+const PE_PAYMENT_EVENT_CODE = 'PURCHASE_EXPENSE_PAYMENT'; // create this event later if needed
+
+@Injectable()
+export class PurchaseExpensePaymentService {
+  private readonly logger = new Logger(PurchaseExpensePaymentService.name);
+  private readonly slipStorageDir = path.resolve(process.cwd(), 'storage', 'purchase-expense-bank-slips');
+  private readonly voucherStorageDir = path.resolve(process.cwd(), 'storage', 'purchase-expense-payment-receipt');
+
+  constructor(
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
+    @InjectDataSource('inventory')
+    private readonly inventoryDataSource: DataSource,
+    private readonly paymentRepo: PurchaseExpensePaymentRepository,
+    private readonly expenseRepo: PurchaseExpenseRepository,
+    private readonly eventPostingService: EventPostingService,
+    private readonly fiscalPeriodService: FiscalPeriodService,
+    private readonly bankSlipFactory: BankSlipFactory,
+    private readonly pdfService: PdfService,
+    private readonly bankSlipTemplateRepository: BankSlipTemplateRepository,
+    private readonly cashTxRepo: CashTransactionRepository,
+    private readonly voucherService: VoucherService,
+  ) {}
+
+  // ─────────────────────────────────────────────────────────────
+  // CREATE (Local / Domestic)
+  // ─────────────────────────────────────────────────────────────
+  async createPayment(
+    expenseId: number,
+    dto: CreatePurchaseExpensePaymentDto,
+    createdBy?: number,
+  ) {
+    const expense = await this.expenseRepo.findById(expenseId);
+    if (!expense) {
+      throw new NotFoundException(`Purchase Expense ${expenseId} not found`);
+    }
+
+    const existing = await this.paymentRepo.findExistingPayment(expenseId);
+    if (existing) {
+      return {
+        success: false,
+        message: 'Payment already exists for this expense',
+        payment_id: existing.id,
+        voucher_number: existing.voucher_number,
+        already_exists: true,
+      };
+    }
+
+    const amountForeign = Number(expense.amount ?? 0);
+    if (amountForeign <= 0) {
+      throw new BadRequestException('Expense has zero/negative amount');
+    }
+
+    const paymentCurrency = (expense.currency_code || 'BIF').toString().trim().toUpperCase();
+    const invoiceDate = expense.date ? new Date(expense.date) : new Date();
+    const localCurrency = await this.resolveLocalCurrency(expense.company_key);
+    const paymentFxRate = await this.resolveFxRate(paymentCurrency, invoiceDate, localCurrency);
+    if (paymentFxRate == null) {
+      throw new BadRequestException(
+        `Exchange rate not found for ${paymentCurrency} on ${invoiceDate.toISOString().slice(0, 10)}`,
+      );
+    }
+    const amountLocal = Math.round(amountForeign * paymentFxRate * 100) / 100;
+
+    const isInternational =
+      !expense.isLocal &&
+      (String(expense.transport_mode || '').toUpperCase().match(/SEA|AIR|INTERNATIONAL/) ||
+        String(dto.payment_mode || '').toUpperCase() === 'BANK_TRANSFER');
+
+    let fiscalPeriodId = dto.fiscal_period_id;
+    if (fiscalPeriodId) {
+      await this.fiscalPeriodService.validateFiscalPeriod(fiscalPeriodId);
+    } else {
+      const period = await this.fiscalPeriodService.getCurrentFiscalPeriod();
+      if (!period) throw new BadRequestException('No active fiscal period configured');
+      fiscalPeriodId = period.id;
+    }
+
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    try {
+      const paymentId = await this.paymentRepo.createPayment(
+        {
+          expense_id: expenseId,
+          supporting_accounts_key: expense.supporting_accounts_key,
+          company_key: expense.company_key,
+          invoice_number: expense.invoice_number || expense.invoice_or_voucher_number,
+          invoice_date: expense.date,
+          amount: amountForeign,
+          payment_mode: dto.payment_mode,
+          ledger_account_id: dto.ledger_account_id,
+          reference_no: dto.reference_no,
+          narration: dto.narration,
+          fiscal_period_id: fiscalPeriodId,
+          currency_code: paymentCurrency,
+          exchange_rate: paymentFxRate,
+          local_currency: localCurrency,
+          local_amount: amountLocal,
+          payment_status: 'PAYMENT_CREATED',
+          created_by: createdBy ?? dto.created_by ?? 1,
+          is_posted: false,
+        },
+        queryRunner,
+      );
+
+      // Domestic → post immediately
+      if (!isInternational) {
+        const context: PostingContext = {
+          reference_type: 'PURCHASE_EXPENSE',
+          reference_id: paymentId,
+          reference_no: expense.invoice_number || String(expenseId),
+          invoice_number: expense.invoice_number,
+          date: invoiceDate,
+          payment_date: invoiceDate,
+          supplier_key: expense.supporting_accounts_key,
+          company_key: expense.company_key ? String(expense.company_key) : undefined,
+          company_id: Number(expense.company_key) || 1,
+          amount: amountLocal,
+          total_amount: amountLocal,
+          net_amount: amountLocal,
+          debit_account_id: dto.ledger_account_id,
+          payment_mode: dto.payment_mode,
+          fiscal_period_id: fiscalPeriodId,
+          currency: localCurrency,
+          exchange_rate: paymentFxRate,
+          foreign_currency: paymentCurrency !== localCurrency ? paymentCurrency : undefined,
+          foreign_amount: paymentCurrency !== localCurrency ? amountForeign : undefined,
+          narration: dto.narration || `Purchase Expense payment ${expense.invoice_number}`,
+          created_by: createdBy,
+        } as PostingContext;
+
+        const result = await this.eventPostingService.postEvent(
+          PE_PAYMENT_EVENT_CODE,
+          context,
+          queryRunner,
+        );
+
+        if (result.status !== 'SUCCESS' || result.journalEntryId == null) {
+          throw new BadRequestException(`Posting failed: ${JSON.stringify(result)}`);
+        }
+
+        await this.paymentRepo.finalizePosting(
+          paymentId,
+          result.journalEntryId,
+          result.voucherNumber ?? '',
+          queryRunner,
+        );
+
+        await queryRunner.commitTransaction();
+
+        return {
+          success: true,
+          message: 'Purchase Expense Payment posted successfully',
+          payment_id: paymentId,
+          journal_entry_id: result.journalEntryId,
+          voucher_number: result.voucherNumber,
+        };
+      }
+
+      // International → only create record
+      await queryRunner.commitTransaction();
+
+      return {
+        success: true,
+        message: 'International Purchase Expense Payment created. Generate bank slip then confirm.',
+        payment_id: paymentId,
+        payment_status: 'PAYMENT_CREATED',
+        is_posted: false,
+      };
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // CREATE INTERNATIONAL (explicit endpoint)
+  // ─────────────────────────────────────────────────────────────
+  async createInternationalPayment(
+    expenseId: number,
+    dto: CreateInternationalPurchaseExpensePaymentDto,
+    createdBy?: number,
+  ) {
+    // Same logic as above but force international path + bank_id
+    const expense = await this.expenseRepo.findById(expenseId);
+    if (!expense) throw new NotFoundException(`Purchase Expense ${expenseId} not found`);
+
+    const existing = await this.paymentRepo.findExistingPayment(expenseId);
+    if (existing) {
+      return {
+        success: false,
+        message: 'Payment already exists',
+        payment_id: existing.id,
+      };
+    }
+
+    const amountForeign = Number(expense.amount ?? 0);
+    if (amountForeign <= 0) throw new BadRequestException('Zero/negative amount');
+
+    const paymentCurrency = (expense.currency_code || 'BIF').toString().trim().toUpperCase();
+    const invoiceDate = expense.date ? new Date(expense.date) : new Date();
+    const localCurrency = await this.resolveLocalCurrency(expense.company_key);
+    const paymentFxRate = await this.resolveFxRate(paymentCurrency, invoiceDate, localCurrency);
+    if (paymentFxRate == null) {
+      throw new BadRequestException(`FX rate missing for ${paymentCurrency}`);
+    }
+    const amountLocal = Math.round(amountForeign * paymentFxRate * 100) / 100;
+
+    const period = await this.fiscalPeriodService.getCurrentFiscalPeriod();
+    if (!period) throw new BadRequestException('No active fiscal period');
+
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    let paymentId: number;
+    try {
+      paymentId = await this.paymentRepo.createPayment(
+        {
+          expense_id: expenseId,
+          supporting_accounts_key: expense.supporting_accounts_key,
+          company_key: expense.company_key,
+          invoice_number: expense.invoice_number || expense.invoice_or_voucher_number,
+          invoice_date: expense.date,
+          amount: amountForeign,
+          payment_mode: dto.payment_mode,
+          ledger_account_id: dto.ledger_account_id,
+          bank_id: dto.bank_id,
+          currency_code: paymentCurrency,
+          exchange_rate: paymentFxRate,
+          local_currency: localCurrency,
+          local_amount: amountLocal,
+          payment_status: 'PAYMENT_CREATED',
+          created_by: createdBy ?? 1,
+          is_posted: false,
+          fiscal_period_id: period.id,
+        },
+        queryRunner,
+      );
+      await queryRunner.commitTransaction();
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+
+    // Best-effort bank slip
+    try {
+      await this.generateBankSlip(paymentId);
+    } catch (err) {
+      this.logger.error(`Auto bank-slip failed for PE payment ${paymentId}`, err);
+    }
+
+    return {
+      success: true,
+      payment_id: paymentId,
+      status: 'PAYMENT_CREATED',
+      message: 'International Purchase Expense Payment created',
+    };
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // CHECK / GET
+  // ─────────────────────────────────────────────────────────────
+  async checkPaymentExists(expenseId: number) {
+    const payment = await this.paymentRepo.findByExpenseId(expenseId);
+    return { exists: !!payment, payment_id: payment?.id ?? null };
+  }
+
+  async getPayment(paymentId: number) {
+    const payment = await this.paymentRepo.findPaymentById(paymentId);
+    if (!payment) throw new NotFoundException(`Payment ${paymentId} not found`);
+    return payment;
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // BANK SLIP
+  // ─────────────────────────────────────────────────────────────
+  async generateBankSlip(paymentId: number) {
+    const payment = await this.paymentRepo.findPaymentById(paymentId);
+    if (!payment) throw new NotFoundException(`Payment ${paymentId} not found`);
+
+    if (payment.payment_status === 'BANK_SLIP_GENERATED') {
+      return this.regenerateBankSlip(paymentId);
+    }
+    if (payment.payment_status !== 'PAYMENT_CREATED') {
+      throw new BadRequestException(`Cannot generate slip. Status: ${payment.payment_status}`);
+    }
+
+    const filepath = await this.generatePEBankSlip(
+      paymentId,
+      payment.bank_id ?? null,
+      { invoice_number: payment.invoice_number },
+      Number(payment.amount ?? 0),
+    );
+
+    return { success: true, message: 'Bank slip generated', bank_slip_path: filepath };
+  }
+
+  async downloadBankSlip(paymentId: number): Promise<StreamableFile> {
+    const payment = await this.paymentRepo.findPaymentById(paymentId);
+    if (!payment) throw new NotFoundException('Payment not found');
+    if (!payment.bank_slip_path) throw new BadRequestException('Bank slip not generated yet');
+
+    const absolutePath = path.isAbsolute(payment.bank_slip_path)
+      ? payment.bank_slip_path
+      : path.resolve(process.cwd(), 'storage', payment.bank_slip_path);
+
+    await fsp.access(absolutePath).catch(() => {
+      throw new NotFoundException(`Bank slip file missing: ${absolutePath}`);
+    });
+
+    const fileName = `PE_Bank_Slip_${payment.invoice_number ?? payment.id}.pdf`;
+    return new StreamableFile(fs.createReadStream(absolutePath), {
+      type: 'application/pdf',
+      disposition: `attachment; filename="${fileName}"`,
+    });
+  }
+
+  async regenerateBankSlip(paymentId: number) {
+    const payment = await this.paymentRepo.findPaymentById(paymentId);
+    if (!payment) throw new NotFoundException(`Payment ${paymentId} not found`);
+
+    if (payment.bank_slip_path) {
+      const old = path.isAbsolute(payment.bank_slip_path)
+        ? payment.bank_slip_path
+        : path.resolve(process.cwd(), 'storage', payment.bank_slip_path);
+      await fsp.unlink(old).catch(() => {});
+    }
+
+    const filepath = await this.generatePEBankSlip(
+      paymentId,
+      payment.bank_id ?? null,
+      { invoice_number: payment.invoice_number },
+      Number(payment.amount ?? 0),
+    );
+
+    return { success: true, message: 'Bank slip regenerated', bank_slip_path: filepath };
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // CONFIRM (International)
+  // ─────────────────────────────────────────────────────────────
+  async confirmPayment(
+    paymentId: number,
+    dto: ConfirmPurchaseExpensePaymentDto,
+    file: Express.Multer.File,
+    userId: number,
+  ) {
+    const payment = await this.paymentRepo.findPaymentById(paymentId);
+    if (!payment) throw new NotFoundException('Payment not found');
+
+    if (payment.payment_status !== 'BANK_SLIP_GENERATED') {
+      throw new BadRequestException(
+        `Cannot confirm. Current status: ${payment.payment_status}`,
+      );
+    }
+    if (!file) throw new BadRequestException('Payment proof is required');
+    if (!dto.utr_no?.trim() || !dto.transaction_no?.trim() || !dto.transaction_date) {
+      throw new BadRequestException('UTR, Transaction No and Date are required');
+    }
+
+    const uploadDir = path.resolve(process.cwd(), 'storage', 'payment-proofs');
+    await fsp.mkdir(uploadDir, { recursive: true });
+    const ext = path.extname(file.originalname);
+    const filename = `PE_PROOF_${paymentId}_${Date.now()}${ext}`;
+    const filepath = path.join(uploadDir, filename);
+    await fsp.writeFile(filepath, file.buffer);
+    const proofRelativePath = path.join('payment-proofs', filename);
+
+    let fiscalPeriodId = payment.fiscal_period_id;
+    if (!fiscalPeriodId) {
+      const period = await this.fiscalPeriodService.getCurrentFiscalPeriod();
+      if (!period) throw new BadRequestException('No active fiscal period');
+      fiscalPeriodId = period.id;
+    }
+
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    let journalEntryId: number;
+    let voucherNumber: string;
+
+    try {
+      const transactionDate = new Date(dto.transaction_date);
+      const amountForeign = Number(payment.amount ?? 0);
+      const paymentCurrency = String(payment.currency_code || 'BIF').trim().toUpperCase();
+      const localCurrency = await this.resolveLocalCurrency(payment.company_key);
+      let paymentFxRate = payment.exchange_rate != null ? Number(payment.exchange_rate) : null;
+      if (paymentFxRate == null || paymentFxRate <= 0) {
+        paymentFxRate = await this.resolveFxRate(paymentCurrency, transactionDate, localCurrency);
+      }
+      if (paymentFxRate == null) {
+        throw new BadRequestException(`FX rate missing for ${paymentCurrency}`);
+      }
+      const amountLocal = Math.round(amountForeign * paymentFxRate * 100) / 100;
+
+      const context: PostingContext = {
+        reference_type: 'PURCHASE_EXPENSE',
+        reference_id: payment.id,
+        reference_no: payment.invoice_number,
+        invoice_number: payment.invoice_number,
+        date: transactionDate,
+        payment_date: transactionDate,
+        supplier_key: payment.supporting_accounts_key,
+        company_key: payment.company_key ? String(payment.company_key) : undefined,
+        company_id: Number(payment.company_key) || 1,
+        amount: amountLocal,
+        total_amount: amountLocal,
+        net_amount: amountLocal,
+        debit_account_id: payment.ledger_account_id,
+        bank_id: payment.bank_id ?? undefined,
+        payment_mode: payment.payment_mode,
+        fiscal_period_id: fiscalPeriodId,
+        currency: localCurrency,
+        exchange_rate: paymentFxRate,
+        foreign_currency: paymentCurrency !== localCurrency ? paymentCurrency : undefined,
+        foreign_amount: paymentCurrency !== localCurrency ? amountForeign : undefined,
+        narration: dto.remarks || payment.narration || `PE Payment - UTR ${dto.utr_no}`,
+        created_by: userId,
+      } as PostingContext;
+
+      const result = await this.eventPostingService.postEvent(
+        PE_PAYMENT_EVENT_CODE,
+        context,
+        queryRunner,
+      );
+
+      if (result.status !== 'SUCCESS' || result.journalEntryId == null) {
+        throw new BadRequestException(`Posting failed: ${JSON.stringify(result)}`);
+      }
+
+      journalEntryId = result.journalEntryId;
+      voucherNumber = result.voucherNumber ?? payment.voucher_number ?? '';
+
+      await this.paymentRepo.finalizePosting(paymentId, journalEntryId, voucherNumber, queryRunner);
+
+      await this.paymentRepo.updateConfirmedPayment(
+        {
+          paymentId,
+          utrNo: dto.utr_no,
+          transactionNo: dto.transaction_no,
+          transactionDate,
+          proofPath: proofRelativePath,
+          remarks: dto.remarks ?? '',
+          userId,
+          localCurrency,
+          localAmount: amountLocal,
+          exchangeRate: paymentFxRate,
+        },
+        queryRunner,
+      );
+
+      await queryRunner.commitTransaction();
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      await fsp.unlink(filepath).catch(() => {});
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+
+    return {
+      success: true,
+      message: 'Payment confirmed and posted',
+      payment_id: paymentId,
+      journal_entry_id: journalEntryId,
+      voucher_number: voucherNumber,
+      payment_status: 'PAID',
+    };
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // PDF VOUCHER
+  // ─────────────────────────────────────────────────────────────
+  async generatePaymentVoucherPdf(paymentId: number): Promise<StreamableFile> {
+    const payment = await this.paymentRepo.findPaymentById(paymentId);
+    if (!payment) throw new NotFoundException(`Payment ${paymentId} not found`);
+
+    const journalLines = payment.journal_entry_id
+      ? await this.paymentRepo.findJournalLines(payment.journal_entry_id)
+      : [];
+
+    const pdfBuffer = await this.renderVoucherPdf(payment, journalLines);
+
+    await fsp.mkdir(this.voucherStorageDir, { recursive: true });
+    const savedFilename = `PE_PAYMENT_${payment.voucher_number ?? payment.id}_${Date.now()}.pdf`;
+    await fsp.writeFile(path.join(this.voucherStorageDir, savedFilename), pdfBuffer);
+
+    const fileName = `PE_Payment_Voucher_${payment.voucher_number ?? payment.id}.pdf`;
+    return new StreamableFile(pdfBuffer, {
+      type: 'application/pdf',
+      disposition: `attachment; filename="${fileName}"`,
+    });
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // PRIVATE HELPERS (same as Agent)
+  // ─────────────────────────────────────────────────────────────
+  private async generatePEBankSlip(
+    paymentId: number,
+    bankId: number | null,
+    invoice: { invoice_number?: string },
+    amount: number,
+  ): Promise<string> {
+    const templateUid = await this.resolveBankSlipTemplateUid(bankId);
+    const template = this.bankSlipFactory.getTemplate(templateUid);
+
+    let companyBank: any = null;
+    if (bankId != null) {
+      companyBank = await this.paymentRepo.findCompanyBankAccount(bankId);
+    }
+
+    const paymentRow = await this.paymentRepo.findPaymentById(paymentId);
+    // For now use supporting account name as beneficiary
+    const beneficiaryName = paymentRow?.supporting_account_name || 'Beneficiary';
+
+    const currency = paymentRow?.currency_code || 'BIF';
+
+    const slipData: SlipData = {
+      beneficiary_name: beneficiaryName,
+      beneficiary_address: '',
+      beneficiary_bank: '',
+      swift_bic: '',
+      account_iban: '',
+      amount_figures: amount.toFixed(2),
+      amount_letters: numberToWords(amount, currency),
+      currency,
+      sender_name: companyBank?.company_name ?? 'ALCHEM LTD',
+      sender_address: companyBank?.company_address ?? '',
+      sender_account: companyBank?.account_number ?? '',
+      motif: `Purchase Expense Payment - ${invoice.invoice_number}`,
+      date: new Date().toLocaleDateString('en-GB'),
+    };
+
+    const pdfBuffer = await this.pdfService.renderSlip(template, slipData);
+
+    await fsp.mkdir(this.slipStorageDir, { recursive: true });
+    const fileName = `PE_BANK_SLIP_${paymentId}_${Date.now()}.pdf`;
+    await fsp.writeFile(path.join(this.slipStorageDir, fileName), pdfBuffer);
+
+    const relativePath = path.join('purchase-expense-bank-slips', fileName);
+    await this.paymentRepo.saveBankSlip(paymentId, relativePath);
+    return relativePath;
+  }
+
+  private async resolveBankSlipTemplateUid(bankId: number | null): Promise<string> {
+    if (bankId != null) {
+      const assigned = await this.bankSlipTemplateRepository.findAssignedTemplate(bankId);
+      if (assigned?.template_uid) return String(assigned.template_uid);
+    }
+    const rows = await this.dataSource.query(
+      `SELECT template_uid FROM bank_slip_templates ORDER BY id ASC LIMIT 1`,
+    );
+    const uid = rows?.[0]?.template_uid;
+    if (!uid) {
+      throw new BadRequestException('No bank slip template configured');
+    }
+    return String(uid);
+  }
+
+  private renderVoucherPdf(payment: any, journalLines: any[]): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      const doc = new PDFDocument({ size: 'A4', margin: 40 });
+      const chunks: Buffer[] = [];
+      doc.on('data', (c) => chunks.push(Buffer.from(c)));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+
+      doc.fontSize(16).text('Purchase Expense Payment Voucher', { align: 'center' });
+      doc.moveDown();
+      doc.fontSize(10);
+      doc.text(`Voucher No: ${payment.voucher_number ?? '-'}`);
+      doc.text(`Invoice No: ${payment.invoice_number ?? '-'}`);
+      doc.text(`Date: ${new Date(payment.invoice_date ?? Date.now()).toLocaleDateString('en-GB')}`);
+      doc.text(`Currency: ${payment.currency_code ?? '-'}`);
+      doc.text(`Amount: ${Number(payment.amount ?? 0).toFixed(2)}`);
+      if (payment.narration) doc.text(`Narration: ${payment.narration}`);
+      doc.moveDown();
+
+      doc.fontSize(12).text('Journal Lines', { underline: true });
+      doc.moveDown(0.5);
+
+      const colX = { code: 40, name: 130, debit: 300, credit: 370, desc: 440 };
+      doc.fontSize(9);
+      doc.text('Code', colX.code, doc.y, { continued: true });
+      doc.text('Account', colX.name, doc.y, { continued: true });
+      doc.text('Debit', colX.debit, doc.y, { continued: true });
+      doc.text('Credit', colX.credit, doc.y, { continued: true });
+      doc.text('Description', colX.desc, doc.y);
+      doc.moveDown(0.3);
+
+      for (const line of journalLines) {
+        const y = doc.y;
+        doc.text(String(line.code ?? ''), colX.code, y, { width: 85 });
+        doc.text(String(line.name ?? ''), colX.name, y, { width: 165 });
+        doc.text(Number(line.debit ?? 0).toFixed(2), colX.debit, y, { width: 65 });
+        doc.text(Number(line.credit ?? 0).toFixed(2), colX.credit, y, { width: 65 });
+        doc.text(String(line.line_description ?? ''), colX.desc, y, { width: 115 });
+        doc.moveDown(0.5);
+      }
+
+      doc.end();
+    });
+  }
+
+  private async resolveLocalCurrency(companyKey?: number | string | null): Promise<string> {
+    try {
+      const rows = await this.dataSource.query(
+        `SELECT default_currency FROM company_fiscal_settings ORDER BY id ASC LIMIT 1`,
+      );
+      const code = rows?.[0]?.default_currency;
+      if (code && String(code).trim()) return String(code).trim().toUpperCase();
+    } catch {}
+    return 'BIF';
+  }
+
+  private async resolveFxRate(
+    currencyCode: string,
+    rateDate: Date,
+    localCurrency: string,
+  ): Promise<number | null> {
+    const code = (currencyCode || localCurrency).toUpperCase();
+    if (code === localCurrency.toUpperCase()) return 1;
+
+    const dateStr = rateDate instanceof Date
+      ? rateDate.toISOString().slice(0, 10)
+      : String(rateDate).substring(0, 10);
+
+    const userDb = process.env.USER_DB_NAME?.trim() || 'alchem_user_service';
+
+    const exact = await this.inventoryDataSource.query(
+      `
+      SELECT COALESCE(f.market_rate, f.forex_rate_avg) AS exchange_rate
+      FROM forex_rate_master f
+      INNER JOIN \`${userDb}\`.currency_master cm
+        ON cm.currency_key = f.currency_key AND CAST(IFNULL(cm.delete_flag, 0) AS UNSIGNED) = 0
+      WHERE UPPER(TRIM(cm.currency_code)) = ?
+        AND DATE(f.forex_rate_date) = DATE(?)
+        AND IFNULL(f.is_delete, 0) = 0 AND IFNULL(f.active_status, 1) = 1
+      ORDER BY f.forex_rate_key DESC LIMIT 1
+      `,
+      [code, dateStr],
+    );
+    if (exact?.length && Number(exact[0].exchange_rate) > 0) {
+      return Number(exact[0].exchange_rate);
+    }
+
+    const fallback = await this.inventoryDataSource.query(
+      `
+      SELECT COALESCE(f.market_rate, f.forex_rate_avg) AS exchange_rate
+      FROM forex_rate_master f
+      INNER JOIN \`${userDb}\`.currency_master cm
+        ON cm.currency_key = f.currency_key AND CAST(IFNULL(cm.delete_flag, 0) AS UNSIGNED) = 0
+      WHERE UPPER(TRIM(cm.currency_code)) = ?
+        AND DATE(f.forex_rate_date) <= DATE(?)
+        AND IFNULL(f.is_delete, 0) = 0 AND IFNULL(f.active_status, 1) = 1
+      ORDER BY f.forex_rate_date DESC, f.forex_rate_key DESC LIMIT 1
+      `,
+      [code, dateStr],
+    );
+    if (fallback?.length && Number(fallback[0].exchange_rate) > 0) {
+      return Number(fallback[0].exchange_rate);
+    }
+    return null;
+  }
+
+  async createCashPayment(
+    dto: CreateCashPurchaseExpensePaymentDto,
+    userId: number,
+  ) {
+    const expense = await this.expenseRepo.findById(dto.expense_id); // or inventory lookup
+    if (!expense) throw new NotFoundException('Purchase expense not found');
+
+    const method = String(expense.payment_method || '').trim().toUpperCase();
+    if (method !== 'CASH') {
+      throw new BadRequestException('Only CASH payment method can be confirmed here');
+    }
+
+    const existing = await this.paymentRepo.findByExpenseId(dto.expense_id);
+    if (existing) {
+      throw new ConflictException('Cash payment already recorded for this expense');
+    }
+
+    // Resolve Cash ledger if not provided
+    let ledgerAccountId = dto.ledger_account_id ?? null;
+    if (ledgerAccountId == null) {
+      ledgerAccountId = await this.resolveDefaultCashLedgerId();
+    }
+    if (ledgerAccountId == null) {
+      throw new BadRequestException('No Cash ledger account configured');
+    }
+
+    const amount = Number(expense.amount ?? 0);
+    const currency = String(expense.currency_code || 'BIF').toUpperCase();
+    const localCurrency = await this.resolveLocalCurrency(expense.company_key);
+    const fxRate = currency === localCurrency ? 1 : (await this.resolveFxRate(currency, new Date(expense.date || Date.now()), localCurrency)) ?? 1;
+    const localAmount = Math.round(amount * fxRate * 100) / 100;
+
+    // Insert ONLY — no eventPostingService, no journal
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    let paymentId: number;
+    try {
+      paymentId = await this.paymentRepo.createPayment(
+        {
+          expense_id: dto.expense_id,
+          supporting_accounts_key: expense.supporting_accounts_key,
+          company_key: expense.company_key,
+          invoice_number: expense.invoice_number || expense.invoice_or_voucher_number,
+          invoice_date: expense.date,
+          amount,
+          payment_mode: 'CASH',
+          ledger_account_id: ledgerAccountId,
+          bank_id: null,
+          reference_no: null,
+          narration: dto.remarks || `Cash paid - PE ${expense.invoice_number || dto.expense_id}`,
+          fiscal_period_id: null,
+          currency_code: currency,
+          exchange_rate: fxRate,
+          local_currency: localCurrency,
+          local_amount: localAmount,
+          payment_status: 'PAYMENT_CREATED',
+          is_posted: 0,
+          created_by: userId,
+        },
+        queryRunner,
+      );
+      await this.cashTxRepo.insert(
+        {
+          source_type: 'PURCHASE_EXPENSE',
+          source_id: dto.expense_id,
+          source_ref: expense.invoice_number || expense.invoice_or_voucher_number,
+          company_key: expense.company_key != null ? Number(expense.company_key) : null,
+          payment_date: dto.payment_date || new Date().toISOString().slice(0, 10),
+          amount,
+          currency_code: currency,
+          local_currency: localCurrency,
+          exchange_rate: fxRate,
+          local_amount: localAmount,
+          payee_name: expense.supporting_account_name ?? null,
+          payee_key: expense.supporting_accounts_key ?? null,
+          narration: dto.remarks || `Cash paid - PE ${expense.invoice_number || dto.expense_id}`,
+          remarks: dto.remarks ?? null,
+          paid_by: userId,
+          paid_by_name: null,
+          ledger_account_id: ledgerAccountId,
+          purchase_expense_payment_id: paymentId,
+        },
+        queryRunner,
+      );
+      await queryRunner.commitTransaction();
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+
+    return {
+      success: true,
+      message: 'Cash payment recorded (not posted to ledger)',
+      payment_id: paymentId,
+      expense_id: dto.expense_id,
+      payment_status: 'PAYMENT_CREATED',
+      is_posted: false,
+    };
+  }
+
+  async getPendingCashAllocations(companyKey?: number) {
+    const params: any[] = [];
+    let companyFilter = '';
+    if (companyKey != null) {
+      companyFilter = ' AND pep.company_key = ?';
+      params.push(companyKey);
+    }
+
+    const rows = await this.dataSource.query(
+      `
+      SELECT
+        pep.id AS payment_id,
+        pep.expense_id,
+        pep.invoice_number,
+        pep.invoice_date,
+        pep.amount,
+        pep.currency_code,
+        pep.exchange_rate,
+        pep.local_currency,
+        pep.local_amount,
+        pep.payment_status,
+        pep.is_posted,
+        pep.ledger_account_id,
+        pep.narration,
+        pep.created_at,
+        ct.id AS cash_transaction_id,
+        ct.payee_name,
+        ct.payment_date
+      FROM purchase_expense_payments pep
+      LEFT JOIN cash_transactions ct
+        ON ct.purchase_expense_payment_id = pep.id
+      WHERE UPPER(pep.payment_mode) = 'CASH'
+        AND IFNULL(pep.is_posted, 0) = 0
+        ${companyFilter}
+      ORDER BY pep.created_at DESC
+      `,
+      params,
+    );
+
+    return rows.map((row: any) => ({
+      paymentId: Number(row.payment_id),
+      expenseId: Number(row.expense_id),
+      invoiceNumber: row.invoice_number,
+      invoiceDate: row.invoice_date,
+      paymentDate: row.payment_date || row.created_at,
+      amount: Number(row.amount),
+      localAmount: Number(row.local_amount ?? row.amount),
+      currencyCode: row.currency_code,
+      localCurrency: row.local_currency,
+      exchangeRate: row.exchange_rate != null ? Number(row.exchange_rate) : null,
+      payeeName: row.payee_name,
+      narration: row.narration,
+      cashLedgerId: row.ledger_account_id != null ? Number(row.ledger_account_id) : null,
+      cashTransactionId:
+        row.cash_transaction_id != null ? Number(row.cash_transaction_id) : null,
+    }));
+  }
+
+  async allocateCashPayment(
+    paymentId: number,
+    dto: AllocateCashPaymentDto,
+    userId: number,
+  ) {
+    const payment = await this.paymentRepo.findPaymentById(paymentId);
+    if (!payment) throw new NotFoundException('Cash payment not found');
+    if (String(payment.payment_mode || '').toUpperCase() !== 'CASH') {
+      throw new BadRequestException('Only cash payments can be allocated');
+    }
+    if (Number(payment.is_posted || 0) !== 0) {
+      throw new BadRequestException('Cash payment is already posted');
+    }
+    if (!dto.lines || dto.lines.length < 2) {
+      throw new BadRequestException('At least two allocation lines are required');
+    }
+
+    const totalDebit = dto.lines.reduce((sum, line) => sum + Number(line.debit || 0), 0);
+    const totalCredit = dto.lines.reduce((sum, line) => sum + Number(line.credit || 0), 0);
+    const expected = Number(payment.local_amount ?? payment.amount ?? 0);
+    if (Math.abs(totalDebit - totalCredit) > 0.01) {
+      throw new BadRequestException('Debit and credit totals must match');
+    }
+    if (Math.abs(totalDebit - expected) > 0.01) {
+      throw new BadRequestException(`Allocation total must equal ${expected.toFixed(2)}`);
+    }
+
+    const journal = await this.voucherService.createManualJournal({
+      date: dto.date,
+      fiscal_period_id: dto.fiscal_period_id,
+      narration: dto.narration,
+      reference: `PE-PAYMENT-${paymentId}`,
+      lines: dto.lines,
+      voucher_type: 'JOURNAL',
+    });
+    const posted = await this.voucherService.postVoucher(journal.voucher_number, {
+      user_id: userId,
+    });
+
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+    try {
+      await this.paymentRepo.finalizePosting(
+        paymentId,
+        Number(posted.journal_id),
+        String(posted.voucher_number),
+        queryRunner,
+      );
+      await this.cashTxRepo.markPosted(
+        paymentId,
+        Number(posted.journal_id),
+        String(posted.voucher_number),
+        queryRunner,
+      );
+      await queryRunner.commitTransaction();
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+
+    return {
+      success: true,
+      paymentId,
+      journalEntryId: Number(posted.journal_id),
+      voucherNumber: posted.voucher_number,
+      message: 'Cash payment allocated and posted successfully',
+    };
+  }
+
+  private async resolveDefaultCashLedgerId(): Promise<number | null> {
+    const rows = await this.dataSource.query(`
+      SELECT id FROM chart_of_accounts
+      WHERE UPPER(IFNULL(account_type,'')) IN ('CASH','CASH_AND_BANK')
+        OR UPPER(name) LIKE '%CASH%'
+      ORDER BY id ASC
+      LIMIT 1
+    `);
+    return rows?.[0]?.id != null ? Number(rows[0].id) : null;
+  }
+
+}

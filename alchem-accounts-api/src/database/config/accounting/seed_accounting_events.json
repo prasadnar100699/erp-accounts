@@ -66,6 +66,26 @@
       "event_code": "AGENT_PAYMENT",
       "event_name": "Agent Payment",
       "description": "Triggered when a payment is made against an agent / supporting-account invoice"
+    },
+    { 
+      "event_code": "SALARY_ACCRUAL", 
+      "event_name": "Salary Accrual (Payroll)", 
+      "description": "Triggered when salary accruals are recorded"
+    },
+    { 
+      "event_code": "SALARY_PAYMENT", 
+      "event_name": "Salary Payment (Payroll Disbursement)", 
+      "description": "Triggered when salary payments are made"
+    },
+    {
+      "event_code": "PURCHASE_EXPENSE",
+      "event_name": "Purchase Expense",
+      "description": "Triggered when a purchase expense / landing cost is recorded and posted to the ledger"
+    },
+    {
+      "event_code": "PURCHASE_EXPENSE_PAYMENT",
+      "event_name": "Purchase Expense Payment",
+      "description": "Triggered when a payment is made against a purchase expense"
     }
   ]
 }

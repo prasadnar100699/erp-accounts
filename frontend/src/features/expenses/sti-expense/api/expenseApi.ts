@@ -194,7 +194,9 @@ export function useSTIExpenses(filters: Partial<ExpenseFilters>) {
   return useQuery({
     queryKey: ['expense', 'si-expenses', 'paid', filters],
     queryFn: () => fetchExpenses(filters),
-    staleTime: 30 * 1000,
+    staleTime: 0,                    // ← was 30 * 1000
+    refetchOnMount: 'always',        // ← force network on every mount
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -202,7 +204,9 @@ export function useExpenseStatistics() {
   return useQuery({
     queryKey: ['expense', 'statistics'],
     queryFn: fetchStatistics,
-    staleTime: 30 * 1000,
+    staleTime: 0,                    // ← was 30 * 1000
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
   });
 }
 

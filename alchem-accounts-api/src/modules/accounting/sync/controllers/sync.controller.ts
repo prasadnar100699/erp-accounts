@@ -23,6 +23,8 @@ import { IsEnum, IsInt, IsNotEmpty } from 'class-validator';
 import { FullSyncService, SyncReferenceType } from '../services/full-sync.service';
 import { AgentInvoiceSyncService } from '../services/agent-invoice-sync.service';
 import { PostingHistoryService } from '../services/posting-history.service';
+import { PurchaseExpenseSyncService } from '../services/purchase-expense-sync.service';
+
 
 export class SyncReferenceDto {
   @IsEnum(SyncReferenceType)
@@ -42,6 +44,7 @@ export class SyncController {
     private readonly fullSyncService: FullSyncService,
     private readonly postingHistoryService: PostingHistoryService,
     private readonly agentInvoiceSyncService: AgentInvoiceSyncService,
+    private readonly purchaseExpenseSyncService: PurchaseExpenseSyncService,
   ) {}
 
   // ============================================================
@@ -322,5 +325,51 @@ export class SyncController {
       referenceType,
       referenceId,
     );
+  }
+
+
+    // ============================================================
+  // PURCHASE EXPENSE
+  // ============================================================
+
+  @Get('purchase-expense/pending')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get pending Purchase Expenses ready to post' })
+  public async getPendingPurchaseExpenses() {
+    return this.purchaseExpenseSyncService.getPendingQueue();
+  }
+
+  @Get('purchase-expense/pending/count')
+  @HttpCode(HttpStatus.OK)
+  public async getPendingPurchaseExpenseCount(): Promise<{ count: number }> {
+    const count = await this.purchaseExpenseSyncService.getPendingCount();
+    return { count };
+  }
+
+  @Get('purchase-expense/:expenseId/details')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get Purchase Expense Details + Accounting Preview' })
+  @ApiParam({ name: 'expenseId', type: Number })
+  public async getPurchaseExpenseDetails(
+    @Param('expenseId', ParseIntPipe) expenseId: number,
+  ) {
+    return this.purchaseExpenseSyncService.getInvoiceDetails(expenseId);
+  }
+
+  @Post('purchase-expense/post/pending')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Post all pending Purchase Expenses' })
+  public async syncPendingPurchaseExpenses() {
+    return this.purchaseExpenseSyncService.syncPending();
+  }
+
+  @Post('purchase-expense/:expenseId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Post single Purchase Expense' })
+  @ApiParam({ name: 'expenseId', type: Number })
+  public async syncPurchaseExpense(
+    @Param('expenseId', ParseIntPipe) expenseId: number,
+  ) {
+    return this.purchaseExpenseSyncService.syncInvoice(expenseId);
   }
 }

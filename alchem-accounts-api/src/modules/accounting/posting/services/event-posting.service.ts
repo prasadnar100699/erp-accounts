@@ -109,4 +109,30 @@ export class EventPostingService {
   ): Promise<PostingResult> {
     return this.postEvent('CASH_SALES_INVOICE', context, queryRunner);
   }
+
+    public async postBatchAccrual(
+    eventCode: string,
+    aggregateContext: PostingContext,
+    employeeLines: Array<{ employeeKey: number; amount: number; description: string }>,
+    afterPostingHook?: (journalEntryId: number, queryRunner: QueryRunner) => Promise<void>,
+  ): Promise<PostingResult> {
+    if (!eventCode || eventCode.trim() === '') {
+      throw new BadRequestException('Posting operation aborted: A valid accounting event code must be supplied.');
+    }
+    if (!employeeLines || employeeLines.length === 0) {
+      throw new BadRequestException('Batch posting aborted: no employee lines supplied.');
+    }
+    return this.postingEngine.postBatch(eventCode.trim(), aggregateContext, employeeLines, afterPostingHook);
+  }
+
+  public async previewBatchAccrual(
+    eventCode: string,
+    aggregateContext: PostingContext,
+    employeeLines: Array<{ employeeKey: number; amount: number; description: string }>,
+  ) {
+    if (!eventCode || eventCode.trim() === '') {
+      throw new BadRequestException('Preview aborted: A valid accounting event code must be supplied.');
+    }
+    return this.postingEngine.previewBatch(eventCode.trim(), aggregateContext, employeeLines);
+  }
 }

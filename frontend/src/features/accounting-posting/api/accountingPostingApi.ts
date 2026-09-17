@@ -231,3 +231,32 @@ export const fetchPendingAgentCount = (): Promise<{ count: number }> =>
   axios
     .get(`${BASE}/accounting/sync/agent/pending/count`)
     .then((r) => r.data);
+
+// ---------------------------------------------------------------------
+// PURCHASE EXPENSE
+// ---------------------------------------------------------------------
+
+export const fetchPendingPurchaseExpenses = async (): Promise<PurchaseExpensePosting[]> => {
+  const res = await axios.get(`${BASE}/accounting/sync/purchase-expense/pending`);
+  return res.data ?? [];
+};
+
+export const fetchPurchaseExpensePendingCount = async (): Promise<number> => {
+  const res = await axios.get(`${BASE}/accounting/sync/purchase-expense/pending/count`);
+  return res.data?.count ?? 0;
+};
+
+export const syncPurchaseExpense = async (expenseId: number): Promise<SingleSyncResult> => {
+  const res = await axios.post(`${BASE}/accounting/sync/purchase-expense/${expenseId}`);
+  return res.data;
+};
+
+export const syncPendingPurchaseExpenses = async (): Promise<BatchSyncResult> => {
+  const res = await axios.post(`${BASE}/accounting/sync/purchase-expense/post/pending`);
+  return res.data;
+};
+
+export const fetchPurchaseExpenseDetails = async (expenseId: number) => {
+  const res = await axios.get(`${BASE}/accounting/sync/purchase-expense/${expenseId}/details`);
+  return res.data;
+};

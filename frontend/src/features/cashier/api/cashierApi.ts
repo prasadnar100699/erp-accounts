@@ -54,6 +54,28 @@ interface ConfirmPaymentApiResponse {
   data: ConfirmPaymentApiData;
 }
 
+interface PaymentHistoryApiItem {
+  id: number;
+  receiptNo: string;
+  expenseNo: string;
+  salesInvoice: string;
+  client: string;
+  contactPerson: string;
+  amount: number;
+  expenseType: string;
+  paidDate: string;
+  cashier: string;
+  remarks?: string | null;
+  sourceType?: string;
+}
+
+interface PaymentHistoryApiResponse {
+  success: boolean;
+  message: string;
+  data: PaymentHistoryApiItem[];
+  pagination: { page: number; limit: number; total: number; pages: number };
+}
+
 // ── Mappers ─────────────────────────────────────────────────────────────
 
 function mapStatus(raw: string | null): SIExpense['status'] {
@@ -123,13 +145,6 @@ async function fetchSIExpenses(filters: Partial<SIExpenseFilters>): Promise<SIEx
   }
 
   return rows;
-}
-
-async function fetchPaymentHistory(
-  _filters: Partial<PaymentHistoryFilters>,
-): Promise<PaymentHistoryRecord[]> {
-  // No backend endpoint yet – return empty list
-  return [];
 }
 
 async function markExpensePaid(payload: MarkPaidPayload): Promise<SIExpense> {
@@ -221,4 +236,40 @@ interface CashierSummaryApiResponse {
 async function fetchSummary(): Promise<CashierSummary> {
   const { data } = await api.get<CashierSummaryApiResponse>('/cashier/summary');
   return data.data;
+}
+
+
+async function fetchPaymentHistory(
+  filters: Partial<PaymentHistoryFilters>,
+): Promise<PaymentHistoryRecord[]> {
+  const params: Record<string, string | number> = {
+    page: 1,
+    limit: 100,
+  };
+  if (filters.search) params.search = filters.search;
+  if (filters.client) params.search = filters.search
+    ? `${filters.search} ${filters.client}`
+    : filters.client;
+  if (filters.cashier) params.cashier = filters.cashier;
+  if (filters.dateRange?.[0]) params.fromDate = filters.dateRange[0];
+  if (filters.dateRange?.[1]) params.toDate = filters.dateRange[1];
+
+  const { data } = await api.get<PaymentHistoryApiResponse>(
+    '/cashier/payment-history',
+    { params },
+  );
+
+  return (data.data ?? []).map((item) => ({
+    id: item.id,
+    receiptNo: item.receiptNo,
+    expenseNo: item.expenseNo,
+    salesInvoice: item.salesInvoice || item.expenseType || '',
+    client: item.client,
+    contactPerson: item.contactPerson ?? '',
+    amount: Number(item.amount ?? 0),
+    expenseType: item.expenseType ?? item.sourceType ?? '',
+    paidDate: item.paidDate,
+    cashier: item.cashier,
+    remarks: item.remarks ?? null,
+  }));
 }

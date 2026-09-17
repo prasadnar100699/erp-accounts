@@ -209,4 +209,91 @@ export class PostingEngineService {
     });
     return queryRunner.manager.save(JournalLine, updatedLines);
   }
+
+    /**
+   * Batch posting entry point: aggregate totals hit the fixed ledgers as
+   * ONE line each; employeeLines each get their own EMPLOYEE_LEDGER line.
+   * Account resolution is 100% mapping/COA driven — see buildBatchDraftJournal.
+   */
+  public async postBatch(
+    eventCode: string,
+    aggregateContext: PostingContext,
+    employeeLines: Array<{ employeeKey: number; amount: number; description: string }>,
+    afterPostingHook?: (journalEntryId: number, queryRunner: QueryRunner) => Promise<void>,
+  ): Promise<PostingResult> {
+    this.logger.log(`Executing BATCH ledger posting pipeline for Event: '${eventCode}'`);
+
+    const eventExists = await this.eventRepository.exists(eventCode);
+    if (!eventExists) {
+      throw new BadRequestException(
+        `Posting aborted: Target Accounting Event '${eventCode}' is missing or inactive.`,
+      );
+    }
+
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    try {
+      const { journal, lines, totalDebit, totalCredit } =
+        await this.journalBuilderService.buildBatchDraftJournal(
+          eventCode,
+          aggregateContext,
+          employeeLines,
+          queryRunner,
+        );
+      this.logger.log(`Batch journal drafted. Total Debits: ${totalDebit}, Total Credits: ${totalCredit}`);
+
+      const persistedJournal = await this.saveJournal(queryRunner, journal);
+      await this.saveJournalLines(queryRunner, persistedJournal.id, lines);
+
+      await this.postingService.postJournalWithManager(persistedJournal.id, queryRunner.manager);
+
+      if (afterPostingHook) {
+        await afterPostingHook(persistedJournal.id, queryRunner);
+      }
+
+      await queryRunner.commitTransaction();
+      this.logger.log(`Batch committed. Voucher '${persistedJournal.voucher_number}'`);
+
+      return {
+        status: 'SUCCESS',
+        journalEntryId: persistedJournal.id,
+        voucherNumber: persistedJournal.voucher_number,
+        message: 'Batch transaction balanced and posted to the general ledger.',
+      };
+    } catch (error) {
+      this.logger.error(`Batch posting engine failed: ${error.message}`, error.stack);
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+  }
+
+  /**
+   * Read-only preview of what postBatch would post. Runs inside a
+   * transaction that is ALWAYS rolled back — never commits — so it is
+   * safe to call every time the UI opens the accounting preview.
+   */
+  public async previewBatch(
+    eventCode: string,
+    aggregateContext: PostingContext,
+    employeeLines: Array<{ employeeKey: number; amount: number; description: string }>,
+  ) {
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+    try {
+      return await this.journalBuilderService.buildBatchPreviewLines(
+        eventCode,
+        aggregateContext,
+        employeeLines,
+        queryRunner,
+      );
+    } finally {
+      await queryRunner.rollbackTransaction();
+      await queryRunner.release();
+    }
+  }
 }

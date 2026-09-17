@@ -7,6 +7,7 @@ import { EventPostingService } from './services/event-posting.service';
 import { PostingEngineService } from './services/posting-engine.service';
 import { JournalBuilderService } from './services/journal-builder.service';
 import { AmountResolverService } from './services/amount-resolver.service';
+import { EmployeeLedgerService } from './services/employee-ledger.service';
 
 // Repositories
 import { AccountingEventRepository } from './repositories/accounting-event.repository';
@@ -17,6 +18,7 @@ import { VoucherModule } from '../voucher/voucher.module';
 
 // Core Entities
 import { ChartOfAccount } from '../entities/coa.entity';
+import { EmployeeCoaMapping } from '../entities/employee-coa-mapping.entity';
 import { ARDebtorAccount } from '../entities/ar-debtor-account.entity';
 import { SupplierCoaMapping } from '../entities/supplier-coa-mapping.entity';
 import { ApSupplierAccount } from '../entities/ap-supplier-account.entity';
@@ -34,6 +36,7 @@ import { ARBankRepository } from '../ar/repositories/ar-bank.repository';
 
     TypeOrmModule.forFeature([
         ChartOfAccount,
+        EmployeeCoaMapping,
         ARDebtorAccount,
         SupplierCoaMapping,
         ApSupplierAccount,
@@ -62,6 +65,7 @@ import { ARBankRepository } from '../ar/repositories/ar-bank.repository';
     PostingEngineService,
     JournalBuilderService,
     AmountResolverService,
+    EmployeeLedgerService,
     AccountingEventRepository,
     AccountingEventMappingRepository,
     ARBankRepository,

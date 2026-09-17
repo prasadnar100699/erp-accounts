@@ -15,21 +15,50 @@ import { PostingModule } from '../posting/posting.module';
 import { FiscalPeriodModule } from '../fiscal-period/fiscal-period.module';
 import { BankSlipModule } from '../bank-slip/bank-slip.module';
 import { SyncModule } from '../sync/sync.module';
+import { CashierModule } from '../cashier/cashier.module';  
+import { VoucherModule } from '../voucher/voucher.module';
+// Purchase Expense
+import { PurchaseExpenseController } from './controllers/purchase-expense.controller';
+import { PurchaseExpenseService } from './services/purchase-expense.service';
+import { PurchaseExpenseRepository } from './repositories/purchase-expense.repository';
+
+// Purchase Expense Payment
+import { PurchaseExpensePaymentController } from './controllers/purchase-expense-payment.controller';
+import { PurchaseExpensePaymentService } from './services/purchase-expense-payment.service';
+import { PurchaseExpensePaymentRepository } from './repositories/purchase-expense-payment.repository';
+import { PurchaseExpensePayment } from '../entities/purchase-expense-payment.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([AccountingEvent, AccountingEventMappingLine, ApInvoiceState, AgentPayment]),
+    TypeOrmModule.forFeature([
+      AccountingEvent,
+      AccountingEventMappingLine,
+      ApInvoiceState,
+      AgentPayment,
+      PurchaseExpensePayment,
+    ]),
     PostingModule,
     FiscalPeriodModule,
     BankSlipModule,
     SyncModule,
+    CashierModule,
+    VoucherModule,
   ],
-  controllers: [AgentInvoiceController, AgentPaymentController],
+  controllers: [
+    AgentInvoiceController,
+    AgentPaymentController,
+    PurchaseExpenseController,
+    PurchaseExpensePaymentController,          
+  ],
   providers: [
     AgentInvoiceService,
     AgentPaymentService,
     AgentInvoiceRepository,
     AgentPaymentRepository,
+    PurchaseExpenseService,
+    PurchaseExpenseRepository,
+    PurchaseExpensePaymentService,             
+    PurchaseExpensePaymentRepository,          
   ],
 })
 export class PayablesModule {}

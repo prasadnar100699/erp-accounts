@@ -95,4 +95,27 @@ export class CashierController {
   ): Promise<VoucherPrintResponseDto> {
     return this.cashierService.getVoucherPrintData(expenseId, auditId);
   }
+
+  // cashier.controller.ts
+  @Get('payment-history')
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async getPaymentHistory(
+    @Query('search') search?: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+    @Query('sourceType') sourceType?: string,
+    @Query('cashier') cashier?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.cashierService.getCashPaymentHistory({
+      search,
+      fromDate,
+      toDate,
+      sourceType,
+      cashier,
+      page: page ? Number(page) : 1,
+      limit: limit ? Number(limit) : 50,
+    });
+  }
 }

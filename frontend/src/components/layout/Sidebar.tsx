@@ -1,9 +1,8 @@
-// frontend/components/Sidebar.tsx
+// frontend/src/components/layout/Sidebar.tsx
 import React, { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
-  ArrowUpRight,
   ArrowDownLeft,
   BookOpen,
   PieChart,
@@ -26,7 +25,7 @@ import {
   CheckCircle2,
   Truck,
   ServerCog,
-  Banknote,          // ← Accounting Posting Center icon
+  Banknote,
 } from 'lucide-react';
 import { AppRoute } from '@/types/types';
 
@@ -41,9 +40,10 @@ const NavItem = ({ to, icon, label }: NavItemProps) => (
     to={to}
     className={({ isActive }) =>
       `flex items-center gap-3 px-4 py-2 text-sm font-medium rounded-md transition-colors
-      ${isActive
-        ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 border-l-2 border-blue-600 rounded-l-none'
-        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100'
+      ${
+        isActive
+          ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 border-l-2 border-blue-600 rounded-l-none'
+          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100'
       }`
     }
   >
@@ -95,9 +95,14 @@ export const Sidebar: React.FC = () => {
 
       {/* Main Navigation */}
       <div className="flex-1 overflow-y-auto p-4 space-y-1 scroll-smooth">
-        <NavItem to={AppRoute.DASHBOARD} icon={<LayoutDashboard className="w-5 h-5" />} label="Dashboard" />
+        <NavItem
+          to={AppRoute.DASHBOARD}
+          icon={<LayoutDashboard className="w-5 h-5" />}
+          label="Dashboard"
+        />
 
         <div className="my-4 pt-2">
+          {/* Accounting */}
           <NavSection label="Accounting" icon={<BookOpen className="w-5 h-5" />} defaultOpen>
             <NavItem
               to={AppRoute.CHART_OF_ACCOUNTS}
@@ -119,7 +124,6 @@ export const Sidebar: React.FC = () => {
               icon={<Coins className="w-4 h-4" />}
               label="FX Revaluation"
             />
-            {/* ── NEW: Accounting Posting Center ── */}
             <NavItem
               to="/accounting/posting-center"
               icon={<ServerCog className="w-4 h-4" />}
@@ -132,32 +136,54 @@ export const Sidebar: React.FC = () => {
             />
           </NavSection>
 
+          {/* AR Receivables */}
           <NavSection label="AR Receivables" icon={<DollarSign className="w-5 h-5" />} defaultOpen>
             <NavItem to={AppRoute.CUSTOMERS} icon={<Users className="w-4 h-4" />} label="Debtors" />
             <NavItem to={AppRoute.RECEIPTS} icon={<Receipt className="w-4 h-4" />} label="Receipts" />
             <NavItem to={AppRoute.AR_AGING} icon={<History className="w-4 h-4" />} label="AR Aging" />
           </NavSection>
 
+          {/* Payables */}
           <NavSection label="Payables" icon={<ArrowDownLeft className="w-5 h-5" />} defaultOpen>
             <NavItem to={AppRoute.SUPPLIERS} icon={<Users className="w-4 h-4" />} label="Suppliers" />
-            <NavItem to={AppRoute.SUPPLIER_PAYMENTS} icon={<CreditCard className="w-4 h-4" />} label="Supplier Payments" />
+            <NavItem
+              to={AppRoute.SUPPLIER_PAYMENTS}
+              icon={<CreditCard className="w-4 h-4" />}
+              label="Supplier Payments"
+            />
             <NavItem to={AppRoute.AP_AGING} icon={<History className="w-4 h-4" />} label="AP Aging" />
             <NavItem
               to="/payables/agent-invoices"
               icon={<Truck className="w-4 h-4" />}
               label="Agent Invoices"
             />
+            <NavItem
+              to="/payables/purchase-expenses"
+              icon={<Receipt className="w-4 h-4" />}
+              label="Purchase Expenses"
+            />
           </NavSection>
 
-          <NavSection label="Expenses" icon={<Banknote className="w-5 h-5" />}>
+          {/* Expenses — Payroll lives here */}
+          <NavSection label="Expenses" icon={<Banknote className="w-5 h-5" />} defaultOpen>
             <NavItem
               to="/expenses/sti-expenses"
               icon={<Receipt className="w-4 h-4" />}
               label="STI Expenses"
             />
+            <NavItem
+              to="/accounting/payroll"
+              icon={<Users className="w-4 h-4" />}
+              label="Payroll"
+            />
+            <NavItem
+              to="/accounting/cashier/bank-payroll"          // ← NEW
+              icon={<Banknote className="w-4 h-4" />}
+              label="Bank Payroll"
+            />
           </NavSection>
 
-          
+          {/* Reports */}
           <NavSection label="Reports" icon={<PieChart className="w-5 h-5" />} defaultOpen>
             <NavItem
               to={AppRoute.TRIAL_BALANCE}
@@ -181,28 +207,46 @@ export const Sidebar: React.FC = () => {
             />
           </NavSection>
 
-          {/* ── NEW: Cashier ── */}
-            <NavSection label="Cashier" icon={<Wallet className="w-4 h-4" />}>
-              <NavItem
-                to="/accounting/cashier/si-expenses"
-                icon={<Receipt className="w-4 h-4" />}
-                label="SI Expenses"
-              />
-              <NavItem
-                to="/accounting/cashier/payment-history"
-                icon={<CheckCircle2 className="w-4 h-4" />}
-                label="Payment History"
-              />
-            </NavSection>
+          {/* Cashier */}
+          <NavSection label="Cashier" icon={<Wallet className="w-4 h-4" />}>
+            <NavItem
+              to="/accounting/cashier/si-expenses"
+              icon={<Receipt className="w-4 h-4" />}
+              label="SI Expenses"
+            />
+            <NavItem
+              to="/accounting/cashier/cash-payroll"
+              icon={<Users className="w-4 h-4" />}
+              label="Cash Payroll"
+            />
+            <NavItem
+              to="/accounting/cashier/purchase-cash-expenses"
+              icon={<Banknote className="w-4 h-4" />}
+              label="Purchase Cash Expenses"
+            />
+            <NavItem
+              to="/accounting/cashier/payment-history"
+              icon={<CheckCircle2 className="w-4 h-4" />}
+              label="Payment History"
+            />
+          </NavSection>
         </div>
 
-        {/* System Section */}
+        {/* System */}
         <div className="my-4 border-t border-slate-100 dark:border-slate-800 pt-4">
           <p className="px-4 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-2">
             System
           </p>
-          <NavItem to={AppRoute.AUDIT_TRAIL} icon={<ShieldCheck className="w-5 h-5" />} label="Audit Trail" />
-          <NavItem to={AppRoute.SETTINGS} icon={<Settings className="w-5 h-5" />} label="Settings" />
+          <NavItem
+            to={AppRoute.AUDIT_TRAIL}
+            icon={<ShieldCheck className="w-5 h-5" />}
+            label="Audit Trail"
+          />
+          <NavItem
+            to={AppRoute.SETTINGS}
+            icon={<Settings className="w-5 h-5" />}
+            label="Settings"
+          />
         </div>
       </div>
     </div>
