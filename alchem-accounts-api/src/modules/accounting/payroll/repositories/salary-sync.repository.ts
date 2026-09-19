@@ -508,12 +508,16 @@ export class SalarySyncRepository {
     }));
   }
 
-  /**
+    /**
    * Bank / Online salary entries across ALL periods.
    * A row counts as bank when:
    *   - bank_transfer > 0, OR
    *   - payment_mode is ONLINE/BANK and there is no cash component
    * (mirrors the cash rule so split rows appear in both screens correctly).
+   *
+   * Returns full SALARY_COLUMNS plus sync state, bank details, employee COA,
+   * and resolved bank_amount (falls back to rounded/net for ONLINE when
+   * bank_transfer is null).
    */
   async getBankEntries(
     search?: string,
@@ -551,10 +555,12 @@ export class SalarySyncRepository {
 
     const rows = await this.hrmsDs.query(sql, params);
     const withState: any[] = [];
+
     for (const row of rows) {
       const state = await this.getSyncState(row.salary_id);
-      // attach employee bank details
+
       const bank = await this.getEmployeeBank(Number(row.employee_id));
+
       const coaRows = await this.accountsDs.query(
         `SELECT coa_account_id
          FROM employee_coa_mapping
@@ -566,19 +572,12 @@ export class SalarySyncRepository {
         ? Number(coaRows[0].coa_account_id)
         : null;
 
+      const bankAmount = this.resolveBankAmountFromRow(row);
+
       withState.push({
         ...row,
         ...state,
-        bank_amount: (() => {
-          const bank = Number(row.bank_transfer || 0);
-          if (bank > 0) return bank;
-          if (Number(row.cash_payment || 0) > 0) return 0;
-          const mode = String(row.payment_mode || '').toUpperCase();
-          const payable = Number(row.rounded_salary ?? row.net_salary ?? 0);
-          return payable > 0 && (mode === 'ONLINE' || mode === 'BANK' || mode === '')
-            ? payable
-            : 0;
-        })(),
+        bank_amount: bankAmount,
         account_number: bank?.account_number ?? null,
         ifsc_number: bank?.ifsc_number ?? null,
         branch_name: bank?.branch_name ?? null,
@@ -586,18 +585,144 @@ export class SalarySyncRepository {
       });
     }
 
-    const st = (status || 'PENDING').toUpperCase();
+    const st = (status || 'ALL').toUpperCase();
 
     if (st === 'PENDING') {
       return withState.filter((r) => !r.accounting_posted);
     }
     if (st === 'ACCRUED') {
-      // ready for bank payment = accrued and bank leg not yet paid
+      // Ready for bank payment = accrued and bank leg not yet paid
       return withState.filter((r) => r.accounting_posted && !r.bank_paid);
     }
     if (st === 'PAID') {
-      return withState.filter((r) => r.bank_paid);
+      return withState.filter((r) => !!r.bank_paid);
     }
     return withState; // ALL
+  }
+
+  /**
+   * Period-level bank summaries + grand totals (same bank filter as getBankEntries).
+   * Amounts use resolveBankAmountFromRow so ONLINE null bank_transfer is handled.
+   */
+  async getBankPeriodsSummary(companyKey?: number): Promise<{
+    periods: Array<Record<string, number>>;
+    totals: Record<string, number>;
+  }> {
+    const rows = await this.getBankEntries(undefined, 'ALL', companyKey);
+
+    const emptyAmounts = () => ({
+      base_salary: 0,
+      transport_allowance: 0,
+      family_allowance: 0,
+      housing_allowance: 0,
+      payable_base_salary: 0,
+      payable_transport_allowance: 0,
+      payable_family_allowance: 0,
+      payable_housing_allowance: 0,
+      overtime_amount: 0,
+      gross_salary: 0,
+      pension: 0,
+      employee_social_security: 0,
+      employer_social_security: 0,
+      taxable_salary: 0,
+      ipr_tax: 0,
+      monthly_recovery_amount: 0,
+      net_salary: 0,
+      rounded_salary: 0,
+      cash_payment: 0,
+      bank_transfer: 0,
+      bank_amount: 0,
+      entries: 0,
+      pending: 0,
+      ready: 0,
+      paid: 0,
+      period_count: 0,
+    });
+
+    const map = new Map<string, any>();
+    const totals: ReturnType<typeof emptyAmounts> & { period_count: number } = {
+      ...emptyAmounts(),
+      period_count: 0,
+    };
+
+    const add = (target: any, r: any) => {
+      const n = (v: any) => Number(v || 0);
+      target.base_salary += n(r.base_salary);
+      target.transport_allowance += n(r.transport_allowance);
+      target.family_allowance += n(r.family_allowance);
+      target.housing_allowance += n(r.housing_allowance);
+      target.payable_base_salary += n(r.payable_base_salary);
+      target.payable_transport_allowance += n(r.payable_transport_allowance);
+      target.payable_family_allowance += n(r.payable_family_allowance);
+      target.payable_housing_allowance += n(r.payable_housing_allowance);
+      target.overtime_amount += n(r.overtime_amount);
+      target.gross_salary += n(r.gross_salary);
+      target.pension += n(r.pension);
+      target.employee_social_security += n(r.employee_social_security);
+      target.employer_social_security += n(r.employer_social_security);
+      target.taxable_salary += n(r.taxable_salary);
+      target.ipr_tax += n(r.ipr_tax);
+      target.monthly_recovery_amount += n(r.monthly_recovery_amount);
+      target.net_salary += n(r.net_salary);
+      target.rounded_salary += n(r.rounded_salary ?? r.net_salary);
+      target.cash_payment += n(r.cash_payment);
+      const bankTransfer = n(r.bank_transfer);
+      const bankAmt = n(r.bank_amount ?? this.resolveBankAmountFromRow(r));
+      target.bank_transfer += bankTransfer > 0 ? bankTransfer : bankAmt;
+      target.bank_amount += bankAmt;
+      target.entries += 1;
+
+      if (r.bank_paid || r.payment_status === 'PAID') target.paid += 1;
+      else if (r.accounting_posted) target.ready += 1;
+      else target.pending += 1;
+    };
+
+    for (const r of rows) {
+      const y = Number(r.salary_year);
+      const m = Number(r.salary_month);
+      const key = `${y}-${m}`;
+      let p = map.get(key);
+      if (!p) {
+        p = {
+          salary_year: y,
+          salary_month: m,
+          ...emptyAmounts(),
+        };
+        map.set(key, p);
+      }
+      add(p, r);
+      add(totals, r);
+    }
+
+    const periods = Array.from(map.values()).sort(
+      (a, b) => b.salary_year - a.salary_year || b.salary_month - a.salary_month,
+    );
+    totals.period_count = periods.length;
+
+    return { periods, totals };
+  }
+
+  /**
+   * Resolve bank leg amount from an HRMS salary row.
+   * Prefer explicit bank_transfer; else full payable when ONLINE/BANK and no cash.
+   */
+  private resolveBankAmountFromRow(row: any): number {
+    const bank = Number(row.bank_transfer || 0);
+    if (bank > 0) return bank;
+
+    const cash = Number(row.cash_payment || 0);
+    if (cash > 0) return 0;
+
+    const mode = String(row.payment_mode || '').toUpperCase();
+    const payable = Number(row.rounded_salary ?? row.net_salary ?? 0);
+
+    if (
+      payable > 0 &&
+      (mode === 'ONLINE' || mode === 'BANK' || mode === '')
+    ) {
+      return payable;
+    }
+
+    return 0;
   }
 }

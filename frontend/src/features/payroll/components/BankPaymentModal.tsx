@@ -74,7 +74,7 @@ const BankPaymentModal: React.FC<BankPaymentModalProps> = ({
 
   // Pre-fill form + lines when row opens and accounts are loaded.
   useEffect(() => {
-    if (!open || !row || accountsLoading) return;
+    if (!open || accountsLoading || !row) return;
 
     const amount = Number(row.bank_amount || 0);
     const period = `${row.salary_month}/${row.salary_year}`;
@@ -176,24 +176,38 @@ const BankPaymentModal: React.FC<BankPaymentModalProps> = ({
   };
 
   const handleSave = async () => {
-    if (!row) return;
+    if (!row) {
+      message.error('No employee selected for bank payment');
+      return;
+    }
+
     try {
       await form.validateFields();
+
       if (!isBalanced) {
         message.error('Debit and Credit must be equal');
         return;
       }
+
       if (lines.some((l) => !l.accountId || l.amount <= 0)) {
-        message.error('Every line needs an account and amount > 0');
+        message.error('Every journal line needs an account and amount greater than 0');
         return;
       }
 
       setLoading(true);
+
       const values = form.getFieldsValue();
 
-      // Prefer the first Credit line as the bank account
-      const bankLine = lines.find((l) => l.drCr === 'Cr' && l.accountId);
-      const bankAccountId = bankLine ? Number(bankLine.accountId) : undefined;
+      const bankLine = lines.find(
+        (l) => l.drCr === 'Cr' && l.accountId,
+      );
+
+      if (!bankLine) {
+        message.error('Please select the bank account');
+        return;
+      }
+
+      const bankAccountId = Number(bankLine.accountId);
 
       const payload = {
         bankAccountId,
@@ -208,23 +222,44 @@ const BankPaymentModal: React.FC<BankPaymentModalProps> = ({
         })),
       };
 
-      const res = await bankPayrollApi.pay(row.salary_id, payload);
+      console.log('[BankPaymentModal] Posting bank payment:', {
+        salaryId: row.salary_id,
+        payload,
+      });
+
+      const res = await bankPayrollApi.pay(
+        row.salary_id,
+        payload,
+      );
+
       if (res.status === 'SUCCESS') {
         message.success(
-          `Bank payment posted — Voucher ${res.voucherNumber || res.journalEntryId}`,
+          `Bank payment posted — Voucher ${
+            res.voucherNumber || res.journalEntryId
+          }`,
         );
+
         onSuccess?.();
         onClose();
       } else {
-        message.error((res as any).error || 'Payment failed');
+        message.error(
+          (res as any).error || 'Bank payment failed',
+        );
       }
     } catch (err: any) {
+      console.error('[BankPaymentModal] Payment error:', err);
+
       const msg =
         err?.response?.data?.message ||
         err?.response?.data?.detail ||
         err?.message ||
-        'Payment failed';
-      message.error(typeof msg === 'object' ? JSON.stringify(msg) : msg);
+        'Bank payment failed';
+
+      message.error(
+        typeof msg === 'object'
+          ? JSON.stringify(msg)
+          : msg,
+      );
     } finally {
       setLoading(false);
     }
@@ -334,9 +369,12 @@ const BankPaymentModal: React.FC<BankPaymentModalProps> = ({
   const canSave =
     !loading &&
     !accountsLoading &&
+    !!row &&
     isBalanced &&
     lines.length >= 2 &&
-    lines.every((l) => l.accountId && l.amount > 0);
+    lines.every(
+      (l) => l.accountId && l.amount > 0,
+    );
 
   if (!open || !row) return null;
 

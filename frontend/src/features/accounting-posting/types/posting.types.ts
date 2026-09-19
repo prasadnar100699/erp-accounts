@@ -237,26 +237,3 @@ export interface SingleSyncResult {
   total_amount?: number;
   total_amount_local?: number;
 }
-
-
-// ─── Purchase Expense ───────────────────────────────────────────────────────
-
-export interface PurchaseExpensePosting {
-  expenseId: number;
-  invoiceNumber: string;
-  invoiceDate: string;
-  supportingAccountName?: string;
-  supportingAccountsKey?: string | number;
-  amount: number | string;
-  transportMode?: string;
-  paymentMethod?: string;
-  companyKey: number;
-  currencyCode?: string | null;
-  localCurrency?: string | null;
-  invoiceFxRate?: number | null;
-  fxRateMissing?: boolean;
-  isLocal?: boolean;
-  // derived for table compatibility
-  accountingPosted?: number | null;
-  paymentStatus?: string;
-}

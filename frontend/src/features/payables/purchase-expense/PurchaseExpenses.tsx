@@ -63,11 +63,9 @@ export default function PurchaseExpenses() {
   const [cashPendingLoading, setCashPendingLoading] = useState(false);
   const [allocationRow, setAllocationRow] = useState<PendingAllocation | null>(null);
 
-  // Payment modal
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [selectedPaymentData, setSelectedPaymentData] = useState<any>(null);
 
-  // Payment confirmation modal (international only — mirrors AgentInvoices.tsx)
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [selectedPaymentRecord, setSelectedPaymentRecord] = useState<any>(null);
 
@@ -131,18 +129,41 @@ export default function PurchaseExpenses() {
   };
 
   const filtered = useMemo(() => {
-    if (!search.trim()) return expenses;
-    const q = search.toLowerCase();
-    return expenses.filter(
-      (e) =>
-        e.invoiceNumber?.toLowerCase().includes(q) ||
-        e.invoiceOrVoucherNumber?.toLowerCase().includes(q) ||
-        e.containerNo?.toLowerCase().includes(q) ||
-        e.supportingAccountName?.toLowerCase().includes(q) ||
-        e.remarks?.toLowerCase().includes(q) ||
-        e.paymentMethod?.toLowerCase().includes(q),
-    );
-  }, [expenses, search]);
+    let list = expenses;
+
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      list = list.filter(
+        (e) =>
+          e.invoiceNumber?.toLowerCase().includes(q) ||
+          e.invoiceOrVoucherNumber?.toLowerCase().includes(q) ||
+          e.containerNo?.toLowerCase().includes(q) ||
+          e.supportingAccountName?.toLowerCase().includes(q) ||
+          e.remarks?.toLowerCase().includes(q) ||
+          e.paymentMethod?.toLowerCase().includes(q),
+      );
+    }
+
+    if (filters.isReimbursement === 'YES') {
+      list = list.filter(
+        (e) =>
+          e.isReimbursementClaim === true ||
+          e.reimbursementStatus === 'Reimbursable' ||
+          e.reimbursementStatus === 'Fully Reimbursable' ||
+          e.reimbursementStatus === 'Partially Reimbursable',
+      );
+    } else if (filters.isReimbursement === 'NO') {
+      list = list.filter(
+        (e) =>
+          !e.isReimbursementClaim &&
+          (e.reimbursementStatus === 'Normal' ||
+            e.reimbursementStatus === 'No Reimbursable' ||
+            !e.reimbursementStatus),
+      );
+    }
+
+    return list;
+  }, [expenses, search, filters.isReimbursement]);
 
   const totals = useMemo(
     () => ({
@@ -155,11 +176,6 @@ export default function PurchaseExpenses() {
     [filtered],
   );
 
-  // A payment record exists (of any post-creation status). Once true, "Create
-  // Payment" must stay disabled forever for this expense — domestic payments
-  // never progress past PAYMENT_CREATED, and international ones pass through
-  // BANK_SLIP_GENERATED before PAID, so checking only for 'PAID' would leave
-  // the button live at every earlier stage. Mirrors AgentInvoices.tsx.
   const hasPaymentMade = (rec: PurchaseExpense) =>
     ['PAID', 'PAYMENT_CREATED', 'BANK_SLIP_GENERATED'].includes(
       rec.paymentStatus || rec.status || '',
@@ -214,23 +230,31 @@ export default function PurchaseExpenses() {
       'FX Rate',
       'Local Value',
       'Payment Method',
+      'Reimbursement',
       'Transport',
       'Status',
       'Remarks',
     ];
+
     const rows = filtered.map((e) => {
       const isForeign =
         !!e.currencyCode && !!e.localCurrency && e.currencyCode !== e.localCurrency;
+
       const fxDisplay =
         !isForeign
           ? ''
           : e.fxRateMissing || e.fxRate == null
             ? 'MISSING'
             : `1 ${e.currencyCode} = ${Number(e.fxRate).toFixed(4)} ${e.localCurrency}`;
+
       const localDisplay =
         isForeign && e.amountLocal != null
           ? `${e.localCurrency} ${Number(e.amountLocal).toFixed(2)}`
           : '';
+
+      const reimbursement =
+        e.reimbursementStatus ??
+        (e.isReimbursementClaim ? 'Reimbursable' : 'Normal');
 
       return [
         e.invoiceNumber || e.invoiceOrVoucherNumber || '',
@@ -241,13 +265,18 @@ export default function PurchaseExpenses() {
         fxDisplay,
         localDisplay,
         e.paymentMethod || '',
+        reimbursement,
         e.transportMode || '',
         e.status || e.paymentStatus || '',
         e.remarks || '',
       ];
     });
-    const csv = [headers, ...rows].map((r) => r.map((v) => `"${v}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
+
+    const csv = [headers, ...rows]
+      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -256,11 +285,14 @@ export default function PurchaseExpenses() {
     URL.revokeObjectURL(url);
   };
 
+  // ── Bank / Cheque columns (optimized widths) ────────────────────────────
   const columns: ColumnsType<PurchaseExpense> = [
     {
       title: 'Invoice / Voucher',
       key: 'invoice',
+      width: 150,
       ellipsis: true,
+      fixed: 'left',
       sorter: (a, b) => (a.invoiceNumber || '').localeCompare(b.invoiceNumber || ''),
       render: (_, r) => (
         <div>
@@ -289,11 +321,14 @@ export default function PurchaseExpenses() {
       title: 'Supporting Account',
       dataIndex: 'supportingAccountName',
       key: 'supportingAccountName',
+      width: 180,
       ellipsis: true,
       render: (val) => (
-        <span className="font-medium text-slate-800" style={{ fontSize: 13 }}>
-          {val || '—'}
-        </span>
+        <Tooltip title={val || ''}>
+          <span className="font-medium text-slate-800" style={{ fontSize: 13 }}>
+            {val || '—'}
+          </span>
+        </Tooltip>
       ),
     },
     {
@@ -301,7 +336,7 @@ export default function PurchaseExpenses() {
       dataIndex: 'amount',
       key: 'amount',
       align: 'right',
-      width: 130,
+      width: 140,
       sorter: (a, b) => Number(a.amount ?? 0) - Number(b.amount ?? 0),
       render: (val, r) => (
         <span className="font-mono text-slate-800" style={{ fontSize: 12 }}>
@@ -310,11 +345,10 @@ export default function PurchaseExpenses() {
         </span>
       ),
     },
-    // remove the separate Currency column entirely
     {
       title: 'Exchange Rate',
       key: 'fxRate',
-      width: 170,
+      width: 160,
       align: 'left',
       render: (_, r) => {
         const isForeign =
@@ -337,7 +371,7 @@ export default function PurchaseExpenses() {
             1 {r.currencyCode} ={' '}
             {Number(r.fxRate).toLocaleString('en-US', {
               minimumFractionDigits: 2,
-              maximumFractionDigits: 6,
+              maximumFractionDigits: 4,
             })}{' '}
             {r.localCurrency}
           </span>
@@ -347,7 +381,7 @@ export default function PurchaseExpenses() {
     {
       title: 'Local Value',
       key: 'amountLocal',
-      width: 130,
+      width: 140,
       align: 'right',
       render: (_, r) => {
         const isForeign =
@@ -369,12 +403,34 @@ export default function PurchaseExpenses() {
       title: 'Method',
       dataIndex: 'paymentMethod',
       key: 'paymentMethod',
-      width: 100,
+      width: 110,
       render: (val) => (
         <span style={{ fontSize: 12 }} className="text-slate-600">
           {val || '—'}
         </span>
       ),
+    },
+    {
+      title: 'Reimbursement',
+      key: 'reimbursementStatus',
+      width: 120,
+      align: 'center',
+      render: (_, r) => {
+        const value =
+          r.reimbursementStatus ??
+          (r.isReimbursementClaim ? 'Reimbursable' : 'Normal');
+        const color =
+          value === 'Reimbursable' || value === 'Fully Reimbursable'
+            ? 'green'
+            : value === 'Partially Reimbursable'
+              ? 'orange'
+              : 'default';
+        return (
+          <Tag color={color} style={{ fontSize: 11, margin: 0 }}>
+            {value}
+          </Tag>
+        );
+      },
     },
     {
       title: 'Transport',
@@ -384,7 +440,8 @@ export default function PurchaseExpenses() {
       render: (val, r) => (
         <span
           className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-            r.isLocal === false || (val ?? '').toLowerCase().match(/sea|air|international/)
+            r.isLocal === false ||
+            (val ?? '').toLowerCase().match(/sea|air|international/)
               ? 'bg-blue-100 text-blue-800'
               : 'bg-emerald-100 text-emerald-800'
           }`}
@@ -396,7 +453,7 @@ export default function PurchaseExpenses() {
     {
       title: 'Status',
       key: 'status',
-      width: 140,
+      width: 130,
       align: 'center',
       render: (_, r) => (
         <PurchaseExpenseStatusBadge status={r.paymentStatus || r.status} />
@@ -405,29 +462,24 @@ export default function PurchaseExpenses() {
     {
       title: 'Actions',
       key: 'actions',
-      width: 220,
+      width: 160,
       align: 'center',
+      fixed: 'right',
       render: (_, record) => {
         const isInternational = record.isLocal === false;
         const paymentAlreadyMade = hasPaymentMade(record);
         const hasOutstanding = Number(record.outstandingAmount ?? record.amount ?? 0) > 0;
-
         const status = record.paymentStatus || record.status;
 
-        // International payments need an explicit "generate bank slip" step
-        // between payment creation and confirmation — mirrors AgentInvoices.tsx.
         const canGenerateBankSlip = isInternational && status === 'PAYMENT_CREATED';
         const canDownloadBankSlip =
           isInternational && ['BANK_SLIP_GENERATED', 'PAID'].includes(status || '');
         const canConfirmPayment = isInternational && status === 'BANK_SLIP_GENERATED';
-
-        // Domestic payments have no confirmation/PAID stage, so their voucher
-        // PDF must be downloadable as soon as a payment record exists.
         const canDownloadVoucher =
           status === 'PAID' || (!isInternational && paymentAlreadyMade);
 
         return (
-          <Space size={4}>
+          <Space size={2}>
             <Tooltip title="View Details">
               <Button
                 type="text"
@@ -481,7 +533,9 @@ export default function PurchaseExpenses() {
                         `/purchase-expense-payments/check/${record.expenseId}`,
                       );
                       const paymentId =
-                        check.data?.payment_id != null ? Number(check.data.payment_id) : null;
+                        check.data?.payment_id != null
+                          ? Number(check.data.payment_id)
+                          : null;
                       if (!paymentId) return message.error('Payment not found');
                       const res = await api.get(
                         `/purchase-expense-payments/${paymentId}/bank-slip`,
@@ -516,7 +570,9 @@ export default function PurchaseExpenses() {
                         `/purchase-expense-payments/check/${record.expenseId}`,
                       );
                       const paymentId =
-                        check.data?.payment_id != null ? Number(check.data.payment_id) : null;
+                        check.data?.payment_id != null
+                          ? Number(check.data.payment_id)
+                          : null;
                       if (!paymentId) return message.error('Payment record not found');
 
                       setSelectedPaymentRecord({
@@ -546,7 +602,9 @@ export default function PurchaseExpenses() {
                         `/purchase-expense-payments/check/${record.expenseId}`,
                       );
                       const paymentId =
-                        check.data?.payment_id != null ? Number(check.data.payment_id) : null;
+                        check.data?.payment_id != null
+                          ? Number(check.data.payment_id)
+                          : null;
                       if (!paymentId) return message.error('Payment not found');
                       const res = await api.get(
                         `/purchase-expense-payments/${paymentId}/pdf`,
@@ -572,11 +630,12 @@ export default function PurchaseExpenses() {
     },
   ];
 
+  // ── Cash Allocation columns ─────────────────────────────────────────────
   const cashAllocationColumns: ColumnsType<PendingAllocation> = [
     {
       title: 'Invoice',
       key: 'invoice',
-      width: 140,
+      width: 150,
       render: (_, record) => (
         <Text className="font-mono text-blue-600" style={{ fontSize: 12 }}>
           {record.invoiceNumber || `PE-${record.expenseId}`}
@@ -592,13 +651,18 @@ export default function PurchaseExpenses() {
     {
       title: 'Payee',
       dataIndex: 'payeeName',
+      width: 180,
       ellipsis: true,
-      render: (value) => <span style={{ fontSize: 13, fontWeight: 500 }}>{value || '—'}</span>,
+      render: (value) => (
+        <Tooltip title={value || ''}>
+          <span style={{ fontSize: 13, fontWeight: 500 }}>{value || '—'}</span>
+        </Tooltip>
+      ),
     },
     {
       title: 'Foreign',
       align: 'right',
-      width: 130,
+      width: 140,
       render: (_, record) => (
         <span className="font-mono" style={{ fontSize: 12 }}>
           {record.currencyCode ? `${record.currencyCode} ` : ''}
@@ -609,7 +673,7 @@ export default function PurchaseExpenses() {
     {
       title: 'Local value',
       align: 'right',
-      width: 140,
+      width: 150,
       render: (_, record) => (
         <span className="font-mono" style={{ fontSize: 12, fontWeight: 600 }}>
           {record.localCurrency || ''} {formatAmount(record.localAmount)}
@@ -697,7 +761,9 @@ export default function PurchaseExpenses() {
           <span>
             <Text type="secondary">Local total: </Text>
             <Text strong>
-              {formatAmount(cashPending.reduce((sum, record) => sum + Number(record.localAmount ?? 0), 0))}
+              {formatAmount(
+                cashPending.reduce((sum, record) => sum + Number(record.localAmount ?? 0), 0),
+              )}
             </Text>
           </span>
         </div>
@@ -729,8 +795,15 @@ export default function PurchaseExpenses() {
                     loading={loading}
                     size="small"
                     tableLayout="fixed"
-                    scroll={{ y: 'calc(100vh - 330px)', x: 1280 }}
-                    pagination={{ pageSize: 50, showSizeChanger: true, pageSizeOptions: ['20', '50', '100'], showTotal: (total, range) => `${range[0]}-${range[1]} of ${total}`, size: 'small', style: { margin: '4px 12px' } }}
+                    scroll={{ y: 'calc(100vh - 330px)', x: 1520 }}
+                    pagination={{
+                      pageSize: 50,
+                      showSizeChanger: true,
+                      pageSizeOptions: ['20', '50', '100'],
+                      showTotal: (total, range) => `${range[0]}-${range[1]} of ${total}`,
+                      size: 'small',
+                      style: { margin: '4px 12px' },
+                    }}
                     rowClassName={() => 'hover:bg-slate-50 transition'}
                     className="purchase-expense-table"
                   />
@@ -749,7 +822,7 @@ export default function PurchaseExpenses() {
                 loading={cashPendingLoading}
                 size="small"
                 tableLayout="fixed"
-                scroll={{ y: 'calc(100vh - 330px)', x: 850 }}
+                scroll={{ y: 'calc(100vh - 330px)', x: 900 }}
                 pagination={{ pageSize: 50, showSizeChanger: true }}
                 locale={{
                   emptyText: (
@@ -773,18 +846,23 @@ export default function PurchaseExpenses() {
           text-transform: uppercase;
           letter-spacing: 0.04em;
           color: #475569;
-          padding: 8px 8px;
+          padding: 10px 12px;
+          white-space: nowrap;
         }
         .purchase-expense-table .ant-table-tbody > tr > td {
-          padding: 6px 8px;
+          padding: 8px 12px;
           border-bottom: 1px solid #f1f5f9;
         }
         .purchase-expense-table .ant-table-tbody > tr:hover > td {
           background: rgba(248, 250, 252, 0.7) !important;
         }
+        /* Better fixed column shadow */
+        .purchase-expense-table .ant-table-cell-fix-left,
+        .purchase-expense-table .ant-table-cell-fix-right {
+          background: #fff;
+        }
       `}</style>
 
-      {/* Payment Modal */}
       <PurchaseExpensePaymentModal
         open={paymentModalOpen}
         onClose={() => {
@@ -795,7 +873,6 @@ export default function PurchaseExpenses() {
         onSuccess={fetchExpenses}
       />
 
-      {/* Payment Confirmation Modal (international only) */}
       <PurchaseExpensePaymentConfirmationModal
         open={confirmModalOpen}
         paymentId={selectedPaymentRecord?.payment_id ?? null}
