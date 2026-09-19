@@ -32,7 +32,6 @@ import PurchasePostingTable from './components/PurchasePostingTable';
 import SalesPostingTable from './components/SalesPostingTable';
 import PostingHistoryTable from './components/PostingHistoryTable';
 import AgentInvoicePostingTable from './components/AgentInvoicePostingTable';
-import PurchaseExpensePostingTable from './components/PurchaseExpensePostingTable';
 import PostingDetailsDrawer from './components/PostingDetailsDrawer';
 
 import {
@@ -41,7 +40,6 @@ import {
   syncPendingPurchases,
   syncPendingSales,
   syncPendingAgentInvoices,
-  syncPendingPurchaseExpenses,
 } from './api/accountingPostingApi';
 import { exportToCsv } from './utils/postingUtils';
 import type {
@@ -259,7 +257,6 @@ const AccountingPostingCenter: React.FC = () => {
   const [purchaseSyncLoading, setPurchaseSyncLoading] = useState(false);
   const [salesSyncLoading, setSalesSyncLoading] = useState(false);
   const [agentSyncLoading, setAgentSyncLoading] = useState(false);
-  const [peSyncLoading, setPeSyncLoading] = useState(false);
 
   // Batch result modal
   const [batchModalOpen, setBatchModalOpen] = useState(false);
@@ -295,18 +292,6 @@ const AccountingPostingCenter: React.FC = () => {
     setBatchModalOpen(true);
     setRefreshTrigger((n) => n + 1);
     loadStatus();
-  };
-
-  const handlePurchaseExpenseSync = async () => {
-    setPeSyncLoading(true);
-    try {
-      const result = await syncPendingPurchaseExpenses();
-      showBatchResult('Purchase Expense Posting Complete', result);
-    } catch (err: any) {
-      message.error(err?.response?.data?.detail ?? 'Purchase Expense posting failed');
-    } finally {
-      setPeSyncLoading(false);
-    }
   };
 
   const handleFullSync = async () => {
@@ -504,25 +489,6 @@ const AccountingPostingCenter: React.FC = () => {
       ),
     },
     {
-      key: 'purchase-expense',
-      label: (
-        <Space size={6}>
-          Purchase Expenses
-          {/* You can later wire pending_purchase_expense_count from status API */}
-        </Space>
-      ),
-      children: (
-        <PurchaseExpensePostingTable
-          onViewDetails={openDrawer}
-          refreshTrigger={refreshTrigger}
-          onPosted={() => {
-            setRefreshTrigger((n) => n + 1);
-            loadStatus();
-          }}
-        />
-      ),
-    },
-    {
       key: 'history',
       label: 'Posting History',
       children: (
@@ -572,20 +538,6 @@ const AccountingPostingCenter: React.FC = () => {
           >
               Run Agent Posting
           </Button>
-      );
-    }
-    if (activeTab === 'purchase-expense') {
-      return (
-        <Button
-          size="small"
-          type="primary"
-          icon={<ThunderboltOutlined />}
-          loading={peSyncLoading}
-          onClick={handlePurchaseExpenseSync}
-          style={{ marginRight: 8 }}
-        >
-          Run Purchase Expense Posting
-        </Button>
       );
     }
     return null;

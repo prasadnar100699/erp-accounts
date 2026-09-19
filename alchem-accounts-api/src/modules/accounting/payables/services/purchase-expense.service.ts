@@ -89,7 +89,7 @@
             date: row.date,
             invoiceNumber: row.invoice_number,
             invoiceOrVoucherNumber: row.invoice_or_voucher_number,
-            isReimbursementClaim: !!row.is_reimbursement_claim,
+            // ← removed the first isReimbursementClaim here
             paymentMethod: row.payment_method,
             remarks: row.remarks,
             supportingAccountsKey: row.supporting_accounts_key,
@@ -103,17 +103,23 @@
             currencyCode,
             bankName: row.bank_name,
             isLocal,
-            status: row.active === 0 ? 'CANCELLED' : 'POSTED',
-            paymentStatus: row.payment_status ?? undefined, // if joined later
+            status: row.status ?? (row.active === 0 ? 'CANCELLED' : 'POSTED'), // prefer SQL CASE when available
+            paymentStatus: row.payment_status ?? undefined,
             paymentId: row.payment_id != null ? Number(row.payment_id) : null,
             outstandingAmount: amount ?? 0,
 
-            // FX (aligned with agent)
+            // FX
             localCurrency,
             fxRate,
             fxRateMissing,
             amountLocal,
             outstandingAmountLocal: amountLocal,
+
+            // Reimbursement (only once)
+            isReimbursementClaim: !!row.is_reimbursement_claim,
+            reimbursementStatus:
+              row.reimbursement_status ??
+              (row.is_reimbursement_claim ? 'Reimbursable' : 'Normal'),
           };
         }),
       );

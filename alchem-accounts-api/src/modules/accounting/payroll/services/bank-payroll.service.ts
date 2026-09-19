@@ -206,4 +206,8 @@ export class BankPayrollService {
     }
     return Math.abs(dr - cr) > 0.01;
   }
+
+  async getBankPeriodsSummary(companyKey?: number) {
+    return this.repo.getBankPeriodsSummary(companyKey);
+  }
 }

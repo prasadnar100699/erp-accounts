@@ -5,7 +5,10 @@ export type PurchaseExpenseStatus =
   | 'BANK_SLIP_GENERATED'
   | 'PAID'
   | 'PARTIAL'
-  | 'CANCELLED';
+  | 'CANCELLED'
+  | 'CASH';
+
+export type ReimbursementStatus = 'Reimbursable' | 'Normal' | 'No Reimbursable' | 'Fully Reimbursable' | 'Partially Reimbursable';
 
 export interface PurchaseExpense {
   expenseId: number;
@@ -42,7 +45,10 @@ export interface PurchaseExpense {
   fxRate?: number | null;
   fxRateMissing?: boolean;
   paymentId?: number | null;
+  reimbursementStatus?: ReimbursementStatus | string | null;
 }
+
+
 
 export interface PurchaseExpenseFilters {
   search: string;

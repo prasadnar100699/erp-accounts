@@ -7,13 +7,11 @@ import { FullSyncService } from './services/full-sync.service';
 import { SalesSyncService } from './services/sales-sync.service';
 import { PurchaseSyncService } from './services/purchase-sync.service';
 import { PostingHistoryService } from './services/posting-history.service';
-import { PurchaseExpenseSyncService } from './services/purchase-expense-sync.service';
 
 import { SalesRepository } from './repositories/sales.repository';
 import { PurchaseRepository } from './repositories/purchase.repository';
 import { ApSyncRepository } from './repositories/ap-sync.repository';
 import { PostingHistoryRepository } from './repositories/posting-history.repository';
-import { PurchaseExpenseSyncRepository } from './repositories/purchase-expense-sync.repository';
 
 import { AgentInvoiceSyncRepository } from './repositories/agent-invoice-sync.repository';
 import { AgentInvoiceSyncService } from './services/agent-invoice-sync.service';
@@ -89,8 +87,6 @@ import { AccountingSyncLog } from '../entities/accounting-sync-log.entity';
     AgentInvoiceSyncRepository,
     AgentInvoiceSyncService,
 
-    PurchaseExpenseSyncRepository,
-    PurchaseExpenseSyncService,
   ],
 
   exports: [

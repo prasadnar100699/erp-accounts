@@ -5,7 +5,7 @@ import {
   Post,
   Param,
   Query,
-  Body,                    // ← ADD THIS
+  Body,
   ParseIntPipe,
   Req,
 } from '@nestjs/common';
@@ -34,6 +34,13 @@ export class BankPayrollController {
     );
   }
 
+  @Get('periods')
+  getBankPeriods(@Query('companyKey') companyKey?: string) {
+    return this.bankPayrollService.getBankPeriodsSummary(
+      companyKey ? Number(companyKey) : undefined,
+    );
+  }
+
   @Get(':salaryId/preview')
   getPreview(
     @Param('salaryId', ParseIntPipe) salaryId: number,
@@ -49,7 +56,7 @@ export class BankPayrollController {
   pay(
     @Param('salaryId', ParseIntPipe) salaryId: number,
     @Req() req: Request,
-    @Body() body: Record<string, any> = {},   // never null
+    @Body() body: Record<string, any> = {}, // never null
     @Query('companyKey') companyKey?: string,
   ) {
     const currentUser = this.extractCurrentUser(req);

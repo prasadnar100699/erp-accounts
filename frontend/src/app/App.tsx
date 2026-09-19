@@ -63,7 +63,6 @@ const SalesCreditNotes          = lazy(() => import('../features/sales-credit-no
 // ── NEW: Cashier ──
 const SIExpenses                = lazy(() => import('../features/cashier/SIExpenses'));
 const PaymentHistory            = lazy(() => import('../features/cashier/PaymentHistory'));
-const PayrollPage               = lazy(() => import('../features/payroll/PayrollPage'));
 const PurchaseCashExpenses        = lazy(() => import('../features/cashier/PurchaseCashExpenses'));
 
 const ARReceipts                = lazy(() => import('../features/ar/Receipts'));
@@ -155,7 +154,7 @@ const App: React.FC = () => {
               <Route path="sales-credit-notes" element={<SalesCreditNotes />} />
 
               {/* ── NEW: Payroll ── */}
-              <Route path="payroll"          element={<PayrollPage />} />
+              <Route path="payroll"          element={<BankPayroll />} />
               {/* ── NEW: Cashier ── */}
               <Route path="cashier/si-expenses"      element={<SIExpenses />} />
               <Route path="cashier/cash-payroll"      element={<CashPayroll />} />

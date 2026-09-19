@@ -176,11 +176,6 @@ export const Sidebar: React.FC = () => {
               icon={<Users className="w-4 h-4" />}
               label="Payroll"
             />
-            <NavItem
-              to="/accounting/cashier/bank-payroll"          // ← NEW
-              icon={<Banknote className="w-4 h-4" />}
-              label="Bank Payroll"
-            />
           </NavSection>
 
           {/* Reports */}

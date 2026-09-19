@@ -18,7 +18,6 @@ import dayjs from 'dayjs';
 import {
   fetchSalesInvoiceDetails,
   fetchPurchaseInvoiceDetails,
-  fetchPurchaseExpenseDetails,
   fetchAgentInvoiceAccountingPreview,
 } from '../api/accountingPostingApi';
 import { postingStatusTag } from '../utils/postingUtils';
@@ -111,7 +110,6 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
           const data = await fetchAgentInvoiceAccountingPreview(referenceId);
           setDetails(data);
         } else if (referenceType === 'PURCHASE_EXPENSE') {
-          const data = await fetchPurchaseExpenseDetails(referenceId);
           const accountingPreview = data.accountingPreview ?? [];
 
           setDetails({
