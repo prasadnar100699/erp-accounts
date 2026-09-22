@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Button,
@@ -15,6 +15,9 @@ import {
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import api from '@/lib/api';
+import type { PendingAllocation } from '../types/cashAllocation.types';
+
+export type { PendingAllocation };
 
 const { Text } = Typography;
 
@@ -25,20 +28,6 @@ type AllocationRow = {
   drCr: 'Dr' | 'Cr';
   amount: number;
   narration: string;
-};
-
-export type PendingAllocation = {
-  paymentId: number;
-  expenseId: number;
-  invoiceNumber?: string | null;
-  paymentDate?: string | null;
-  payeeName?: string | null;
-  amount: number;
-  localAmount: number;
-  currencyCode?: string | null;
-  localCurrency?: string | null;
-  cashLedgerId?: number | null;
-  narration?: string | null;
 };
 
 type AccountOption = { id: string; name: string; code?: string; is_group?: boolean; allow_posting?: boolean };

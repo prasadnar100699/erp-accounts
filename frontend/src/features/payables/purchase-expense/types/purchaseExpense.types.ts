@@ -46,6 +46,7 @@ export interface PurchaseExpense {
   fxRateMissing?: boolean;
   paymentId?: number | null;
   reimbursementStatus?: ReimbursementStatus | string | null;
+  reimbursableAmount?: number;
 }
 
 

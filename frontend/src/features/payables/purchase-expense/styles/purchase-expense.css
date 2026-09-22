@@ -1,0 +1,24 @@
+.purchase-expense-table .ant-table-thead > tr > th {
+  background: #f1f5f9;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #475569;
+  padding: 10px 12px;
+  white-space: nowrap;
+}
+
+.purchase-expense-table .ant-table-tbody > tr > td {
+  padding: 8px 12px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.purchase-expense-table .ant-table-tbody > tr:hover > td {
+  background: rgba(248, 250, 252, 0.7) !important;
+}
+
+.purchase-expense-table .ant-table-cell-fix-left,
+.purchase-expense-table .ant-table-cell-fix-right {
+  background: #fff;
+}
