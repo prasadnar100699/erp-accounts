@@ -34,9 +34,6 @@ export function PurchaseExpenseToolbar({
       <Button icon={<ReloadOutlined />} onClick={onRefresh} loading={loading}>
         Refresh
       </Button>
-      <Button type="primary" icon={<PlusOutlined />} onClick={onCreate}>
-        New Purchase Expense
-      </Button>
       <Button
         icon={<DownloadOutlined />}
         onClick={onExport}

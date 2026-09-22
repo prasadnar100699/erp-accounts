@@ -8,7 +8,38 @@ import type {
 const toNumOrNull = (value: unknown): number | null =>
   value === null || value === undefined || value === '' ? null : Number(value);
 
+/** Handle MySQL bit(1) which can arrive as boolean, 0/1, or Buffer */
+function toBool(value: unknown): boolean {
+  if (value === true || value === 1 || value === '1') return true;
+  if (typeof value === 'object' && value !== null && 'data' in (value as any)) {
+    // Buffer-like: { type: 'Buffer', data: [0|1] }
+    return Number((value as any).data?.[0]) === 1;
+  }
+  if (typeof Buffer !== 'undefined' && Buffer.isBuffer(value)) {
+    return value[0] === 1;
+  }
+  return false;
+}
+
 function normalizePurchaseExpense(raw: any): PurchaseExpense {
+  const isReimbursementClaim = toBool(
+    raw.isReimbursementClaim ?? raw.is_reimbursement_claim,
+  );
+
+  const reimbursementStatus =
+    raw.reimbursementStatus ??
+    raw.reimbursement_status ??
+    (isReimbursementClaim ? 'Reimbursable' : 'Normal');
+
+  const reimbursableAmount =
+    raw.reimbursableAmount != null
+      ? Number(raw.reimbursableAmount)
+      : raw.reimbursable_amount != null
+        ? Number(raw.reimbursable_amount)
+        : isReimbursementClaim && raw.amount != null
+          ? Number(raw.amount)
+          : 0;
+
   return {
     ...raw,
     expenseId: Number(raw.expenseId ?? raw.expense_id),
@@ -22,24 +53,25 @@ function normalizePurchaseExpense(raw: any): PurchaseExpense {
     outstandingAmount:
       raw.outstandingAmount != null ? Number(raw.outstandingAmount) : undefined,
 
-    // new field (backend may return snake_case or camelCase)
-    reimbursementStatus:
-      raw.reimbursementStatus ?? raw.reimbursement_status ?? null,
+    isReimbursementClaim,
+    reimbursementStatus,
+    reimbursableAmount,
   };
 }
 
 export async function getPurchaseExpenses(
   companyKey: number | null,
-  _filters: PurchaseExpenseFilters
+  _filters: PurchaseExpenseFilters,
 ): Promise<PurchaseExpenseListResponse> {
   const res = await api.get('/purchase-expenses', {
     params: {
       company_key: companyKey ?? undefined,
-      // you can later pass more filters if the backend supports them
     },
   });
 
-  const rawItems: any[] = Array.isArray(res.data) ? res.data : res.data?.items ?? [];
+  const rawItems: any[] = Array.isArray(res.data)
+    ? res.data
+    : res.data?.items ?? [];
   const items = rawItems.map(normalizePurchaseExpense);
 
   return {
@@ -50,5 +82,5 @@ export async function getPurchaseExpenses(
 
 export async function getPurchaseExpenseDetail(expenseId: number) {
   const res = await api.get(`/purchase-expenses/${expenseId}`);
-  return res.data;
+  return normalizePurchaseExpense(res.data);
 }
