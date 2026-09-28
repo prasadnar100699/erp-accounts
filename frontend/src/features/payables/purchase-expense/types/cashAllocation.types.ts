@@ -1,3 +1,5 @@
+export type CashAllocationStatus = 'PAID' | 'EXPENSE_BOOKED' | 'CASH_PAID';
+
 export type PendingAllocation = {
   paymentId: number;
   expenseId: number;
@@ -10,4 +12,11 @@ export type PendingAllocation = {
   localCurrency?: string | null;
   cashLedgerId?: number | null;
   narration?: string | null;
+
+  status: CashAllocationStatus;
+  cashPaid: boolean;
+  expenseBooked: boolean;
+  expenseVoucherNumber?: string | null;
+  isPosted: boolean;
+  paymentVoucherNumber?: string | null;
 };

@@ -45,14 +45,54 @@ export class PurchaseExpenseService {
   }
 
   async getDetail(expenseId: number) {
-    return this.repo.findById(expenseId);
+    const row = await this.repo.findById(expenseId);
+    if (!row) return null;
+    const [mapped] = await this.mapRows([row]);
+    return mapped;
   }
 
   private async mapRows(rows: any[], companyKey?: number) {
     const localCurrency = await this.resolveLocalCurrency(companyKey);
+    const expenseIds = rows.map((r) => Number(r.expense_id)).filter(Boolean);
+
+    let accountingMap = new Map<number, any>();
+    let paymentMap = new Map<number, any>();
+
+    if (expenseIds.length) {
+      const placeholders = expenseIds.map(() => '?').join(',');
+      const [accountingRows, paymentRows] = await Promise.all([
+        this.accountsDataSource.query(
+          `
+          SELECT expense_id, expense_journal_entry_id, expense_voucher_number, payment_id
+          FROM purchase_expense_accounting
+          WHERE expense_id IN (${placeholders})
+          `,
+          expenseIds,
+        ).catch(() => []),
+        this.accountsDataSource.query(
+          `
+          SELECT id, expense_id, payment_status, is_posted, voucher_number
+          FROM purchase_expense_payments
+          WHERE expense_id IN (${placeholders})
+          `,
+          expenseIds,
+        ).catch(() => []),
+      ]);
+
+      accountingMap = new Map(
+        (accountingRows as any[]).map((a) => [Number(a.expense_id), a]),
+      );
+      paymentMap = new Map(
+        (paymentRows as any[]).map((p) => [Number(p.expense_id), p]),
+      );
+    }
 
     return Promise.all(
       rows.map(async (row) => {
+        const expenseId = Number(row.expense_id);
+        const acc = accountingMap.get(expenseId);
+        const pay = paymentMap.get(expenseId);
+
         const isLocal =
           !row.transport_mode ||
           ['LOCAL', 'ROAD', 'LOCAL_PURCHASE'].includes(
@@ -72,7 +112,11 @@ export class PurchaseExpenseService {
         if (currencyCode === localCurrency) {
           fxRate = 1;
         } else {
-          fxRate = await this.resolveFxRate(currencyCode, invoiceDate, localCurrency);
+          fxRate = await this.resolveFxRate(
+            currencyCode,
+            invoiceDate,
+            localCurrency,
+          );
           fxRateMissing = fxRate == null;
         }
 
@@ -81,12 +125,23 @@ export class PurchaseExpenseService {
             ? Math.round(amount * fxRate * 100) / 100
             : null;
 
+        const expenseBooked = !!acc?.expense_journal_entry_id;
+        const isPaid =
+          !!pay &&
+          (Number(pay.is_posted) === 1 ||
+            String(pay.payment_status || '').toUpperCase() === 'PAID');
+
+        let status = row.status ?? (row.active === 0 ? 'CANCELLED' : 'POSTED');
+        if (isPaid) status = 'PAID';
+        else if (expenseBooked) status = 'EXPENSE_BOOKED';
+
         return {
-          expenseId: Number(row.expense_id),
+          expenseId,
           accountType: row.account_type,
           active: row.active,
           amount,
-          chequeAmount: row.cheque_amount != null ? Number(row.cheque_amount) : null,
+          chequeAmount:
+            row.cheque_amount != null ? Number(row.cheque_amount) : null,
           chequeNumber: row.cheque_number,
           companyKey: toNumberOrNull(row.company_key),
           containerNo: row.container_no,
@@ -106,31 +161,40 @@ export class PurchaseExpenseService {
           currencyCode,
           bankName: row.bank_name,
           isLocal,
-          status: row.status ?? (row.active === 0 ? 'CANCELLED' : 'POSTED'),
-          paymentStatus: row.payment_status ?? undefined,
-          paymentId: row.payment_id != null ? Number(row.payment_id) : null,
-          outstandingAmount: amount ?? 0,
+          status,
+          paymentStatus: isPaid
+            ? 'PAID'
+            : pay?.payment_status ?? undefined,
+          paymentId: pay?.id != null ? Number(pay.id) : null,
+          outstandingAmount: isPaid ? 0 : amount ?? 0,
 
-          // FX
           localCurrency,
           fxRate,
           fxRateMissing,
           amountLocal,
-          outstandingAmountLocal: amountLocal,
+          outstandingAmountLocal: isPaid ? 0 : amountLocal,
 
-          // Reimbursement (header flag only)
           isReimbursementClaim: !!row.is_reimbursement_claim,
           reimbursementStatus: row.reimbursement_status ?? 'Normal',
           reimbursableAmount:
             row.reimbursable_amount != null
               ? Number(row.reimbursable_amount)
               : 0,
+
+          expenseBooked,
+          expenseVoucherNumber: acc?.expense_voucher_number ?? null,
+          expenseJournalEntryId:
+            acc?.expense_journal_entry_id != null
+              ? Number(acc.expense_journal_entry_id)
+              : null,
         };
       }),
     );
   }
 
-  private async resolveLocalCurrency(companyKey?: number | string | null): Promise<string> {
+  private async resolveLocalCurrency(
+    _companyKey?: number | string | null,
+  ): Promise<string> {
     try {
       const rows = await this.accountsDataSource.query(
         `SELECT default_currency FROM company_fiscal_settings ORDER BY id ASC LIMIT 1`,

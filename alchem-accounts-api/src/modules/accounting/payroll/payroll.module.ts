@@ -2,12 +2,10 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { PayrollController } from './controllers/payroll.controller';
-import { CashPayrollController } from './controllers/cash-payroll.controller';
-import { BankPayrollController } from './controllers/bank-payroll.controller';   // ← NEW
+import { BankPayrollController } from './controllers/bank-payroll.controller';
 
 import { SalarySyncService } from './services/salary-sync.service';
-import { CashPayrollService } from './services/cash-payroll.service';
-import { BankPayrollService } from './services/bank-payroll.service';             // ← NEW
+import { BankPayrollService } from './services/bank-payroll.service';
 import { SalarySyncRepository } from './repositories/salary-sync.repository';
 
 import { PostingModule } from '../posting/posting.module';
@@ -20,15 +18,13 @@ import { PayrollTransaction } from '../entities/payroll-transactions.entity';
   ],
   controllers: [
     PayrollController,
-    CashPayrollController,
-    BankPayrollController,          // ← NEW
+    BankPayrollController,
   ],
   providers: [
     SalarySyncService,
-    CashPayrollService,
-    BankPayrollService,             // ← NEW
+    BankPayrollService,
     SalarySyncRepository,
   ],
-  exports: [SalarySyncService, CashPayrollService, BankPayrollService],
+  exports: [SalarySyncService, BankPayrollService],
 })
 export class PayrollModule {}

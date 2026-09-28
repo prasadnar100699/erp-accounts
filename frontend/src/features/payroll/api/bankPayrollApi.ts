@@ -9,27 +9,35 @@ export interface BankPeriodSummary {
   pending: number;
   ready: number;
   paid: number;
-  base_salary: number;
-  transport_allowance: number;
-  family_allowance: number;
-  housing_allowance: number;
-  payable_base_salary: number;
-  payable_transport_allowance: number;
-  payable_family_allowance: number;
-  payable_housing_allowance: number;
-  overtime_amount: number;
-  gross_salary: number;
-  pension: number;
-  employee_social_security: number;
-  employer_social_security: number;
-  taxable_salary: number;
-  ipr_tax: number;
-  monthly_recovery_amount: number;
+
+  // payable
   net_salary: number;
   rounded_salary: number;
   cash_payment: number;
   bank_transfer: number;
   bank_amount: number;
+
+  // paid (backend should add these; until then default 0)
+  cash_paid_amount?: number;
+  bank_paid_amount?: number;
+
+  // keep full breakdown only for the details modal
+  base_salary?: number;
+  transport_allowance?: number;
+  family_allowance?: number;
+  housing_allowance?: number;
+  payable_base_salary?: number;
+  payable_transport_allowance?: number;
+  payable_family_allowance?: number;
+  payable_housing_allowance?: number;
+  overtime_amount?: number;
+  gross_salary?: number;
+  pension?: number;
+  employee_social_security?: number;
+  employer_social_security?: number;
+  taxable_salary?: number;
+  ipr_tax?: number;
+  monthly_recovery_amount?: number;
 }
 
 export interface BankPeriodsTotals extends Omit<BankPeriodSummary, 'salary_year' | 'salary_month'> {

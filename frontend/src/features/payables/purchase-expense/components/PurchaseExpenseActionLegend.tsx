@@ -1,10 +1,9 @@
+// src/features/payables/purchase-expense/components/PurchaseExpenseActionLegend.tsx
 import { Typography } from 'antd';
 import {
   EyeOutlined,
   PlusOutlined,
-  BankOutlined,
-  FilePdfOutlined,
-  CheckCircleOutlined,
+  FileTextOutlined,
   FileDoneOutlined,
 } from '@ant-design/icons';
 
@@ -12,10 +11,8 @@ const { Text } = Typography;
 
 const ITEMS = [
   { icon: <EyeOutlined />, label: 'View Details', color: '#64748B' },
-  { icon: <PlusOutlined />, label: 'Create Payment', color: '#1677FF' },
-  { icon: <BankOutlined />, label: 'Generate Bank Slip', color: '#FA8C16' },
-  { icon: <FilePdfOutlined />, label: 'Download Bank Slip', color: '#722ED1' },
-  { icon: <CheckCircleOutlined />, label: 'Confirm Payment', color: '#52C41A' },
+  { icon: <FileTextOutlined />, label: 'Book Expense', color: '#722ED1' },
+  { icon: <PlusOutlined />, label: 'Book Payment', color: '#1677FF' },
   { icon: <FileDoneOutlined />, label: 'Download Voucher', color: '#13C2C2' },
 ];
 

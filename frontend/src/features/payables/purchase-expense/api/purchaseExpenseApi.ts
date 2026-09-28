@@ -56,6 +56,15 @@ function normalizePurchaseExpense(raw: any): PurchaseExpense {
     isReimbursementClaim,
     reimbursementStatus,
     reimbursableAmount,
+
+    expenseBooked: !!(raw.expenseBooked ?? raw.expense_booked),
+    expenseVoucherNumber: raw.expenseVoucherNumber ?? raw.expense_voucher_number ?? null,
+    expenseJournalEntryId:
+      raw.expenseJournalEntryId != null
+        ? Number(raw.expenseJournalEntryId)
+        : raw.expense_journal_entry_id != null
+          ? Number(raw.expense_journal_entry_id)
+          : null,
   };
 }
 

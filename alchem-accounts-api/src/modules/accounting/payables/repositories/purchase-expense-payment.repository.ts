@@ -5,19 +5,15 @@ import { DataSource, QueryRunner } from 'typeorm';
 
 @Injectable()
 export class PurchaseExpensePaymentRepository {
-  private readonly inventoryDb = process.env.INVENTORY_DB_NAME;
-  private readonly userDb = process.env.USER_DB_NAME;
-
   constructor(
     @InjectDataSource()
     private readonly accountsDataSource: DataSource,
-    @InjectDataSource('inventory')
-    private readonly inventoryDataSource: DataSource,
   ) {}
 
   // ─────────────────────────────────────────────────────────────
-  // Basic CRUD
+  // Payments CRUD
   // ─────────────────────────────────────────────────────────────
+
   async findExistingPayment(expenseId: number) {
     const rows = await this.accountsDataSource.query(
       `SELECT * FROM purchase_expense_payments WHERE expense_id = ? LIMIT 1`,
@@ -42,6 +38,10 @@ export class PurchaseExpensePaymentRepository {
     return rows[0] ?? null;
   }
 
+  /**
+   * Insert payment row. Returns insertId.
+   * `payment` is a plain object built by the service.
+   */
   async createPayment(payment: any, queryRunner: QueryRunner): Promise<number> {
     const result = await queryRunner.manager.query(
       `
@@ -71,7 +71,7 @@ export class PurchaseExpensePaymentRepository {
         payment.local_amount ?? null,
         payment.payment_status,
         payment.created_by,
-        payment.is_posted,
+        payment.is_posted ?? 0,
       ],
     );
     return result.insertId;
@@ -86,7 +86,11 @@ export class PurchaseExpensePaymentRepository {
     await queryRunner.manager.query(
       `
       UPDATE purchase_expense_payments
-      SET journal_entry_id = ?, voucher_number = ?, is_posted = 1
+      SET journal_entry_id = ?,
+          voucher_number = ?,
+          is_posted = 1,
+          payment_status = 'PAID',
+          updated_at = NOW()
       WHERE id = ?
       `,
       [journalEntryId, voucherNumber, paymentId],
@@ -130,8 +134,74 @@ export class PurchaseExpensePaymentRepository {
   }
 
   // ─────────────────────────────────────────────────────────────
-  // Required helpers (these were missing)
+  // Expense booking (purchase_expense_accounting)
   // ─────────────────────────────────────────────────────────────
+
+  async findAccountingByExpenseId(expenseId: number) {
+    const rows = await this.accountsDataSource.query(
+      `SELECT * FROM purchase_expense_accounting WHERE expense_id = ? LIMIT 1`,
+      [expenseId],
+    );
+    return rows[0] ?? null;
+  }
+
+  async findAccountingByExpenseIds(expenseIds: number[]) {
+    if (!expenseIds.length) return [];
+    const placeholders = expenseIds.map(() => '?').join(',');
+    return this.accountsDataSource.query(
+      `SELECT * FROM purchase_expense_accounting WHERE expense_id IN (${placeholders})`,
+      expenseIds,
+    );
+  }
+
+  async upsertExpenseBooking(
+    data: {
+      expense_id: number;
+      company_key?: number | null;
+      expense_journal_entry_id: number;
+      expense_voucher_number: string;
+    },
+    queryRunner: QueryRunner,
+  ) {
+    await queryRunner.manager.query(
+      `
+      INSERT INTO purchase_expense_accounting
+        (expense_id, company_key, expense_journal_entry_id, expense_voucher_number, expense_booked_at)
+      VALUES (?, ?, ?, ?, NOW())
+      ON DUPLICATE KEY UPDATE
+        expense_journal_entry_id = VALUES(expense_journal_entry_id),
+        expense_voucher_number = VALUES(expense_voucher_number),
+        expense_booked_at = NOW(),
+        updated_at = NOW()
+      `,
+      [
+        data.expense_id,
+        data.company_key ?? null,
+        data.expense_journal_entry_id,
+        data.expense_voucher_number,
+      ],
+    );
+  }
+
+  async linkPaymentToAccounting(
+    expenseId: number,
+    paymentId: number,
+    queryRunner: QueryRunner,
+  ) {
+    await queryRunner.manager.query(
+      `
+      UPDATE purchase_expense_accounting
+      SET payment_id = ?, updated_at = NOW()
+      WHERE expense_id = ?
+      `,
+      [paymentId, expenseId],
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // Helpers
+  // ─────────────────────────────────────────────────────────────
+
   async findJournalLines(journalEntryId: number) {
     return this.accountsDataSource.query(
       `

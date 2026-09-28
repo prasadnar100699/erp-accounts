@@ -80,9 +80,27 @@ export interface SalaryPeriodSummary {
 export interface AccountingPreviewLine {
   entry_type: 'DEBIT' | 'CREDIT';
   account: string;
-  account_code?: string | null;   // NEW
+  account_code?: string | null;
+  account_id?: number | null;
   amount: number;
   description?: string;
+  is_employee_line?: boolean;
+}
+
+export interface CashPaymentPreview {
+  period: { month: number; year: number };
+  employeeCount: number;
+  summary: AccountingPreviewLine[];
+  totals: { totalDebit: number; totalCredit: number };
+  employees: Array<{
+    salary_id: number | string;
+    employee_name: string;
+    employee_code: string;
+    cash_amount: number;
+    accounting_posted?: boolean;
+    employee_coa_id?: number | null;
+  }>;
+  message?: string;
 }
 
 export interface PeriodPreview {

@@ -65,4 +65,15 @@ export class CompanyService {
 
     return result[0];
   }
+
+  async getCompanyKeyForUser(userKey: number): Promise<string | null> {
+    const rows = await this.userDb.query(
+      `SELECT u.company_key
+      FROM users u
+      WHERE u.user_key = ?
+      LIMIT 1`,
+      [userKey],
+    );
+    return rows?.[0]?.company_key != null ? String(rows[0].company_key) : null;
+  }
 }

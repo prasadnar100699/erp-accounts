@@ -24,6 +24,64 @@ function normalizeDmc(raw: any): Dmc {
     bankReturn: raw.bankReturn != null ? Number(raw.bankReturn) : null,
     reimbursableAmount: Number(raw.reimbursableAmount ?? 0),
     reimbursementStatus: raw.reimbursementStatus ?? 'No Reimbursable',
+
+    // Expense JV
+    dmcBooked: !!(raw.dmcBooked ?? raw.dmc_booked),
+    dmcExpenseVoucherNumber:
+      raw.dmcExpenseVoucherNumber ?? raw.dmc_expense_voucher_number ?? null,
+    dmcJournalEntryId:
+      raw.dmcJournalEntryId != null
+        ? Number(raw.dmcJournalEntryId)
+        : raw.dmc_journal_entry_id != null
+          ? Number(raw.dmc_journal_entry_id)
+          : null,
+    dmcExpenseBookedAt: raw.dmcExpenseBookedAt ?? raw.dmc_expense_booked_at ?? null,
+
+    // Allocation / payment
+    dmcAllocated: !!(raw.dmcAllocated ?? raw.dmc_allocated),
+    dmcAllocationVoucherNumber:
+      raw.dmcAllocationVoucherNumber ?? raw.dmc_allocation_voucher_number ?? null,
+    dmcAllocationJournalEntryId:
+      raw.dmcAllocationJournalEntryId != null
+        ? Number(raw.dmcAllocationJournalEntryId)
+        : raw.dmc_allocation_journal_entry_id != null
+          ? Number(raw.dmc_allocation_journal_entry_id)
+          : null,
+    dmcAllocationBookedAt:
+      raw.dmcAllocationBookedAt ?? raw.dmc_allocation_booked_at ?? null,
+    paymentId:
+      raw.paymentId != null
+        ? Number(raw.paymentId)
+        : raw.payment_id != null
+          ? Number(raw.payment_id)
+          : null,
+
+    // Reimbursement JV
+    reimbursementBooked: !!(
+      raw.reimbursementBooked ?? raw.reimbursement_booked
+    ),
+    reimbursementVoucherNumber:
+      raw.reimbursementVoucherNumber ??
+      raw.reimbursement_voucher_number ??
+      null,
+    reimbursementJournalEntryId:
+      raw.reimbursementJournalEntryId != null
+        ? Number(raw.reimbursementJournalEntryId)
+        : raw.reimbursement_journal_entry_id != null
+          ? Number(raw.reimbursement_journal_entry_id)
+          : null,
+    reimbursementBookedAt:
+      raw.reimbursementBookedAt ?? raw.reimbursement_booked_at ?? null,
+    reimbursementAmount:
+      raw.reimbursementAmount != null
+        ? Number(raw.reimbursementAmount)
+        : raw.reimbursement_amount != null
+          ? Number(raw.reimbursement_amount)
+          : null,
+
+    // Overall status from backend
+    accountingStatus:
+      raw.accountingStatus ?? raw.accounting_status ?? 'NOT_BOOKED',
   };
 }
 
@@ -39,4 +97,55 @@ export async function getDmcs(companyKey: number | null): Promise<DmcListRespons
 export async function getDmcDetail(dmcId: number) {
   const res = await api.get(`/dmcs/${dmcId}`);
   return res.data;
+}
+
+export type BookDmcExpensePayload = {
+  dmc_id: number;
+  date: string;
+  fiscal_period_id: number;
+  narration: string;
+  reference?: string;
+  /** 'expense' (default) or 'reimbursement' */
+  mode?: 'expense' | 'reimbursement';
+  lines: Array<{
+    account_id: number;
+    debit: number;
+    credit: number;
+    line_narration?: string;
+  }>;
+};
+
+export async function bookDmcExpense(payload: BookDmcExpensePayload) {
+  const res = await api.post('/dmcs/book-expense', payload);
+  return res.data;
+}
+
+export type AllocateDmcCashPayload = {
+  dmc_id: number;
+  date: string;
+  fiscal_period_id: number;
+  narration: string;
+  lines: Array<{
+    account_id: number;
+    debit: number;
+    credit: number;
+    line_narration?: string;
+  }>;
+};
+
+export async function allocateDmcCash(payload: AllocateDmcCashPayload) {
+  const res = await api.post('/dmcs/allocate-cash', payload);
+  return res.data;
+}
+
+export async function getPaymentIdForDmc(dmcId: number): Promise<number | null> {
+  const res = await api.get(`/dmcs/${dmcId}/payment-check`);
+  return res.data?.payment_id != null ? Number(res.data.payment_id) : null;
+}
+
+export async function fetchDmcVoucherPdf(dmcId: number): Promise<Blob> {
+  const res = await api.get(`/dmcs/${dmcId}/voucher/pdf`, {
+    responseType: 'blob',
+  });
+  return new Blob([res.data]);
 }

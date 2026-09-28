@@ -11,6 +11,8 @@ export class DmcRepository {
   constructor(
     @InjectDataSource('inventory')
     private readonly inventoryDataSource: DataSource,
+    @InjectDataSource()
+    private readonly accountsDataSource: DataSource,
   ) {}
 
   async findDmcs(companyKey?: number): Promise<any[]> {
@@ -122,6 +124,191 @@ export class DmcRepository {
       ORDER BY dmctax_detail_id
       `,
       [dmcId],
+    );
+  }
+
+  async findAccountingByDmcId(dmcId: number) {
+    const rows = await this.accountsDataSource.query(
+      `
+      SELECT
+        id,
+        dmc_id,
+        company_key,
+
+        expense_journal_entry_id,
+        expense_voucher_number,
+        expense_booked_at,
+
+        allocation_journal_entry_id,
+        allocation_voucher_number,
+        payment_id,
+        allocation_booked_at,
+
+        reimbursement_journal_entry_id,
+        reimbursement_voucher_number,
+        reimbursement_booked_at,
+        reimbursement_amount,
+
+        created_at,
+        updated_at
+
+      FROM dmc_accounting
+      WHERE dmc_id = ?
+      LIMIT 1
+      `,
+      [dmcId],
+    );
+
+    return rows[0] ?? null;
+  }
+
+  async findAccountingByDmcIds(dmcIds: number[]) {
+    if (!dmcIds.length) return [];
+
+    const placeholders = dmcIds.map(() => '?').join(',');
+
+    return this.accountsDataSource.query(
+      `
+      SELECT
+        id,
+        dmc_id,
+        company_key,
+
+        -- Expense booking / Expense JV
+        expense_journal_entry_id,
+        expense_voucher_number,
+        expense_booked_at,
+
+        -- Cash / Bank allocation / Payment JV
+        allocation_journal_entry_id,
+        allocation_voucher_number,
+        payment_id,
+        allocation_booked_at,
+
+        -- Future reimbursement / return JV
+        reimbursement_journal_entry_id,
+        reimbursement_voucher_number,
+        reimbursement_booked_at,
+        reimbursement_amount,
+
+        -- Existing timestamps
+        created_at,
+        updated_at
+
+      FROM dmc_accounting
+      WHERE dmc_id IN (${placeholders})
+      `,
+      dmcIds,
+    );
+  }
+
+  async upsertExpenseBooking(
+    data: {
+      dmc_id: number;
+      company_key?: number | null;
+      expense_journal_entry_id: number;
+      expense_voucher_number: string;
+    },
+    queryRunner: import('typeorm').QueryRunner,
+  ) {
+    await queryRunner.manager.query(
+      `
+      INSERT INTO dmc_accounting
+        (dmc_id, company_key, expense_journal_entry_id, expense_voucher_number, expense_booked_at)
+      VALUES (?, ?, ?, ?, NOW())
+      ON DUPLICATE KEY UPDATE
+        expense_journal_entry_id = VALUES(expense_journal_entry_id),
+        expense_voucher_number = VALUES(expense_voucher_number),
+        expense_booked_at = NOW(),
+        updated_at = NOW()
+      `,
+      [
+        data.dmc_id,
+        data.company_key ?? null,
+        data.expense_journal_entry_id,
+        data.expense_voucher_number,
+      ],
+    );
+  }
+
+  /**
+   * Records the cash/bank allocation (payment) against an already-booked
+   * DMC expense. Uses the same upsert-into-dmc_accounting pattern as
+   * upsertExpenseBooking, but writes the allocation_* columns instead.
+   *
+   * NOTE: assumes dmc_accounting has allocation_journal_entry_id,
+   * allocation_voucher_number, payment_id and allocation_booked_at
+   * columns (mirroring the expense_* columns) — confirm these exist,
+   * since mapSingle() in DmcService already reads them.
+   */
+  async upsertAllocationBooking(
+    data: {
+      dmc_id: number;
+      company_key?: number | null;
+      allocation_journal_entry_id: number;
+      allocation_voucher_number: string;
+      payment_id?: number | null;
+    },
+    queryRunner: import('typeorm').QueryRunner,
+  ) {
+    await queryRunner.manager.query(
+      `
+      INSERT INTO dmc_accounting
+        (dmc_id, company_key, allocation_journal_entry_id, allocation_voucher_number, payment_id, allocation_booked_at)
+      VALUES (?, ?, ?, ?, ?, NOW())
+      ON DUPLICATE KEY UPDATE
+        allocation_journal_entry_id = VALUES(allocation_journal_entry_id),
+        allocation_voucher_number = VALUES(allocation_voucher_number),
+        payment_id = VALUES(payment_id),
+        allocation_booked_at = NOW(),
+        updated_at = NOW()
+      `,
+      [
+        data.dmc_id,
+        data.company_key ?? null,
+        data.allocation_journal_entry_id,
+        data.allocation_voucher_number,
+        data.payment_id ?? null,
+      ],
+    );
+  }
+
+  async upsertReimbursementBooking(
+    data: {
+      dmc_id: number;
+      company_key?: number | null;
+      reimbursement_journal_entry_id: number;
+      reimbursement_voucher_number: string;
+      reimbursement_amount: number;
+    },
+    queryRunner: import('typeorm').QueryRunner,
+  ) {
+    await queryRunner.manager.query(
+      `
+      INSERT INTO dmc_accounting
+        (
+          dmc_id,
+          company_key,
+          reimbursement_journal_entry_id,
+          reimbursement_voucher_number,
+          reimbursement_amount,
+          reimbursement_booked_at
+        )
+      VALUES (?, ?, ?, ?, ?, NOW())
+      ON DUPLICATE KEY UPDATE
+        reimbursement_journal_entry_id = VALUES(reimbursement_journal_entry_id),
+        reimbursement_voucher_number = VALUES(reimbursement_voucher_number),
+        reimbursement_amount = VALUES(reimbursement_amount),
+        reimbursement_booked_at = NOW(),
+        updated_at = NOW()
+      `,
+      [
+        data.dmc_id,
+        data.company_key ?? null,
+        data.reimbursement_journal_entry_id,
+        data.reimbursement_voucher_number,
+        data.reimbursement_amount,
+      ],
     );
   }
 }
