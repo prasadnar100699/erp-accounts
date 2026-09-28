@@ -311,7 +311,12 @@ export class SalarySyncService {
     onlineOnly = false,
     companyKey?: number,
   ) {
-    const rows = await this.repo.getPendingByPeriod(month, year, onlineOnly, companyKey);
+    const rows = await this.repo.getPendingByPeriod(
+      month,
+      year,
+      onlineOnly,
+      companyKey,
+    );
 
     if (!rows.length) {
       return {
@@ -332,7 +337,8 @@ export class SalarySyncService {
     let totalLoan = 0;
     let totalPension = 0;
     let totalMonthlyRecovery = 0;
-    let totalNet = 0;
+    let totalNet = 0; // sum of rounded / payable amounts (what posts)
+    let totalExactNet = 0; // sum of pre-rounding net_salary
 
     const employeeLinesForPreview: Array<{
       employeeKey: number;
@@ -348,7 +354,8 @@ export class SalarySyncService {
       const loan = Number(s.loan_recovery || 0);
       const pension = Number(s.pension || 0);
       const monthlyRecovery = Number(s.monthly_recovery_amount || 0);
-      const net = this.payableAmount(s);
+      const net = this.payableAmount(s); // rounded_salary ?? net_salary
+      const exactNet = Number(s.net_salary || 0);
 
       totalGross += gross;
       totalEmployerSs += employerSs;
@@ -358,6 +365,7 @@ export class SalarySyncService {
       totalPension += pension;
       totalMonthlyRecovery += monthlyRecovery;
       totalNet += net;
+      totalExactNet += exactNet;
 
       if (net > 0) {
         employeeLinesForPreview.push({
@@ -378,11 +386,14 @@ export class SalarySyncService {
         tax,
         pension,
         loan_recovery: loan,
-        net_salary: Number(s.net_salary || 0),
+        net_salary: exactNet,
         net_amount: net,
         payment_mode: s.payment_mode,
       };
     });
+
+    // Same rounding adjustment the batch post uses so preview Dr/Cr match post.
+    const roundingAdjustment = Number((totalNet - totalExactNet).toFixed(2));
 
     const companyId = Number(rows[0].company_key) || 1;
 
@@ -400,6 +411,7 @@ export class SalarySyncService {
       pension_amount: totalPension,
       monthly_recovery_amount: totalMonthlyRecovery,
       net_amount: totalNet,
+      rounding_adjustment: roundingAdjustment,
       currency: 'BIF',
       exchange_rate: 1,
       narration: `Salary accrual batch — ${month}/${year} (${employees.length} employees)`,
@@ -410,11 +422,11 @@ export class SalarySyncService {
       entry_type: 'DEBIT' | 'CREDIT';
       account: string;
       account_code?: string | null;
+      account_id?: number | null;
       amount: number;
       description?: string;
+      is_employee_line?: boolean;
     }>;
-
-    let employeeLedgerTotal = 0;
 
     try {
       const previewLines = await this.eventPostingService.previewBatchAccrual(
@@ -423,37 +435,25 @@ export class SalarySyncService {
         employeeLinesForPreview,
       );
 
-      // Fixed-ledger lines go straight into the summary as-is.
-      summary = previewLines
-        .filter((l) => !l.is_employee_line)
-        .map((l) => ({
-          entry_type: l.entry_type,
-          account: l.account_name,
-          account_code: l.account_code,
-          amount: l.amount,
-        }));
-
-      // Per-employee EMPLOYEE_LEDGER lines are collapsed into ONE summary
-      // row here (full breakdown is already in `employees` below) — this
-      // is display-only collapsing, not a change to what actually posts.
-      employeeLedgerTotal = previewLines
-        .filter((l) => l.is_employee_line)
-        .reduce((sum, l) => sum + l.amount, 0);
-
-      if (employeeLedgerTotal > 0) {
-        summary.push({
-          entry_type: 'CREDIT',
-          account: 'Salary Payable (Employees)',
-          amount: employeeLedgerTotal,
-          description: `${employees.length} employee ledger line(s)`,
-        });
-      }
+      // Keep EVERY engine line — fixed mapping + one CREDIT per employee.
+      // Do not collapse employee ledgers; UI needs real COA ids selected.
+      summary = previewLines.map((l) => ({
+        entry_type: l.entry_type,
+        account: l.account_name,
+        account_code: l.account_code ?? null,
+        account_id: l.account_id ?? (l as any).accountId ?? null,
+        amount: Number(l.amount || 0),
+        description: l.description,
+        is_employee_line: !!l.is_employee_line,
+      }));
     } catch (e: any) {
       this.logger.error(
         `Failed to build accounting preview for ${month}/${year}: ${e.message}`,
         e.stack,
       );
-      throw new BadRequestException(`Unable to build accounting preview: ${e.message}`);
+      throw new BadRequestException(
+        `Unable to build accounting preview: ${e.message}`,
+      );
     }
 
     const totalDebit = summary
@@ -464,7 +464,9 @@ export class SalarySyncService {
       .reduce((a, l) => a + l.amount, 0);
 
     const employeePayableSum = employees.reduce((s, e) => s + e.net_amount, 0);
-    const reconciled = Math.abs(employeePayableSum - totalNet) < 0.01;
+    const reconciled =
+      Math.abs(employeePayableSum - totalNet) < 0.01 &&
+      Math.abs(totalDebit - totalCredit) < 0.01;
 
     return {
       period: { month, year },
@@ -474,6 +476,7 @@ export class SalarySyncService {
       employees,
       reconciled,
       totalPayable: totalNet,
+      roundingAdjustment,
     };
   }
 
@@ -673,7 +676,7 @@ export class SalarySyncService {
   async syncPayment(
     salaryId: number,
     companyKey?: number,
-    cashierName?: string,
+    paidBy?: string,
   ) {
     const s = await this.repo.getById(salaryId, companyKey);
     if (!s) throw new NotFoundException(`Salary run ${salaryId} not found`);
@@ -684,7 +687,6 @@ export class SalarySyncService {
     }
 
     const netAmount = this.payableAmount(s);
-    const paymentMode = Number(s.bank_transfer) > 0 ? 'BANK' : 'CASH';
 
     const context: PostingContext = {
       reference_id: salaryId,
@@ -694,12 +696,12 @@ export class SalarySyncService {
       company_key: String(s.company_key),
       company_id: Number(s.company_key) || 1,
       amount: netAmount,
-      payment_mode: paymentMode,
+      payment_mode: 'BANK', // bank only
       currency: 'BIF',
       exchange_rate: 1,
       narration:
         `Salary payment — ${s.employee_name} (${s.salary_month}/${s.salary_year})` +
-        (cashierName ? ` — Paid by ${cashierName}` : ''),
+        (paidBy ? ` — Paid by ${paidBy}` : ''),
     };
 
     const result = await this.eventPostingService.postEvent(
@@ -715,7 +717,7 @@ export class SalarySyncService {
 
     await this.repo.markBankPaymentPosted(salaryId, result.journalEntryId, {
       voucherNo: result.voucherNumber,
-      paidBy: cashierName,
+      paidBy,
     });
 
     return {
@@ -728,17 +730,18 @@ export class SalarySyncService {
       salaryMonth: s.salary_month,
       salaryYear: s.salary_year,
       amount: netAmount,
-      paymentMode,
-      cashierName: cashierName ?? null,
+      paymentMode: 'BANK',
+      paidBy: paidBy ?? null,
       paymentDate: new Date().toISOString().slice(0, 10),
     };
   }
 
-  /**
-   * Bank disburse ALL accrued salaries in a period that still have
-   * bank_transfer > 0 and are not bank_paid yet.
-   * Each employee posts via SALARY_PAYMENT (payment_mode=BANK).
-   * Optional body.bankAccountId applies to every payment in the batch.
+    /**
+   * Bank disburse ALL accrued salaries in a period as ONE journal voucher:
+   *   - One DEBIT line per employee (Salary Payable / EMPLOYEE_LEDGER)
+   *   - One CREDIT line on the bank ledger (total)
+   *
+   * Optional body.bankAccountId is applied to the bank credit side.
    */
   async payBankForPeriod(
     month: number,
@@ -747,7 +750,6 @@ export class SalarySyncService {
     paidBy?: string,
     body: Record<string, any> = {},
   ) {
-    // Accrued, not fully paid — reuse period query
     const rows = await this.repo.getPendingByPeriod(
       month,
       year,
@@ -759,7 +761,11 @@ export class SalarySyncService {
     );
 
     const queue = rows.filter((s) => {
-      return this.resolveBankAmount(s) > 0 && !!s.accounting_posted && !s.bank_paid;
+      return (
+        this.resolveBankAmount(s) > 0 &&
+        !!s.accounting_posted &&
+        !s.bank_paid
+      );
     });
 
     if (!queue.length) {
@@ -769,59 +775,131 @@ export class SalarySyncService {
     const bankAccountId =
       body.bankAccountId != null ? Number(body.bankAccountId) : undefined;
 
+    let totalBank = 0;
+    const employeePaymentLines: Array<{
+      salary: any;
+      employeeKey: number;
+      amount: number;
+      description: string;
+    }> = [];
+
+    for (const s of queue) {
+      const amount = this.resolveBankAmount(s);
+      if (amount <= 0) continue;
+      totalBank += amount;
+      employeePaymentLines.push({
+        salary: s,
+        employeeKey: Number(s.employee_id),
+        amount,
+        description: `Salary payable — ${s.employee_name} (${s.employee_code})`,
+      });
+    }
+
+    if (!employeePaymentLines.length) {
+      return { success: 0, failed: 0, total: queue.length, results: [] };
+    }
+
+    const companyId = Number(queue[0].company_key) || 1;
+    const referenceNo = `SALBANK-${year}-${String(month).padStart(2, '0')}`;
+
+    // Aggregate context: mapping drives accounts.
+    // amount / net_amount = total bank; payment_mode + bank_account_id resolve bank credit.
+    const aggregateContext: PostingContext = {
+      reference_id: 0, // batch — no single salary id
+      reference_no: referenceNo,
+      reference_type: 'SALARY_PAYMENT',
+      company_key: String(companyId),
+      company_id: companyId,
+      amount: totalBank,
+      net_amount: totalBank,
+      payment_mode: 'BANK',
+      bank_account_id: bankAccountId,
+      currency: 'BIF',
+      exchange_rate: 1,
+      narration:
+        (body.narration && String(body.narration).trim()) ||
+        `Bank salary expense payment — ${month}/${year} (${employeePaymentLines.length} employees)` +
+          (paidBy ? ` — Paid by ${paidBy}` : ''),
+      description: `Bank salary payment ${month}/${year}`,
+    };
+
+    const employeeLinesForPosting = employeePaymentLines.map((e) => ({
+      employeeKey: e.employeeKey,
+      amount: e.amount,
+      description: e.description,
+    }));
+
+    let result: PostingResult;
+
+    try {
+      // Same batch pipeline as accrual — one journal, N employee lines + fixed/bank lines from mapping
+      result = await this.eventPostingService.postBatchAccrual(
+        'SALARY_PAYMENT',
+        aggregateContext,
+        employeeLinesForPosting,
+      );
+    } catch (e: any) {
+      const errorMessage = e.message || 'Batch bank payment posting failed';
+      this.logger.error(`Batch bank payment failed: ${errorMessage}`, e.stack);
+      return {
+        success: 0,
+        failed: employeePaymentLines.length,
+        total: employeePaymentLines.length,
+        results: employeePaymentLines.map((e) => ({
+          salaryId: e.salary.salary_id,
+          status: 'FAILED',
+          error: errorMessage,
+        })),
+      };
+    }
+
+    if (result.status !== 'SUCCESS' || !result.journalEntryId) {
+      const errMsg = `Batch bank payment failed: ${JSON.stringify(result)}`;
+      this.logger.error(errMsg);
+      return {
+        success: 0,
+        failed: employeePaymentLines.length,
+        total: employeePaymentLines.length,
+        results: employeePaymentLines.map((e) => ({
+          salaryId: e.salary.salary_id,
+          status: 'FAILED',
+          error: errMsg,
+        })),
+      };
+    }
+
+    const journalEntryId = result.journalEntryId;
+    const voucherNumber = result.voucherNumber;
+
+    // Mark every employee paid against the SAME journal entry
     const results: any[] = [];
     let success = 0;
     let failed = 0;
 
-    for (const s of queue) {
-      const amount = this.resolveBankAmount(s);
+    for (const emp of employeePaymentLines) {
       try {
-        const context: PostingContext = {
-          reference_id: Number(s.salary_id),
-          reference_no: `SALBANK-${s.employee_code}-${s.salary_month}-${s.salary_year}`,
-          reference_type: 'SALARY_PAYMENT',
-          employee_key: Number(s.employee_id),
-          company_key: String(s.company_key),
-          company_id: Number(s.company_key) || 1,
-          amount,
-          payment_mode: 'BANK',
-          bank_account_id: bankAccountId,
-          currency: 'BIF',
-          exchange_rate: 1,
-          narration:
-            body.narration ||
-            `Bank salary payment — ${s.employee_name} (${s.salary_month}/${s.salary_year})` +
-              (paidBy ? ` — Paid by ${paidBy}` : ''),
-        };
-
-        const result = await this.eventPostingService.postEvent(
-          'SALARY_PAYMENT',
-          context,
-        );
-
-        if (result.status !== 'SUCCESS' || !result.journalEntryId) {
-          throw new Error(JSON.stringify(result));
-        }
-
         await this.repo.markBankPaymentPosted(
-          Number(s.salary_id),
-          result.journalEntryId,
-          { voucherNo: result.voucherNumber, paidBy },
+          Number(emp.salary.salary_id),
+          journalEntryId,
+          { voucherNo: voucherNumber, paidBy },
         );
-
         results.push({
-          salaryId: s.salary_id,
+          salaryId: emp.salary.salary_id,
           status: 'SUCCESS',
-          journalEntryId: result.journalEntryId,
-          voucherNumber: result.voucherNumber,
-          amount,
+          journalEntryId,
+          voucherNumber,
+          amount: emp.amount,
         });
         success++;
       } catch (e: any) {
+        this.logger.error(
+          `markBankPaymentPosted failed salary_id=${emp.salary.salary_id}: ${e.message}`,
+        );
         results.push({
-          salaryId: s.salary_id,
+          salaryId: emp.salary.salary_id,
           status: 'FAILED',
           error: e.message,
+          journalEntryId,
         });
         failed++;
       }
@@ -830,12 +908,13 @@ export class SalarySyncService {
     return {
       success,
       failed,
-      total: queue.length,
+      total: employeePaymentLines.length,
+      journalEntryId,
+      voucherNumber,
       results,
     };
   }
 
-  /** Preview only: show the bank payment journal without writing anything. */
   async getBankPaymentPreview(
     month: number,
     year: number,
@@ -866,7 +945,7 @@ export class SalarySyncService {
     }
 
     const queue = rows.filter((s) => {
-      const bankAmount = this.resolveBankAmount(s); // or repo helper
+      const bankAmount = this.resolveBankAmount(s);
       return bankAmount > 0 && !s.bank_paid;
     });
 
@@ -878,7 +957,7 @@ export class SalarySyncService {
         totals: { totalDebit: 0, totalCredit: 0 },
         employees: [],
         message:
-          'No bank salary entries ready to pay (need bank amount > 0 and not already bank-paid). Accrue first if still pending.',
+          'No bank salary entries ready to pay (need bank amount > 0 and not already bank-paid). Book expense first if still pending.',
       };
     }
 
@@ -888,40 +967,98 @@ export class SalarySyncService {
       employee_code: string;
       bank_amount: number;
       accounting_posted?: boolean;
+      employee_coa_id?: number | null;
     }> = [];
+
     const summary: Array<{
       entry_type: 'DEBIT' | 'CREDIT';
       account: string;
+      account_code?: string | null;
+      account_id?: number | null;
       amount: number;
       description?: string;
+      is_employee_line?: boolean;
     }> = [];
+
     let totalBank = 0;
 
     for (const salary of queue) {
       const amount = this.resolveBankAmount(salary);
       totalBank += amount;
+
+      // Resolve employee salary-payable COA (same mapping used at post time)
+      let employeeCoaId: number | null = null;
+      let employeeCoaCode: string | null = null;
+      let employeeCoaName = `Salary Payable — ${salary.employee_name}`;
+
+      try {
+        const coaRows = await this.repo['accountsDs'].query(
+          `SELECT m.coa_account_id AS id, c.code, c.name
+           FROM employee_coa_mapping m
+           LEFT JOIN chart_of_accounts c ON c.id = m.coa_account_id
+           WHERE m.employee_key = ?
+           LIMIT 1`,
+          [Number(salary.employee_id)],
+        );
+        if (coaRows?.[0]?.id) {
+          employeeCoaId = Number(coaRows[0].id);
+          employeeCoaCode = coaRows[0].code ?? null;
+          if (coaRows[0].name) employeeCoaName = coaRows[0].name;
+        }
+      } catch {
+        // leave null — UI will let user pick
+      }
+
       employees.push({
         salary_id: salary.salary_id,
         employee_name: salary.employee_name,
         employee_code: salary.employee_code,
         bank_amount: amount,
         accounting_posted: !!salary.accounting_posted,
+        employee_coa_id: employeeCoaId,
       });
+
+      // One DEBIT per employee (clear salary payable)
       summary.push({
         entry_type: 'DEBIT',
-        account: `Salary Payable — ${salary.employee_name}`,
+        account: employeeCoaName,
+        account_code: employeeCoaCode,
+        account_id: employeeCoaId,
         amount,
-        description: salary.employee_code,
+        description: `${salary.employee_code} — ${salary.employee_name}`,
+        is_employee_line: true,
       });
+    }
+
+    // Single CREDIT = bank ledger (optional override from query)
+    let bankCode: string | null = null;
+    let bankName = bankAccountId
+      ? `Bank ledger (id ${bankAccountId})`
+      : 'Bank ledger (from payment_mode / mapping)';
+
+    if (bankAccountId) {
+      try {
+        const bankRows = await this.repo['accountsDs'].query(
+          `SELECT id, code, name FROM chart_of_accounts WHERE id = ? LIMIT 1`,
+          [bankAccountId],
+        );
+        if (bankRows?.[0]) {
+          bankCode = bankRows[0].code ?? null;
+          bankName = bankRows[0].name || bankName;
+        }
+      } catch {
+        // keep placeholder name
+      }
     }
 
     summary.push({
       entry_type: 'CREDIT',
-      account: bankAccountId
-        ? `Bank ledger (id ${bankAccountId})`
-        : 'Bank ledger (from payment_mode / mapping)',
+      account: bankName,
+      account_code: bankCode,
+      account_id: bankAccountId ?? null,
       amount: totalBank,
       description: 'Bank transfer (batch)',
+      is_employee_line: false,
     });
 
     return {
@@ -956,5 +1093,353 @@ export class SalarySyncService {
     }
 
     return 0;
+  }
+
+  private resolveCashAmount(s: any): number {
+    return Math.max(0, Number(s.cash_payment || 0));
+  }
+
+  /**
+   * Preview cash payment journal (batch) — no write.
+   * Dr each employee salary payable (cash leg) · Cr Cash-in-Hand
+   *
+   * Posts under the Cash Payment voucher series (CP) — see
+   * JournalBuilderService.mapEventCodeToVoucherType (SALARY_PAYMENT + CASH).
+   */
+  async getCashPaymentPreview(
+    month: number,
+    year: number,
+    companyKey?: number,
+    cashAccountId?: number,
+  ) {
+    const voucherType = 'CASH_PAYMENT';
+    const voucherPrefix = 'CP';
+
+    let rows = await this.repo.getPendingByPeriod(
+      month,
+      year,
+      false,
+      companyKey,
+      undefined,
+      undefined,
+      'ACCRUED',
+    );
+
+    if (!rows.length) {
+      rows = await this.repo.getPendingByPeriod(
+        month,
+        year,
+        false,
+        companyKey,
+        undefined,
+        undefined,
+        'ALL',
+      );
+    }
+
+    const queue = rows.filter((s) => {
+      const cashAmount = this.resolveCashAmount(s);
+      return cashAmount > 0 && !!s.accounting_posted && !s.cash_paid;
+    });
+
+    if (!queue.length) {
+      return {
+        period: { month, year },
+        employeeCount: 0,
+        summary: [],
+        totals: { totalDebit: 0, totalCredit: 0 },
+        employees: [],
+        voucherType,
+        voucherPrefix,
+        message:
+          'No cash salary entries ready to pay (need cash_payment > 0, accrued, and not already cash-paid).',
+      };
+    }
+
+    const employees: Array<{
+      salary_id: number;
+      employee_name: string;
+      employee_code: string;
+      cash_amount: number;
+      accounting_posted?: boolean;
+      employee_coa_id?: number | null;
+    }> = [];
+
+    const summary: Array<{
+      entry_type: 'DEBIT' | 'CREDIT';
+      account: string;
+      account_code?: string | null;
+      account_id?: number | null;
+      amount: number;
+      description?: string;
+      is_employee_line?: boolean;
+    }> = [];
+
+    let totalCash = 0;
+
+    for (const salary of queue) {
+      const amount = this.resolveCashAmount(salary);
+      totalCash += amount;
+
+      let employeeCoaId: number | null = null;
+      let employeeCoaCode: string | null = null;
+      let employeeCoaName = `Salary Payable — ${salary.employee_name}`;
+
+      try {
+        const coaRows = await this.repo['accountsDs'].query(
+          `SELECT m.coa_account_id AS id, c.code, c.name
+          FROM employee_coa_mapping m
+          LEFT JOIN chart_of_accounts c ON c.id = m.coa_account_id
+          WHERE m.employee_key = ?
+          LIMIT 1`,
+          [Number(salary.employee_id)],
+        );
+        if (coaRows?.[0]?.id) {
+          employeeCoaId = Number(coaRows[0].id);
+          employeeCoaCode = coaRows[0].code ?? null;
+          if (coaRows[0].name) employeeCoaName = coaRows[0].name;
+        }
+      } catch {
+        // UI can pick
+      }
+
+      employees.push({
+        salary_id: salary.salary_id,
+        employee_name: salary.employee_name,
+        employee_code: salary.employee_code,
+        cash_amount: amount,
+        accounting_posted: !!salary.accounting_posted,
+        employee_coa_id: employeeCoaId,
+      });
+
+      // One DEBIT per employee (clear salary payable — cash leg)
+      summary.push({
+        entry_type: 'DEBIT',
+        account: employeeCoaName,
+        account_code: employeeCoaCode,
+        account_id: employeeCoaId,
+        amount,
+        description: `${salary.employee_code} — ${salary.employee_name}`,
+        is_employee_line: true,
+      });
+    }
+
+    // Single CREDIT = cash ledger (optional override from query)
+    let cashCode: string | null = null;
+    let cashName = cashAccountId
+      ? `Cash ledger (id ${cashAccountId})`
+      : 'Cash-in-Hand (from mapping / payment_mode)';
+
+    if (cashAccountId) {
+      try {
+        const cashRows = await this.repo['accountsDs'].query(
+          `SELECT id, code, name FROM chart_of_accounts WHERE id = ? LIMIT 1`,
+          [cashAccountId],
+        );
+        if (cashRows?.[0]) {
+          cashCode = cashRows[0].code ?? null;
+          cashName = cashRows[0].name || cashName;
+        }
+      } catch {
+        // placeholder
+      }
+    }
+
+    summary.push({
+      entry_type: 'CREDIT',
+      account: cashName,
+      account_code: cashCode,
+      account_id: cashAccountId ?? null,
+      amount: totalCash,
+      description: 'Cash payment (batch)',
+      is_employee_line: false,
+    });
+
+    return {
+      period: { month, year },
+      employeeCount: queue.length,
+      summary,
+      totals: { totalDebit: totalCash, totalCredit: totalCash },
+      employees,
+      voucherType,
+      voucherPrefix,
+    };
+  }
+
+  /**
+   * Cash disburse ALL accrued cash legs in a period as ONE journal:
+   *   - One DEBIT per employee (Salary Payable)
+   *   - One CREDIT on Cash-in-Hand
+   */
+  async payCashForPeriod(
+    month: number,
+    year: number,
+    companyKey?: number,
+    paidBy?: string,
+    body: Record<string, any> = {},
+  ) {
+    const rows = await this.repo.getPendingByPeriod(
+      month,
+      year,
+      false,
+      companyKey,
+      undefined,
+      undefined,
+      'ACCRUED',
+    );
+
+    const queue = rows.filter((s) => {
+      return (
+        this.resolveCashAmount(s) > 0 &&
+        !!s.accounting_posted &&
+        !s.cash_paid
+      );
+    });
+
+    if (!queue.length) {
+      return { success: 0, failed: 0, total: 0, results: [] };
+    }
+
+    const cashAccountId =
+      body.cashAccountId != null
+        ? Number(body.cashAccountId)
+        : body.bankAccountId != null
+          ? Number(body.bankAccountId) // allow reuse of same field name from modal
+          : undefined;
+
+    let totalCash = 0;
+    const employeePaymentLines: Array<{
+      salary: any;
+      employeeKey: number;
+      amount: number;
+      description: string;
+    }> = [];
+
+    for (const s of queue) {
+      const amount = this.resolveCashAmount(s);
+      if (amount <= 0) continue;
+      totalCash += amount;
+      employeePaymentLines.push({
+        salary: s,
+        employeeKey: Number(s.employee_id),
+        amount,
+        description: `Salary payable (cash) — ${s.employee_name} (${s.employee_code})`,
+      });
+    }
+
+    if (!employeePaymentLines.length) {
+      return { success: 0, failed: 0, total: queue.length, results: [] };
+    }
+
+    const companyId = Number(queue[0].company_key) || 1;
+    const referenceNo = `SALCASH-${year}-${String(month).padStart(2, '0')}`;
+
+    const aggregateContext: PostingContext = {
+      reference_id: 0,
+      reference_no: referenceNo,
+      reference_type: 'SALARY_PAYMENT',
+      company_key: String(companyId),
+      company_id: companyId,
+      amount: totalCash,
+      net_amount: totalCash,
+      payment_mode: 'CASH',
+      bank_account_id: cashAccountId, // posting engine resolves CASH_OR_BANK from mode + id
+      currency: 'BIF',
+      exchange_rate: 1,
+      narration:
+        (body.narration && String(body.narration).trim()) ||
+        `Cash salary payment — ${month}/${year} (${employeePaymentLines.length} employees)` +
+          (paidBy ? ` — Paid by ${paidBy}` : ''),
+      description: `Cash salary payment ${month}/${year}`,
+    };
+
+    const employeeLinesForPosting = employeePaymentLines.map((e) => ({
+      employeeKey: e.employeeKey,
+      amount: e.amount,
+      description: e.description,
+    }));
+
+    let result: PostingResult;
+
+    try {
+      result = await this.eventPostingService.postBatchAccrual(
+        'SALARY_PAYMENT',
+        aggregateContext,
+        employeeLinesForPosting,
+      );
+    } catch (e: any) {
+      const errorMessage = e.message || 'Batch cash payment posting failed';
+      this.logger.error(`Batch cash payment failed: ${errorMessage}`, e.stack);
+      return {
+        success: 0,
+        failed: employeePaymentLines.length,
+        total: employeePaymentLines.length,
+        results: employeePaymentLines.map((e) => ({
+          salaryId: e.salary.salary_id,
+          status: 'FAILED',
+          error: errorMessage,
+        })),
+      };
+    }
+
+    if (result.status !== 'SUCCESS' || !result.journalEntryId) {
+      const errMsg = `Batch cash payment failed: ${JSON.stringify(result)}`;
+      this.logger.error(errMsg);
+      return {
+        success: 0,
+        failed: employeePaymentLines.length,
+        total: employeePaymentLines.length,
+        results: employeePaymentLines.map((e) => ({
+          salaryId: e.salary.salary_id,
+          status: 'FAILED',
+          error: errMsg,
+        })),
+      };
+    }
+
+    const journalEntryId = result.journalEntryId;
+    const voucherNumber = result.voucherNumber;
+
+    const results: any[] = [];
+    let success = 0;
+    let failed = 0;
+
+    for (const emp of employeePaymentLines) {
+      try {
+        await this.repo.markCashPaymentPosted(
+          Number(emp.salary.salary_id),
+          journalEntryId,
+          { voucherNo: voucherNumber, paidBy },
+        );
+        results.push({
+          salaryId: emp.salary.salary_id,
+          status: 'SUCCESS',
+          journalEntryId,
+          voucherNumber,
+          amount: emp.amount,
+        });
+        success++;
+      } catch (e: any) {
+        this.logger.error(
+          `markCashPaymentPosted failed salary_id=${emp.salary.salary_id}: ${e.message}`,
+        );
+        results.push({
+          salaryId: emp.salary.salary_id,
+          status: 'FAILED',
+          error: e.message,
+          journalEntryId,
+        });
+        failed++;
+      }
+    }
+
+    return {
+      success,
+      failed,
+      total: employeePaymentLines.length,
+      journalEntryId,
+      voucherNumber,
+      results,
+    };
   }
 }

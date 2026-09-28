@@ -1,6 +1,7 @@
 export type PurchaseExpenseStatus =
   | 'DRAFT'
   | 'POSTED'
+  | 'EXPENSE_BOOKED'
   | 'PAYMENT_CREATED'
   | 'BANK_SLIP_GENERATED'
   | 'PAID'
@@ -47,6 +48,11 @@ export interface PurchaseExpense {
   paymentId?: number | null;
   reimbursementStatus?: ReimbursementStatus | string | null;
   reimbursableAmount?: number;
+
+  
+  expenseBooked?: boolean;
+  expenseVoucherNumber?: string | null;
+  expenseJournalEntryId?: number | null;
 }
 
 

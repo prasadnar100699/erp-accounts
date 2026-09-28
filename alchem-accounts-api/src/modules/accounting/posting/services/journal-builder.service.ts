@@ -190,6 +190,10 @@ export class JournalBuilderService {
       return paymentMode.includes('CASH') ? 'CASH_PAYMENT' : 'BANK_PAYMENT';
     }
 
+    if (upperEvent === 'SALARY_PAYMENT') {
+      return paymentMode.includes('CASH') ? 'CASH_PAYMENT' : 'BANK_PAYMENT';
+    }
+
     if (upperEvent.includes('CONTRA')) {
       return 'CONTRA';
     }

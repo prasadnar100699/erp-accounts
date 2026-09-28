@@ -36,30 +36,22 @@ export class PurchaseExpenseRepository {
         pe.parameter_keys,
         pe.user_id,
         pe.bank_key,
-
-        sa.name                     AS supporting_account_name,
+        sa.name AS supporting_account_name,
         cm.currency_code,
         bm.bank_name,
-
-        /* status */
         CASE
-          WHEN pe.active = 0                     THEN 'CANCELLED'
+          WHEN pe.active = 0 THEN 'CANCELLED'
           WHEN UPPER(TRIM(IFNULL(pe.payment_method,''))) = 'CASH' THEN 'CASH'
           ELSE 'POSTED'
         END AS status,
-
-        /* reimbursement – header flag only (no detail lines) */
         CASE
           WHEN pe.is_reimbursement_claim = 1 THEN 'Reimbursable'
           ELSE 'Normal'
         END AS reimbursement_status,
-
-        /* reimbursable amount = full amount when flag is set */
         CASE
           WHEN pe.is_reimbursement_claim = 1 THEN pe.amount
           ELSE 0
         END AS reimbursable_amount
-
       FROM ${this.inventoryDb}.purchase_expense pe
       LEFT JOIN ${this.inventoryDb}.supporting_accounts sa
         ON sa.supporting_accounts_key = pe.supporting_accounts_key
@@ -108,26 +100,18 @@ export class PurchaseExpenseRepository {
         pe.parameter_keys,
         pe.user_id,
         pe.bank_key,
-
-        sa.name                     AS supporting_account_name,
+        sa.name AS supporting_account_name,
         cm.currency_code,
         bm.bank_name,
-
-        CASE
-          WHEN pe.active = 0 THEN 'CANCELLED'
-          ELSE 'CASH'
-        END AS status,
-
+        CASE WHEN pe.active = 0 THEN 'CANCELLED' ELSE 'CASH' END AS status,
         CASE
           WHEN pe.is_reimbursement_claim = 1 THEN 'Reimbursable'
           ELSE 'Normal'
         END AS reimbursement_status,
-
         CASE
           WHEN pe.is_reimbursement_claim = 1 THEN pe.amount
           ELSE 0
         END AS reimbursable_amount
-
       FROM ${this.inventoryDb}.purchase_expense pe
       LEFT JOIN ${this.inventoryDb}.supporting_accounts sa
         ON sa.supporting_accounts_key = pe.supporting_accounts_key
@@ -178,5 +162,32 @@ export class PurchaseExpenseRepository {
     `;
     const rows = await this.inventoryDataSource.query(sql, [expenseId]);
     return rows[0] ?? null;
+  }
+
+  async markAccountingBooked(expenseId: number, voucherNumber: string): Promise<void> {
+    await this.inventoryDataSource.query(
+      `
+      UPDATE ${this.inventoryDb}.purchase_expense
+      SET accounting_posted = 1,
+          accounting_status = 'EXPENSE_BOOKED',
+          accounting_voucher_number = ?,
+          accounting_posted_at = NOW()
+      WHERE expense_id = ?
+      `,
+      [voucherNumber, expenseId],
+    );
+  }
+
+  async markPaymentPosted(expenseId: number, voucherNumber: string): Promise<void> {
+    await this.inventoryDataSource.query(
+      `
+      UPDATE ${this.inventoryDb}.purchase_expense
+      SET accounting_status = 'PAID',
+          payment_voucher_number = ?,
+          payment_posted_at = NOW()
+      WHERE expense_id = ?
+      `,
+      [voucherNumber, expenseId],
+    );
   }
 }

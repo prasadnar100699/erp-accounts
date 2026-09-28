@@ -160,7 +160,7 @@ export const Sidebar: React.FC = () => {
             <NavItem
               to="/payables/purchase-expenses"
               icon={<Receipt className="w-4 h-4" />}
-              label="Purchase Expenses"
+              label="Importation/DMC Expense Payable"
             />
           </NavSection>
 
@@ -209,11 +209,11 @@ export const Sidebar: React.FC = () => {
               icon={<Receipt className="w-4 h-4" />}
               label="SI Expenses"
             />
-            <NavItem
+            {/* <NavItem
               to="/accounting/cashier/cash-payroll"
               icon={<Users className="w-4 h-4" />}
               label="Cash Payroll"
-            />
+            /> */}
             <NavItem
               to="/accounting/cashier/purchase-cash-expenses"
               icon={<Banknote className="w-4 h-4" />}

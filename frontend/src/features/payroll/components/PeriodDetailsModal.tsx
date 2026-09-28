@@ -92,7 +92,6 @@ const PeriodDetailsModal: React.FC<Props> = ({ open, period, onClose }) => {
         <Descriptions.Item label="Rounded Salary">
           <Text strong>{money(period.rounded_salary)}</Text>
         </Descriptions.Item>
-        <Descriptions.Item label="Cash Payment">{money(period.cash_payment)}</Descriptions.Item>
         <Descriptions.Item label="Bank Transfer">{money(period.bank_transfer)}</Descriptions.Item>
         <Descriptions.Item label="Bank Amount" span={2}>
           <Text strong>{money(period.bank_amount)}</Text>

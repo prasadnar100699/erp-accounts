@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Modal, Radio, Space, Typography, message, Alert } from 'antd';
+import { Modal, Space, Typography, message, Alert } from 'antd';
 import { DollarOutlined } from '@ant-design/icons';
 import { payrollApi } from '../api/payrollApi';
 import type { PendingSalaryRow } from '../types/payroll.types';
@@ -14,7 +14,6 @@ interface Props {
 }
 
 const DisburseSalaryModal: React.FC<Props> = ({ open, record, onClose, onSuccess }) => {
-  const [paymentMode, setPaymentMode] = useState<'BANK' | 'CASH'>('BANK');
   const [loading, setLoading] = useState(false);
 
   const handleOk = async () => {
@@ -62,7 +61,7 @@ const DisburseSalaryModal: React.FC<Props> = ({ open, record, onClose, onSuccess
         type="info"
         showIcon
         style={{ marginBottom: 16 }}
-        message="This will create the payment journal (Dr Salary Payable → Cr Bank/Cash)"
+        message="This will create the payment journal (Dr Salary Payable → Cr Bank)"
       />
 
       <div style={{ marginBottom: 16 }}>
@@ -81,18 +80,10 @@ const DisburseSalaryModal: React.FC<Props> = ({ open, record, onClose, onSuccess
       </div>
 
       <div>
-        <Text strong style={{ display: 'block', marginBottom: 8 }}>
-          Payment Mode
-        </Text>
-        <Radio.Group
-          value={paymentMode}
-          onChange={(e) => setPaymentMode(e.target.value)}
-          optionType="button"
-          buttonStyle="solid"
-        >
-          <Radio.Button value="BANK">Bank Transfer</Radio.Button>
-          <Radio.Button value="CASH">Cash</Radio.Button>
-        </Radio.Group>
+        <Text type="secondary">Payment Mode</Text>
+        <div style={{ marginTop: 4 }}>
+          <Text strong>Bank Transfer</Text>
+        </div>
       </div>
     </Modal>
   );

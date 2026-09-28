@@ -20,6 +20,7 @@ import { CreateInternationalPurchaseExpensePaymentDto } from '../dto/purchase-ex
 import { ConfirmPurchaseExpensePaymentDto } from '../dto/purchase-expense/confirm-purchase-expense-payment.dto';
 import { CreateCashPurchaseExpensePaymentDto } from '../dto/purchase-expense/create-cash-purchase-expense-payment.dto';
 import { AllocateCashPaymentDto } from '../dto/purchase-expense/allocate-cash-payment.dto';
+import { BookPurchaseExpenseDto } from '../dto/purchase-expense/book-purchase-expense.dto';
 
 
 type AuthRequest = Request & {
@@ -36,6 +37,11 @@ export class PurchaseExpensePaymentController {
     @Req() req: AuthRequest,
   ) {
     return this.service.createPayment(dto.expense_id, dto, req.user?.id ?? 1);
+  }
+
+  @Post('book-expense')
+  async bookExpense(@Body() dto: BookPurchaseExpenseDto, @Req() req: AuthRequest) {
+    return this.service.bookExpense(dto, req.user?.id ?? 1);
   }
 
   @Post('cash')

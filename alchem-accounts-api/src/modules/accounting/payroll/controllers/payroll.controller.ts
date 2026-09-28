@@ -130,4 +130,38 @@ export class PayrollController {
       bankAccountId ? Number(bankAccountId) : undefined,
     );
   }
+
+  @Get('period/:year/:month/pay-cash/preview')
+  async getCashPaymentPreview(
+    @Param('year', ParseIntPipe) year: number,
+    @Param('month', ParseIntPipe) month: number,
+    @Query('companyKey') companyKey?: string,
+    @Query('cashAccountId') cashAccountId?: string, // optional — mapping resolves Cash-in-Hand
+  ) {
+    return this.salarySyncService.getCashPaymentPreview(
+      month,
+      year,
+      companyKey ? Number(companyKey) : undefined,
+      cashAccountId ? Number(cashAccountId) : undefined,
+    );
+  }
+
+  @Post('period/:year/:month/pay-cash')
+  async payCashPeriod(
+    @Param('year', ParseIntPipe) year: number,
+    @Param('month', ParseIntPipe) month: number,
+    @Body() body: Record<string, any> = {},
+    @Req() req?: any,
+    @Query('companyKey') companyKey?: string,
+  ) {
+    const paidBy =
+      req?.user?.full_name || req?.user?.username || req?.user?.email || undefined;
+    return this.salarySyncService.payCashForPeriod(
+      month,
+      year,
+      companyKey ? Number(companyKey) : undefined,
+      paidBy,
+      body, // cashAccountId optional in body
+    );
+  }
 }

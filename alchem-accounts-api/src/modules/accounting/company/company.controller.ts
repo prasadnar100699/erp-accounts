@@ -1,4 +1,5 @@
-import { Controller, Get, Req, UnauthorizedException } from '@nestjs/common';
+// company.controller.ts
+import { Controller, Get } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { CompanyService } from './company.service';
 
@@ -8,11 +9,8 @@ export class CompanyController {
   constructor(private readonly companyService: CompanyService) {}
 
   @Get('profile')
-  async getCompanyProfile(@Req() req: any) {
-    const companyKey = req.user?.company_key;
-    if (companyKey === null || companyKey === undefined || companyKey === '') {
-      throw new UnauthorizedException('Authenticated company is required');
-    }
-    return this.companyService.getCompanyProfile(companyKey);
+  async getCompanyProfile() {
+    // no req.user, no token — returns the only / first company
+    return this.companyService.getCompanyProfile();
   }
 }

@@ -1,16 +1,21 @@
-import { useState } from 'react';
-import { Tabs, message } from 'antd';
+// src/features/payables/purchase-expense/PurchaseExpenses.tsx
+
+import { useMemo, useState } from 'react';
+import { Tabs, message, Typography } from 'antd';
+
 import { useCompany } from '@/context/CompanyContext';
+
 import type { PurchaseExpense } from './types/purchaseExpense.types';
 import type { PendingAllocation } from './types/cashAllocation.types';
+
 import { usePurchaseExpenses } from './hooks/usePurchaseExpenses';
 import { useCashPending } from './hooks/useCashPending';
 import { useDmcs } from './hooks/useDmcs';
-import {
-  usePurchaseExpenseActions,
-  type ConfirmPaymentTarget,
-} from './hooks/usePurchaseExpenseActions';
+import { usePurchaseExpenseActions } from './hooks/usePurchaseExpenseActions';
+
 import { exportPurchaseExpensesCsv } from './utils/exportCsv';
+import { isExpenseBooked } from './utils/purchaseExpense.utils';
+
 import { PurchaseExpenseToolbar } from './components/PurchaseExpenseToolbar';
 import { PurchaseExpenseFilters } from './components/PurchaseExpenseFilters';
 import { PurchaseExpenseTotalsStrip } from './components/PurchaseExpenseTotalsStrip';
@@ -18,12 +23,77 @@ import { PurchaseExpenseActionLegend } from './components/PurchaseExpenseActionL
 import { PurchaseExpenseCashSummary } from './components/PurchaseExpenseCashSummary';
 import { PurchaseExpenseTable } from './components/PurchaseExpenseTable';
 import { PurchaseExpenseCashAllocationTable } from './components/PurchaseExpenseCashAllocationTable';
+import { PurchaseExpenseCashBookingTable } from './components/PurchaseExpenseCashBookingTable';
 import { PurchaseExpenseDetailsDrawer } from './components/PurchaseExpenseDetailsDrawer';
 import { DmcTab } from './components/DmcTab';
+
+import PurchaseExpenseBookExpenseModal from './components/PurchaseExpenseBookExpenseModal';
 import PurchaseExpenseBookPaymentModal from './components/PurchaseExpenseBookPaymentModal';
-import PurchaseExpensePaymentConfirmationModal from './components/PurchaseExpensePaymentConfirmationModal';
 import PurchaseExpenseCashAllocationModal from './components/PurchaseExpenseCashAllocationModal';
+
+import type { PendingAllocation as PendingAllocationType } from './types/cashAllocation.types';
+
+import type { Dmc } from './types/dmc.types';
+import { DmcDetailsDrawer } from './components/DmcDetailsDrawer';
+import DmcBookExpenseModal from './components/DmcBookExpenseModal';
+import DmcCashAllocationModal from './components/DmcCashAllocationModal';
+import { useDmcActions } from './hooks/useDmcActions';
+
 import './styles/purchase-expense.css';
+
+const { Text } = Typography;
+
+/**
+ * Build a PurchaseExpense-shaped object from a cash pending-allocation row.
+ * Cash expenses leave the main PE list once cash is paid, so this is the
+ * only data available when Book Expense is clicked from Cash Allocation.
+ */
+function pendingAllocationToExpense(
+  row: PendingAllocationType,
+  companyKey: number | null,
+): PurchaseExpense {
+  return {
+    expenseId: row.expenseId,
+    invoiceNumber: row.invoiceNumber ?? null,
+    date: row.invoiceDate ?? null,
+    amount: row.amount ?? null,
+    amountLocal: row.localAmount ?? null,
+    currencyCode: row.currencyCode ?? null,
+    localCurrency: row.localCurrency ?? null,
+    fxRate: row.exchangeRate ?? null,
+    fxRateMissing: row.exchangeRate == null,
+    supportingAccountName: row.payeeName ?? null,
+    paymentMethod: 'CASH',
+    status: row.status ?? 'CASH',
+    expenseBooked: !!row.expenseBooked,
+    expenseVoucherNumber: row.expenseVoucherNumber ?? null,
+    expenseJournalEntryId: null,
+    paymentId: row.paymentId ?? null,
+    paymentStatus: row.isPosted ? 'PAID' : row.status,
+    outstandingAmount: row.isPosted ? 0 : (row.amount ?? 0),
+    outstandingAmountLocal: row.isPosted ? 0 : (row.localAmount ?? 0),
+    companyKey: companyKey,
+    remarks: row.narration ?? null,
+    // remaining fields the type may require — safe defaults
+    accountType: null,
+    active: 1,
+    chequeAmount: null,
+    chequeNumber: null,
+    containerNo: null,
+    invoiceOrVoucherNumber: row.invoiceNumber ?? null,
+    supportingAccountsKey: null,
+    transportMode: null,
+    currencyKey: null,
+    parameterKeys: null,
+    userId: null,
+    bankKey: null,
+    bankName: null,
+    isLocal: true,
+    isReimbursementClaim: false,
+    reimbursementStatus: 'Normal',
+    reimbursableAmount: 0,
+  } as PurchaseExpense;
+}
 
 export default function PurchaseExpenses() {
   const company = useCompany();
@@ -32,42 +102,180 @@ export default function PurchaseExpenses() {
   const [mainTab, setMainTab] = useState<'pe' | 'dmc'>('pe');
   const [activeTab, setActiveTab] = useState<'bank' | 'cash'>('bank');
 
-  // ── Data ────────────────────────────────────────────────────────────────
   const pe = usePurchaseExpenses(companyKey);
   const cash = useCashPending(companyKey, activeTab === 'cash');
   const dmc = useDmcs(companyKey, mainTab === 'dmc');
+
+  const [dmcDetails, setDmcDetails] = useState<Dmc | null>(null);
+  const [dmcBookExpenseRow, setDmcBookExpenseRow] = useState<Dmc | null>(null);
+  const handleDmcBookExpense = (record: Dmc) => {
+    setDmcVoucherMode('expense');
+    setDmcBookExpenseRow(record);
+  };
+
+  const handleDmcCreateReimbursementJV = (record: Dmc) => {
+    setDmcVoucherMode('reimbursement');
+    setDmcBookExpenseRow(record);
+  };
+  const [dmcVoucherMode, setDmcVoucherMode] = useState<'expense' | 'reimbursement'>('expense');
+  const [dmcAllocationRow, setDmcAllocationRow] = useState<Dmc | null>(null);
+
+  const dmcActions = useDmcActions();
   const actions = usePurchaseExpenseActions(pe.refresh);
 
-  // ── Modal / drawer state ────────────────────────────────────────────────
-  const [detailsExpense, setDetailsExpense] = useState<PurchaseExpense | null>(null);
-  const [bookPaymentExpense, setBookPaymentExpense] = useState<PurchaseExpense | null>(null);
-  const [confirmTarget, setConfirmTarget] = useState<ConfirmPaymentTarget | null>(null);
-  const [allocationRow, setAllocationRow] = useState<PendingAllocation | null>(null);
+  const [detailsExpense, setDetailsExpense] =
+    useState<PurchaseExpense | null>(null);
 
-  // ── Handlers ────────────────────────────────────────────────────────────
-  const handleCreate = () => message.info('Create form will be wired in next task');
+  const [bookExpenseRow, setBookExpenseRow] =
+    useState<PurchaseExpense | null>(null);
+
+  const [bookPaymentExpense, setBookPaymentExpense] =
+    useState<PurchaseExpense | null>(null);
+
+  const [allocationRow, setAllocationRow] =
+    useState<PendingAllocation | null>(null);
+
+  // Cash rows that still need to be booked:
+  // Dr Expense / Cr Payee before cash payment + allocation.
+  // Note: once cash is paid these leave pe.filtered; they only appear
+  // in cash.cashPending with expenseBooked === false.
+  const cashNeedingBooking = useMemo(
+    () =>
+      pe.filtered.filter(
+        (e) =>
+          (e.paymentMethod || '').toUpperCase() === 'CASH' &&
+          !isExpenseBooked(e),
+      ),
+    [pe.filtered],
+  );
+
+  const handleCreate = () =>
+    message.info('Create form will be wired in next task');
 
   const handleRefresh = () => {
-    if (mainTab === 'dmc') return dmc.refresh();
-    if (activeTab === 'cash') return cash.refresh();
+    if (mainTab === 'dmc') {
+      return dmc.refresh();
+    }
+
+    if (activeTab === 'cash') {
+      return cash.refresh();
+    }
+
     return pe.refresh();
+  };
+
+  /**
+   * Opens the Book Expense modal.
+   *
+   * Used by:
+   * - Bank / Cheque Purchase Expense table
+   * - Cash expenses awaiting booking (pre-payment)
+   * - Cash Allocation table (via handleBookExpenseFromCashRow)
+   */
+  const handleBookExpense = (record: PurchaseExpense) => {
+    console.log('[Purchase Expenses] Book Expense clicked');
+    console.log('[Purchase Expenses] Selected expense:', record);
+
+    setBookExpenseRow(record);
+  };
+
+  /**
+   * Book Expense from a cash pending-allocation row.
+   *
+   * Cash expenses are removed from the main PE list once a cash payment
+   * exists, so a direct lookup in pe.expenses usually fails. Prefer the
+   * full record when present; otherwise synthesize from the allocation row.
+   */
+  const handleBookExpenseFromCashRow = (row: PendingAllocationType) => {
+    const full = pe.expenses.find((e) => e.expenseId === row.expenseId);
+
+    if (full) {
+      handleBookExpense(full);
+      return;
+    }
+
+    console.log(
+      '[Purchase Expenses] Expense not in main list (cash already paid) — building from allocation row',
+      row,
+    );
+
+    handleBookExpense(pendingAllocationToExpense(row, companyKey));
   };
 
   const handleCreatePayment = (record: PurchaseExpense) => {
     if ((record.paymentMethod || '').toUpperCase() === 'CASH') {
-      message.info('Use the Cash Allocation tab for cash payments');
+      message.info(
+        'Use Cash Allocation after the expense is booked and cash is paid',
+      );
       return;
     }
+
+    if (!isExpenseBooked(record)) {
+      message.warning('Book the expense first');
+      return;
+    }
+
     setBookPaymentExpense(record);
   };
 
-  const handleConfirmPayment = async (record: PurchaseExpense) => {
-    const target = await actions.prepareConfirmPayment(record);
-    if (target) setConfirmTarget(target);
+  /**
+   * View Details for a cash pending-allocation row.
+   *
+   * PendingAllocation is intentionally a slim row, so resolve the
+   * complete PurchaseExpense from the full purchase-expense list when
+   * available; otherwise synthesize so the drawer still opens.
+   */
+  const handleViewCashRow = (row: PendingAllocationType) => {
+    const full = pe.expenses.find((e) => e.expenseId === row.expenseId);
+
+    if (full) {
+      setDetailsExpense(full);
+    } else {
+      setDetailsExpense(pendingAllocationToExpense(row, companyKey));
+    }
+  };
+
+  const handleDownloadCashVoucher = (row: PendingAllocationType) => {
+    if (!row.paymentId) {
+      message.error('Payment not found');
+      return;
+    }
+
+    actions.downloadVoucherByPaymentId(
+      row.paymentId,
+      row.invoiceNumber || row.expenseId,
+    );
+  };
+
+  /**
+   * Close Book Expense modal.
+   */
+  const handleCloseBookExpense = () => {
+    setBookExpenseRow(null);
+  };
+
+  /**
+   * Successful Book Expense operation.
+   *
+   * Refresh both Purchase Expenses and Cash Pending because booking
+   * changes the state of the cash allocation workflow.
+   */
+  const handleBookExpenseSuccess = () => {
+    setBookExpenseRow(null);
+
+    pe.refresh();
+    cash.refresh();
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: '#fff' }}>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100%',
+        background: '#fff',
+      }}
+    >
       <Tabs
         activeKey={mainTab}
         onChange={(key) => setMainTab(key as 'pe' | 'dmc')}
@@ -75,9 +283,15 @@ export default function PurchaseExpenses() {
         items={[
           {
             key: 'pe',
-            label: `Purchase Expenses (${pe.expenses.length})`,
+            label: `Importation Expenses (${pe.expenses.length})`,
             children: (
-              <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  height: '100%',
+                }}
+              >
                 <PurchaseExpenseToolbar
                   total={pe.filtered.length}
                   onRefresh={handleRefresh}
@@ -103,16 +317,23 @@ export default function PurchaseExpenses() {
                 />
 
                 {activeTab === 'bank' && <PurchaseExpenseActionLegend />}
+
                 {activeTab === 'cash' && (
-                  <PurchaseExpenseCashSummary
-                    pendingCount={cash.cashPending.length}
-                    localTotal={cash.localTotal}
-                  />
+                  <>
+                    <PurchaseExpenseActionLegend />
+
+                    <PurchaseExpenseCashSummary
+                      pendingCount={cash.cashPending.length}
+                      localTotal={cash.localTotal}
+                    />
+                  </>
                 )}
 
                 <Tabs
                   activeKey={activeTab}
-                  onChange={(key) => setActiveTab(key as 'bank' | 'cash')}
+                  onChange={(key) =>
+                    setActiveTab(key as 'bank' | 'cash')
+                  }
                   items={[
                     {
                       key: 'bank',
@@ -122,29 +343,61 @@ export default function PurchaseExpenses() {
                           data={pe.filtered}
                           loading={pe.loading}
                           hasFilters={pe.hasActiveFilters}
-                          slipGeneratingId={actions.slipGeneratingId}
                           onResetFilters={pe.resetAll}
                           onCreate={handleCreate}
                           onView={setDetailsExpense}
+                          onBookExpense={handleBookExpense}
                           onCreatePayment={handleCreatePayment}
-                          onGenerateBankSlip={actions.confirmGenerateBankSlip}
-                          onDownloadBankSlip={actions.downloadBankSlip}
-                          onConfirmPayment={handleConfirmPayment}
                           onDownloadVoucher={actions.downloadVoucher}
                         />
                       ),
                     },
+
                     {
                       key: 'cash',
                       label: `Cash Allocation${
-                        cash.cashPending.length ? ` (${cash.cashPending.length})` : ''
+                        cash.cashPending.length
+                          ? ` (${cash.cashPending.length})`
+                          : ''
                       }`,
                       children: (
-                        <PurchaseExpenseCashAllocationTable
-                          data={cash.cashPending}
-                          loading={cash.loading}
-                          onAddEntries={setAllocationRow}
-                        />
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            height: '100%',
+                          }}
+                        >
+                          {cashNeedingBooking.length > 0 && (
+                            <>
+                              <div className="bg-slate-50 border-b border-slate-200 px-5 py-2 text-sm">
+                                <Text type="secondary">
+                                  Cash expenses awaiting booking:{' '}
+                                </Text>
+
+                                <Text strong>
+                                  {cashNeedingBooking.length}
+                                </Text>
+                              </div>
+
+                              <PurchaseExpenseCashBookingTable
+                                data={cashNeedingBooking}
+                                loading={pe.loading}
+                                onBookExpense={handleBookExpense}
+                                onView={setDetailsExpense}
+                              />
+                            </>
+                          )}
+
+                          <PurchaseExpenseCashAllocationTable
+                            data={cash.cashPending}
+                            loading={cash.loading}
+                            onAddEntries={setAllocationRow}
+                            onView={handleViewCashRow}
+                            onDownloadVoucher={handleDownloadCashVoucher}
+                            onBookExpense={handleBookExpenseFromCashRow}
+                          />
+                        </div>
                       ),
                     },
                   ]}
@@ -152,6 +405,7 @@ export default function PurchaseExpenses() {
               </div>
             ),
           },
+
           {
             key: 'dmc',
             label: `DMC (${dmc.dmcs.length})`,
@@ -164,19 +418,33 @@ export default function PurchaseExpenses() {
                 onSearchChange={dmc.setSearch}
                 onRefresh={dmc.refresh}
                 totals={dmc.totals}
+                onView={setDmcDetails}
+                onBookExpense={handleDmcBookExpense}
+                onAddEntries={setDmcAllocationRow}
+                onCreateReimbursementJV={handleDmcCreateReimbursementJV}
+                onDownloadVoucher={dmcActions.downloadVoucher}
               />
             ),
           },
         ]}
       />
 
-      {/* Drawers & modals – outside the tabs so they work from any tab */}
+      {/* Purchase Expense Details */}
       <PurchaseExpenseDetailsDrawer
         open={!!detailsExpense}
         expense={detailsExpense}
         onClose={() => setDetailsExpense(null)}
       />
 
+      {/* Book Expense */}
+      <PurchaseExpenseBookExpenseModal
+        open={!!bookExpenseRow}
+        expense={bookExpenseRow}
+        onClose={handleCloseBookExpense}
+        onSuccess={handleBookExpenseSuccess}
+      />
+
+      {/* Book Payment */}
       <PurchaseExpenseBookPaymentModal
         open={!!bookPaymentExpense}
         expense={bookPaymentExpense}
@@ -184,20 +452,42 @@ export default function PurchaseExpenses() {
         onSuccess={pe.refresh}
       />
 
-      <PurchaseExpensePaymentConfirmationModal
-        open={!!confirmTarget}
-        paymentId={confirmTarget?.paymentId ?? null}
-        invoiceNo={confirmTarget?.invoiceNumber ?? undefined}
-        onClose={() => setConfirmTarget(null)}
-        onSuccess={pe.refresh}
-      />
-
+      {/* Cash Allocation / Add Entries */}
       <PurchaseExpenseCashAllocationModal
         open={!!allocationRow}
         row={allocationRow}
-        fiscalPeriodId={Number(localStorage.getItem('current_fiscal_period_id')) || null}
+        fiscalPeriodId={
+          Number(localStorage.getItem('current_fiscal_period_id')) || null
+        }
         onClose={() => setAllocationRow(null)}
         onSuccess={cash.refresh}
+      />
+
+      {/* DMC Cash Allocation */}
+      <DmcCashAllocationModal
+        open={!!dmcAllocationRow}
+        dmc={dmcAllocationRow}
+        fiscalPeriodId={
+          Number(localStorage.getItem('current_fiscal_period_id')) || null
+        }
+        onClose={() => setDmcAllocationRow(null)}
+        onSuccess={dmc.refresh}
+      />
+
+      {/* DMC Details */}
+      <DmcDetailsDrawer
+        open={!!dmcDetails}
+        dmc={dmcDetails}
+        onClose={() => setDmcDetails(null)}
+      />
+
+      {/* DMC Book Expense */}
+      <DmcBookExpenseModal
+        open={!!dmcBookExpenseRow}
+        dmc={dmcBookExpenseRow}
+        mode={dmcVoucherMode}
+        onClose={() => setDmcBookExpenseRow(null)}
+        onSuccess={dmc.refresh}
       />
     </div>
   );

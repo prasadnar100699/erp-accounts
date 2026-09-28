@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
   Form,
@@ -25,6 +25,9 @@ import {
 import dayjs from 'dayjs';
 import api from '@/lib/api';
 import type { PurchaseExpense } from '../types/purchaseExpense.types';
+import CreateCoaAccountModal, {
+  type CreatedCoaAccount,
+} from '@/components/coa/CreateCoaAccountModal';
 
 const { Title, Text } = Typography;
 
@@ -91,6 +94,10 @@ export default function PurchaseExpenseBookPaymentModal({
   ]);
   const inputRefs = useRef<any[]>([]);
 
+  // Create COA
+  const [coaOpen, setCoaOpen] = useState(false);
+  const [coaLineKey, setCoaLineKey] = useState<string | null>(null);
+
   const expected = Number(
     expense?.outstandingAmountLocal ??
       expense?.amountLocal ??
@@ -112,6 +119,41 @@ export default function PurchaseExpenseBookPaymentModal({
   const isBalanced =
     Math.abs(difference) < 0.01 && Math.abs(totalDebit - expected) < 0.01;
 
+  const loadAccounts = useCallback(async () => {
+    setAccountsLoading(true);
+    setAccountsError(null);
+    try {
+      const fiscalPeriodId = Number(
+        localStorage.getItem('current_fiscal_period_id'),
+      );
+      const res = await api.get('/general-ledger/coa/flat', {
+        params: {
+          is_active: true,
+          fiscal_period_id: fiscalPeriodId || undefined,
+        },
+      });
+      const raw = Array.isArray(res.data) ? res.data : res.data?.data ?? [];
+      setAccounts(
+        raw
+          .filter(
+            (a: AccountOption) => a.allow_posting !== false && !a.is_group,
+          )
+          .map((a: any) => ({
+            ...a,
+            id: String(a.id),
+            balance: Number(a.balance || 0),
+            currency: a.currency || localCurrency,
+          })),
+      );
+    } catch {
+      setAccounts([]);
+      setAccountsError('Failed to load accounts');
+      message.error('Failed to load posting ledgers');
+    } finally {
+      setAccountsLoading(false);
+    }
+  }, [localCurrency]);
+
   // Init when modal opens
   useEffect(() => {
     if (!open || !expense) return;
@@ -128,52 +170,14 @@ export default function PurchaseExpenseBookPaymentModal({
       }${expense.supportingAccountName ? ` / ${expense.supportingAccountName}` : ''}`,
     });
 
-    setLines([
-      emptyLine('1', 'Dr', amt),
-      emptyLine('2', 'Cr', amt),
-    ]);
+    setLines([emptyLine('1', 'Dr', amt), emptyLine('2', 'Cr', amt)]);
   }, [open, expense]);
 
   // Load COA
   useEffect(() => {
     if (!open) return;
-    const load = async () => {
-      setAccountsLoading(true);
-      setAccountsError(null);
-      try {
-        const fiscalPeriodId = Number(
-          localStorage.getItem('current_fiscal_period_id'),
-        );
-        const res = await api.get('/general-ledger/coa/flat', {
-          params: {
-            is_active: true,
-            fiscal_period_id: fiscalPeriodId || undefined,
-          },
-        });
-        const raw = Array.isArray(res.data) ? res.data : res.data?.data ?? [];
-        setAccounts(
-          raw
-            .filter(
-              (a: AccountOption) =>
-                a.allow_posting !== false && !a.is_group,
-            )
-            .map((a: any) => ({
-              ...a,
-              id: String(a.id),
-              balance: Number(a.balance || 0),
-              currency: a.currency || localCurrency,
-            })),
-        );
-      } catch {
-        setAccounts([]);
-        setAccountsError('Failed to load accounts');
-        message.error('Failed to load posting ledgers');
-      } finally {
-        setAccountsLoading(false);
-      }
-    };
-    load();
-  }, [open, localCurrency]);
+    loadAccounts();
+  }, [open, loadAccounts]);
 
   const updateLine = (key: string, patch: Partial<JournalLine>) => {
     setLines((prev) =>
@@ -201,6 +205,23 @@ export default function PurchaseExpenseBookPaymentModal({
       accountName: acc?.name || '',
       accountCode: acc?.code || '',
     });
+  };
+
+  const openCreateCoa = (lineKey: string) => {
+    setCoaLineKey(lineKey);
+    setCoaOpen(true);
+  };
+
+  const handleCoaCreated = async (account: CreatedCoaAccount) => {
+    await loadAccounts();
+    if (coaLineKey) {
+      updateLine(coaLineKey, {
+        accountId: String(account.id),
+        accountName: account.name,
+        accountCode: account.code,
+      });
+    }
+    setCoaLineKey(null);
   };
 
   const handleSave = async () => {
@@ -235,24 +256,37 @@ export default function PurchaseExpenseBookPaymentModal({
     setLoading(true);
 
     try {
-      // 1) Create PE payment (non-cash) – pick first Cr line as bank/cash ledger
       const creditLine = lines.find((l) => l.drCr === 'Cr') || lines[1];
+      const userId =
+        Number(JSON.parse(localStorage.getItem('user') || '{}').id) || 1;
+
+      const paymentMode = (expense.paymentMethod || 'BANK')
+        .toUpperCase()
+        .includes('CHEQUE')
+        ? 'CHEQUE'
+        : 'BANK_TRANSFER';
+
       const paymentPayload = {
         expense_id: Number(expense.expenseId),
-        payment_mode:
-          (expense.paymentMethod || 'BANK').toUpperCase().includes('CHEQUE')
-            ? 'CHEQUE'
-            : 'BANK_TRANSFER',
+        payment_mode: paymentMode,
         ledger_account_id: Number(creditLine.accountId),
         reference_no: values.reference || undefined,
         narration: values.narration,
         fiscal_period_id: fiscalPeriodId,
-        created_by: JSON.parse(localStorage.getItem('user') || '{}').id || 1,
+        created_by: userId,
+        lines: lines.map((l) => ({
+          account_id: Number(l.accountId),
+          debit: l.drCr === 'Dr' ? Number(l.amount) : 0,
+          credit: l.drCr === 'Cr' ? Number(l.amount) : 0,
+          line_narration: l.narration || values.narration || '',
+        })),
       };
 
-      const payRes = await api.post('/purchase-expense-payments', paymentPayload);
-      const paymentId =
-        payRes.data?.payment_id ?? payRes.data?.id ?? null;
+      const payRes = await api.post(
+        '/purchase-expense-payments',
+        paymentPayload,
+      );
+      const paymentId = payRes.data?.payment_id ?? payRes.data?.id ?? null;
 
       if (payRes.data?.success === false && payRes.data?.already_exists) {
         message.warning(
@@ -263,21 +297,10 @@ export default function PurchaseExpenseBookPaymentModal({
         return;
       }
 
-      // 2) If backend did not auto-post (international path), post journal lines
-      //    via allocate-style endpoint only when needed. For local non-cash,
-      //    createPayment already posts. Skip if already posted.
-      if (paymentId && expense.isLocal === false) {
-        // International: payment created, slip later – no allocate
-        message.success(
-          'International payment created. Generate bank slip from the list when ready.',
-        );
-      } else if (paymentId) {
-        // Optional: if you later expose allocate for non-cash, call it here.
-        // For now local PE payment is posted inside createPayment.
-        message.success('Purchase expense payment booked successfully');
-      } else {
-        message.success('Payment processed');
-      }
+      message.success(
+        payRes.data?.message ||
+          'Purchase expense payment booked and posted successfully',
+      );
 
       onSuccess?.();
       onClose();
@@ -323,48 +346,59 @@ export default function PurchaseExpenseBookPaymentModal({
     },
     {
       title: 'Particulars',
-      width: 360,
+      width: 380,
       render: (_: any, record: JournalLine) => (
-        <Select
-          showSearch
-          value={record.accountId || undefined}
-          placeholder="Select account"
-          optionFilterProp="label"
-          style={{ width: '100%' }}
-          onChange={(v) => handleAccountSelect(record.key, v)}
-          options={accounts.map((a) => ({
-            value: a.id,
-            label: `${a.code ? `${a.code} - ` : ''}${a.name}`,
-          }))}
-          optionRender={(option) => {
-            const a = accounts.find((x) => x.id === option.value);
-            if (!a) return option.label;
-            return (
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  width: '100%',
-                  gap: 12,
-                }}
-              >
-                <span>
-                  {a.code ? `${a.code} - ` : ''}
-                  {a.name}
-                </span>
-                <span
+        <Space.Compact style={{ width: '100%' }}>
+          <Select
+            showSearch
+            value={record.accountId || undefined}
+            placeholder="Select account"
+            optionFilterProp="label"
+            style={{ width: 'calc(100% - 36px)' }}
+            onChange={(v) => handleAccountSelect(record.key, v)}
+            options={accounts.map((a) => ({
+              value: a.id,
+              label: `${a.code ? `${a.code} - ` : ''}${a.name}`,
+            }))}
+            optionRender={(option) => {
+              const a = accounts.find((x) => x.id === option.value);
+              if (!a) return option.label;
+              return (
+                <div
                   style={{
-                    color: (a.balance || 0) < 0 ? '#ff4d4f' : '#52c41a',
-                    fontWeight: 600,
-                    whiteSpace: 'nowrap',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    width: '100%',
+                    gap: 12,
                   }}
                 >
-                  {formatBalance(a.balance || 0, a.currency || localCurrency)}
-                </span>
-              </div>
-            );
-          }}
-        />
+                  <span>
+                    {a.code ? `${a.code} - ` : ''}
+                    {a.name}
+                  </span>
+                  <span
+                    style={{
+                      color: (a.balance || 0) < 0 ? '#ff4d4f' : '#52c41a',
+                      fontWeight: 600,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {formatBalance(
+                      a.balance || 0,
+                      a.currency || localCurrency,
+                    )}
+                  </span>
+                </div>
+              );
+            }}
+          />
+          <Tooltip title="Create COA account">
+            <Button
+              icon={<PlusOutlined />}
+              onClick={() => openCreateCoa(record.key)}
+            />
+          </Tooltip>
+        </Space.Compact>
       ),
     },
     {
@@ -404,18 +438,6 @@ export default function PurchaseExpenseBookPaymentModal({
       ),
     },
     {
-      title: 'Narration',
-      render: (_: any, record: JournalLine) => (
-        <Input
-          value={record.narration}
-          onChange={(e) =>
-            updateLine(record.key, { narration: e.target.value })
-          }
-          placeholder="Line narration"
-        />
-      ),
-    },
-    {
       title: '',
       width: 48,
       render: (_: any, record: JournalLine) =>
@@ -433,168 +455,191 @@ export default function PurchaseExpenseBookPaymentModal({
   if (!expense) return null;
 
   return (
-    <Modal
-      title={
-        <Space>
-          <CalendarOutlined />
-          <span>
-            Book Payment – {expense.invoiceNumber || `PE-${expense.expenseId}`}
-          </span>
-        </Space>
-      }
-      open={open}
-      onCancel={onClose}
-      width={1100}
-      maskClosable={false}
-      destroyOnClose
-      footer={[
-        <Button key="cancel" onClick={onClose}>
-          Cancel
-        </Button>,
-        <Button
-          key="save"
-          type="primary"
-          icon={<SaveOutlined />}
-          loading={loading}
-          disabled={!canSave}
-          onClick={handleSave}
-        >
-          Save Voucher
-        </Button>,
-      ]}
-    >
-      <Spin spinning={accountsLoading || loading}>
-        {accountsError && (
-          <Alert
-            type="error"
-            showIcon
-            message={accountsError}
-            style={{ marginBottom: 12 }}
-          />
-        )}
-
-        <div style={{ marginBottom: 12 }}>
-          <Text type="secondary">Payee: </Text>
-          <Text strong>{expense.supportingAccountName || '—'}</Text>
-          <Text type="secondary" style={{ marginLeft: 16 }}>
-            Expected:{' '}
-          </Text>
-          <Text strong>
-            {localCurrency}{' '}
-            {expected.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-          </Text>
-        </div>
-
-        <Form form={form} layout="vertical">
-          <Row gutter={16}>
-            <Col span={6}>
-              <Form.Item
-                label="Date"
-                name="date"
-                rules={[{ required: true, message: 'Date is required' }]}
-              >
-                <Input type="date" />
-              </Form.Item>
-            </Col>
-            <Col span={6}>
-              <Form.Item label="Voucher No." name="voucherNo">
-                <Input readOnly placeholder="Auto" />
-              </Form.Item>
-            </Col>
-            <Col span={6}>
-              <Form.Item label="Voucher Type">
-                <Input
-                  value="PE Payment"
-                  readOnly
-                  style={{ background: '#fafafa', fontWeight: 500 }}
-                />
-              </Form.Item>
-            </Col>
-            <Col span={6}>
-              <Form.Item label="Reference" name="reference">
-                <Input placeholder="Invoice / Cheque No" />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Form.Item
-            label="Narration"
-            name="narration"
-            rules={[{ required: true, message: 'Narration is required' }]}
-          >
-            <Input.TextArea rows={2} />
-          </Form.Item>
-        </Form>
-
-        {!isBalanced && totalDebit > 0 && (
-          <Alert
-            type="error"
-            showIcon
-            style={{ marginBottom: 12 }}
-            message="Out of balance"
-            description={
-              <div>
-                Debit: {totalDebit.toFixed(2)} · Credit: {totalCredit.toFixed(2)} ·
-                Diff: {Math.abs(difference).toFixed(2)}
-                <br />
-                Expected total: {expected.toFixed(2)} {localCurrency}
-              </div>
-            }
-          />
-        )}
-
-        <Title level={5} style={{ margin: '8px 0 12px' }}>
-          Journal Lines
-        </Title>
-
-        <Table
-          columns={columns}
-          dataSource={lines}
-          pagination={false}
-          size="middle"
-          rowKey="key"
-          scroll={{ x: true, y: 320 }}
-        />
-
-        <div
-          style={{
-            marginTop: 16,
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          }}
-        >
-          <Button type="dashed" icon={<PlusOutlined />} onClick={addLine}>
-            Add Line
-          </Button>
-          <Space size="large">
-            <div>
-              <Text type="secondary">Debit</Text>
-              <div style={{ fontSize: 18, color: '#52c41a', fontWeight: 600 }}>
-                {totalDebit.toFixed(2)}
-              </div>
-            </div>
-            <div>
-              <Text type="secondary">Credit</Text>
-              <div style={{ fontSize: 18, color: '#f5222d', fontWeight: 600 }}>
-                {totalCredit.toFixed(2)}
-              </div>
-            </div>
-            <div>
-              <Text type="secondary">Difference</Text>
-              <div
-                style={{
-                  fontSize: 18,
-                  fontWeight: 600,
-                  color: Math.abs(difference) < 0.01 ? '#52c41a' : '#ff4d4f',
-                }}
-              >
-                {difference.toFixed(2)}
-              </div>
-            </div>
+    <>
+      <Modal
+        title={
+          <Space>
+            <CalendarOutlined />
+            <span>
+              Book Payment –{' '}
+              {expense.invoiceNumber || `PE-${expense.expenseId}`}
+            </span>
           </Space>
-        </div>
-      </Spin>
-    </Modal>
+        }
+        open={open}
+        onCancel={onClose}
+        width={1100}
+        maskClosable={false}
+        destroyOnClose
+        footer={[
+          <Button key="cancel" onClick={onClose}>
+            Cancel
+          </Button>,
+          <Button
+            key="save"
+            type="primary"
+            icon={<SaveOutlined />}
+            loading={loading}
+            disabled={!canSave}
+            onClick={handleSave}
+          >
+            Save Voucher
+          </Button>,
+        ]}
+      >
+        <Spin spinning={accountsLoading || loading}>
+          {accountsError && (
+            <Alert
+              type="error"
+              showIcon
+              message={accountsError}
+              style={{ marginBottom: 12 }}
+            />
+          )}
+
+          <div style={{ marginBottom: 12 }}>
+            <Text type="secondary">Payee: </Text>
+            <Text strong>{expense.supportingAccountName || '—'}</Text>
+            <Text type="secondary" style={{ marginLeft: 16 }}>
+              Expected:{' '}
+            </Text>
+            <Text strong>
+              {localCurrency}{' '}
+              {expected.toLocaleString(undefined, {
+                minimumFractionDigits: 2,
+              })}
+            </Text>
+          </div>
+
+          <Form form={form} layout="vertical">
+            <Row gutter={16}>
+              <Col span={6}>
+                <Form.Item
+                  label="Date"
+                  name="date"
+                  rules={[{ required: true, message: 'Date is required' }]}
+                >
+                  <Input type="date" />
+                </Form.Item>
+              </Col>
+              <Col span={6}>
+                <Form.Item label="Voucher No." name="voucherNo">
+                  <Input readOnly placeholder="Auto" />
+                </Form.Item>
+              </Col>
+              <Col span={6}>
+                <Form.Item label="Voucher Type">
+                  <Input
+                    value="PE Payment"
+                    readOnly
+                    style={{ background: '#fafafa', fontWeight: 500 }}
+                  />
+                </Form.Item>
+              </Col>
+              <Col span={6}>
+                <Form.Item label="Reference" name="reference">
+                  <Input placeholder="Invoice / Cheque No" />
+                </Form.Item>
+              </Col>
+            </Row>
+
+            <Form.Item
+              label="Narration"
+              name="narration"
+              rules={[{ required: true, message: 'Narration is required' }]}
+            >
+              <Input.TextArea rows={2} />
+            </Form.Item>
+          </Form>
+
+          {!isBalanced && totalDebit > 0 && (
+            <Alert
+              type="error"
+              showIcon
+              style={{ marginBottom: 12 }}
+              message="Out of balance"
+              description={
+                <div>
+                  Debit: {totalDebit.toFixed(2)} · Credit:{' '}
+                  {totalCredit.toFixed(2)} · Diff:{' '}
+                  {Math.abs(difference).toFixed(2)}
+                  <br />
+                  Expected total: {expected.toFixed(2)} {localCurrency}
+                </div>
+              }
+            />
+          )}
+
+          <Title level={5} style={{ margin: '8px 0 12px' }}>
+            Journal Lines
+          </Title>
+
+          <Table
+            columns={columns}
+            dataSource={lines}
+            pagination={false}
+            size="middle"
+            rowKey="key"
+            scroll={{ x: true, y: 320 }}
+          />
+
+          <div
+            style={{
+              marginTop: 16,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            }}
+          >
+            <Button type="dashed" icon={<PlusOutlined />} onClick={addLine}>
+              Add Line
+            </Button>
+            <Space size="large">
+              <div>
+                <Text type="secondary">Debit</Text>
+                <div
+                  style={{ fontSize: 18, color: '#52c41a', fontWeight: 600 }}
+                >
+                  {totalDebit.toFixed(2)}
+                </div>
+              </div>
+              <div>
+                <Text type="secondary">Credit</Text>
+                <div
+                  style={{ fontSize: 18, color: '#f5222d', fontWeight: 600 }}
+                >
+                  {totalCredit.toFixed(2)}
+                </div>
+              </div>
+              <div>
+                <Text type="secondary">Difference</Text>
+                <div
+                  style={{
+                    fontSize: 18,
+                    fontWeight: 600,
+                    color:
+                      Math.abs(difference) < 0.01 ? '#52c41a' : '#ff4d4f',
+                  }}
+                >
+                  {difference.toFixed(2)}
+                </div>
+              </div>
+            </Space>
+          </div>
+        </Spin>
+      </Modal>
+
+      <CreateCoaAccountModal
+        open={coaOpen}
+        onClose={() => {
+          setCoaOpen(false);
+          setCoaLineKey(null);
+        }}
+        onSuccess={handleCoaCreated}
+        defaultAccountType="EXPENSE"
+        forceLedger
+        title="Create posting account"
+      />
+    </>
   );
 }

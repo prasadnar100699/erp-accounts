@@ -1,6 +1,18 @@
-// src/modules/accounting/payables/controllers/dmc.controller.ts
-import { Controller, Get, Param, ParseIntPipe, Query, Req } from '@nestjs/common';
+// dmc.controller.ts
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Param,
+  ParseIntPipe,
+  Query,
+  Req,
+  Header,
+} from '@nestjs/common';
 import { DmcService } from '../services/dmc.service';
+import { BookDmcExpenseDto } from '../dto/dmc/book-dmc-expense.dto';
+import { AllocateDmcCashDto } from '../dto/dmc/allocate-dmc-cash.dto';
 
 @Controller('dmcs')
 export class DmcController {
@@ -14,6 +26,28 @@ export class DmcController {
         ? Number(req.user.company_key)
         : undefined;
     return this.service.getList(key);
+  }
+
+  // Static paths BEFORE :dmcId
+  @Post('book-expense')
+  async bookExpense(@Body() dto: BookDmcExpenseDto, @Req() req: any) {
+    return this.service.bookExpense(dto, req.user?.id ?? 1);
+  }
+
+  @Post('allocate-cash')
+  async allocateCash(@Body() dto: AllocateDmcCashDto, @Req() req: any) {
+    return this.service.allocateCash(dto, req.user?.id ?? 1);
+  }
+
+  @Get(':dmcId/payment-check')
+  async paymentCheck(@Param('dmcId', ParseIntPipe) dmcId: number) {
+    return this.service.checkPaymentExists(dmcId);
+  }
+
+  @Get(':dmcId/voucher/pdf')
+  @Header('Content-Type', 'application/pdf')
+  async voucherPdf(@Param('dmcId', ParseIntPipe) dmcId: number) {
+    return this.service.generateVoucherPdf(dmcId);
   }
 
   @Get(':dmcId')

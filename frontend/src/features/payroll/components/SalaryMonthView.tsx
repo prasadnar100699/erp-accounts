@@ -344,8 +344,6 @@ const SalaryMonthView: React.FC<Props> = ({ period, onBack }) => {
           onChange={(v) => setMode(v)}
           options={[
             { value: 'ONLINE', label: 'Online / Bank' },
-            { value: 'CASH', label: 'Cash' },
-            { value: 'SPLIT', label: 'Split (Bank + Cash)' },
           ]}
         />
         <Select

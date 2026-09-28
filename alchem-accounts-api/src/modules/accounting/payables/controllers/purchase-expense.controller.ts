@@ -2,6 +2,7 @@
 import { Controller, Get, Param, ParseIntPipe, Query, Req } from '@nestjs/common';
 import { PurchaseExpenseService } from '../services/purchase-expense.service';
 
+
 @Controller('purchase-expenses')
 export class PurchaseExpenseController {
   constructor(private readonly service: PurchaseExpenseService) {}
@@ -15,7 +16,7 @@ export class PurchaseExpenseController {
         : undefined;
     return this.service.getList(key);
   }
-
+  
   @Get('cash')
   async getCashList(@Req() req: any, @Query('company_key') companyKey?: string) {
     const key = companyKey

@@ -27,7 +27,7 @@ const SALARY_COLUMNS = `
   -- final payable
   s.net_salary, s.rounded_salary,
 
-  -- payment
+  -- payment (cash_payment kept for HRMS amount resolution only)
   s.payment_mode, s.bank_transfer, s.cash_payment,
   s.bcb_amount, s.bancob_amount, s.ibb_amount,
 
@@ -109,7 +109,6 @@ export class SalarySyncRepository {
     return this.accountsDs.getRepository(PayrollTransaction);
   }
 
-  // Inside getSyncState – add bank-specific fields (after cash fields)
   private async getSyncState(salaryId: number): Promise<Record<string, any>> {
     const tx = await this.payrollTx().findOne({ where: { salary_id: salaryId } });
 
@@ -120,19 +119,23 @@ export class SalarySyncRepository {
         payment_status: null,
         payment_journal_entry_id: null,
         payroll_status: 'PENDING',
-        cash_paid: false,
         bank_paid: false,
-        cash_payment_status: null,
         bank_payment_status: null,
+        cash_paid: false,
+        cash_payment_status: null,
       };
     }
 
-    const cashPaid = !!tx.cash_journal_entry_id;
     const bankPaid = !!tx.bank_journal_entry_id;
-    const fullyPaid = tx.status === 'PAID';
+    const cashPaid = !!(tx as any).cash_journal_entry_id;
+    const hasCash = Number(tx.cash_amount || 0) > 0;
+    const hasBank = Number(tx.bank_amount || 0) > 0;
 
-    const cashPaymentStatus = cashPaid ? 'PAID' : fullyPaid ? 'PAID' : null;
-    const bankPaymentStatus = bankPaid ? 'PAID' : fullyPaid ? 'PAID' : null;
+    // Fully paid when every required leg is done
+    const fullyPaid =
+      tx.status === 'PAID' ||
+      (bankPaid && (!hasCash || cashPaid)) ||
+      (cashPaid && (!hasBank || bankPaid));
 
     return {
       accounting_posted: !!tx.accrual_journal_entry_id,
@@ -140,30 +143,19 @@ export class SalarySyncRepository {
         ? Number(tx.accrual_journal_entry_id)
         : null,
 
-      payment_status: fullyPaid
-        ? 'PAID'
-        : cashPaid || bankPaid
-          ? 'PARTIAL'
-          : null,
-
-      cash_payment_status: cashPaymentStatus,
-      bank_payment_status: bankPaymentStatus,
+      payment_status: fullyPaid ? 'PAID' : bankPaid || cashPaid ? 'PARTIAL' : null,
+      bank_payment_status: bankPaid ? 'PAID' : null,
+      cash_payment_status: cashPaid ? 'PAID' : null,
 
       payment_journal_entry_id: bankPaid
         ? Number(tx.bank_journal_entry_id)
         : cashPaid
-          ? Number(tx.cash_journal_entry_id)
+          ? Number((tx as any).cash_journal_entry_id)
           : null,
 
       payroll_status: tx.status,
-      cash_paid: cashPaid,
       bank_paid: bankPaid,
-
-      cash_voucher_no: tx.cash_voucher_no ?? null,
-      cash_paid_at: tx.cash_paid_at ?? null,
-      cash_journal_entry_id: tx.cash_journal_entry_id
-        ? Number(tx.cash_journal_entry_id)
-        : null,
+      cash_paid: cashPaid,
 
       bank_voucher_no: tx.bank_voucher_no ?? null,
       bank_paid_at: tx.bank_paid_at ?? null,
@@ -171,6 +163,13 @@ export class SalarySyncRepository {
         ? Number(tx.bank_journal_entry_id)
         : null,
       bank_paid_by: tx.bank_paid_by ?? null,
+
+      cash_voucher_no: (tx as any).cash_voucher_no ?? null,
+      cash_paid_at: (tx as any).cash_paid_at ?? null,
+      cash_journal_entry_id: (tx as any).cash_journal_entry_id
+        ? Number((tx as any).cash_journal_entry_id)
+        : null,
+      cash_paid_by: (tx as any).cash_paid_by ?? null,
     };
   }
 
@@ -181,7 +180,9 @@ export class SalarySyncRepository {
     accruedBy?: string,
   ): Promise<void> {
     const repo = this.payrollTx();
-    const existing = await repo.findOne({ where: { salary_id: salaryRow.salary_id } });
+    const existing = await repo.findOne({
+      where: { salary_id: salaryRow.salary_id },
+    });
 
     const data: Partial<PayrollTransaction> = {
       salary_id: Number(salaryRow.salary_id),
@@ -193,18 +194,8 @@ export class SalarySyncRepository {
       salary_year: Number(salaryRow.salary_year),
       gross_amount: Number(salaryRow.gross_salary || 0),
       net_amount: Number(salaryRow.rounded_salary ?? salaryRow.net_salary ?? 0),
-      bank_amount: (() => {
-        const bank = Number(salaryRow.bank_transfer || 0);
-        if (bank > 0) return bank;
-        const cash = Number(salaryRow.cash_payment || 0);
-        if (cash > 0) return 0;
-        const mode = String(salaryRow.payment_mode || '').toUpperCase();
-        const payable = Number(salaryRow.rounded_salary ?? salaryRow.net_salary ?? 0);
-        if (payable > 0 && (mode === 'ONLINE' || mode === 'BANK' || mode === '')) {
-          return payable;
-        }
-        return 0;
-      })(),
+      bank_amount: this.resolveBankAmountFromRow(salaryRow),
+      // keep cash_amount from HRMS for historical/audit only (no cash pay flow)
       cash_amount: Number(salaryRow.cash_payment || 0),
       employer_ss_amount: Number(salaryRow.employer_social_security || 0),
       employee_ss_amount: Number(salaryRow.employee_social_security || 0),
@@ -226,7 +217,6 @@ export class SalarySyncRepository {
       await repo.save(repo.create(data));
     }
 
-    // >>> ALSO update HRMS salary table
     await this.hrmsDs.query(
       `UPDATE \`${this.hrmsDb}\`.salary
       SET accounting_posted = 1,
@@ -238,65 +228,34 @@ export class SalarySyncRepository {
     );
   }
 
-  async markCashPaymentPosted(
-    salaryId: number,
-    journalEntryId: number,
-    opts: {
-      voucherNo?: string;
-      cashierName?: string;
-      cashAccountId?: number;
-    } = {},
-  ): Promise<void> {
-    const repo = this.payrollTx();
-    const tx = await repo.findOne({ where: { salary_id: salaryId } });
-    if (!tx) {
-      throw new Error(
-        `payroll_transactions missing for salary_id=${salaryId} — accrue first`,
-      );
-    }
-
-    const bankDone = !!tx.bank_journal_entry_id;
-    const hasBank = Number(tx.bank_amount) > 0;
-    const status = hasBank && !bankDone ? 'PARTIALLY_PAID' : 'PAID';
-
-    await repo.update(
-      { id: tx.id },
-      {
-        cash_journal_entry_id: journalEntryId,
-        cash_voucher_no: opts.voucherNo ?? null,
-        cash_paid_at: new Date(),
-        cash_paid_by: opts.cashierName ?? null,
-        cash_account_id: opts.cashAccountId ?? null,
-        status,
-      },
-    );
-
-    // >>> ALSO update HRMS salary table
-    const paymentStatus = status === 'PAID' ? 'PAID' : 'PARTIAL';
-    await this.hrmsDs.query(
-      `UPDATE \`${this.hrmsDb}\`.salary
-      SET payment_journal_entry_id = ?,
-          payment_status = ?,
-          update_date = CURDATE()
-      WHERE salary_id = ?`,
-      [journalEntryId, paymentStatus, salaryId],
-    );
-  }
-
   async markBankPaymentPosted(
     salaryId: number,
     journalEntryId: number,
     opts: { voucherNo?: string; paidBy?: string } = {},
   ): Promise<void> {
+    const id = Number(salaryId);
     const repo = this.payrollTx();
-    const tx = await repo.findOne({ where: { salary_id: salaryId } });
+    const tx = await repo.findOne({ where: { salary_id: id } });
+
     if (!tx) {
-      throw new Error(`payroll_transactions missing for salary_id=${salaryId}`);
+      await this.hrmsDs.query(
+        `UPDATE \`${this.hrmsDb}\`.salary
+        SET payment_journal_entry_id = ?,
+            payment_status = 'PAID',
+            update_date = CURDATE()
+        WHERE salary_id = ?`,
+        [journalEntryId, id],
+      );
+      throw new Error(
+        `payroll_transactions missing for salary_id=${id} — HRMS payment_status set, but accounts row missing`,
+      );
     }
 
-    const cashDone = !!tx.cash_journal_entry_id;
-    const hasCash = Number(tx.cash_amount) > 0;
-    const status = hasCash && !cashDone ? 'PARTIALLY_PAID' : 'PAID';
+    // If employee still has an unpaid cash leg → PARTIAL; otherwise fully PAID
+    const cashAlreadyPaid = !!(tx as any).cash_journal_entry_id;
+    const hasCash = Number(tx.cash_amount || 0) > 0;
+    const status = !hasCash || cashAlreadyPaid ? 'PAID' : 'PARTIAL';
+    const hrmsPaymentStatus = status;
 
     await repo.update(
       { id: tx.id },
@@ -309,16 +268,24 @@ export class SalarySyncRepository {
       },
     );
 
-    // >>> ALSO update HRMS salary table
-    const paymentStatus = status === 'PAID' ? 'PAID' : 'PARTIAL';
-    await this.hrmsDs.query(
+    const updateResult = await this.hrmsDs.query(
       `UPDATE \`${this.hrmsDb}\`.salary
       SET payment_journal_entry_id = ?,
           payment_status = ?,
           update_date = CURDATE()
       WHERE salary_id = ?`,
-      [journalEntryId, paymentStatus, salaryId],
+      [journalEntryId, hrmsPaymentStatus, id],
     );
+
+    const affected =
+      Array.isArray(updateResult) && updateResult[1] != null
+        ? Number(updateResult[1])
+        : (updateResult as any)?.affectedRows;
+    if (affected === 0) {
+      this.logger.warn(
+        `markBankPaymentPosted: HRMS salary row not found for salary_id=${id}`,
+      );
+    }
   }
 
   /** Periods that still have unposted salaries */
@@ -344,7 +311,12 @@ export class SalarySyncRepository {
 
     const periods: any[] = [];
     for (const row of rows) {
-      const salaries = await this.getPendingByPeriod(row.salary_month, row.salary_year, false, companyKey);
+      const salaries = await this.getPendingByPeriod(
+        row.salary_month,
+        row.salary_year,
+        false,
+        companyKey,
+      );
       if (salaries.length === 0) continue;
 
       const payable = (r: any) => Number(r.rounded_salary || r.net_salary || 0);
@@ -355,8 +327,14 @@ export class SalarySyncRepository {
         pending_count: salaries.length,
         total_gross: salaries.reduce((s, r) => s + Number(r.gross_salary || 0), 0),
         total_net: salaries.reduce((s, r) => s + payable(r), 0),
-        total_employer_ss: salaries.reduce((s, r) => s + Number(r.employer_social_security || 0), 0),
-        total_employee_ss: salaries.reduce((s, r) => s + Number(r.employee_social_security || 0), 0),
+        total_employer_ss: salaries.reduce(
+          (s, r) => s + Number(r.employer_social_security || 0),
+          0,
+        ),
+        total_employee_ss: salaries.reduce(
+          (s, r) => s + Number(r.employee_social_security || 0),
+          0,
+        ),
         total_tax: salaries.reduce((s, r) => s + Number(r.ipr_tax || 0), 0),
         total_loan: salaries.reduce((s, r) => s + Number(r.loan_recovery || 0), 0),
         total_pension: salaries.reduce((s, r) => s + Number(r.pension || 0), 0),
@@ -398,22 +376,14 @@ export class SalarySyncRepository {
       sql += ` AND (s.employee_name LIKE ? OR s.employee_code LIKE ?)`;
       params.push(`%${search}%`, `%${search}%`);
     }
+    // Bank-only UI: only ONLINE / BANK mode filter (CASH / SPLIT dropped)
     if (mode) {
       const m = mode.toUpperCase();
-      if (m === 'ONLINE') {
-        // matches the frontend's getPaymentSplit fallback: no cash component
-        // and not explicitly marked CASH → counts as fully online
+      if (m === 'ONLINE' || m === 'BANK') {
         sql += ` AND (
           (IFNULL(s.cash_payment, 0) <= 0 AND UPPER(IFNULL(s.payment_mode, '')) <> 'CASH')
           OR IFNULL(s.bank_transfer, 0) > 0
         )`;
-      } else if (m === 'CASH') {
-        sql += ` AND (
-          IFNULL(s.cash_payment, 0) > 0
-          OR (UPPER(IFNULL(s.payment_mode, '')) = 'CASH' AND IFNULL(s.bank_transfer, 0) <= 0)
-        )`;
-      } else if (m === 'SPLIT') {
-        sql += ` AND IFNULL(s.bank_transfer, 0) > 0 AND IFNULL(s.cash_payment, 0) > 0`;
       }
     }
 
@@ -429,95 +399,20 @@ export class SalarySyncRepository {
 
     const st = (status || 'PENDING').toUpperCase();
     if (st === 'PENDING') return withState.filter((r) => !r.accounting_posted);
-    if (st === 'ACCRUED') return withState.filter((r) => r.accounting_posted && r.payment_status !== 'PAID');
+    if (st === 'ACCRUED') {
+      return withState.filter(
+        (r) => r.accounting_posted && r.payment_status !== 'PAID',
+      );
+    }
     if (st === 'PAID') return withState.filter((r) => r.payment_status === 'PAID');
     return withState; // 'ALL'
   }
 
   /**
-   * Cash-only salary entries across ALL periods (not scoped to one month),
-   * for the Cashier "Cash Payroll" screen. A row counts as cash when it has
-   * an explicit cash_payment, or payment_mode is CASH with no bank component —
-   * same rule used by the ONLINE/CASH mode filter in getPendingByPeriod, kept
-   * consistent so a row never shows up as "cash" in one screen and "online"
-   * in the other.
-   */
-  async getCashEntries(
-    search?: string,
-    status?: string,
-    companyKey?: number,
-  ): Promise<any[]> {
-    let sql = `
-      SELECT ${SALARY_COLUMNS}
-      FROM \`${this.hrmsDb}\`.salary s
-      WHERE IFNULL(s.is_delete, 0) = 0
-        AND IFNULL(s.is_active, 1) = 1
-        AND s.status IN ('APPROVED', 'GENERATED')
-        AND IFNULL(s.gross_salary, 0) > 0
-        AND COALESCE(s.rounded_salary, s.net_salary, 0) > 0
-        AND (
-          IFNULL(s.cash_payment, 0) > 0
-          OR (UPPER(IFNULL(s.payment_mode, '')) = 'CASH' AND IFNULL(s.bank_transfer, 0) <= 0)
-        )
-    `;
-    const params: any[] = [];
-
-    if (companyKey) {
-      sql += ` AND s.company_key = ?`;
-      params.push(companyKey);
-    }
-    if (search) {
-      sql += ` AND (s.employee_name LIKE ? OR s.employee_code LIKE ?)`;
-      params.push(`%${search}%`, `%${search}%`);
-    }
-
-    sql += ` ORDER BY s.salary_year DESC, s.salary_month DESC, s.employee_name ASC`;
-
-    const rows = await this.hrmsDs.query(sql, params);
-    const withState: any[] = [];
-
-    for (const row of rows) {
-      const state = await this.getSyncState(row.salary_id);
-      withState.push({ ...row, ...state });
-    }
-
-    const normalizedStatus = (status || 'PENDING').toUpperCase();
-    const filteredRows = normalizedStatus === 'PENDING'
-      ? withState.filter((r) => !r.accounting_posted)
-      : normalizedStatus === 'ACCRUED'
-        ? withState.filter((r) => r.accounting_posted && !r.cash_paid)
-        : normalizedStatus === 'PAID'
-          ? withState.filter((r) => r.cash_paid)
-          : withState;
-
-    return filteredRows.map((r) => ({
-      salary_id: r.salary_id,
-      employee_id: r.employee_id,
-      employee_code: r.employee_code,
-      employee_name: r.employee_name,
-      salary_month: r.salary_month,
-      salary_year: r.salary_year,
-      cash_amount: Number(r.cash_payment ?? r.rounded_salary ?? r.net_salary ?? 0),
-      accounting_posted: !!r.accounting_posted,
-      journal_entry_id: r.journal_entry_id ?? null,
-      payment_status: r.cash_paid ? 'PAID' : null,
-      payment_journal_entry_id: r.cash_journal_entry_id ?? null,
-      cash_voucher_no: r.cash_voucher_no ?? null,
-      cash_paid_at: r.cash_paid_at ?? null,
-      cash_paid: !!r.cash_paid,
-    }));
-  }
-
-    /**
    * Bank / Online salary entries across ALL periods.
    * A row counts as bank when:
    *   - bank_transfer > 0, OR
-   *   - payment_mode is ONLINE/BANK and there is no cash component
-   * (mirrors the cash rule so split rows appear in both screens correctly).
-   *
-   * Returns full SALARY_COLUMNS plus sync state, bank details, employee COA,
-   * and resolved bank_amount (falls back to rounded/net for ONLINE when
-   * bank_transfer is null).
+   *   - payment_mode is ONLINE/BANK (or empty) and there is no cash-only leg
    */
   async getBankEntries(
     search?: string,
@@ -535,7 +430,7 @@ export class SalarySyncRepository {
         AND (
           IFNULL(s.bank_transfer, 0) > 0
           OR (
-            UPPER(IFNULL(s.payment_mode, '')) IN ('ONLINE', 'BANK')
+            UPPER(IFNULL(s.payment_mode, '')) IN ('ONLINE', 'BANK', '')
             AND IFNULL(s.cash_payment, 0) <= 0
           )
         )
@@ -591,7 +486,6 @@ export class SalarySyncRepository {
       return withState.filter((r) => !r.accounting_posted);
     }
     if (st === 'ACCRUED') {
-      // Ready for bank payment = accrued and bank leg not yet paid
       return withState.filter((r) => r.accounting_posted && !r.bank_paid);
     }
     if (st === 'PAID') {
@@ -601,8 +495,12 @@ export class SalarySyncRepository {
   }
 
   /**
-   * Period-level bank summaries + grand totals (same bank filter as getBankEntries).
-   * Amounts use resolveBankAmountFromRow so ONLINE null bank_transfer is handled.
+   * Period-level bank summaries + grand totals.
+   *
+   * Also reports payment progress per leg so the UI can disable payment
+   * buttons once a leg is fully paid:
+   *   - cash_paid_amount / bank_paid_amount : amounts already posted
+   *   - cash_ready                          : booked rows with cash still unpaid
    */
   async getBankPeriodsSummary(companyKey?: number): Promise<{
     periods: Array<Record<string, number>>;
@@ -632,6 +530,9 @@ export class SalarySyncRepository {
       cash_payment: 0,
       bank_transfer: 0,
       bank_amount: 0,
+      cash_paid_amount: 0,
+      bank_paid_amount: 0,
+      cash_ready: 0,
       entries: 0,
       pending: 0,
       ready: 0,
@@ -672,6 +573,18 @@ export class SalarySyncRepository {
       target.bank_amount += bankAmt;
       target.entries += 1;
 
+      // ── Per-leg payment progress ──
+      if (r.cash_paid) target.cash_paid_amount += n(r.cash_payment);
+      if (r.bank_paid) target.bank_paid_amount += bankAmt;
+      if (
+        r.accounting_posted &&
+        !r.cash_paid &&
+        r.payment_status !== 'PAID' &&
+        n(r.cash_payment) > 0
+      ) {
+        target.cash_ready += 1;
+      }
+
       if (r.bank_paid || r.payment_status === 'PAID') target.paid += 1;
       else if (r.accounting_posted) target.ready += 1;
       else target.pending += 1;
@@ -704,7 +617,7 @@ export class SalarySyncRepository {
 
   /**
    * Resolve bank leg amount from an HRMS salary row.
-   * Prefer explicit bank_transfer; else full payable when ONLINE/BANK and no cash.
+   * Prefer explicit bank_transfer; else full payable when ONLINE/BANK/empty and not cash-only.
    */
   private resolveBankAmountFromRow(row: any): number {
     const bank = Number(row.bank_transfer || 0);
@@ -724,5 +637,50 @@ export class SalarySyncRepository {
     }
 
     return 0;
+  }
+
+  /** Cash leg amount from HRMS (explicit cash_payment only). */
+  resolveCashAmountFromRow(row: any): number {
+    return Math.max(0, Number(row.cash_payment || 0));
+  }
+
+  async markCashPaymentPosted(
+    salaryId: number,
+    journalEntryId: number,
+    opts: { voucherNo?: string; paidBy?: string } = {},
+  ): Promise<void> {
+    const id = Number(salaryId);
+    const repo = this.payrollTx();
+    const tx = await repo.findOne({ where: { salary_id: id } });
+
+    if (!tx) {
+      throw new Error(
+        `payroll_transactions missing for salary_id=${id} — accrue first`,
+      );
+    }
+
+    // If bank already paid → fully PAID; else PARTIAL until bank is done
+    const bankAlreadyPaid = !!tx.bank_journal_entry_id;
+    const status = bankAlreadyPaid ? 'PAID' : 'PARTIAL';
+    const hrmsPaymentStatus = bankAlreadyPaid ? 'PAID' : 'PARTIAL';
+
+    await repo.update(
+      { id: tx.id },
+      {
+        cash_journal_entry_id: journalEntryId,
+        cash_voucher_no: opts.voucherNo ?? null,
+        cash_paid_at: new Date(),
+        cash_paid_by: opts.paidBy ?? null,
+        status,
+      } as any,
+    );
+
+    await this.hrmsDs.query(
+      `UPDATE \`${this.hrmsDb}\`.salary
+      SET payment_status = ?,
+          update_date = CURDATE()
+      WHERE salary_id = ?`,
+      [hrmsPaymentStatus, id],
+    );
   }
 }

@@ -17,9 +17,13 @@ export const getReimbursementTagColor = (value: string): string => {
 };
 
 export const hasPaymentMade = (rec: PurchaseExpense): boolean =>
-  ['PAID', 'PAYMENT_CREATED', 'BANK_SLIP_GENERATED'].includes(
-    rec.paymentStatus || rec.status || '',
-  ) || !!rec.paymentId;
+  ['PAID'].includes((rec.paymentStatus || rec.status || '').toUpperCase()) ||
+  (!!rec.paymentId && Number(rec.paymentId) > 0);
+
+export const isExpenseBooked = (rec: PurchaseExpense): boolean =>
+  !!rec.expenseBooked ||
+  (rec.status || '').toUpperCase() === 'EXPENSE_BOOKED' ||
+  hasPaymentMade(rec);
 
 const matchesTransport = (e: PurchaseExpense, target: string): boolean => {
   const mode = (e.transportMode || '').toUpperCase();
