@@ -16,6 +16,7 @@ import { CoaImportService } from '../services/coa-import.service';
 import { CoaImportRepository } from '../repository/coa-import.repository';
 import { ImportCoaOptionsDto } from '../dto/import-coa-options.dto';
 import { CoaImportPreviewDto } from '../dto/coa-import-preview.dto';
+import { CoaImportRowResultDto } from '../dto/coa-import-row.dto';
 
 @Controller('accounting/coa/import')
 export class CoaImportController {
@@ -81,7 +82,27 @@ export class CoaImportController {
       });
     }
 
-    const validRows = preview.rows.filter((r) => r.status === 'VALID');
+    // Map preview rows → CoaImportRowResultDto for the repository
+    const validRows: CoaImportRowResultDto[] = preview.rows
+      .filter((r) => r.status === 'VALID')
+      .map((r) => ({
+        rowNumber: r.rowNumber,
+        accountCode: r.accountCode,
+        accountName: r.accountName,
+        accountType: r.accountType || 'ASSET',
+        isGroup: r.isGroup,
+        parentCode: r.parentCode,
+        normalBalance: r.normalBalance,
+        currency: r.currency,
+        allowPosting: r.allowPosting ?? !r.isGroup,
+        description: r.description,
+        isActive: r.isActive !== false,
+        status: 'VALID' as const,
+        errors: r.errors || [],
+        alreadyExists: r.alreadyExists,
+        existingAccountId: r.existingAccountId,
+      }));
+
     const result = await this.coaImportRepo.postBatch(validRows, options);
 
     return {

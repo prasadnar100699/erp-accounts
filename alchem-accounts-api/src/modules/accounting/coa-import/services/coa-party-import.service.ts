@@ -1,118 +1,187 @@
 // src/modules/accounting/coa-import/services/coa-party-import.service.ts
-import { BadRequestException, Injectable } from '@nestjs/common';
-import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, QueryRunner } from 'typeorm';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { DataSource, QueryRunner, Repository } from 'typeorm';
 import * as XLSX from 'xlsx';
 
-import { CoaImportRepository } from '../repository/coa-import.repository';
-import { CoaImportPreviewDto } from '../dto/coa-import-preview.dto';
-import { CoaImportRowResultDto } from '../dto/coa-import-row.dto';
-import { ImportCoaOptionsDto } from '../dto/import-coa-options.dto';
-import { SupplierMaster } from '../../integration/entities/supplier-master.entity';
-import { ClientMaster } from '../../integration/entities/client-master.entity';
+import { ChartOfAccount } from '../../entities/coa.entity';
 import { SupplierCoaMapping } from '../../entities/supplier-coa-mapping.entity';
 import { ApSupplierAccount } from '../../entities/ap-supplier-account.entity';
 import { ARDebtorAccount } from '../../entities/ar-debtor-account.entity';
+import { SupplierMaster } from '../../integration/entities/supplier-master.entity';
+import { ClientMaster } from '../../integration/entities/client-master.entity';
+import { ImportCoaOptionsDto } from '../dto/import-coa-options.dto';
+import { CoaImportPreviewDto, CoaImportRowDto } from '../dto/coa-import-preview.dto';
 import {
   PARTY_CONFIG,
-  PARTY_COL,
   PARTY_TEMPLATE_HEADERS,
   PartyType,
 } from '../config/party-ledger.config';
 
-const chunk = <T,>(arr: T[], size = 1000): T[][] => {
-  const out: T[][] = [];
-  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
-  return out;
-};
+export interface PartyImportRow extends CoaImportRowDto {
+  partyKey?: number;
+  openingDebit: number;
+  openingCredit: number;
+}
 
 interface LinkStats {
   linked: number;
   skipped: number;
 }
 
-/** Extra fields carried on the row for opening balance. */
-export interface PartyImportRow extends CoaImportRowResultDto {
-  partyKey: number | null;
-  openingDebit: number;
-  openingCredit: number;
+interface PostBatchResult {
+  created: number;
+  updated: number;
+  accountIds: number[];
+  codeToId: Map<string, number>;
 }
 
+const chunk = <T,>(arr: T[], size = 500): T[][] => {
+  const out: T[][] = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+};
+
+/**
+ * Parses party Excel, validates rows, creates/updates COA + mappings.
+ * Opening balances are posted by CoaPartyOpeningService (session confirm),
+ * not by this service's legacy confirm path unless explicitly requested.
+ */
 @Injectable()
 export class CoaPartyImportService {
+  private readonly logger = new Logger(CoaPartyImportService.name);
+
   constructor(
-    private readonly importRepo: CoaImportRepository,
+    @InjectRepository(ChartOfAccount)
+    private readonly coaRepo: Repository<ChartOfAccount>,
+    @InjectDataSource() private readonly defaultDs: DataSource,
     @InjectDataSource('inventory') private readonly inventoryDs: DataSource,
     @InjectDataSource('sales') private readonly salesDs: DataSource,
   ) {}
 
-  /**
-   * Parse the minimal party template.
-   * Fixed COA fields are injected from PARTY_CONFIG (not read from the sheet).
-   */
-  parsePartyFile(type: PartyType, buffer: Buffer): PartyImportRow[] {
-    const cfg = PARTY_CONFIG[type];
-    const wb = XLSX.read(buffer, { type: 'buffer' });
-    const sheetName =
-      wb.SheetNames.find((n) => n.toLowerCase() !== 'instructions') ?? wb.SheetNames[0];
-    if (!sheetName) throw new BadRequestException('The uploaded file has no worksheet.');
+  /* ───────────── parse ───────────── */
 
-    const raw: unknown[][] = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], {
+  parsePartyFile(type: PartyType, buffer: Buffer): PartyImportRow[] {
+    const wb = XLSX.read(buffer, { type: 'buffer', cellDates: false });
+    const sheetName =
+      wb.SheetNames.find((n) => /chart|account|ledger|coa/i.test(n)) ||
+      wb.SheetNames[0];
+    if (!sheetName) {
+      throw new BadRequestException('Workbook has no sheets.');
+    }
+    const sheet = wb.Sheets[sheetName];
+    const aoa: unknown[][] = XLSX.utils.sheet_to_json(sheet, {
       header: 1,
-      raw: true,
       defval: '',
+      raw: false,
     });
 
+    if (!aoa.length) {
+      throw new BadRequestException('The sheet is empty.');
+    }
+
+    const header = (aoa[0] || []).map((h) =>
+      String(h || '')
+        .trim()
+        .toLowerCase(),
+    );
+
+    const idx = {
+      code: header.findIndex((h) => h.includes('account code') || h === 'code'),
+      name: header.findIndex((h) => h.includes('account name') || h === 'name'),
+      currency: header.findIndex((h) => h.includes('currency')),
+      openingDebit: header.findIndex(
+        (h) => h.includes('opening debit') || h === 'debit',
+      ),
+      openingCredit: header.findIndex(
+        (h) => h.includes('opening credit') || h === 'credit',
+      ),
+      description: header.findIndex((h) => h.includes('description')),
+      isActive: header.findIndex((h) => h.includes('active')),
+      partyKey: header.findIndex(
+        (h) => h.includes('party key') || h === 'partykey' || h === 'key',
+      ),
+    };
+
+    if (idx.code < 0 || idx.name < 0) {
+      throw new BadRequestException(
+        `Missing required columns. Expected headers: ${PARTY_TEMPLATE_HEADERS.join(', ')}`,
+      );
+    }
+    if (idx.partyKey < 0) {
+      throw new BadRequestException(
+        'Party Key column is required (use the downloaded template).',
+      );
+    }
+
     const rows: PartyImportRow[] = [];
+    for (let i = 1; i < aoa.length; i++) {
+      const r = aoa[i] || [];
+      const accountCode = this.cellText(r[idx.code]);
+      const accountName = this.cellText(r[idx.name]);
+      const partyKeyRaw = idx.partyKey >= 0 ? r[idx.partyKey] : null;
 
-    for (let i = 1; i < raw.length; i++) {
-      const row = raw[i];
-      if (!row || row.length === 0) continue;
-
-      const accountCode = this.cellText(row[PARTY_COL.CODE]);
-      // Skip completely blank rows
-      if (!accountCode && !this.cellText(row[PARTY_COL.NAME]) && !this.cellText(row[PARTY_COL.PARTY_KEY])) {
+      // Skip completely empty rows
+      if (!accountCode && !accountName && (partyKeyRaw == null || partyKeyRaw === '')) {
         continue;
       }
 
-      const partyKeyRaw = Number(String(row[PARTY_COL.PARTY_KEY] ?? '').trim());
-      const partyKey = Number.isInteger(partyKeyRaw) && partyKeyRaw > 0 ? partyKeyRaw : null;
-
-      const openingDebit = this.cellAmount(row[PARTY_COL.OPENING_DEBIT]);
-      const openingCredit = this.cellAmount(row[PARTY_COL.OPENING_CREDIT]);
+      const partyKeyNum = Number(String(partyKeyRaw ?? '').replace(/,/g, '').trim());
+      const partyKey = Number.isFinite(partyKeyNum) && partyKeyNum > 0 ? partyKeyNum : undefined;
 
       rows.push({
         rowNumber: i + 1,
         accountCode,
-        accountName: this.cellText(row[PARTY_COL.NAME]),
-        // Forced from config – sheet no longer carries these columns
-        accountType: cfg.accountType,
+        accountName,
         isGroup: false,
-        parentCode: cfg.parentFallbackCode,
-        normalBalance: cfg.normalBalance,
-        currency: this.cellText(row[PARTY_COL.CURRENCY]) || undefined,
         allowPosting: true,
-        description: this.cellText(row[PARTY_COL.DESCRIPTION]) || undefined,
-        isActive: this.cellBool(row[PARTY_COL.IS_ACTIVE], true),
+        isActive: this.cellBool(
+          idx.isActive >= 0 ? r[idx.isActive] : 'YES',
+          true,
+        ),
+        currency:
+          idx.currency >= 0
+            ? this.cellText(r[idx.currency]).toUpperCase() || undefined
+            : undefined,
+        description:
+          idx.description >= 0
+            ? this.cellText(r[idx.description])
+            : undefined,
+        openingDebit:
+          idx.openingDebit >= 0 ? this.cellAmount(r[idx.openingDebit]) : 0,
+        openingCredit:
+          idx.openingCredit >= 0 ? this.cellAmount(r[idx.openingCredit]) : 0,
+        partyKey,
         status: 'VALID',
         errors: [],
-        partyKey,
-        openingDebit,
-        openingCredit,
       });
     }
 
     return rows;
   }
 
-  async validate(type: PartyType, buffer: Buffer, options: ImportCoaOptionsDto) {
+  /* ───────────── validate (no writes) ───────────── */
+
+  async validate(
+    type: PartyType,
+    buffer: Buffer,
+    options: ImportCoaOptionsDto,
+  ) {
     const cfg = PARTY_CONFIG[type];
     const rows = this.parsePartyFile(type, buffer);
     if (rows.length === 0) {
       throw new BadRequestException('The sheet has no data rows.');
     }
 
-    const keys = [...new Set(rows.map((r) => r.partyKey).filter((k): k is number => !!k))];
+    const keys = [
+      ...new Set(
+        rows.map((r) => r.partyKey).filter((k): k is number => !!k),
+      ),
+    ];
     const master = await this.loadMasterKeys(type, keys);
 
     const seenCodes = new Set<string>();
@@ -129,17 +198,18 @@ export class CoaPartyImportService {
       if (!row.accountName?.trim()) {
         errors.push('Account Name is required.');
       }
-      if (seenCodes.has(codeKey)) {
+      if (codeKey && seenCodes.has(codeKey)) {
         errors.push('Duplicate Account Code in this sheet.');
       }
       if (codeKey) seenCodes.add(codeKey);
 
-      // Party key checks
       if (!row.partyKey) {
         errors.push('Party Key is required (use the downloaded template).');
       } else {
         if (!master.has(row.partyKey)) {
-          errors.push(`${cfg.label} ${row.partyKey} was not found (or is inactive) in the master.`);
+          errors.push(
+            `${cfg.label} ${row.partyKey} was not found (or is inactive) in the master.`,
+          );
         }
         if (seenKeys.has(row.partyKey)) {
           errors.push(`Duplicate Party Key ${row.partyKey} in this sheet.`);
@@ -147,18 +217,35 @@ export class CoaPartyImportService {
         seenKeys.add(row.partyKey);
       }
 
-      // Opening balance validation
       if (row.openingDebit < 0) errors.push('Opening Debit cannot be negative.');
-      if (row.openingCredit < 0) errors.push('Opening Credit cannot be negative.');
-      // Both allowed; net will be used when posting (or you can tighten later)
+      if (row.openingCredit < 0) {
+        errors.push('Opening Credit cannot be negative.');
+      }
+      if (row.openingDebit > 0 && row.openingCredit > 0) {
+        errors.push(
+          'Use either Opening Debit or Opening Credit, not both on the same row.',
+        );
+      }
 
-      // Already exists in COA?
+      // Existing COA by code (lightweight)
       let alreadyExists = false;
       let existingAccountId: number | undefined;
-      // Lightweight lookup via repository helper if available; otherwise skip detailed check here
-      // (full check still happens in postBatch / updateExisting flow)
+      if (codeKey) {
+        const existing = await this.coaRepo.findOne({
+          where: { code: codeKey } as any,
+        });
+        if (existing) {
+          alreadyExists = true;
+          existingAccountId = existing.id;
+          if (!options.updateExisting) {
+            errors.push(
+              `Account Code ${codeKey} already exists in COA. Enable "Update existing" or use a new code.`,
+            );
+          }
+        }
+      }
 
-      const result: PartyImportRow = {
+      results.push({
         ...row,
         currency: row.currency || options.defaultCurrency || 'INR',
         status: errors.length > 0 ? 'ERROR' : 'VALID',
@@ -168,12 +255,8 @@ export class CoaPartyImportService {
         partyKey: row.partyKey,
         openingDebit: row.openingDebit,
         openingCredit: row.openingCredit,
-      };
-      results.push(result);
+      });
     }
-
-    // Second pass: resolve alreadyExists via a simple batch if needed
-    // (kept light – CoaImportRepository handles the real create/update)
 
     const preview = this.recount({
       rows: results,
@@ -193,78 +276,207 @@ export class CoaPartyImportService {
     };
   }
 
-  async confirm(type: PartyType, buffer: Buffer, options: ImportCoaOptionsDto) {
-    const { preview, keyByRow, master, partyRows } = await this.validate(type, buffer, options);
+  /**
+   * Re-validate an in-memory row list (after UI edits) without re-parsing Excel.
+   */
+  async validateRows(
+    type: PartyType,
+    rows: PartyImportRow[],
+    options: ImportCoaOptionsDto,
+  ): Promise<PartyImportRow[]> {
+    const cfg = PARTY_CONFIG[type];
+    const keys = [
+      ...new Set(
+        rows.map((r) => r.partyKey).filter((k): k is number => !!k),
+      ),
+    ];
+    const master = await this.loadMasterKeys(type, keys);
+    const seenCodes = new Set<string>();
+    const seenKeys = new Set<number>();
+    const out: PartyImportRow[] = [];
 
-    if (!preview.canProceed) {
-      throw new BadRequestException({
-        message: 'Cannot import: the sheet has errors. Fix them and validate again.',
-        preview,
+    for (const row of rows) {
+      const errors: string[] = [];
+      const codeKey = (row.accountCode || '').trim().toUpperCase();
+
+      if (!codeKey) errors.push('Account Code is required.');
+      if (!row.accountName?.trim()) errors.push('Account Name is required.');
+      if (codeKey && seenCodes.has(codeKey)) {
+        errors.push('Duplicate Account Code in this session.');
+      }
+      if (codeKey) seenCodes.add(codeKey);
+
+      if (!row.partyKey) {
+        errors.push('Party Key is required.');
+      } else {
+        if (!master.has(row.partyKey)) {
+          errors.push(
+            `${cfg.label} ${row.partyKey} was not found (or is inactive) in the master.`,
+          );
+        }
+        if (seenKeys.has(row.partyKey)) {
+          errors.push(`Duplicate Party Key ${row.partyKey}.`);
+        }
+        seenKeys.add(row.partyKey);
+      }
+
+      const od = Number(row.openingDebit || 0);
+      const oc = Number(row.openingCredit || 0);
+      if (od < 0) errors.push('Opening Debit cannot be negative.');
+      if (oc < 0) errors.push('Opening Credit cannot be negative.');
+      if (od > 0 && oc > 0) {
+        errors.push('Use either Opening Debit or Opening Credit, not both.');
+      }
+
+      let alreadyExists = false;
+      let existingAccountId: number | undefined;
+      if (codeKey) {
+        const existing = await this.coaRepo.findOne({
+          where: { code: codeKey } as any,
+        });
+        if (existing) {
+          alreadyExists = true;
+          existingAccountId = existing.id;
+          if (!options.updateExisting) {
+            errors.push(
+              `Account Code ${codeKey} already exists. Enable updateExisting or change the code.`,
+            );
+          }
+        }
+      }
+
+      out.push({
+        ...row,
+        accountCode: codeKey || row.accountCode,
+        currency: row.currency || options.defaultCurrency || 'INR',
+        openingDebit: od,
+        openingCredit: oc,
+        alreadyExists,
+        existingAccountId,
+        status: errors.length > 0 ? 'ERROR' : 'VALID',
+        errors,
       });
     }
 
-    const validRows = partyRows.filter((r) => r.status === 'VALID');
-    const stats: LinkStats = { linked: 0, skipped: 0 };
-
-    const result = await this.importRepo.postBatch(validRows, options, async (qr, codeToId) => {
-      if (type === 'SUPPLIER') {
-        await this.linkSuppliers(qr, validRows, keyByRow, codeToId, options, stats);
-      } else {
-        await this.linkClients(qr, validRows, keyByRow, codeToId, master, options, stats);
-      }
-
-      // Opening balances – stub. Wire to your journal / opening-balance service here.
-      await this.postOpeningBalances(qr, validRows, codeToId);
-    });
-
-    return {
-      success: true,
-      created: result.created,
-      updated: result.updated,
-      total: validRows.length,
-      groupCount: preview.groupCount,
-      ledgerCount: preview.ledgerCount,
-      partiesLinked: stats.linked,
-      partiesSkipped: stats.skipped,
-      accountIds: result.accountIds,
-    };
+    return out;
   }
 
-  /* ───────────── opening balance (stub) ───────────── */
+  /* ───────────── ledger create under explicit parent ───────────── */
 
   /**
-   * Post opening debit/credit for each ledger.
-   * TODO: replace with a call to your JournalService / OpeningBalanceService.
-   * Typical entry for a creditor:
-   *   Dr  Opening Balance Equity (or Suspense)
-   *   Cr  Creditor ledger
-   * (or the reverse if Opening Debit is used)
+   * Create/update COA ledgers + party mappings under the chosen parent.
+   * Does NOT post opening balances — caller (session) does that once.
    */
-  private async postOpeningBalances(
-    qr: QueryRunner,
-    rows: PartyImportRow[],
-    codeToId: Map<string, number>,
-  ) {
-    for (const row of rows) {
-      const debit = row.openingDebit || 0;
-      const credit = row.openingCredit || 0;
-      if (debit === 0 && credit === 0) continue;
+  async postLedgersUnderParent(
+    type: PartyType,
+    validRows: PartyImportRow[],
+    parentAccountId: number,
+    options: ImportCoaOptionsDto,
+    queryRunner: QueryRunner,
+  ): Promise<PostBatchResult> {
+    const cfg = PARTY_CONFIG[type];
+    const coaRepo = queryRunner.manager.getRepository(ChartOfAccount);
 
-      const accountId = codeToId.get(row.accountCode.trim().toUpperCase());
-      if (!accountId) continue;
-
-      // Example placeholder – implement against your journal tables:
-      // await journalService.createOpeningEntry(qr, {
-      //   accountId,
-      //   debit,
-      //   credit,
-      //   currency: row.currency,
-      //   narration: `Opening balance – ${row.accountName}`,
-      // });
+    const parent = await coaRepo.findOne({ where: { id: parentAccountId } });
+    if (!parent || !parent.is_group) {
+      throw new BadRequestException('Parent must be an active group account.');
     }
+
+    let created = 0;
+    let updated = 0;
+    const accountIds: number[] = [];
+    const codeToId = new Map<string, number>();
+
+    for (const row of validRows) {
+      const code = row.accountCode.trim().toUpperCase();
+      let account: ChartOfAccount | null = await coaRepo.findOne({
+        where: { code } as any,
+      });
+
+      if (account) {
+        if (!options.updateExisting) {
+          throw new BadRequestException(
+            `Account ${code} already exists and updateExisting is false.`,
+          );
+        }
+        account.name = row.accountName.trim();
+        account.description = row.description || account.description;
+        account.currency = row.currency || account.currency;
+        account.is_active = row.isActive !== false;
+        account.parent_id = parent.id;
+        account.account_type = cfg.accountType;
+        account.normal_balance = cfg.normalBalance;
+        account.allow_posting = true;
+        account.is_group = false;
+        account = await coaRepo.save(account);
+        updated++;
+      } else {
+        const entity = coaRepo.create({
+          code,
+          name: row.accountName.trim(),
+          description: row.description || cfg.description,
+          account_type: cfg.accountType,
+          normal_balance: cfg.normalBalance,
+          allow_posting: true,
+          is_group: false,
+          is_locked: false,
+          system_account: false,
+          is_active: row.isActive !== false,
+          currency: row.currency || options.defaultCurrency || 'INR',
+          parent_id: parent.id,
+          is_default_control: false,
+        } as Partial<ChartOfAccount>);
+
+        account = await coaRepo.save(entity);
+        created++;
+      }
+
+      if (!account) {
+        throw new BadRequestException(`Failed to save account ${code}`);
+      }
+
+      accountIds.push(account.id);
+      codeToId.set(code, account.id);
+    }
+
+    const keyByRow = new Map(
+      validRows.map((r) => [r.rowNumber, r.partyKey!] as const),
+    );
+    const stats: LinkStats = { linked: 0, skipped: 0 };
+
+    if (type === 'SUPPLIER') {
+      await this.linkSuppliers(
+        queryRunner,
+        validRows,
+        keyByRow,
+        codeToId,
+        options,
+        stats,
+      );
+    } else {
+      const keys = validRows
+        .map((r) => r.partyKey)
+        .filter((k): k is number => !!k);
+      const master = await this.loadMasterKeys(type, keys);
+      await this.linkClients(
+        queryRunner,
+        validRows,
+        keyByRow,
+        codeToId,
+        master,
+        options,
+        stats,
+      );
+    }
+
+    this.logger.log(
+      `postLedgersUnderParent ${type}: created=${created} updated=${updated} linked=${stats.linked}`,
+    );
+
+    return { created, updated, accountIds, codeToId };
   }
 
-  /* ───────────── linking ───────────── */
+  /* ───────────── linking (same behaviour as before) ───────────── */
 
   private async linkSuppliers(
     qr: QueryRunner,
@@ -282,9 +494,11 @@ export class CoaPartyImportService {
       const accountId = codeToId.get(row.accountCode.trim().toUpperCase());
       if (!supplierKey || !accountId) continue;
 
-      const mapping = await mapRepo.findOne({ where: { supplierKey } });
+      const mapping = await mapRepo.findOne({ where: { supplierKey } as any });
       if (!mapping) {
-        await mapRepo.save(mapRepo.create({ supplierKey, coaAccountId: accountId }));
+        await mapRepo.save(
+          mapRepo.create({ supplierKey, coaAccountId: accountId } as any),
+        );
         stats.linked++;
       } else if (mapping.coaAccountId !== accountId) {
         if (options.updateExisting) {
@@ -296,7 +510,7 @@ export class CoaPartyImportService {
         }
       }
 
-      const acc = await accRepo.findOne({ where: { supplierKey } });
+      const acc = await accRepo.findOne({ where: { supplierKey } as any });
       if (!acc) {
         await accRepo.save(
           accRepo.create({
@@ -328,7 +542,7 @@ export class CoaPartyImportService {
       if (!clientId || !accountId) continue;
 
       const existing = await repo.find({
-        where: { client_id: clientId },
+        where: { client_id: clientId } as any,
         order: { id: 'ASC' },
       });
 
@@ -367,9 +581,13 @@ export class CoaPartyImportService {
 
   /* ───────────── helpers ───────────── */
 
-  private async loadMasterKeys(type: PartyType, keys: number[]): Promise<Map<number, string>> {
+  async loadMasterKeys(
+    type: PartyType,
+    keys: number[],
+  ): Promise<Map<number, string>> {
     const out = new Map<number, string>();
     for (const part of chunk(keys)) {
+      if (!part.length) continue;
       if (type === 'SUPPLIER') {
         const rows = await this.inventoryDs
           .getRepository(SupplierMaster)
@@ -395,7 +613,7 @@ export class CoaPartyImportService {
     return out;
   }
 
-  private recount(p: CoaImportPreviewDto): CoaImportPreviewDto {
+  recount(p: CoaImportPreviewDto): CoaImportPreviewDto {
     const valid = p.rows.filter((r) => r.status === 'VALID');
     p.validRows = valid.length;
     p.errorRows = p.rows.length - valid.length;
@@ -405,12 +623,12 @@ export class CoaPartyImportService {
     return p;
   }
 
-  private cellText(v: unknown): string {
+  cellText(v: unknown): string {
     if (v == null) return '';
     return String(v).trim();
   }
 
-  private cellBool(v: unknown, defaultVal: boolean): boolean {
+  cellBool(v: unknown, defaultVal: boolean): boolean {
     if (v == null || v === '') return defaultVal;
     if (typeof v === 'boolean') return v;
     const s = String(v).trim().toUpperCase();
@@ -419,7 +637,7 @@ export class CoaPartyImportService {
     return defaultVal;
   }
 
-  private cellAmount(v: unknown): number {
+  cellAmount(v: unknown): number {
     if (v == null || v === '') return 0;
     const n = Number(String(v).replace(/,/g, '').trim());
     return Number.isFinite(n) ? n : 0;
