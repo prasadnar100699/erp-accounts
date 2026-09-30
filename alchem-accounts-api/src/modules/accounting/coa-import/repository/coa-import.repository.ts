@@ -1,7 +1,7 @@
-// src/modules/accounting/coa-import/repositories/coa-import.repository.ts
+// src/modules/accounting/coa-import/repository/coa-import.repository.ts
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, QueryRunner, Repository } from 'typeorm';
 import { ChartOfAccount } from '../../entities/coa.entity';
 import { CoaImportRowResultDto } from '../dto/coa-import-row.dto';
 import { ImportCoaOptionsDto } from '../dto/import-coa-options.dto';
@@ -10,10 +10,9 @@ import { ImportCoaOptionsDto } from '../dto/import-coa-options.dto';
  * Persists validated COA rows in dependency order (parents before children)
  * inside a single transaction.
  *
- * NOTE: Adjust the entity import path / field names if your ChartOfAccount
- * entity uses different property names (e.g. account_type vs accountType).
- * The mapping below matches the snake_case columns used elsewhere in this
- * codebase (opening-balance, general-ledger).
+ * `afterCreate` (optional) runs inside the same transaction just before commit,
+ * with a map of UPPERCASE account code -> account id for every row written.
+ * Used by the supplier/client import to create party mappings atomically.
  */
 @Injectable()
 export class CoaImportRepository {
@@ -27,6 +26,7 @@ export class CoaImportRepository {
   async postBatch(
     validRows: CoaImportRowResultDto[],
     options: ImportCoaOptionsDto,
+    afterCreate?: (qr: QueryRunner, codeToId: Map<string, number>) => Promise<void>,
   ): Promise<{ created: number; updated: number; accountIds: number[] }> {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -43,8 +43,7 @@ export class CoaImportRepository {
         }
       }
 
-      // Topological-ish order: process rows with no parent (or parent already in map) first.
-      // Multiple passes until all are done (handles deep trees).
+      // Rows whose parent already exists in the DB (not in this sheet) must resolve too
       const pending = [...validRows];
       const accountIds: number[] = [];
       let created = 0;
@@ -64,7 +63,17 @@ export class CoaImportRepository {
           let parentId: number | null = null;
           if (row.parentCode) {
             const parentKey = row.parentCode.trim().toUpperCase();
-            const resolved = codeToId.get(parentKey);
+            let resolved = codeToId.get(parentKey);
+            if (resolved == null) {
+              // Parent may already exist in the COA (not part of this sheet)
+              const dbParent = await queryRunner.manager.findOne(ChartOfAccount, {
+                where: { code: row.parentCode.trim() },
+              });
+              if (dbParent) {
+                resolved = dbParent.id;
+                codeToId.set(parentKey, dbParent.id);
+              }
+            }
             if (resolved == null) {
               // parent not yet created in this pass — skip for now
               continue;
@@ -123,6 +132,11 @@ export class CoaImportRepository {
             `Could not resolve parent hierarchy for: ${codes}. Check parent codes.`,
           );
         }
+      }
+
+      // Same transaction: accounts and party mappings commit or roll back together
+      if (afterCreate) {
+        await afterCreate(queryRunner, codeToId);
       }
 
       await queryRunner.commitTransaction();

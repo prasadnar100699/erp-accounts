@@ -27,6 +27,9 @@ import { DmcController } from './controllers/dmc.controller';
 import { DmcService } from './services/dmc.service';
 import { DmcRepository } from './repositories/dmc.repository';
 
+import { ExonerationPaymentController } from './controllers/exoneration-payment.controller';
+import { ExonerationPaymentService } from './services/exoneration-payment.service';
+import { ExonerationPaymentRepository } from './repositories/exoneration-payment.repository';
 
 // Purchase Expense Payment
 import { PurchaseExpensePaymentController } from './controllers/purchase-expense-payment.controller';
@@ -55,7 +58,8 @@ import { PurchaseExpensePayment } from '../entities/purchase-expense-payment.ent
     AgentPaymentController,
     PurchaseExpenseController,
     PurchaseExpensePaymentController,  
-    DmcController,        
+    DmcController, 
+    ExonerationPaymentController,       
   ],
   providers: [
     AgentInvoiceService,
@@ -67,7 +71,9 @@ import { PurchaseExpensePayment } from '../entities/purchase-expense-payment.ent
     PurchaseExpensePaymentService,             
     PurchaseExpensePaymentRepository,   
     DmcService,
-    DmcRepository,       
+    DmcRepository,   
+    ExonerationPaymentService, 
+    ExonerationPaymentRepository    
   ],
 })
 export class PayablesModule {}

@@ -27,7 +27,8 @@ export const isExpenseBooked = (rec: PurchaseExpense): boolean =>
 
 const matchesTransport = (e: PurchaseExpense, target: string): boolean => {
   const mode = (e.transportMode || '').toUpperCase();
-  if (target === 'LOCAL') return e.isLocal !== false && (!mode || mode.includes('LOCAL'));
+  if (target === 'LOCAL')
+    return e.isLocal !== false && (!mode || mode.includes('LOCAL'));
   return mode.includes(target);
 };
 
@@ -46,11 +47,25 @@ export function filterPurchaseExpenses(
         e.containerNo?.toLowerCase().includes(q) ||
         e.supportingAccountName?.toLowerCase().includes(q) ||
         e.remarks?.toLowerCase().includes(q) ||
-        e.paymentMethod?.toLowerCase().includes(q);
+        e.paymentMethod?.toLowerCase().includes(q) ||
+        e.chequeNumber?.toLowerCase().includes(q) ||
+        (e.type ?? '').toLowerCase().includes(q);
       if (!hit) return false;
     }
 
-    if (filters.status !== 'ALL' && (e.paymentStatus || e.status) !== filters.status) {
+    // Type filter (Purchase Expense | Exoneration)
+    if (
+      filters.type != null &&
+      filters.type !== 'ALL' &&
+      (e.type ?? 'Purchase Expense') !== filters.type
+    ) {
+      return false;
+    }
+
+    if (
+      filters.status !== 'ALL' &&
+      (e.paymentStatus || e.status) !== filters.status
+    ) {
       return false;
     }
 
@@ -61,7 +76,10 @@ export function filterPurchaseExpenses(
       return false;
     }
 
-    if (filters.transportMode !== 'ALL' && !matchesTransport(e, filters.transportMode)) {
+    if (
+      filters.transportMode !== 'ALL' &&
+      !matchesTransport(e, filters.transportMode)
+    ) {
       return false;
     }
 

@@ -18,7 +18,7 @@ import { isExpenseBooked } from './utils/purchaseExpense.utils';
 
 import { PurchaseExpenseToolbar } from './components/PurchaseExpenseToolbar';
 import { PurchaseExpenseFilters } from './components/PurchaseExpenseFilters';
-import { PurchaseExpenseTotalsStrip } from './components/PurchaseExpenseTotalsStrip';
+// import { PurchaseExpenseTotalsStrip } from './components/PurchaseExpenseTotalsStrip';
 import { PurchaseExpenseActionLegend } from './components/PurchaseExpenseActionLegend';
 import { PurchaseExpenseCashSummary } from './components/PurchaseExpenseCashSummary';
 import { PurchaseExpenseTable } from './components/PurchaseExpenseTable';
@@ -202,19 +202,11 @@ export default function PurchaseExpenses() {
     handleBookExpense(pendingAllocationToExpense(row, companyKey));
   };
 
+  /**
+   * Bank / Cheque: open payment modal with no preconditions.
+   * User may create payment before booking expense (and in any order).
+   */
   const handleCreatePayment = (record: PurchaseExpense) => {
-    if ((record.paymentMethod || '').toUpperCase() === 'CASH') {
-      message.info(
-        'Use Cash Allocation after the expense is booked and cash is paid',
-      );
-      return;
-    }
-
-    if (!isExpenseBooked(record)) {
-      message.warning('Book the expense first');
-      return;
-    }
-
     setBookPaymentExpense(record);
   };
 
@@ -309,12 +301,12 @@ export default function PurchaseExpenses() {
                   hasActiveFilters={pe.hasActiveFilters}
                 />
 
-                <PurchaseExpenseTotalsStrip
+                {/* <PurchaseExpenseTotalsStrip
                   totalAmount={pe.totals.totalAmount}
                   outstanding={pe.totals.outstanding}
                   shown={pe.filtered.length}
                   total={pe.expenses.length}
-                />
+                /> */}
 
                 {activeTab === 'bank' && <PurchaseExpenseActionLegend />}
 
@@ -322,23 +314,20 @@ export default function PurchaseExpenses() {
                   <>
                     <PurchaseExpenseActionLegend />
 
-                    <PurchaseExpenseCashSummary
-                      pendingCount={cash.cashPending.length}
-                      localTotal={cash.localTotal}
-                    />
+                    <PurchaseExpenseCashSummary data={cash.cashPending} />
                   </>
                 )}
 
                 <Tabs
                   activeKey={activeTab}
-                  onChange={(key) =>
-                    setActiveTab(key as 'bank' | 'cash')
-                  }
+                  onChange={(key) => setActiveTab(key as 'bank' | 'cash')}
                   items={[
                     {
                       key: 'bank',
                       label: 'Bank / Cheque',
                       children: (
+                        // Non-cash only: pe.filtered comes from /purchase-expenses,
+                        // which excludes payment_method = CASH.
                         <PurchaseExpenseTable
                           data={pe.filtered}
                           loading={pe.loading}
@@ -352,52 +341,21 @@ export default function PurchaseExpenses() {
                         />
                       ),
                     },
-
                     {
                       key: 'cash',
                       label: `Cash Allocation${
-                        cash.cashPending.length
-                          ? ` (${cash.cashPending.length})`
-                          : ''
+                        cash.cashPending.length ? ` (${cash.cashPending.length})` : ''
                       }`,
                       children: (
-                        <div
-                          style={{
-                            display: 'flex',
-                            flexDirection: 'column',
-                            height: '100%',
-                          }}
-                        >
-                          {cashNeedingBooking.length > 0 && (
-                            <>
-                              <div className="bg-slate-50 border-b border-slate-200 px-5 py-2 text-sm">
-                                <Text type="secondary">
-                                  Cash expenses awaiting booking:{' '}
-                                </Text>
-
-                                <Text strong>
-                                  {cashNeedingBooking.length}
-                                </Text>
-                              </div>
-
-                              <PurchaseExpenseCashBookingTable
-                                data={cashNeedingBooking}
-                                loading={pe.loading}
-                                onBookExpense={handleBookExpense}
-                                onView={setDetailsExpense}
-                              />
-                            </>
-                          )}
-
-                          <PurchaseExpenseCashAllocationTable
-                            data={cash.cashPending}
-                            loading={cash.loading}
-                            onAddEntries={setAllocationRow}
-                            onView={handleViewCashRow}
-                            onDownloadVoucher={handleDownloadCashVoucher}
-                            onBookExpense={handleBookExpenseFromCashRow}
-                          />
-                        </div>
+                        // All cash expenses (not paid / cash paid / allocated).
+                        <PurchaseExpenseCashAllocationTable
+                          data={cash.cashPending}
+                          loading={cash.loading}
+                          onAddEntries={setAllocationRow}
+                          onView={handleViewCashRow}
+                          onDownloadVoucher={handleDownloadCashVoucher}
+                          onBookExpense={handleBookExpenseFromCashRow}
+                        />
                       ),
                     },
                   ]}

@@ -10,13 +10,12 @@ import {
 } from '@ant-design/icons';
 import type { PurchaseExpense } from '../types/purchaseExpense.types';
 import { PurchaseExpenseStatusBadge } from './PurchaseExpenseStatusBadge';
+import { PurchaseExpenseProgress } from './PurchaseExpenseProgress';
 import { PurchaseExpenseEmptyState } from './PurchaseExpenseEmptyState';
 import { formatAmount, formatDate } from '../utils/formatters';
 import {
   getReimbursementLabel,
   getReimbursementTagColor,
-  hasPaymentMade,
-  isExpenseBooked,
   isForeignCurrency,
 } from '../utils/purchaseExpense.utils';
 
@@ -49,13 +48,38 @@ export function PurchaseExpenseTable({
 }: Props) {
   const columns: ColumnsType<PurchaseExpense> = [
     {
+      title: 'Type',
+      key: 'type',
+      width: 130,
+      fixed: 'left',
+      filters: [
+        { text: 'Purchase Expense', value: 'Purchase Expense' },
+        { text: 'Exoneration', value: 'Exoneration' },
+      ],
+      onFilter: (value, record) =>
+        (record.type ?? 'Purchase Expense') === value,
+      render: (_, r) => {
+        const isExo = r.type === 'Exoneration';
+        return (
+          <Tag
+            color={isExo ? 'orange' : 'blue'}
+            style={{ fontSize: 11, margin: 0 }}
+          >
+            {isExo ? 'Exoneration' : 'Purchase Expense'}
+          </Tag>
+        );
+      },
+    },
+    {
       title: 'Invoice / Voucher',
       key: 'invoice',
       width: 150,
       ellipsis: true,
       fixed: 'left',
       sorter: (a, b) =>
-        (a.invoiceNumber || '').localeCompare(b.invoiceNumber || ''),
+        (a.invoiceNumber || a.invoiceOrVoucherNumber || '').localeCompare(
+          b.invoiceNumber || b.invoiceOrVoucherNumber || '',
+        ),
       render: (_, r) => (
         <div>
           <Text
@@ -86,18 +110,55 @@ export function PurchaseExpenseTable({
       ),
     },
     {
+      title: 'Status',
+      key: 'status',
+      width: 130,
+      align: 'center',
+      render: (_, r) => (
+        <div>
+          <PurchaseExpenseStatusBadge
+            status={
+              String(r.paymentStatus || '').toUpperCase() === 'PAID' ||
+              !!r.paymentPosted
+                ? 'PAID'
+                : r.accountingStatus || r.status
+            }
+          />
+          <PurchaseExpenseProgress
+            mode="bank"
+            expenseBooked={r.expenseBooked === true}
+            expenseJournalPosted={r.expenseJournalPosted === true}
+            paymentCreated={r.paymentId != null}
+            paymentPosted={
+              r.paymentPosted === true ||
+              String(r.paymentStatus || '').toUpperCase() === 'PAID'
+            }
+            cancelled={r.active != null && Number(r.active) === 0}
+          />
+        </div>
+      ),
+    },
+    {
       title: 'Supporting Account',
       dataIndex: 'supportingAccountName',
       key: 'supportingAccountName',
       width: 180,
       ellipsis: true,
-      render: (val) => (
-        <Tooltip title={val || ''}>
-          <span className="font-medium text-slate-800" style={{ fontSize: 13 }}>
-            {val || '—'}
+      render: (val, r) =>
+        r.type === 'Exoneration' ? (
+          <span className="text-slate-400" style={{ fontSize: 12 }}>
+            —
           </span>
-        </Tooltip>
-      ),
+        ) : (
+          <Tooltip title={val || ''}>
+            <span
+              className="font-medium text-slate-800"
+              style={{ fontSize: 13 }}
+            >
+              {val || '—'}
+            </span>
+          </Tooltip>
+        ),
     },
     {
       title: 'Amount',
@@ -119,7 +180,7 @@ export function PurchaseExpenseTable({
       width: 160,
       align: 'left',
       render: (_, r) => {
-        if (!isForeignCurrency(r)) {
+        if (r.type === 'Exoneration' || !isForeignCurrency(r)) {
           return (
             <span className="text-slate-400" style={{ fontSize: 12 }}>
               —
@@ -152,6 +213,7 @@ export function PurchaseExpenseTable({
       align: 'right',
       render: (_, r) => {
         if (
+          r.type === 'Exoneration' ||
           !isForeignCurrency(r) ||
           (r.amountLocal == null && r.outstandingAmountLocal == null)
         ) {
@@ -174,11 +236,16 @@ export function PurchaseExpenseTable({
       dataIndex: 'paymentMethod',
       key: 'paymentMethod',
       width: 110,
-      render: (val) => (
-        <span style={{ fontSize: 12 }} className="text-slate-600">
-          {val || '—'}
-        </span>
-      ),
+      render: (val, r) =>
+        r.type === 'Exoneration' ? (
+          <span className="text-slate-400" style={{ fontSize: 12 }}>
+            —
+          </span>
+        ) : (
+          <span style={{ fontSize: 12 }} className="text-slate-600">
+            {val || '—'}
+          </span>
+        ),
     },
     {
       title: 'Reimbursement',
@@ -186,6 +253,13 @@ export function PurchaseExpenseTable({
       width: 120,
       align: 'center',
       render: (_, r) => {
+        if (r.type === 'Exoneration') {
+          return (
+            <span className="text-slate-400" style={{ fontSize: 12 }}>
+              —
+            </span>
+          );
+        }
         const value = getReimbursementLabel(r);
         return (
           <Tag
@@ -202,40 +276,38 @@ export function PurchaseExpenseTable({
       dataIndex: 'transportMode',
       key: 'transportMode',
       width: 100,
-      render: (val, r) => (
-        <span
-          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-            r.isLocal === false ||
-            (val ?? '').toLowerCase().match(/sea|air|international/)
-              ? 'bg-blue-100 text-blue-800'
-              : 'bg-emerald-100 text-emerald-800'
-          }`}
-        >
-          {val || (r.isLocal === false ? 'International' : 'Local')}
-        </span>
-      ),
-    },
-    {
-      title: 'Status',
-      key: 'status',
-      width: 130,
-      align: 'center',
-      render: (_, r) => (
-        <PurchaseExpenseStatusBadge status={r.paymentStatus || r.status} />
-      ),
+      render: (val, r) => {
+        if (r.type === 'Exoneration') {
+          return (
+            <span className="text-slate-400" style={{ fontSize: 12 }}>
+              —
+            </span>
+          );
+        }
+        return (
+          <span
+            className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+              r.isLocal === false ||
+              (val ?? '').toLowerCase().match(/sea|air|international/)
+                ? 'bg-blue-100 text-blue-800'
+                : 'bg-emerald-100 text-emerald-800'
+            }`}
+          >
+            {val || (r.isLocal === false ? 'International' : 'Local')}
+          </span>
+        );
+      },
     },
     {
       title: 'Actions',
       key: 'actions',
-      width: 140,
+      width: 160,
       align: 'center',
       fixed: 'right',
+      // Bank / Cheque: always show all actions — no booking/payment/cash gates.
+      // User may book expense, create payment, or download voucher in any order.
       render: (_, record) => {
-        const booked = isExpenseBooked(record);
-        const paid = hasPaymentMade(record);
-        const isCash = (record.paymentMethod || '').toUpperCase() === 'CASH';
-        const hasOutstanding =
-          Number(record.outstandingAmount ?? record.amount ?? 0) > 0;
+        const isExo = record.type === 'Exoneration';
 
         return (
           <Space size={2}>
@@ -250,51 +322,38 @@ export function PurchaseExpenseTable({
               />
             </Tooltip>
 
-            {!booked && !isCash && (
-              <Tooltip title="Book Expense">
-                <Button
-                  type="text"
-                  shape="circle"
-                  size="small"
-                  icon={<FileTextOutlined />}
-                  style={actionBtnStyle('#722ED1')}
-                  onClick={() => onBookExpense(record)}
-                />
-              </Tooltip>
-            )}
+            <Tooltip title={isExo ? 'Book Exoneration' : 'Book Expense'}>
+              <Button
+                type="text"
+                shape="circle"
+                size="small"
+                icon={<FileTextOutlined />}
+                style={actionBtnStyle('#722ED1')}
+                onClick={() => onBookExpense(record)}
+              />
+            </Tooltip>
 
-            {booked && !paid && !isCash && (
-              <Tooltip
-                title={
-                  !hasOutstanding ? 'No outstanding amount' : 'Book Payment'
-                }
-              >
-                <Button
-                  type="text"
-                  shape="circle"
-                  size="small"
-                  icon={<PlusOutlined />}
-                  disabled={!hasOutstanding}
-                  style={
-                    hasOutstanding ? actionBtnStyle('#1677FF') : undefined
-                  }
-                  onClick={() => onCreatePayment(record)}
-                />
-              </Tooltip>
-            )}
+            <Tooltip title="Create Payment">
+              <Button
+                type="text"
+                shape="circle"
+                size="small"
+                icon={<PlusOutlined />}
+                style={actionBtnStyle('#1677FF')}
+                onClick={() => onCreatePayment(record)}
+              />
+            </Tooltip>
 
-            {paid && (
-              <Tooltip title="Download Voucher">
-                <Button
-                  type="text"
-                  shape="circle"
-                  size="small"
-                  icon={<FileDoneOutlined />}
-                  style={actionBtnStyle('#13C2C2')}
-                  onClick={() => onDownloadVoucher(record)}
-                />
-              </Tooltip>
-            )}
+            <Tooltip title="Download Voucher">
+              <Button
+                type="text"
+                shape="circle"
+                size="small"
+                icon={<FileDoneOutlined />}
+                style={actionBtnStyle('#13C2C2')}
+                onClick={() => onDownloadVoucher(record)}
+              />
+            </Tooltip>
           </Space>
         );
       },
@@ -313,11 +372,15 @@ export function PurchaseExpenseTable({
         <Table<PurchaseExpense>
           columns={columns}
           dataSource={data}
-          rowKey="expenseId"
+          rowKey={(r) =>
+            r.type === 'Exoneration'
+              ? `EXO-${r.exonerationId ?? Math.abs(r.expenseId)}`
+              : `PE-${r.expenseId}`
+          }
           loading={loading}
           size="small"
           tableLayout="fixed"
-          scroll={{ y: 'calc(100vh - 370px)', x: 1520 }}
+          scroll={{ y: 'calc(100vh - 370px)', x: 1650 }}
           pagination={{
             pageSize: 50,
             showSizeChanger: true,

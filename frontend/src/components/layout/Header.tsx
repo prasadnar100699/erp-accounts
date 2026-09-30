@@ -1,14 +1,16 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Bell, Calendar, Sun, Moon, ChevronDown, Loader } from 'lucide-react';
+import { Bell, Calendar, ChevronDown, Loader, HelpCircle } from 'lucide-react';
 import { useTheme } from '@/context/ThemeContext';
 import { useFiscalPeriod } from '@/context/FiscalPeriodContext';
 import { UserProfileDropdown } from './UserProfileDropdown';
+import { VoucherTypeGuideModal } from '@/components/common/VoucherTypeGuideModal';
 
 export const Header: React.FC = () => {
   const { theme, toggleTheme } = useTheme();
   const { currentFiscalPeriod, allFiscalPeriods, switchFiscalPeriod, loading } =
     useFiscalPeriod();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [voucherGuideOpen, setVoucherGuideOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Close dropdown when clicking outside
@@ -63,8 +65,17 @@ export const Header: React.FC = () => {
       <div className="flex-1" />
 
       <div className="flex items-center gap-4">
-        {/* Theme Toggle */}
-        
+        {/* Voucher type / number guide */}
+        <button
+          type="button"
+          onClick={() => setVoucherGuideOpen(true)}
+          title="Voucher types & number prefixes"
+          className="flex items-center gap-1.5 px-3 py-2 text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 hover:bg-slate-50 dark:hover:bg-slate-900 rounded-lg transition-colors text-sm font-medium"
+        >
+          <HelpCircle className="w-4 h-4" />
+          <span className="hidden sm:inline">Voucher Codes</span>
+        </button>
+
         {/* Notifications */}
         <button className="relative p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-900 rounded-full transition-colors">
           <Bell className="w-5 h-5" />
@@ -169,6 +180,11 @@ export const Header: React.FC = () => {
         {/* User Profile */}
         <UserProfileDropdown />
       </div>
+
+      <VoucherTypeGuideModal
+        open={voucherGuideOpen}
+        onClose={() => setVoucherGuideOpen(false)}
+      />
     </header>
   );
 };

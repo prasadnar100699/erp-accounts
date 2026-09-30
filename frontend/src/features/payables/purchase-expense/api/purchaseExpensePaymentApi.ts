@@ -12,14 +12,52 @@ export async function fetchVoucherPdf(paymentId: number): Promise<Blob> {
   });
   return new Blob([res.data]);
 }
-
+  
 export async function getPendingCashAllocations(
   companyKey: number,
 ): Promise<PendingAllocation[]> {
   const res = await api.get('/purchase-expense-payments/cash/pending-allocation', {
     params: { company_key: companyKey },
   });
-  return Array.isArray(res.data) ? res.data : res.data?.data ?? [];
+
+  const rawItems = Array.isArray(res.data)
+    ? res.data
+    : res.data?.data ?? res.data?.items ?? [];
+
+  return rawItems.map((raw: any): PendingAllocation => {
+    const paymentIdRaw = raw.paymentId ?? raw.payment_id;
+    return {
+      ...raw,
+      paymentId: paymentIdRaw != null ? Number(paymentIdRaw) : null,
+      expenseId: Number(raw.expenseId ?? raw.expense_id ?? 0),
+      amount: Number(raw.amount ?? 0),
+      localAmount:
+        raw.localAmount != null || raw.local_amount != null
+          ? Number(raw.localAmount ?? raw.local_amount)
+          : null,
+      exchangeRate:
+        raw.exchangeRate != null ? Number(raw.exchangeRate) : null,
+      status: (raw.status ?? 'NOT_PAID') as PendingAllocation['status'],
+      cashPaid: !!raw.cashPaid,
+      cashAllocated: !!raw.cashAllocated,
+      expenseBooked: !!raw.expenseBooked,
+      expenseJournalPosted: !!raw.expenseJournalPosted,
+      isPosted: !!raw.isPosted,
+      paymentPosted: !!raw.paymentPosted,
+      invoiceNumber: raw.invoiceNumber ?? null,
+      invoiceDate: raw.invoiceDate ?? null,
+      paymentDate: raw.paymentDate ?? null,
+      payeeName: raw.payeeName ?? null,
+      currencyCode: raw.currencyCode ?? null,
+      localCurrency: raw.localCurrency ?? null,
+      cashLedgerId:
+        raw.cashLedgerId != null ? Number(raw.cashLedgerId) : null,
+      cashTransactionId:
+        raw.cashTransactionId != null ? Number(raw.cashTransactionId) : null,
+      expenseVoucherNumber: raw.expenseVoucherNumber ?? null,
+      paymentVoucherNumber: raw.paymentVoucherNumber ?? null,
+    };
+  });
 }
 
 export type BookExpensePayload = {

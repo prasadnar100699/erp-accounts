@@ -9,6 +9,7 @@ const defaultFilters: PurchaseExpenseFilters = {
   paymentMethod: 'ALL',
   transportMode: 'ALL',
   isReimbursement: 'ALL',
+  type: 'ALL',
   page: 1,
   pageSize: 50,
 };
@@ -28,7 +29,8 @@ export function usePurchaseExpenseFilters() {
       filters.status !== 'ALL' ||
       filters.paymentMethod !== 'ALL' ||
       filters.transportMode !== 'ALL' ||
-      filters.isReimbursement !== 'ALL'
+      filters.isReimbursement !== 'ALL' ||
+      (filters.type != null && filters.type !== 'ALL')
     );
   }, [filters]);
 

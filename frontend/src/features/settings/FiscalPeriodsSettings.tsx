@@ -1,26 +1,11 @@
 import React, { useState } from 'react';
 import {
-  Card,
-  Button,
-  Table,
-  Tag,
-  Modal,
-  Form,
-  InputNumber,
-  Select,
-  Row,
-  Col,
-  Typography,
-  Space,
-  Tooltip,
-  Popconfirm,
-  message,
-  Spin,
-  Empty,
-  Statistic,
+  Card, Button, Table, Tag, Modal, Form, InputNumber, Select, Row, Col, Typography,
+  Space, Tooltip, Popconfirm, message, Spin, Empty, Statistic,
 } from 'antd';
 import { PlusOutlined, LockOutlined, UnlockOutlined, CalendarOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
+import dayjs from 'dayjs';
 import { useFiscalPeriod } from '@/context/FiscalPeriodContext';
 import { fiscalPeriodAPI } from '@/lib/fiscal_period_api';
 
@@ -39,6 +24,13 @@ interface FormValues {
   endMonth: number;
   endDay: number;
 }
+
+// Build a YYYY-MM-DD string without going through toISOString(), which shifts the
+// date back a day in timezones ahead of UTC (e.g. IST).
+const buildDate = (y: number, m: number, d: number): dayjs.Dayjs | null => {
+  const dt = dayjs(new Date(y, m - 1, d));
+  return dt.isValid() && dt.date() === d && dt.month() === m - 1 ? dt : null;
+};
 
 const FiscalPeriodsSettings: React.FC = () => {
   const { currentFiscalPeriod, allFiscalPeriods, companyKey, loading, refreshFiscalPeriod } = useFiscalPeriod();
@@ -62,10 +54,18 @@ const FiscalPeriodsSettings: React.FC = () => {
   const handleCreate = async () => {
     try {
       const v = await form.validateFields();
+      const start = buildDate(v.year, v.startMonth, v.startDay);
+      // Fiscal years like Apr–Mar end in the following calendar year.
+      const endsNextYear = v.endMonth * 100 + v.endDay < v.startMonth * 100 + v.startDay;
+      const end = buildDate(endsNextYear ? v.year + 1 : v.year, v.endMonth, v.endDay);
+      if (!start || !end) {
+        message.error('Enter a valid start and end date (check the day for the chosen month).');
+        return;
+      }
       setSubmitting(true);
-      const startDate = new Date(v.year, v.startMonth - 1, v.startDay).toISOString().split('T')[0];
-      const endDate = new Date(v.year, v.endMonth - 1, v.endDay).toISOString().split('T')[0];
-      await fiscalPeriodAPI.createFiscalPeriod(companyKey, v.year, startDate, endDate, `FY ${v.year}`);
+      await fiscalPeriodAPI.createFiscalPeriod(
+        companyKey, v.year, start.format('YYYY-MM-DD'), end.format('YYYY-MM-DD'), `FY ${v.year}`,
+      );
       message.success(`Fiscal Year ${v.year} created successfully!`);
       setShowModal(false);
       await refreshFiscalPeriod();
@@ -109,7 +109,7 @@ const FiscalPeriodsSettings: React.FC = () => {
       key: 'year',
       render: (_, p) => (
         <Space>
-          <span className="font-semibold">FY {p.year}</span>
+          <span className="font-semibold whitespace-nowrap">FY {p.year}</span>
           {currentFiscalPeriod?.id === p.id && <Tag color="blue">Current</Tag>}
         </Space>
       ),
@@ -118,23 +118,21 @@ const FiscalPeriodsSettings: React.FC = () => {
       title: 'Period',
       key: 'period',
       render: (_, p) => (
-        <Text type="secondary">
-          {new Date(p.start_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' })}
-          {' – '}
-          {new Date(p.end_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' })}
+        <Text type="secondary" className="whitespace-nowrap">
+          {dayjs(p.start_date).format('DD MMM YY')} – {dayjs(p.end_date).format('DD MMM YY')}
         </Text>
       ),
     },
     {
       title: 'Status',
       dataIndex: 'status',
-      width: 120,
+      width: 100,
       render: (s: string) => <Tag color={s === 'CLOSED' ? 'error' : 'success'}>{s === 'CLOSED' ? 'Closed' : 'Open'}</Tag>,
     },
     {
       title: 'Actions',
       key: 'actions',
-      width: 100,
+      width: 90,
       align: 'center',
       render: (_, p) =>
         p.status === 'OPEN' ? (
@@ -146,13 +144,13 @@ const FiscalPeriodsSettings: React.FC = () => {
             onConfirm={() => handleClose(p.id)}
           >
             <Tooltip title="Close fiscal period">
-              <Button size="small" icon={<LockOutlined />} loading={closingId === p.id} />
+              <Button size="small" icon={<LockOutlined />} loading={closingId === p.id} aria-label="Close period" />
             </Tooltip>
           </Popconfirm>
         ) : (
           <Popconfirm title="Reopen this fiscal period?" okText="Reopen" onConfirm={() => handleReopen(p.id)}>
             <Tooltip title="Reopen fiscal period">
-              <Button size="small" icon={<UnlockOutlined />} loading={reopeningId === p.id} />
+              <Button size="small" icon={<UnlockOutlined />} loading={reopeningId === p.id} aria-label="Reopen period" />
             </Tooltip>
           </Popconfirm>
         ),
@@ -160,8 +158,8 @@ const FiscalPeriodsSettings: React.FC = () => {
   ];
 
   return (
-    <div className="p-6">
-      <Row justify="space-between" align="middle" className="mb-6">
+    <div className="p-3 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4 sm:mb-6">
         <div>
           <Title level={4} style={{ margin: 0 }}>
             <CalendarOutlined className="mr-2" />
@@ -172,29 +170,25 @@ const FiscalPeriodsSettings: React.FC = () => {
         <Button type="primary" icon={<PlusOutlined />} onClick={openModal}>
           New Fiscal Year
         </Button>
-      </Row>
+      </div>
 
       <Spin spinning={loading}>
         {currentFiscalPeriod && (
-          <Card className="mb-6" styles={{ body: { background: '#f0f5ff' } }}>
-            <Row gutter={16} align="middle">
-              <Col span={8}>
+          <Card className="mb-4 sm:mb-6" styles={{ body: { background: '#f0f5ff' } }}>
+            <Row gutter={[16, 16]} align="middle">
+              <Col xs={12} md={8}>
                 <Statistic title="Current Fiscal Year" value={`FY ${currentFiscalPeriod.year}`} />
               </Col>
-              <Col span={8}>
+              <Col xs={12} md={8}>
                 <div className="text-xs text-slate-500 mb-1">Status</div>
                 <Tag color={currentFiscalPeriod.status === 'CLOSED' ? 'error' : 'success'} style={{ fontSize: 13 }}>
                   {currentFiscalPeriod.status === 'CLOSED' ? 'Closed' : 'Active'}
                 </Tag>
               </Col>
-              <Col span={8}>
+              <Col xs={24} md={8}>
                 <Statistic
                   title="Duration"
-                  value={Math.round(
-                    (new Date(currentFiscalPeriod.end_date).getTime() -
-                      new Date(currentFiscalPeriod.start_date).getTime()) /
-                      86400000,
-                  )}
+                  value={dayjs(currentFiscalPeriod.end_date).diff(dayjs(currentFiscalPeriod.start_date), 'day') + 1}
                   suffix="days"
                 />
               </Col>
@@ -202,12 +196,13 @@ const FiscalPeriodsSettings: React.FC = () => {
           </Card>
         )}
 
-        <Card title="All Fiscal Years">
+        <Card title="All Fiscal Years" styles={{ body: { padding: 0 } }}>
           <Table
             columns={columns}
             dataSource={allFiscalPeriods}
             rowKey="id"
             pagination={false}
+            scroll={{ x: 'max-content' }}
             locale={{ emptyText: <Empty description="No fiscal periods created yet" /> }}
           />
         </Card>
@@ -220,6 +215,7 @@ const FiscalPeriodsSettings: React.FC = () => {
         onOk={handleCreate}
         confirmLoading={submitting}
         okText="Create Fiscal Year"
+        width="min(92vw, 520px)"
         destroyOnHidden
       >
         <Form form={form} layout="vertical" className="pt-2">
@@ -227,36 +223,32 @@ const FiscalPeriodsSettings: React.FC = () => {
             <InputNumber style={{ width: '100%' }} />
           </Form.Item>
           <Row gutter={12}>
-            <Col span={12}>
+            <Col xs={14} sm={12}>
               <Form.Item label="Start Month" name="startMonth" rules={[{ required: true }]}>
                 <Select>
                   {MONTHS.map((m) => (
-                    <Option key={m.value} value={m.value}>
-                      {m.label}
-                    </Option>
+                    <Option key={m.value} value={m.value}>{m.label}</Option>
                   ))}
                 </Select>
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={10} sm={12}>
               <Form.Item label="Start Day" name="startDay" rules={[{ required: true }]}>
                 <InputNumber min={1} max={31} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
           </Row>
           <Row gutter={12}>
-            <Col span={12}>
+            <Col xs={14} sm={12}>
               <Form.Item label="End Month" name="endMonth" rules={[{ required: true }]}>
                 <Select>
                   {MONTHS.map((m) => (
-                    <Option key={m.value} value={m.value}>
-                      {m.label}
-                    </Option>
+                    <Option key={m.value} value={m.value}>{m.label}</Option>
                   ))}
                 </Select>
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={10} sm={12}>
               <Form.Item label="End Day" name="endDay" rules={[{ required: true }]}>
                 <InputNumber min={1} max={31} style={{ width: '100%' }} />
               </Form.Item>

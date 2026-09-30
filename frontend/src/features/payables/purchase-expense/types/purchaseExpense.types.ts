@@ -1,5 +1,6 @@
 export type PurchaseExpenseStatus =
   | 'DRAFT'
+  | 'NOT_BOOKED'
   | 'POSTED'
   | 'EXPENSE_BOOKED'
   | 'PAYMENT_CREATED'
@@ -9,7 +10,14 @@ export type PurchaseExpenseStatus =
   | 'CANCELLED'
   | 'CASH';
 
-export type ReimbursementStatus = 'Reimbursable' | 'Normal' | 'No Reimbursable' | 'Fully Reimbursable' | 'Partially Reimbursable';
+export type PurchaseExpenseListItemType = 'Purchase Expense' | 'Exoneration';
+
+export type ReimbursementStatus =
+  | 'Reimbursable'
+  | 'Normal'
+  | 'No Reimbursable'
+  | 'Fully Reimbursable'
+  | 'Partially Reimbursable';
 
 export interface PurchaseExpense {
   expenseId: number;
@@ -37,7 +45,8 @@ export interface PurchaseExpense {
   supportingAccountName?: string;
   currencyCode?: string;
   localCurrency?: string;
-  status?: PurchaseExpenseStatus;
+  bankName?: string | null;
+  status?: PurchaseExpenseStatus | string;
   paymentStatus?: string;
   isLocal?: boolean;
   outstandingAmount?: number;
@@ -49,13 +58,36 @@ export interface PurchaseExpense {
   reimbursementStatus?: ReimbursementStatus | string | null;
   reimbursableAmount?: number;
 
-  
+  // Unified list type (Purchase Expense | Exoneration)
+  type?: PurchaseExpenseListItemType;
+
+  // Exoneration fields (when type === 'Exoneration' or PE has linked exo)
+  exonerationId?: number | null;
+  hasExoneration?: boolean;
+  exonerationAmount?: number;
+  exonerationPenaltyAmount?: number;
+  exonerationExpiryDate?: string | Date | null;
+  exonerationExpired?: boolean;
+  exonerations?: Array<{
+    exonerationId: number;
+    amount: number | null;
+    checkNo?: string | null;
+    date?: string | null;
+    penaltyAmount?: number | null;
+    penaltyCheckNo?: string | null;
+    penaltyDate?: string | null;
+    expiryDate?: string | null;
+  }>;
+
   expenseBooked?: boolean;
   expenseVoucherNumber?: string | null;
   expenseJournalEntryId?: number | null;
+  accountingStatus?: 'CANCELLED' | 'NOT_BOOKED' | 'EXPENSE_BOOKED' | 'POSTED' | string;
+  expenseJournalPosted?: boolean;
+  expenseBookedAt?: string | null;
+  expenseJournalPostedAt?: string | null;
+  paymentPosted?: boolean;
 }
-
-
 
 export interface PurchaseExpenseFilters {
   search: string;
@@ -65,6 +97,7 @@ export interface PurchaseExpenseFilters {
   paymentMethod: string | 'ALL';
   transportMode: string | 'ALL';
   isReimbursement: 'ALL' | 'YES' | 'NO';
+  type?: 'ALL' | PurchaseExpenseListItemType;
   page: number;
   pageSize: number;
 }

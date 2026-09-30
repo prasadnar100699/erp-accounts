@@ -51,7 +51,11 @@ export interface Dmc {
   reimbursementBookedAt?: string | null;
   reimbursementAmount?: number | null;
 
-  // Overall accounting workflow status from backend
+  cashPaid?: boolean;
+  cashTransactionId?: number | null;
+  cashPaidDate?: string | null;
+  cashPaidByName?: string | null;
+
   accountingStatus?: DmcAccountingStatus | string;
 }
 

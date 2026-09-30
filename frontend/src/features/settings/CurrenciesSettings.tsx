@@ -1,19 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import {
-  Table,
-  Button,
-  Modal,
-  Form,
-  Input,
-  Space,
-  Tag,
-  Typography,
-  message,
-  Spin,
-  Popconfirm,
-  Row,
-  Empty,
-} from 'antd';
+import { Table, Button, Modal, Form, Input, Space, Tag, Typography, message, Spin, Popconfirm, Empty } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined, GlobalOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import api from '@/lib/api';
@@ -102,7 +88,7 @@ const CurrenciesSettings: React.FC = () => {
       key: 'currency',
       render: (_, r) => (
         <Space>
-          <div className="w-9 h-9 rounded-lg bg-blue-50 flex items-center justify-center">
+          <div className="w-9 h-9 rounded-lg bg-blue-50 flex items-center justify-center flex-shrink-0">
             <GlobalOutlined className="text-blue-600" />
           </div>
           <div>
@@ -118,23 +104,23 @@ const CurrenciesSettings: React.FC = () => {
     {
       title: 'Status',
       dataIndex: 'active_status',
-      width: 120,
+      width: 100,
       render: (v: number) => <Tag color={v ? 'success' : 'default'}>{v ? 'Active' : 'Inactive'}</Tag>,
     },
     {
       title: 'Actions',
       key: 'actions',
-      width: 120,
+      width: 100,
       render: (_, r) => (
         <Space size="small">
-          <Button icon={<EditOutlined />} size="small" onClick={() => openEdit(r)} />
+          <Button icon={<EditOutlined />} size="small" onClick={() => openEdit(r)} aria-label="Edit currency" />
           <Popconfirm
             title="Delete this currency?"
             okText="Delete"
             okButtonProps={{ danger: true }}
             onConfirm={() => handleDelete(r)}
           >
-            <Button icon={<DeleteOutlined />} size="small" danger />
+            <Button icon={<DeleteOutlined />} size="small" danger aria-label="Delete currency" />
           </Popconfirm>
         </Space>
       ),
@@ -142,12 +128,12 @@ const CurrenciesSettings: React.FC = () => {
   ];
 
   return (
-    <div className="p-6">
-      <Row justify="space-between" align="middle" className="mb-6">
+    <div className="p-3 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4 sm:mb-6">
         <Title level={4} style={{ margin: 0 }}>
           Currency Management
         </Title>
-        <Space>
+        <Space wrap>
           <Button icon={<ReloadOutlined />} onClick={loadCurrencies}>
             Refresh
           </Button>
@@ -155,14 +141,15 @@ const CurrenciesSettings: React.FC = () => {
             Add Currency
           </Button>
         </Space>
-      </Row>
+      </div>
 
       <Spin spinning={loading}>
         <Table
           columns={columns}
           dataSource={currencies}
           rowKey="currency_key"
-          pagination={{ pageSize: 12 }}
+          pagination={{ pageSize: 12, responsive: true, showSizeChanger: false }}
+          scroll={{ x: 'max-content' }}
           locale={{ emptyText: <Empty description="No currencies available" /> }}
         />
       </Spin>
@@ -179,7 +166,7 @@ const CurrenciesSettings: React.FC = () => {
             {editing ? 'Update' : 'Create'}
           </Button>,
         ]}
-        width={440}
+        width="min(92vw, 440px)"
         destroyOnHidden
       >
         <Form form={form} layout="vertical" className="pt-2">

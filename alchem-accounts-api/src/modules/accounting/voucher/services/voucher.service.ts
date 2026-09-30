@@ -1238,7 +1238,7 @@ export class VoucherService {
     }
   }
 
-  async createManualJournal(
+    async createManualJournal(
     dto: CreateJournalVoucherDto,
   ) {
     const queryRunner =
@@ -1261,6 +1261,32 @@ export class VoucherService {
       if (!dto.fiscal_period_id) {
         throw new BadRequestException(
           'Fiscal period is required',
+        );
+      }
+
+      // =====================================================
+      // DATE VALIDATION
+      // Must be a real calendar date in YYYY-MM-DD form.
+      // Prevents 0000-00-00 rows and wrong-year voucher
+      // numbers (e.g. BP-000001-2001) from bad callers.
+      // =====================================================
+
+      if (
+        typeof dto.date !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(dto.date)
+      ) {
+        throw new BadRequestException(
+          `Invalid voucher date "${dto.date}". Expected YYYY-MM-DD`,
+        );
+      }
+
+      const parsedDate = new Date(`${dto.date}T00:00:00Z`);
+      if (
+        isNaN(parsedDate.getTime()) ||
+        parsedDate.toISOString().slice(0, 10) !== dto.date
+      ) {
+        throw new BadRequestException(
+          `Invalid voucher date "${dto.date}". Not a real calendar date`,
         );
       }
 
@@ -1348,13 +1374,16 @@ export class VoucherService {
       // VOUCHER NUMBER
       // =====================================================
 
-      const voucherType = 'JOURNAL';
+      const voucherType = (
+        dto.voucher_type || 'JOURNAL'
+      ).toUpperCase();
 
-      const voucherNumber = await this.voucherNumService.generateVoucherNumber(
-        dto.voucher_type ?? 'JOURNAL',
-        dto.date,
-        queryRunner,
-      );
+      const voucherNumber =
+        await this.voucherNumService.generateVoucherNumber(
+          voucherType,
+          dto.date,
+          queryRunner,
+        );
 
       // =====================================================
       // JOURNAL HEADER
@@ -1397,13 +1426,14 @@ export class VoucherService {
           JournalEntry,
           journal,
         );
-        savedJournal.reference_id =
-          savedJournal.id;
 
-        await queryRunner.manager.save(
-          JournalEntry,
-          savedJournal,
-        );
+      savedJournal.reference_id =
+        savedJournal.id;
+
+      await queryRunner.manager.save(
+        JournalEntry,
+        savedJournal,
+      );
 
       // =====================================================
       // JOURNAL LINES

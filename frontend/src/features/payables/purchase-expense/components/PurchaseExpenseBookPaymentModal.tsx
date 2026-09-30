@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+// src/features/payables/purchase-expense/components/PurchaseExpenseBookPaymentModal.tsx
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Modal,
   Form,
@@ -25,6 +26,7 @@ import {
 import dayjs from 'dayjs';
 import api from '@/lib/api';
 import type { PurchaseExpense } from '../types/purchaseExpense.types';
+import { createExonerationPayment } from '../api/exonerationPaymentApi';
 import CreateCoaAccountModal, {
   type CreatedCoaAccount,
 } from '@/components/coa/CreateCoaAccountModal';
@@ -92,7 +94,6 @@ export default function PurchaseExpenseBookPaymentModal({
     emptyLine('1', 'Dr'),
     emptyLine('2', 'Cr'),
   ]);
-  const inputRefs = useRef<any[]>([]);
 
   // Create COA
   const [coaOpen, setCoaOpen] = useState(false);
@@ -106,6 +107,28 @@ export default function PurchaseExpenseBookPaymentModal({
       0,
   );
   const localCurrency = expense?.localCurrency || 'BIF';
+
+  /**
+   * User-facing terminology:
+   *   Normal record -> Importation Expense Bank Payment
+   *   Exoneration   -> Exoneration Expense Bank Payment
+   * Voucher Type stays "Bank Payment" (BP series).
+   */
+  const isExoneration = expense?.type === 'Exoneration';
+
+  const paymentVoucherLabel = `${
+    isExoneration ? 'Exoneration Expense' : 'Importation Expense'
+  } Bank Payment`;
+
+  // Exonerations use a negative expenseId (-exonerationId) in the list, so
+  // never build a display reference from expenseId for them.
+  const displayRef = expense
+    ? expense.invoiceNumber ||
+      expense.invoiceOrVoucherNumber ||
+      (isExoneration
+        ? `EXO-${expense.exonerationId ?? Math.abs(expense.expenseId)}`
+        : `PE-${expense.expenseId}`)
+    : '';
 
   const totalDebit = lines.reduce(
     (sum, l) => sum + (l.drCr === 'Dr' ? Number(l.amount) : 0),
@@ -163,14 +186,17 @@ export default function PurchaseExpenseBookPaymentModal({
       date: expense.date
         ? dayjs(expense.date).format('YYYY-MM-DD')
         : dayjs().format('YYYY-MM-DD'),
-      voucherNo: 'PE-PAY-XXXX',
+      voucherNo: 'BP-XXXX',
       reference: expense.invoiceNumber || expense.invoiceOrVoucherNumber || '',
-      narration: `Purchase Expense payment - ${
-        expense.invoiceNumber || expense.expenseId
-      }${expense.supportingAccountName ? ` / ${expense.supportingAccountName}` : ''}`,
+      narration: `${paymentVoucherLabel} - ${displayRef}${
+        expense.supportingAccountName
+          ? ` / ${expense.supportingAccountName}`
+          : ''
+      }`,
     });
 
     setLines([emptyLine('1', 'Dr', amt), emptyLine('2', 'Cr', amt)]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, expense]);
 
   // Load COA
@@ -266,40 +292,68 @@ export default function PurchaseExpenseBookPaymentModal({
         ? 'CHEQUE'
         : 'BANK_TRANSFER';
 
-      const paymentPayload = {
-        expense_id: Number(expense.expenseId),
-        payment_mode: paymentMode,
-        ledger_account_id: Number(creditLine.accountId),
-        reference_no: values.reference || undefined,
-        narration: values.narration,
-        fiscal_period_id: fiscalPeriodId,
-        created_by: userId,
-        lines: lines.map((l) => ({
-          account_id: Number(l.accountId),
-          debit: l.drCr === 'Dr' ? Number(l.amount) : 0,
-          credit: l.drCr === 'Cr' ? Number(l.amount) : 0,
-          line_narration: l.narration || values.narration || '',
-        })),
-      };
+      const linesPayload = lines.map((l) => ({
+        account_id: Number(l.accountId),
+        debit: l.drCr === 'Dr' ? Number(l.amount) : 0,
+        credit: l.drCr === 'Cr' ? Number(l.amount) : 0,
+        line_narration: l.narration || values.narration || '',
+      }));
 
-      const payRes = await api.post(
-        '/purchase-expense-payments',
-        paymentPayload,
-      );
-      const paymentId = payRes.data?.payment_id ?? payRes.data?.id ?? null;
+      let data: any;
 
-      if (payRes.data?.success === false && payRes.data?.already_exists) {
-        message.warning(
-          `Payment already exists (ID: ${payRes.data.payment_id})`,
+      if (isExoneration) {
+        const exonerationId = Number(
+          expense.exonerationId ?? Math.abs(Number(expense.expenseId)),
         );
+
+        if (!Number.isInteger(exonerationId) || exonerationId <= 0) {
+          message.error(
+            `Invalid exoneration ID: ${exonerationId || 'missing'}`,
+          );
+          return;
+        }
+
+        data = await createExonerationPayment({
+          exoneration_id: exonerationId,
+          payment_mode: paymentMode,
+          ledger_account_id: Number(creditLine.accountId),
+          reference_no: values.reference || undefined,
+          narration: values.narration,
+          fiscal_period_id: fiscalPeriodId,
+          lines: linesPayload,
+        });
+      } else {
+        const expenseId = Number(expense.expenseId);
+
+        if (!Number.isInteger(expenseId) || expenseId <= 0) {
+          message.error(
+            `Invalid purchase expense ID: ${expense.expenseId ?? 'missing'}`,
+          );
+          return;
+        }
+
+        const res = await api.post('/purchase-expense-payments', {
+          expense_id: expenseId,
+          payment_mode: paymentMode,
+          ledger_account_id: Number(creditLine.accountId),
+          reference_no: values.reference || undefined,
+          narration: values.narration,
+          fiscal_period_id: fiscalPeriodId,
+          created_by: userId,
+          lines: linesPayload,
+        });
+        data = res.data;
+      }
+
+      if (data?.success === false && data?.already_exists) {
+        message.warning(`Payment already exists (ID: ${data.payment_id})`);
         onSuccess?.();
         onClose();
         return;
       }
 
       message.success(
-        payRes.data?.message ||
-          'Purchase expense payment booked and posted successfully',
+        data?.message || `${paymentVoucherLabel} booked and posted successfully`,
       );
 
       onSuccess?.();
@@ -308,7 +362,7 @@ export default function PurchaseExpenseBookPaymentModal({
       const msg =
         err?.response?.data?.detail ||
         err?.response?.data?.message ||
-        'Failed to book payment';
+        `Failed to create ${paymentVoucherLabel}`;
       message.error(typeof msg === 'object' ? JSON.stringify(msg) : msg);
     } finally {
       setLoading(false);
@@ -461,8 +515,7 @@ export default function PurchaseExpenseBookPaymentModal({
           <Space>
             <CalendarOutlined />
             <span>
-              Book Payment –{' '}
-              {expense.invoiceNumber || `PE-${expense.expenseId}`}
+              {paymentVoucherLabel} – {displayRef}
             </span>
           </Space>
         }
@@ -483,7 +536,7 @@ export default function PurchaseExpenseBookPaymentModal({
             disabled={!canSave}
             onClick={handleSave}
           >
-            Save Voucher
+            Create {paymentVoucherLabel} Voucher
           </Button>,
         ]}
       >
@@ -530,7 +583,7 @@ export default function PurchaseExpenseBookPaymentModal({
               <Col span={6}>
                 <Form.Item label="Voucher Type">
                   <Input
-                    value="PE Payment"
+                    value="Bank Payment"
                     readOnly
                     style={{ background: '#fafafa', fontWeight: 500 }}
                   />
