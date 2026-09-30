@@ -1,28 +1,45 @@
 // src/modules/accounting/coa-import/dto/import-coa-options.dto.ts
-import { IsOptional, IsBoolean, IsString } from 'class-validator';
+import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
 import { Transform } from 'class-transformer';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 
-const toBool = ({ value }: { value: unknown }) => {
+function toBool(value: unknown): boolean {
   if (typeof value === 'boolean') return value;
-  if (typeof value === 'string') return value.toLowerCase() === 'true';
-  return false;
-};
+  if (value == null || value === '') return false;
+  const s = String(value).trim().toLowerCase();
+  return s === 'true' || s === '1' || s === 'yes' || s === 'y';
+}
 
 /**
- * Multipart form fields sent with /validate and /confirm.
+ * Shared flags for party / COA import validate + confirm.
+ * Opening balances are controlled by the session flow, not these flags alone.
  */
 export class ImportCoaOptionsDto {
-  /**
-   * If true, rows whose account code already exists are UPDATED
-   * (name, type, parent, etc.) instead of being marked as errors.
-   */
+  @ApiPropertyOptional({
+    description: 'Update existing COA / mapping when Party Key already linked',
+    default: false,
+  })
   @IsOptional()
+  @Transform(({ value }) => toBool(value))
   @IsBoolean()
-  @Transform(toBool)
   updateExisting?: boolean = false;
 
-  /** Fallback currency when the sheet cell is blank. Default INR. */
+  @ApiPropertyOptional({
+    description: 'Default currency when row currency is blank',
+    example: 'INR',
+  })
   @IsOptional()
   @IsString()
-  defaultCurrency?: string = 'INR';
+  @MaxLength(10)
+  defaultCurrency?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'When true on legacy confirm, post opening balances (prefer session flow)',
+    default: false,
+  })
+  @IsOptional()
+  @Transform(({ value }) => toBool(value))
+  @IsBoolean()
+  postOpeningBalances?: boolean = false;
 }

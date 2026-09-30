@@ -1,7 +1,7 @@
 // src/modules/accounting/coa-import/services/coa-party-template.service.ts
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import * as XLSX from 'xlsx';
 
 import { ChartOfAccount } from '../../entities/coa.entity';
@@ -12,7 +12,6 @@ import {
   PARTY_CONFIG,
   PARTY_TEMPLATE_HEADERS,
   PartyType,
-  buildPartyLedgerCode,
 } from '../config/party-ledger.config';
 
 interface PartyRow {
@@ -20,12 +19,6 @@ interface PartyRow {
   name: string;
   currency: string;
 }
-
-const chunk = <T,>(arr: T[], size = 1000): T[][] => {
-  const out: T[][] = [];
-  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
-  return out;
-};
 
 @Injectable()
 export class CoaPartyTemplateService {
@@ -38,23 +31,25 @@ export class CoaPartyTemplateService {
   ) {}
 
   /**
-   * Minimal template:
+   * Template columns:
    * Account Code | Account Name | Currency | Opening Debit | Opening Credit |
    * Description | Is Active (YES/NO) | Party Key
    *
+   * Parent group is chosen in the UI (not in the sheet).
    * Account Code is left blank for the user to fill.
-   * Fixed COA fields (type, group, parent, normal balance, allow posting)
-   * are applied at import time.
    */
-  async generate(type: PartyType, opts: { onlyMissing?: boolean } = {}): Promise<Buffer> {
+  async generate(
+    type: PartyType,
+    opts: { onlyMissing?: boolean } = {},
+  ): Promise<Buffer> {
     const cfg = PARTY_CONFIG[type];
-    let parties = type === 'SUPPLIER' ? await this.loadSuppliers() : await this.loadClients();
+    let parties =
+      type === 'SUPPLIER' ? await this.loadSuppliers() : await this.loadClients();
 
     const parent = await this.resolveParent(type);
     const parentCode = parent?.code ?? cfg.parentFallbackCode;
 
     if (opts.onlyMissing) {
-      // Skip parties that already have a mapped COA account
       const existingKeys = await this.loadAlreadyMappedKeys(type);
       parties = parties.filter((p) => !existingKeys.has(p.key));
     }
@@ -63,14 +58,14 @@ export class CoaPartyTemplateService {
 
     for (const p of parties) {
       rows.push([
-        '',                                    // Account Code – user fills
-        `${cfg.namePrefix}${p.name}`,          // Account Name
-        p.currency,                            // Currency (resolved ISO)
-        '',                                    // Opening Debit
-        '',                                    // Opening Credit
-        cfg.description,                       // Description
-        'YES',                                 // Is Active
-        p.key,                                 // Party Key
+        '', // Account Code – user fills
+        `${cfg.namePrefix}${p.name}`,
+        p.currency,
+        '', // Opening Debit
+        '', // Opening Credit
+        cfg.description,
+        'YES',
+        p.key, // Party Key – do not change
       ]);
     }
 
@@ -81,15 +76,84 @@ export class CoaPartyTemplateService {
       [`${cfg.label} Ledgers — Import Instructions`],
       [''],
       [`1. One row per ${cfg.label.toLowerCase()} from the master.`],
-      ['2. Fill Account Code yourself. Do NOT change Party Key — it links the ledger to the master.'],
-      ['3. You may edit Account Name, Currency, Description, Is Active, or delete rows you do not want.'],
-      ['4. Opening Debit / Opening Credit are optional. Use numbers only (leave blank or 0 if none).'],
-      ['5. For creditors, Opening Credit is the usual balance (amount owed to the supplier).'],
-      [`6. Parent "${cfg.parentName}" (${parentCode}) is applied automatically; do not put it in the sheet.`],
-      ['7. Already-imported Party Keys are rejected unless "Update existing" is on. Use ?onlyMissing=true to skip them.'],
-      ['8. Import with the matching endpoint (suppliers / clients) so the party mapping is created too.'],
+      [
+        '2. Fill Account Code yourself. Do NOT change Party Key — it links the ledger to the master.',
+      ],
+      [
+        '3. You may edit Account Name, Currency, Description, Is Active, or delete rows you do not want.',
+      ],
+      [
+        '4. Opening Debit / Opening Credit are optional. Numbers only (blank or 0 if none). Prefer one side only.',
+      ],
+      [
+        '5. For suppliers (creditors), Opening Credit is the usual balance (amount owed). For clients, Opening Debit is usual.',
+      ],
+      [
+        `6. Parent group is selected in the UI after upload (default suggestion: "${cfg.parentName}" / ${parentCode}). Do not put parent in this sheet.`,
+      ],
+      [
+        '7. After upload: select parent → Preview (editable) → optional re-download → Post.',
+      ],
+      [
+        '8. All non-zero openings are posted as ONE Opening journal voucher offset to Opening Balance Equity.',
+      ],
+      [
+        '9. This does not create purchase/sales invoices or change AP/AR operational outstanding.',
+      ],
+      [
+        '10. Use ?onlyMissing=true on template download to skip parties that already have a COA mapping.',
+      ],
     ]);
     instr['!cols'] = [{ wch: 110 }];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Chart of Accounts');
+    XLSX.utils.book_append_sheet(wb, instr, 'Instructions');
+    return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  }
+
+  /**
+   * Export current session rows as Excel (after UI edits).
+   */
+  exportSessionRows(
+    type: PartyType,
+    rows: Array<{
+      accountCode: string;
+      accountName: string;
+      currency?: string;
+      openingDebit?: number;
+      openingCredit?: number;
+      description?: string;
+      isActive?: boolean;
+      partyKey?: number;
+    }>,
+  ): Buffer {
+    const cfg = PARTY_CONFIG[type];
+    const data: (string | number | null)[][] = [[...PARTY_TEMPLATE_HEADERS]];
+
+    for (const r of rows) {
+      data.push([
+        r.accountCode || '',
+        r.accountName || '',
+        r.currency || '',
+        r.openingDebit && r.openingDebit > 0 ? r.openingDebit : '',
+        r.openingCredit && r.openingCredit > 0 ? r.openingCredit : '',
+        r.description || '',
+        r.isActive === false ? 'NO' : 'YES',
+        r.partyKey ?? '',
+      ]);
+    }
+
+    const ws = XLSX.utils.aoa_to_sheet(data);
+    ws['!cols'] = [16, 40, 10, 14, 14, 36, 16, 12].map((wch) => ({ wch }));
+
+    const instr = XLSX.utils.aoa_to_sheet([
+      [`${cfg.label} Ledgers — Session Export`],
+      [''],
+      ['This file reflects the current preview session (including UI edits).'],
+      ['Re-upload is not required — use Post on the session in the application.'],
+    ]);
+    instr['!cols'] = [{ wch: 100 }];
 
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Chart of Accounts');
@@ -108,11 +172,9 @@ export class CoaPartyTemplateService {
     });
   }
 
-  /** Party keys that already have a COA mapping (used by onlyMissing). */
   private async loadAlreadyMappedKeys(type: PartyType): Promise<Set<number>> {
     const set = new Set<number>();
     if (type === 'SUPPLIER') {
-      // Prefer mapping table; fall back to nothing if entity not available in this context
       try {
         const rows = await this.coaRepo.manager
           .getRepository('SupplierCoaMapping' as any)
@@ -121,7 +183,16 @@ export class CoaPartyTemplateService {
           .getRawMany();
         rows.forEach((r: any) => set.add(Number(r.k)));
       } catch {
-        /* ignore – onlyMissing will be less accurate */
+        /* onlyMissing less accurate */
+      }
+    } else {
+      try {
+        const rows = await this.coaRepo.manager.query(
+          `SELECT DISTINCT client_id AS k FROM ar_debtor_account WHERE ledger_account_id IS NOT NULL`,
+        );
+        rows.forEach((r: any) => set.add(Number(r.k)));
+      } catch {
+        /* ignore */
       }
     }
     return set;
@@ -140,7 +211,6 @@ export class CoaPartyTemplateService {
     return (raw?: string | null) => {
       const v = String(raw ?? '').trim();
       if (!v) return 'BIF';
-      // Multi-currency masters store "2,3,6" – take the first key only
       const firstKey = v.split(',')[0].trim();
       return map.get(firstKey) ?? map.get(v) ?? 'BIF';
     };

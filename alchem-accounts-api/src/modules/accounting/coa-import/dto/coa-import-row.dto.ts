@@ -18,7 +18,7 @@ export class CoaImportRowInputDto {
   isActive?: boolean;
 }
 
-export type CoaRowStatus = 'VALID' | 'ERROR';
+export type CoaRowStatus = 'VALID' | 'ERROR' | 'WARNING';
 
 /**
  * Same row after COA lookup + validation. Rendered in the preview table.
@@ -31,4 +31,6 @@ export class CoaImportRowResultDto extends CoaImportRowInputDto {
   /** True when this code already exists in the database. */
   alreadyExists?: boolean;
   existingAccountId?: number;
+  /** Always set after validation (overrides optional input). */
+  declare allowPosting: boolean;
 }

@@ -2,6 +2,7 @@ import React, { useState, useCallback, useEffect } from 'react';
 import {
   Card, Button, Upload, Form, DatePicker, Select, Input, Switch, Table, Space, Typography,
   Row, Col, Statistic, Alert, Tag, message, Spin, Divider, Steps, Result, Tooltip, Tabs,
+  InputNumber,
 } from 'antd';
 import {
   DownloadOutlined, UploadOutlined, CheckCircleOutlined, CloseCircleOutlined, FileExcelOutlined,
@@ -22,12 +23,13 @@ const { TextArea } = Input;
    Shared helpers
    ═══════════════════════════════════════════════════════════════════════════ */
 
-type RowStatus = 'VALID' | 'ERROR';
+type RowStatus = 'VALID' | 'ERROR' | 'WARNING';
 
 const fmt = (n: number) =>
   n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-const statusColor = (status: RowStatus) => (status === 'VALID' ? 'success' : 'error');
+const statusColor = (status: RowStatus) =>
+  status === 'VALID' ? 'success' : status === 'WARNING' ? 'warning' : 'error';
 
 const isExcelFile = (file: RcFile) =>
   file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
@@ -48,14 +50,14 @@ async function downloadBlob(url: string, filename: string) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   Ledger (COA / Suppliers / Clients) types
+   Shared types
    ═══════════════════════════════════════════════════════════════════════════ */
 
 interface CoaRowResult {
   rowNumber: number;
   accountCode: string;
   accountName: string;
-  accountType: string;
+  accountType?: string;
   isGroup: boolean;
   parentCode?: string;
   normalBalance?: string;
@@ -66,7 +68,10 @@ interface CoaRowResult {
   status: RowStatus;
   errors: string[];
   alreadyExists?: boolean;
-  partyKey?: number | null; // suppliers / clients only
+  existingAccountId?: number;
+  partyKey?: number | null;
+  openingDebit?: number;
+  openingCredit?: number;
 }
 
 interface CoaPreview {
@@ -84,10 +89,13 @@ interface CoaConfirmResult {
   created: number;
   updated: number;
   total: number;
-  groupCount: number;
-  ledgerCount: number;
+  groupCount?: number;
+  ledgerCount?: number;
   partiesLinked?: number;
   partiesSkipped?: number;
+  journalEntryId?: number;
+  voucherNumber?: string;
+  openingLinesPosted?: number;
 }
 
 interface CoaFormValues {
@@ -95,9 +103,39 @@ interface CoaFormValues {
   defaultCurrency: string;
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   Opening Balance types
-   ═══════════════════════════════════════════════════════════════════════════ */
+interface PartyParentOption {
+  id: number;
+  code: string;
+  name: string;
+  accountType: string;
+  parentId?: number | null;
+  level: number;
+  pathLabel: string;
+}
+
+interface PartySessionSummary {
+  sessionId: string;
+  type: string;
+  status: string;
+  parentAccountId: number;
+  parentAccountCode?: string;
+  parentAccountName?: string;
+  voucherDate: string;
+  fiscalPeriodId: number;
+  offsetAccountId: number;
+  offsetAccountCode?: string;
+  offsetAccountName?: string;
+  updateExisting: boolean;
+  defaultCurrency?: string;
+  preview: CoaPreview;
+  totalOpeningDebit: number;
+  totalOpeningCredit: number;
+  openingLineCount: number;
+  journalEntryId?: number;
+  voucherNumber?: string;
+  createdAt: string;
+  expiresAt?: string;
+}
 
 interface ObRowResult {
   rowNumber: number;
@@ -172,7 +210,7 @@ function useExcelUpload() {
         return Upload.LIST_IGNORE;
       }
       setSelectedFile(file);
-      setFileList([{ uid: file.uid, name: file.name, status: 'done', size: file.size }]);
+      setFileList([{ uid: file.uid, name: file.name, status: 'done' as const, size: file.size }]);
       return false;
     },
     onRemove: () => {
@@ -180,72 +218,14 @@ function useExcelUpload() {
     },
   };
 
-  return { fileList, selectedFile, clear, uploadProps, setSelectedFile };
+  return { fileList, selectedFile, clear, uploadProps };
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   Ledger import panel — one component, three configurations
+   General COA import (validate → confirm, no parent picker)
    ═══════════════════════════════════════════════════════════════════════════ */
 
-interface LedgerImportConfig {
-  /** Backend base path; template / validate / confirm are appended. */
-  basePath: string;
-  templateFile: string;
-  intro: string;
-  dropText: string;
-  resultTitle: string;
-  /** Present for the Suppliers / Clients tabs. */
-  party?: 'Supplier' | 'Client';
-  rules: React.ReactNode[];
-}
-
-const COA_CONFIG: LedgerImportConfig = {
-  basePath: '/accounting/coa/import',
-  templateFile: 'coa-import-template.xlsx',
-  intro: 'Bulk-create groups and ledgers from Excel. Parents must appear above children.',
-  dropText: 'Click or drag COA Excel file here',
-  resultTitle: 'Chart of Accounts imported successfully',
-  rules: [
-    'Account Code + Name + Type are required. Type: ASSET, LIABILITY, EQUITY, INCOME, EXPENSE.',
-    'Is Group = YES for folders, NO for postable ledgers.',
-    <>Parent Code must exist in the sheet <em>above</em> this row, or already in the COA.</>,
-    'Enable "Update existing" to overwrite accounts that already have the same code.',
-  ],
-};
-
-const SUPPLIER_CONFIG: LedgerImportConfig = {
-  basePath: '/accounting/coa/import/suppliers',
-  templateFile: 'coa-suppliers-import-template.xlsx',
-  intro:
-    'Create payable ledgers (2100-xxxx, "Creditors - name") for every supplier in the supplier master — the same format AP auto-creates.',
-  dropText: 'Click or drag the Suppliers Excel file here',
-  resultTitle: 'Supplier ledgers imported successfully',
-  party: 'Supplier',
-  rules: [
-    'Download the template — it lists every active supplier from the supplier master.',
-    'Do not change Account Code, Type, Parent Code or Party Key. You may edit the name or delete rows you do not need.',
-    'Each row is linked to its supplier, so AP will use these ledgers instead of creating new ones.',
-    'Use "Only not yet imported" to skip suppliers whose ledger already exists.',
-  ],
-};
-
-const CLIENT_CONFIG: LedgerImportConfig = {
-  basePath: '/accounting/coa/import/clients',
-  templateFile: 'coa-clients-import-template.xlsx',
-  intro:
-    'Create receivable ledgers (1100-xxxx, "Debtors - name") for every client in the client master — the same format AR auto-creates.',
-  dropText: 'Click or drag the Clients Excel file here',
-  resultTitle: 'Client ledgers imported successfully',
-  party: 'Client',
-  rules: [
-    'Download the template — it lists every active client from the client master.',
-    'Do not change Account Code, Type, Parent Code or Party Key. You may edit the name or delete rows you do not need.',
-    'Each row is linked to the client\'s debtor account, so AR will use these ledgers instead of creating new ones.',
-    'Use "Only not yet imported" to skip clients whose ledger already exists.',
-  ],
-};
-
-const LedgerImportPanel: React.FC<{ config: LedgerImportConfig }> = ({ config }) => {
+const CoaImportPanel: React.FC = () => {
   const [form] = Form.useForm<CoaFormValues>();
   const { selectedFile, clear, uploadProps } = useExcelUpload();
 
@@ -254,10 +234,7 @@ const LedgerImportPanel: React.FC<{ config: LedgerImportConfig }> = ({ config })
   const [validating, setValidating] = useState(false);
   const [posting, setPosting] = useState(false);
   const [downloading, setDownloading] = useState(false);
-  const [onlyMissing, setOnlyMissing] = useState(true);
   const [currentStep, setCurrentStep] = useState(0);
-
-  const isParty = !!config.party;
 
   const handleReset = () => {
     clear();
@@ -277,11 +254,9 @@ const LedgerImportPanel: React.FC<{ config: LedgerImportConfig }> = ({ config })
   const handleDownloadTemplate = async () => {
     setDownloading(true);
     try {
-      const qs = isParty && onlyMissing ? '?onlyMissing=true' : '';
-      await downloadBlob(`${config.basePath}/template${qs}`, config.templateFile);
+      await downloadBlob('/accounting/coa/import/template', 'coa-import-template.xlsx');
       message.success('Template downloaded');
     } catch (err: any) {
-      // blob responses hide the JSON body; fall back to a generic message
       message.error(err.response?.data?.message || 'Failed to download template');
     } finally {
       setDownloading(false);
@@ -308,7 +283,7 @@ const LedgerImportPanel: React.FC<{ config: LedgerImportConfig }> = ({ config })
       setConfirmResult(null);
 
       const res = await api.post<CoaPreview>(
-        `${config.basePath}/validate`,
+        '/accounting/coa/import/validate',
         buildFormData(selectedFile, values),
         { headers: { 'Content-Type': 'multipart/form-data' } },
       );
@@ -338,7 +313,7 @@ const LedgerImportPanel: React.FC<{ config: LedgerImportConfig }> = ({ config })
       setPosting(true);
 
       const res = await api.post<CoaConfirmResult>(
-        `${config.basePath}/confirm`,
+        '/accounting/coa/import/confirm',
         buildFormData(selectedFile, values),
         { headers: { 'Content-Type': 'multipart/form-data' } },
       );
@@ -374,17 +349,6 @@ const LedgerImportPanel: React.FC<{ config: LedgerImportConfig }> = ({ config })
         </div>
       ),
     },
-    ...(isParty
-      ? ([
-          {
-            title: `${config.party} Key`,
-            dataIndex: 'partyKey',
-            width: 110,
-            render: (v: number | null | undefined) =>
-              v ? <Text className="font-mono text-xs">{v}</Text> : <Text type="secondary">—</Text>,
-          },
-        ] as ColumnsType<CoaRowResult>)
-      : []),
     { title: 'Type', dataIndex: 'accountType', width: 100, render: (v) => <Tag>{v}</Tag> },
     {
       title: 'Kind',
@@ -433,18 +397,12 @@ const LedgerImportPanel: React.FC<{ config: LedgerImportConfig }> = ({ config })
     <div>
       <Row justify="space-between" align="middle" gutter={[12, 12]} className="mb-4">
         <Col xs={24} lg={12}>
-          <Text type="secondary">{config.intro}</Text>
+          <Text type="secondary">
+            Bulk-create groups and ledgers from Excel. Parents must appear above children.
+          </Text>
         </Col>
         <Col>
           <Space wrap>
-            {isParty && (
-              <Tooltip title="Leave out ledgers that already exist in the Chart of Accounts">
-                <Space size={6}>
-                  <Switch size="small" checked={onlyMissing} onChange={setOnlyMissing} />
-                  <Text className="text-xs">Only not yet imported</Text>
-                </Space>
-              </Tooltip>
-            )}
             <Button icon={<ReloadOutlined />} onClick={handleReset}>Reset</Button>
             <Button icon={<DownloadOutlined />} loading={downloading} onClick={handleDownloadTemplate}>
               Download Template
@@ -464,21 +422,11 @@ const LedgerImportPanel: React.FC<{ config: LedgerImportConfig }> = ({ config })
       {confirmResult && (
         <Result
           status="success"
-          title={config.resultTitle}
+          title="Chart of Accounts imported successfully"
           subTitle={
-            <div className="space-y-1">
-              <div>
-                {confirmResult.created} created · {confirmResult.updated} updated ·{' '}
-                {confirmResult.groupCount} groups · {confirmResult.ledgerCount} ledgers
-              </div>
-              {isParty && (
-                <div>
-                  {confirmResult.partiesLinked ?? 0} {config.party!.toLowerCase()}(s) linked
-                  {confirmResult.partiesSkipped
-                    ? ` · ${confirmResult.partiesSkipped} skipped (already linked to another ledger)`
-                    : ''}
-                </div>
-              )}
+            <div>
+              {confirmResult.created} created · {confirmResult.updated} updated ·{' '}
+              {confirmResult.groupCount ?? 0} groups · {confirmResult.ledgerCount ?? 0} ledgers
             </div>
           }
           extra={<Button type="primary" onClick={handleReset}>Import Another Batch</Button>}
@@ -489,18 +437,12 @@ const LedgerImportPanel: React.FC<{ config: LedgerImportConfig }> = ({ config })
       {!confirmResult && (
         <>
           <Card title={<Space><FileExcelOutlined /><span>Upload file & options</span></Space>} className="mb-4">
-            <Form
-              form={form}
-              layout="vertical"
-              initialValues={{ updateExisting: false, defaultCurrency: 'INR' }}
-            >
+            <Form form={form} layout="vertical" initialValues={{ updateExisting: false, defaultCurrency: 'INR' }}>
               <Row gutter={24}>
                 <Col xs={24} md={14} className="mb-4 md:mb-0">
                   <Dragger {...uploadProps}>
-                    <p className="ant-upload-drag-icon">
-                      <UploadOutlined style={{ color: '#1677ff' }} />
-                    </p>
-                    <p className="ant-upload-text">{config.dropText}</p>
+                    <p className="ant-upload-drag-icon"><UploadOutlined style={{ color: '#1677ff' }} /></p>
+                    <p className="ant-upload-text">Click or drag COA Excel file here</p>
                     <p className="ant-upload-hint">Use the official template. Only .xlsx / .xls.</p>
                   </Dragger>
                 </Col>
@@ -519,21 +461,9 @@ const LedgerImportPanel: React.FC<{ config: LedgerImportConfig }> = ({ config })
                   >
                     <Switch checkedChildren="Yes" unCheckedChildren="No" />
                   </Form.Item>
-
-                  <Form.Item
-                    label="Default Currency"
-                    name="defaultCurrency"
-                    tooltip={isParty ? 'Only used for rows with a blank currency' : undefined}
-                  >
-                    <Select
-                      options={['INR', 'USD', 'EUR', 'GBP', 'AED', 'BIF'].map((c) => ({ value: c, label: c }))}
-                    />
-                  </Form.Item>
                 </Col>
               </Row>
-
               <Divider style={{ margin: '12px 0 16px' }} />
-
               <Button
                 type="primary"
                 icon={<ThunderboltOutlined />}
@@ -637,13 +567,12 @@ const LedgerImportPanel: React.FC<{ config: LedgerImportConfig }> = ({ config })
       )}
 
       <Card size="small" className="mt-4 bg-slate-50 border-dashed">
-        <Paragraph type="secondary" className="mb-1 text-xs">
-          <strong>{isParty ? `${config.party} import rules` : 'COA import rules'}</strong>
-        </Paragraph>
+        <Paragraph type="secondary" className="mb-1 text-xs"><strong>COA import rules</strong></Paragraph>
         <ul className="text-xs text-slate-500 m-0 pl-4 space-y-1">
-          {config.rules.map((r, i) => (
-            <li key={i}>{r}</li>
-          ))}
+          <li>Account Code + Name + Type are required. Type: ASSET, LIABILITY, EQUITY, INCOME, EXPENSE.</li>
+          <li>Is Group = YES for folders, NO for postable ledgers.</li>
+          <li>Parent Code must exist in the sheet above this row, or already in the COA.</li>
+          <li>Enable &quot;Update existing&quot; to overwrite accounts that already have the same code.</li>
         </ul>
       </Card>
     </div>
@@ -651,7 +580,680 @@ const LedgerImportPanel: React.FC<{ config: LedgerImportConfig }> = ({ config })
 };
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   Opening Balance Import Panel
+   Party import (Suppliers / Clients) — session flow with parent picker
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+type PartyKind = 'SUPPLIER' | 'CLIENT';
+
+interface PartyPanelProps {
+  type: PartyKind;
+  label: string;
+  intro: string;
+  dropText: string;
+  templateFile: string;
+  resultTitle: string;
+}
+
+const PartyImportPanel: React.FC<PartyPanelProps> = ({
+  type,
+  label,
+  intro,
+  dropText,
+  templateFile,
+  resultTitle,
+}) => {
+  const { currentFiscalPeriod, allFiscalPeriods } = useFiscalPeriod();
+  const [form] = Form.useForm();
+  const { selectedFile, clear, uploadProps } = useExcelUpload();
+
+  const basePath =
+    type === 'SUPPLIER'
+      ? '/accounting/coa/import/suppliers'
+      : '/accounting/coa/import/clients';
+
+  const [parents, setParents] = useState<PartyParentOption[]>([]);
+  const [parentsLoading, setParentsLoading] = useState(false);
+  const [session, setSession] = useState<PartySessionSummary | null>(null);
+  const [confirmResult, setConfirmResult] = useState<CoaConfirmResult | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [posting, setPosting] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [onlyMissing, setOnlyMissing] = useState(true);
+  const [currentStep, setCurrentStep] = useState(0);
+  const [editableRows, setEditableRows] = useState<CoaRowResult[]>([]);
+
+  const loadParents = useCallback(async () => {
+    setParentsLoading(true);
+    try {
+      const res = await api.get<PartyParentOption[]>(
+        `/accounting/coa/import/${type === 'SUPPLIER' ? 'suppliers' : 'clients'}/parents`,
+      );
+      setParents(res.data || []);
+    } catch {
+      // Fallback: try generic path if party-specific parents route not wired yet
+      try {
+        const res = await api.get<PartyParentOption[]>(
+          `/accounting/coa/import/parents?type=${type}`,
+        );
+        setParents(res.data || []);
+      } catch {
+        setParents([]);
+      }
+    } finally {
+      setParentsLoading(false);
+    }
+  }, [type]);
+
+  useEffect(() => {
+    loadParents();
+  }, [loadParents]);
+
+  useEffect(() => {
+    setSession(null);
+    setConfirmResult(null);
+    setEditableRows([]);
+    if (selectedFile) setCurrentStep(0);
+  }, [selectedFile]);
+
+  const handleReset = () => {
+    clear();
+    setSession(null);
+    setConfirmResult(null);
+    setEditableRows([]);
+    setCurrentStep(0);
+    form.resetFields();
+    form.setFieldsValue({
+      updateExisting: false,
+      defaultCurrency: 'INR',
+      voucherDate: currentFiscalPeriod?.start_date
+        ? dayjs(currentFiscalPeriod.start_date)
+        : dayjs().startOf('year'),
+      fiscalPeriodId: currentFiscalPeriod?.id,
+    });
+  };
+
+  const handleDownloadTemplate = async () => {
+    setDownloading(true);
+    try {
+      const qs = onlyMissing ? '?onlyMissing=true' : '';
+      await downloadBlob(`${basePath}/template${qs}`, templateFile);
+      message.success('Template downloaded');
+    } catch (err: any) {
+      message.error(err.response?.data?.message || 'Failed to download template');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  /** Step 1: upload file + choose parent → create session */
+  const handleCreateSession = async () => {
+    if (!selectedFile) {
+      message.warning('Please upload an Excel file first');
+      return;
+    }
+    try {
+      const values = await form.validateFields();
+      if (!values.parentAccountId) {
+        message.warning('Select a parent group / sub-group for the ledgers');
+        return;
+      }
+      setCreating(true);
+      setSession(null);
+      setConfirmResult(null);
+
+      const fd = new FormData();
+      fd.append('file', selectedFile);
+      fd.append('parentAccountId', String(values.parentAccountId));
+      fd.append('voucherDate', (values.voucherDate as Dayjs).format('YYYY-MM-DD'));
+      fd.append('fiscalPeriodId', String(values.fiscalPeriodId));
+      if (values.offsetAccountId) fd.append('offsetAccountId', String(values.offsetAccountId));
+      fd.append('updateExisting', String(!!values.updateExisting));
+      if (values.defaultCurrency) fd.append('defaultCurrency', values.defaultCurrency);
+
+      const res = await api.post<PartySessionSummary>(
+        `${basePath}/sessions`,
+        fd,
+        { headers: { 'Content-Type': 'multipart/form-data' } },
+      );
+
+      setSession(res.data);
+      setEditableRows(res.data.preview?.rows || []);
+      setCurrentStep(1);
+
+      if (res.data.preview?.canProceed) {
+        message.success(
+          `Session ready — ${res.data.preview.validRows} ledgers under ${res.data.parentAccountCode || 'selected parent'}`,
+        );
+      } else {
+        message.warning(
+          `Session created with ${res.data.preview?.errorRows || 0} error(s). Fix rows before posting.`,
+        );
+      }
+    } catch (err: any) {
+      const msg = err.response?.data?.message || err.response?.data?.detail || 'Failed to create import session';
+      message.error(typeof msg === 'string' ? msg : 'Failed to create import session');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  /** Optional: patch edited rows back to session */
+  const handleSaveEdits = async () => {
+    if (!session) return;
+    try {
+      setCreating(true);
+      const payload = {
+        rows: editableRows.map((r) => ({
+          rowNumber: r.rowNumber,
+          accountCode: r.accountCode,
+          accountName: r.accountName,
+          currency: r.currency,
+          openingDebit: r.openingDebit ?? 0,
+          openingCredit: r.openingCredit ?? 0,
+          description: r.description,
+          isActive: r.isActive !== false,
+        })),
+      };
+      const res = await api.patch<PartySessionSummary>(
+        `${basePath}/sessions/${session.sessionId}/rows`,
+        payload,
+      );
+      setSession(res.data);
+      setEditableRows(res.data.preview?.rows || []);
+      message.success('Rows updated');
+    } catch (err: any) {
+      message.error(err.response?.data?.message || 'Failed to update rows');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  /** Step 2: confirm session (ledgers + opening journal) */
+  const handleConfirmSession = async () => {
+    if (!session?.preview?.canProceed) return;
+    try {
+      setPosting(true);
+      const res = await api.post<CoaConfirmResult>(
+        `${basePath}/sessions/${session.sessionId}/confirm`,
+      );
+      setConfirmResult(res.data);
+      setCurrentStep(2);
+      message.success(
+        `Imported ${res.data.created} new + ${res.data.updated} updated` +
+          (res.data.voucherNumber ? ` · Opening voucher ${res.data.voucherNumber}` : ''),
+      );
+    } catch (err: any) {
+      const data = err.response?.data;
+      if (data?.preview) {
+        setSession((s) => (s ? { ...s, preview: data.preview } : s));
+        setEditableRows(data.preview.rows || []);
+        message.error(data.message || 'Cannot import — session has errors');
+      } else {
+        message.error(data?.message || data?.detail || 'Failed to confirm import');
+      }
+    } finally {
+      setPosting(false);
+    }
+  };
+
+  const updateRow = (rowNumber: number, field: string, value: any) => {
+    setEditableRows((prev) =>
+      prev.map((r) => (r.rowNumber === rowNumber ? { ...r, [field]: value } : r)),
+    );
+  };
+
+  const columns: ColumnsType<CoaRowResult> = [
+    { title: '#', dataIndex: 'rowNumber', width: 48, fixed: 'left', render: (v) => <Text type="secondary">{v}</Text> },
+    {
+      title: 'Code',
+      dataIndex: 'accountCode',
+      width: 120,
+      fixed: 'left',
+      render: (v, r) => (
+        <Input
+          size="small"
+          className="font-mono text-xs"
+          value={v}
+          onChange={(e) => updateRow(r.rowNumber, 'accountCode', e.target.value)}
+        />
+      ),
+    },
+    {
+      title: 'Account Name',
+      dataIndex: 'accountName',
+      width: 220,
+      render: (v, r) => (
+        <Input
+          size="small"
+          value={v}
+          onChange={(e) => updateRow(r.rowNumber, 'accountName', e.target.value)}
+        />
+      ),
+    },
+    {
+      title: `${label} Key`,
+      dataIndex: 'partyKey',
+      width: 100,
+      render: (v) => (v ? <Text className="font-mono text-xs">{v}</Text> : '—'),
+    },
+    {
+      title: 'Currency',
+      dataIndex: 'currency',
+      width: 90,
+      render: (v, r) => (
+        <Input
+          size="small"
+          value={v}
+          onChange={(e) => updateRow(r.rowNumber, 'currency', e.target.value.toUpperCase())}
+        />
+      ),
+    },
+    {
+      title: 'Opening Dr',
+      dataIndex: 'openingDebit',
+      width: 110,
+      render: (v, r) => (
+        <InputNumber
+          size="small"
+          min={0}
+          className="w-full"
+          value={v || undefined}
+          onChange={(n) => updateRow(r.rowNumber, 'openingDebit', n ?? 0)}
+        />
+      ),
+    },
+    {
+      title: 'Opening Cr',
+      dataIndex: 'openingCredit',
+      width: 110,
+      render: (v, r) => (
+        <InputNumber
+          size="small"
+          min={0}
+          className="w-full"
+          value={v || undefined}
+          onChange={(n) => updateRow(r.rowNumber, 'openingCredit', n ?? 0)}
+        />
+      ),
+    },
+    {
+      title: 'Status',
+      dataIndex: 'status',
+      width: 90,
+      render: (s: RowStatus) => (
+        <Tag color={statusColor(s)} icon={s === 'VALID' ? <CheckCircleOutlined /> : <CloseCircleOutlined />}>
+          {s}
+        </Tag>
+      ),
+    },
+    {
+      title: 'Errors',
+      dataIndex: 'errors',
+      width: 200,
+      ellipsis: true,
+      render: (errs: string[]) =>
+        errs?.length ? (
+          <Tooltip title={errs.join(' · ')}>
+            <Text type="danger" className="text-xs">{errs.join(' · ')}</Text>
+          </Tooltip>
+        ) : (
+          <Text type="secondary">—</Text>
+        ),
+    },
+  ];
+
+  const parentOptions = parents.map((p) => ({
+    value: p.id,
+    label: (
+      <span style={{ paddingLeft: p.level * 12 }}>
+        <Text className="font-mono text-xs mr-2">{p.code}</Text>
+        {p.name}
+      </span>
+    ),
+    search: `${p.code} ${p.name} ${p.pathLabel}`,
+  }));
+
+  return (
+    <div>
+      <Row justify="space-between" align="middle" gutter={[12, 12]} className="mb-4">
+        <Col xs={24} lg={14}>
+          <Text type="secondary">{intro}</Text>
+        </Col>
+        <Col>
+          <Space wrap>
+            <Tooltip title="Leave out parties that already have a COA mapping">
+              <Space size={6}>
+                <Switch size="small" checked={onlyMissing} onChange={setOnlyMissing} />
+                <Text className="text-xs">Only not yet imported</Text>
+              </Space>
+            </Tooltip>
+            <Button icon={<ReloadOutlined />} onClick={handleReset}>Reset</Button>
+            <Button icon={<DownloadOutlined />} loading={downloading} onClick={handleDownloadTemplate}>
+              Download Template
+            </Button>
+          </Space>
+        </Col>
+      </Row>
+
+      <Card size="small" className="mb-4" styles={{ body: { padding: '12px 20px' } }}>
+        <Steps
+          current={currentStep}
+          size="small"
+          items={[
+            { title: 'Upload & Parent' },
+            { title: 'Preview' },
+            { title: 'Posted' },
+          ]}
+        />
+      </Card>
+
+      {confirmResult && (
+        <Result
+          status="success"
+          title={resultTitle}
+          subTitle={
+            <div className="space-y-1">
+              <div>
+                {confirmResult.created} created · {confirmResult.updated} updated ·{' '}
+                {confirmResult.partiesLinked ?? confirmResult.total} linked
+              </div>
+              {confirmResult.voucherNumber && (
+                <div>
+                  Opening voucher: <Text strong className="font-mono">{confirmResult.voucherNumber}</Text>
+                  {confirmResult.openingLinesPosted != null && (
+                    <> · {confirmResult.openingLinesPosted} opening line(s)</>
+                  )}
+                </div>
+              )}
+            </div>
+          }
+          extra={<Button type="primary" onClick={handleReset}>Import Another Batch</Button>}
+          className="mb-4 bg-white rounded-lg border"
+        />
+      )}
+
+      {!confirmResult && (
+        <>
+          {/* Step 0: file + parent + dates */}
+          {!session && (
+            <Card
+              title={<Space><FileExcelOutlined /><span>Upload file, parent group & options</span></Space>}
+              className="mb-4"
+            >
+              <Form
+                form={form}
+                layout="vertical"
+                initialValues={{
+                  updateExisting: false,
+                  defaultCurrency: 'INR',
+                  voucherDate: currentFiscalPeriod?.start_date
+                    ? dayjs(currentFiscalPeriod.start_date)
+                    : dayjs().startOf('year'),
+                  fiscalPeriodId: currentFiscalPeriod?.id,
+                }}
+              >
+                <Row gutter={24}>
+                  <Col xs={24} md={12} className="mb-4 md:mb-0">
+                    <Dragger {...uploadProps}>
+                      <p className="ant-upload-drag-icon"><UploadOutlined style={{ color: '#1677ff' }} /></p>
+                      <p className="ant-upload-text">{dropText}</p>
+                      <p className="ant-upload-hint">Use the official template. Only .xlsx / .xls.</p>
+                    </Dragger>
+                  </Col>
+                  <Col xs={24} md={12}>
+                    <Form.Item
+                      label={
+                        <Space size={4}>
+                          Parent group / sub-group
+                          <Tooltip title="All ledgers in this import will be created under this COA group">
+                            <InfoCircleOutlined className="text-slate-400" />
+                          </Tooltip>
+                        </Space>
+                      }
+                      name="parentAccountId"
+                      rules={[{ required: true, message: 'Select a parent group' }]}
+                    >
+                      <Select
+                        showSearch
+                        loading={parentsLoading}
+                        placeholder={
+                          type === 'SUPPLIER'
+                            ? 'e.g. Accounts Payable (Creditors)'
+                            : 'e.g. Accounts Receivable (Debtors)'
+                        }
+                        optionFilterProp="search"
+                        options={parentOptions}
+                        filterOption={(input, option) =>
+                          (option?.search as string)?.toLowerCase().includes(input.toLowerCase())
+                        }
+                        notFoundContent={
+                          parentsLoading ? <Spin size="small" /> : 'No group accounts found'
+                        }
+                      />
+                    </Form.Item>
+
+                    <Form.Item
+                      label="Opening voucher date"
+                      name="voucherDate"
+                      rules={[{ required: true, message: 'Required' }]}
+                      tooltip="Date used for the single opening-balance journal (if any openings are filled)"
+                    >
+                      <DatePicker className="w-full" format="DD-MMM-YYYY" />
+                    </Form.Item>
+
+                    <Form.Item label="Fiscal period" name="fiscalPeriodId" rules={[{ required: true }]}>
+                      <Select
+                        options={(allFiscalPeriods || []).map((p: any) => ({
+                          value: p.id,
+                          label: p.period_name || `FY ${p.year}`,
+                        }))}
+                      />
+                    </Form.Item>
+
+                    <Form.Item
+                      name="updateExisting"
+                      valuePropName="checked"
+                      label={
+                        <Space size={4}>
+                          Update existing codes
+                          <Tooltip title="If Account Code already exists, update it and re-link the party">
+                            <InfoCircleOutlined className="text-slate-400" />
+                          </Tooltip>
+                        </Space>
+                      }
+                    >
+                      <Switch checkedChildren="Yes" unCheckedChildren="No" />
+                    </Form.Item>
+                  </Col>
+                </Row>
+
+                <Divider style={{ margin: '12px 0 16px' }} />
+
+                <Alert
+                  type="info"
+                  showIcon
+                  className="mb-4"
+                  message="Parent is chosen here — not in the Excel sheet"
+                  description={
+                    type === 'SUPPLIER'
+                      ? 'Ledgers will be created under the selected LIABILITY group (e.g. Accounts Payable). Opening credits post to Opening Balance Equity.'
+                      : 'Ledgers will be created under the selected ASSET group (e.g. Accounts Receivable). Opening debits post to Opening Balance Equity.'
+                  }
+                />
+
+                <Button
+                  type="primary"
+                  icon={<ThunderboltOutlined />}
+                  loading={creating}
+                  disabled={!selectedFile}
+                  onClick={handleCreateSession}
+                  size="large"
+                >
+                  Validate & create session
+                </Button>
+              </Form>
+            </Card>
+          )}
+
+          {/* Step 1: session preview (editable) */}
+          {session && (
+            <Card
+              title={
+                <Space wrap>
+                  <span>Import preview</span>
+                  {session.preview?.canProceed ? (
+                    <Tag color="success" icon={<CheckCircleOutlined />}>Ready</Tag>
+                  ) : (
+                    <Tag color="error" icon={<CloseCircleOutlined />}>Fix errors</Tag>
+                  )}
+                  <Tag color="blue">
+                    Parent: {session.parentAccountCode} – {session.parentAccountName}
+                  </Tag>
+                  {session.offsetAccountCode && (
+                    <Tag>
+                      Offset: {session.offsetAccountCode} – {session.offsetAccountName}
+                    </Tag>
+                  )}
+                </Space>
+              }
+              extra={
+                <Space>
+                  <Button onClick={handleSaveEdits} loading={creating}>
+                    Save row edits
+                  </Button>
+                  <Button
+                    type="primary"
+                    size="large"
+                    disabled={!session.preview?.canProceed}
+                    loading={posting}
+                    onClick={handleConfirmSession}
+                    icon={<CheckCircleOutlined />}
+                  >
+                    Post ledgers & openings
+                  </Button>
+                </Space>
+              }
+            >
+              <Row gutter={16} className="mb-4">
+                <Col xs={12} sm={6} className="mb-3">
+                  <Statistic title="Total rows" value={session.preview?.totalRows ?? 0} />
+                </Col>
+                <Col xs={12} sm={6} className="mb-3">
+                  <Statistic
+                    title="Valid"
+                    value={session.preview?.validRows ?? 0}
+                    valueStyle={{ color: '#16a34a' }}
+                  />
+                </Col>
+                <Col xs={12} sm={6} className="mb-3">
+                  <Statistic
+                    title="Errors"
+                    value={session.preview?.errorRows ?? 0}
+                    valueStyle={{
+                      color: (session.preview?.errorRows ?? 0) > 0 ? '#dc2626' : undefined,
+                    }}
+                  />
+                </Col>
+                <Col xs={12} sm={6} className="mb-3">
+                  <Statistic
+                    title="Openings (Dr / Cr)"
+                    value={`${fmt(session.totalOpeningDebit)} / ${fmt(session.totalOpeningCredit)}`}
+                  />
+                </Col>
+              </Row>
+
+              {(session.preview?.errorRows ?? 0) > 0 && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  className="mb-4"
+                  message={`${session.preview.errorRows} row(s) have errors`}
+                  description={
+                    <ul className="list-disc pl-4 mt-1 space-y-1 text-sm max-h-36 overflow-y-auto">
+                      {(session.preview?.rows || [])
+                        .filter((r) => r.status === 'ERROR')
+                        .map((r) => (
+                          <li key={r.rowNumber}>
+                            <strong>Row {r.rowNumber}</strong>
+                            {r.accountCode ? ` (${r.accountCode})` : ''}: {r.errors.join(' · ')}
+                          </li>
+                        ))}
+                    </ul>
+                  }
+                />
+              )}
+
+              {session.preview?.canProceed && (
+                <Alert
+                  type="success"
+                  showIcon
+                  className="mb-4"
+                  message="Ready to post"
+                  description={
+                    <>
+                      {session.preview.validRows} ledgers under{' '}
+                      <strong>
+                        {session.parentAccountCode} – {session.parentAccountName}
+                      </strong>
+                      {session.openingLineCount > 0 && (
+                        <>
+                          {' '}
+                          · {session.openingLineCount} opening line(s) →{' '}
+                          {session.offsetAccountName || 'Opening Balance Equity'}
+                        </>
+                      )}
+                    </>
+                  }
+                />
+              )}
+
+              <Spin spinning={creating || posting}>
+                <Table
+                  columns={columns}
+                  dataSource={editableRows}
+                  rowKey={(r) => `${r.rowNumber}-${r.partyKey ?? r.accountCode}`}
+                  size="small"
+                  scroll={{ x: 1100, y: 420 }}
+                  pagination={{ pageSize: 50, showSizeChanger: true, showTotal: (t) => `${t} rows` }}
+                  rowClassName={(r) => (r.status === 'ERROR' ? 'bg-red-50' : '')}
+                />
+              </Spin>
+
+              <div className="mt-3">
+                <Button type="link" onClick={() => { setSession(null); setCurrentStep(0); }}>
+                  ← Back to upload / change parent
+                </Button>
+              </div>
+            </Card>
+          )}
+        </>
+      )}
+
+      <Card size="small" className="mt-4 bg-slate-50 border-dashed">
+        <Paragraph type="secondary" className="mb-1 text-xs">
+          <strong>{label} import rules</strong>
+        </Paragraph>
+        <ul className="text-xs text-slate-500 m-0 pl-4 space-y-1">
+          <li>Download the template — it lists active {label.toLowerCase()}s from the master.</li>
+          <li>
+            Fill <strong>Account Code</strong> yourself. Do not change <strong>Party Key</strong>.
+          </li>
+          <li>
+            <strong>Parent group is selected in this screen</strong> after upload — not in the Excel file.
+          </li>
+          <li>
+            Opening Debit / Credit are optional. All non-zero openings post as one OPENING journal to
+            Opening Balance Equity.
+          </li>
+          <li>This does not create purchase/sales invoices or change AP/AR operational outstanding.</li>
+        </ul>
+      </Card>
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Opening Balance Import Panel (unchanged logic)
    ═══════════════════════════════════════════════════════════════════════════ */
 
 const OpeningBalancePanel: React.FC = () => {
@@ -887,9 +1489,7 @@ const OpeningBalancePanel: React.FC = () => {
               <Row gutter={24}>
                 <Col xs={24} md={14} className="mb-4 md:mb-0">
                   <Dragger {...uploadProps}>
-                    <p className="ant-upload-drag-icon">
-                      <UploadOutlined style={{ color: '#1677ff' }} />
-                    </p>
+                    <p className="ant-upload-drag-icon"><UploadOutlined style={{ color: '#1677ff' }} /></p>
                     <p className="ant-upload-text">Click or drag opening-balance Excel here</p>
                     <p className="ant-upload-hint">Use the official template. Only .xlsx / .xls.</p>
                   </Dragger>
@@ -1119,7 +1719,7 @@ const OpeningBalancePanel: React.FC = () => {
 };
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   Main page — COA, Suppliers, Clients, Opening Balances
+   Main page
    ═══════════════════════════════════════════════════════════════════════════ */
 
 const tabLabel = (icon: React.ReactNode, text: string) => (
@@ -1138,10 +1738,44 @@ const DataImport: React.FC = () => {
         size="large"
         destroyInactiveTabPane
         items={[
-          { key: 'coa', label: tabLabel(<ApartmentOutlined />, 'Chart of Accounts'), children: <LedgerImportPanel config={COA_CONFIG} /> },
-          { key: 'suppliers', label: tabLabel(<ShopOutlined />, 'Suppliers'), children: <LedgerImportPanel config={SUPPLIER_CONFIG} /> },
-          { key: 'clients', label: tabLabel(<TeamOutlined />, 'Clients'), children: <LedgerImportPanel config={CLIENT_CONFIG} /> },
-          { key: 'opening_balance', label: tabLabel(<AccountBookOutlined />, 'Opening Balances'), children: <OpeningBalancePanel /> },
+          {
+            key: 'coa',
+            label: tabLabel(<ApartmentOutlined />, 'Chart of Accounts'),
+            children: <CoaImportPanel />,
+          },
+          {
+            key: 'suppliers',
+            label: tabLabel(<ShopOutlined />, 'Suppliers'),
+            children: (
+              <PartyImportPanel
+                type="SUPPLIER"
+                label="Supplier"
+                intro='Create payable ledgers under a selected parent group for suppliers from the master. Opening credits post to Opening Balance Equity.'
+                dropText="Click or drag the Suppliers Excel file here"
+                templateFile="supplier-ledgers-import-template.xlsx"
+                resultTitle="Supplier ledgers imported successfully"
+              />
+            ),
+          },
+          {
+            key: 'clients',
+            label: tabLabel(<TeamOutlined />, 'Clients'),
+            children: (
+              <PartyImportPanel
+                type="CLIENT"
+                label="Client"
+                intro='Create receivable ledgers under a selected parent group for clients from the master. Opening debits post to Opening Balance Equity.'
+                dropText="Click or drag the Clients Excel file here"
+                templateFile="client-ledgers-import-template.xlsx"
+                resultTitle="Client ledgers imported successfully"
+              />
+            ),
+          },
+          {
+            key: 'opening_balance',
+            label: tabLabel(<AccountBookOutlined />, 'Opening Balances'),
+            children: <OpeningBalancePanel />,
+          },
         ]}
       />
     </div>

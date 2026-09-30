@@ -32,9 +32,9 @@ export class CoaImportService {
 
   async parseFile(buffer: Buffer): Promise<CoaImportRowInputDto[]> {
     const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: true });
-    const sheetName = workbook.SheetNames.find(
-      (n) => n.toLowerCase() !== 'instructions',
-    ) ?? workbook.SheetNames[0];
+    const sheetName =
+      workbook.SheetNames.find((n) => n.toLowerCase() !== 'instructions') ??
+      workbook.SheetNames[0];
 
     if (!sheetName) {
       throw new BadRequestException('The uploaded file has no worksheet.');
@@ -67,12 +67,13 @@ export class CoaImportService {
         accountType: this.cellText(row[COL.TYPE]).toUpperCase(),
         isGroup,
         parentCode: this.cellText(row[COL.PARENT_CODE]) || undefined,
-        normalBalance: this.cellText(row[COL.NORMAL_BALANCE]).toUpperCase() || undefined,
+        normalBalance:
+          this.cellText(row[COL.NORMAL_BALANCE]).toUpperCase() || undefined,
         currency: this.cellText(row[COL.CURRENCY]) || undefined,
         allowPosting:
           allowPostingExplicit !== undefined
             ? allowPostingExplicit
-            : !isGroup, // default: groups cannot post, ledgers can
+            : !isGroup, // groups cannot post by default; ledgers can
         description: this.cellText(row[COL.DESCRIPTION]) || undefined,
         isActive,
       });
@@ -81,6 +82,10 @@ export class CoaImportService {
     return rows;
   }
 
+  /**
+   * Validate only — no DB writes.
+   * Returns a preview; controller confirm path calls CoaImportRepository.postBatch.
+   */
   async validate(
     rows: CoaImportRowInputDto[],
     options: ImportCoaOptionsDto,
@@ -134,7 +139,11 @@ export class CoaImportService {
       if (normalBalance && !VALID_NORMAL.has(normalBalance)) {
         errors.push('Normal Balance must be DEBIT or CREDIT.');
       }
-      if (!normalBalance && row.accountType && VALID_TYPES.has(row.accountType)) {
+      if (
+        !normalBalance &&
+        row.accountType &&
+        VALID_TYPES.has(row.accountType)
+      ) {
         normalBalance =
           row.accountType === 'ASSET' || row.accountType === 'EXPENSE'
             ? 'DEBIT'
@@ -191,16 +200,17 @@ export class CoaImportService {
         parentId = null;
       }
 
-      // ── Group / posting consistency ──────────────────────────────────
-      if (row.isGroup && row.allowPosting) {
-        // soft warning style — still valid, but nudge
-        // (keep as valid; many systems allow it)
-      }
+      // ── Group / posting consistency (soft — still VALID) ─────────────
+      // if (row.isGroup && row.allowPosting) { /* optional WARNING later */ }
 
       const result: CoaImportRowResultDto = {
         ...row,
         normalBalance,
         currency: row.currency || options.defaultCurrency || 'INR',
+        // always set so preview DTO (required boolean) is satisfied
+        allowPosting:
+          row.allowPosting !== undefined ? row.allowPosting : !row.isGroup,
+        isActive: row.isActive !== false,
         status: errors.length > 0 ? 'ERROR' : 'VALID',
         errors,
         parentId: parentId ?? null,
@@ -216,8 +226,10 @@ export class CoaImportService {
     const groupCount = validRows.filter((r) => r.isGroup).length;
     const ledgerCount = validRows.filter((r) => !r.isGroup).length;
 
+    // CoaImportPreviewDto.rows expects CoaImportRowDto[]; result shape is compatible
+    // once allowPosting is always boolean and status is VALID|ERROR (no WARNING yet).
     return {
-      rows: results,
+      rows: results as unknown as CoaImportPreviewDto['rows'],
       totalRows: results.length,
       validRows: validRows.length,
       errorRows: results.length - validRows.length,
