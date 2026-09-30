@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Card, Descriptions, Spin, Alert, Typography, Avatar, Row, Col, Tag } from 'antd';
+import { Card, Descriptions, Spin, Alert, Typography, Avatar, Tag } from 'antd';
 import { BankOutlined, BuildOutlined } from '@ant-design/icons';
 import api from '@/lib/api';
 
@@ -39,60 +39,58 @@ const GeneralInfoSettings: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="p-6 flex justify-center py-16">
+      <div className="p-3 sm:p-6 flex justify-center py-16">
         <Spin size="large" tip="Loading company profile..." />
       </div>
     );
   }
-
   if (error) {
     return (
-      <div className="p-6">
+      <div className="p-3 sm:p-6">
         <Alert type="error" showIcon message={error} />
       </div>
     );
   }
-
   if (!company) {
     return (
-      <div className="p-6">
+      <div className="p-3 sm:p-6">
         <Alert type="warning" showIcon message="No company profile found." />
       </div>
     );
   }
 
   return (
-    <div className="p-6">
-      <Row justify="space-between" align="middle" className="mb-6">
+    <div className="p-3 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4 sm:mb-6">
         <Title level={4} style={{ margin: 0 }}>
           <BuildOutlined className="mr-2" />
           Company Profile
         </Title>
         <Tag color="blue">Read-only</Tag>
-      </Row>
+      </div>
 
-      <Card>
-        <Row gutter={24} align="middle" className="mb-6">
-          <Col>
-            {company.company_logo ? (
-              <Avatar shape="square" size={72} src={company.company_logo} />
-            ) : (
-              <Avatar shape="square" size={72} icon={<BankOutlined />} />
-            )}
-          </Col>
-          <Col>
-            <Title level={5} style={{ margin: 0 }}>
+      <Card styles={{ body: { padding: 16 } }}>
+        <div className="flex items-center gap-4 mb-4 sm:mb-6 min-w-0">
+          {company.company_logo ? (
+            <Avatar shape="square" size={72} src={company.company_logo} className="flex-shrink-0" />
+          ) : (
+            <Avatar shape="square" size={72} icon={<BankOutlined />} className="flex-shrink-0" />
+          )}
+          <div className="min-w-0">
+            <Title level={5} style={{ margin: 0 }} ellipsis>
               {company.company_name}
             </Title>
-            <Text type="secondary">{company.email}</Text>
-          </Col>
-        </Row>
+            <Text type="secondary" className="break-all">
+              {company.email}
+            </Text>
+          </div>
+        </div>
 
         <Descriptions
-          column={2}
+          column={{ xs: 1, sm: 1, md: 2 }}
           bordered
           size="middle"
-          labelStyle={{ width: 200, fontWeight: 500, color: '#64748b' }}
+          styles={{ label: { minWidth: 130, fontWeight: 500, color: '#64748b' }, content: { wordBreak: 'break-word' } }}
         >
           <Descriptions.Item label="Company Name">{company.company_name || '—'}</Descriptions.Item>
           <Descriptions.Item label="Contact No">{company.contact_no || '—'}</Descriptions.Item>

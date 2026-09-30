@@ -39,27 +39,40 @@ export class PurchaseExpenseRepository {
         sa.name AS supporting_account_name,
         cm.currency_code,
         bm.bank_name,
-        CASE
-          WHEN pe.active = 0 THEN 'CANCELLED'
-          WHEN UPPER(TRIM(IFNULL(pe.payment_method,''))) = 'CASH' THEN 'CASH'
-          ELSE 'POSTED'
-        END AS status,
+
+        /*
+        * DO NOT derive accounting status from payment_method.
+        *
+        * The service layer will determine:
+        *   - NOT_BOOKED
+        *   - EXPENSE_BOOKED
+        *   - POSTED
+        *   - PAID
+        */
+        NULL AS status,
+
         CASE
           WHEN pe.is_reimbursement_claim = 1 THEN 'Reimbursable'
           ELSE 'Normal'
         END AS reimbursement_status,
+
         CASE
           WHEN pe.is_reimbursement_claim = 1 THEN pe.amount
           ELSE 0
         END AS reimbursable_amount
+
       FROM ${this.inventoryDb}.purchase_expense pe
+
       LEFT JOIN ${this.inventoryDb}.supporting_accounts sa
         ON sa.supporting_accounts_key = pe.supporting_accounts_key
+
       LEFT JOIN \`${this.userDb}\`.currency_master cm
         ON cm.currency_key = pe.currency_key
-       AND CAST(IFNULL(cm.delete_flag, 0) AS UNSIGNED) = 0
+      AND CAST(IFNULL(cm.delete_flag, 0) AS UNSIGNED) = 0
+
       LEFT JOIN \`${this.userDb}\`.bank_master bm
         ON bm.bank_key = pe.bank_key
+
       WHERE (pe.active = 1 OR pe.active IS NULL)
         AND (
           pe.payment_method IS NULL
@@ -68,12 +81,16 @@ export class PurchaseExpenseRepository {
     `;
 
     const params: any[] = [];
+
     if (companyKey != null) {
       sql += ` AND pe.company_key = ?`;
       params.push(companyKey);
     }
 
-    sql += ` ORDER BY pe.date DESC, pe.expense_id DESC`;
+    sql += `
+      ORDER BY pe.date DESC, pe.expense_id DESC
+    `;
+
     return this.inventoryDataSource.query(sql, params);
   }
 
@@ -103,34 +120,46 @@ export class PurchaseExpenseRepository {
         sa.name AS supporting_account_name,
         cm.currency_code,
         bm.bank_name,
-        CASE WHEN pe.active = 0 THEN 'CANCELLED' ELSE 'CASH' END AS status,
+
+        NULL AS status,
+
         CASE
           WHEN pe.is_reimbursement_claim = 1 THEN 'Reimbursable'
           ELSE 'Normal'
         END AS reimbursement_status,
+
         CASE
           WHEN pe.is_reimbursement_claim = 1 THEN pe.amount
           ELSE 0
         END AS reimbursable_amount
+
       FROM ${this.inventoryDb}.purchase_expense pe
+
       LEFT JOIN ${this.inventoryDb}.supporting_accounts sa
         ON sa.supporting_accounts_key = pe.supporting_accounts_key
+
       LEFT JOIN \`${this.userDb}\`.currency_master cm
         ON cm.currency_key = pe.currency_key
-       AND CAST(IFNULL(cm.delete_flag, 0) AS UNSIGNED) = 0
+      AND CAST(IFNULL(cm.delete_flag, 0) AS UNSIGNED) = 0
+
       LEFT JOIN \`${this.userDb}\`.bank_master bm
         ON bm.bank_key = pe.bank_key
+
       WHERE (pe.active = 1 OR pe.active IS NULL)
         AND UPPER(TRIM(pe.payment_method)) = 'CASH'
     `;
 
     const params: any[] = [];
+
     if (companyKey != null) {
       sql += ` AND pe.company_key = ?`;
       params.push(companyKey);
     }
 
-    sql += ` ORDER BY pe.date DESC, pe.expense_id DESC`;
+    sql += `
+      ORDER BY pe.date DESC, pe.expense_id DESC
+    `;
+
     return this.inventoryDataSource.query(sql, params);
   }
 
@@ -189,5 +218,63 @@ export class PurchaseExpenseRepository {
       `,
       [voucherNumber, expenseId],
     );
+  }
+
+  async findExonerationsByContainers(
+    containerNos: string[],
+  ): Promise<any[]> {
+    const unique = [
+      ...new Set(
+        containerNos.map((c) => String(c ?? '').trim()).filter(Boolean),
+      ),
+    ];
+    if (!unique.length) return [];
+
+    const placeholders = unique.map(() => '?').join(',');
+    const sql = `
+      SELECT
+        ex.exonaration_id,
+        ex.amount,
+        ex.check_no,
+        ex.company_key,
+        TRIM(ex.container_number) AS container_number,
+        ex.date,
+        ex.penalty_amount,
+        ex.penalty_check_no,
+        ex.penalty_date,
+        ex.is_active,
+        ex.exoneration_expiry_date
+      FROM ${this.inventoryDb}.exonaration ex
+      WHERE TRIM(ex.container_number) IN (${placeholders})
+        AND (ex.is_active = 1 OR ex.is_active IS NULL)
+      ORDER BY ex.date DESC, ex.exonaration_id DESC
+    `;
+    return this.inventoryDataSource.query(sql, unique);
+  }
+  
+  async findExonerations(companyKey?: number): Promise<any[]> {
+    let sql = `
+      SELECT
+        ex.exonaration_id,
+        ex.amount,
+        ex.check_no,
+        ex.company_key,
+        TRIM(ex.container_number) AS container_number,
+        ex.date,
+        ex.penalty_amount,
+        ex.penalty_check_no,
+        ex.penalty_date,
+        ex.is_active,
+        ex.exoneration_expiry_date
+      FROM ${this.inventoryDb}.exonaration ex
+      WHERE (ex.is_active = 1 OR ex.is_active IS NULL)
+    `;
+    const params: any[] = [];
+    if (companyKey != null) {
+      sql += ` AND ex.company_key = ?`;
+      params.push(companyKey);
+    }
+    sql += ` ORDER BY ex.date DESC, ex.exonaration_id DESC`;
+    return this.inventoryDataSource.query(sql, params);
   }
 }

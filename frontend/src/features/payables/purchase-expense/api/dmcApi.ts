@@ -79,6 +79,16 @@ function normalizeDmc(raw: any): Dmc {
           ? Number(raw.reimbursement_amount)
           : null,
 
+    cashPaid: !!(raw.cashPaid ?? raw.cash_paid),
+    cashTransactionId:
+      raw.cashTransactionId != null
+        ? Number(raw.cashTransactionId)
+        : raw.cash_transaction_id != null
+          ? Number(raw.cash_transaction_id)
+          : null,
+    cashPaidDate: raw.cashPaidDate ?? raw.cash_paid_date ?? null,
+    cashPaidByName: raw.cashPaidByName ?? raw.cash_paid_by_name ?? null,
+
     // Overall status from backend
     accountingStatus:
       raw.accountingStatus ?? raw.accounting_status ?? 'NOT_BOOKED',

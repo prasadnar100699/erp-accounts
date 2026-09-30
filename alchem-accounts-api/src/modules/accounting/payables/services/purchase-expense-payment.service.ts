@@ -32,6 +32,7 @@ import { CreateInternationalPurchaseExpensePaymentDto } from '../dto/purchase-ex
 import { ConfirmPurchaseExpensePaymentDto } from '../dto/purchase-expense/confirm-purchase-expense-payment.dto';
 import { CreateCashPurchaseExpensePaymentDto } from '../dto/purchase-expense/create-cash-purchase-expense-payment.dto';
 import { BookPurchaseExpenseDto } from '../dto/purchase-expense/book-purchase-expense.dto';
+import { PostingService } from '../../voucher/services/posting.service';
 
 const PE_PAYMENT_EVENT_CODE = 'PURCHASE_EXPENSE_PAYMENT';
 
@@ -49,6 +50,20 @@ export class PurchaseExpensePaymentService {
     'purchase-expense-payment-receipt',
   );
 
+  /** Always returns YYYY-MM-DD (local time) or null. Safe for Date objects and strings. */
+  private toYmd(v: any): string | null {
+    if (!v) return null;
+    if (v instanceof Date) {
+      if (isNaN(v.getTime())) return null;
+      const y = v.getFullYear();
+      const m = String(v.getMonth() + 1).padStart(2, '0');
+      const d = String(v.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+    const s = String(v);
+    return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null;
+  }
+
   constructor(
     @InjectDataSource()
     private readonly dataSource: DataSource,
@@ -63,6 +78,7 @@ export class PurchaseExpensePaymentService {
     private readonly bankSlipTemplateRepository: BankSlipTemplateRepository,
     private readonly cashTxRepo: CashTransactionRepository,
     private readonly voucherService: VoucherService,
+    private readonly postingService: PostingService,
   ) {}
 
   // ─────────────────────────────────────────────────────────────
@@ -175,7 +191,7 @@ export class PurchaseExpensePaymentService {
 
     return {
       success: true,
-      message: 'Purchase expense booked to ledger',
+      message: 'Importation expense booked to ledger. JV Created',
       expense_id: dto.expense_id,
       journal_entry_id: Number(posted.journal_id),
       voucher_number: posted.voucher_number,
@@ -184,7 +200,7 @@ export class PurchaseExpensePaymentService {
   }
 
   // ─────────────────────────────────────────────────────────────
-  // CREATE PAYMENT (requires expense booked; posts immediately)
+  // CREATE PAYMENT (posts immediately, no draft left behind)
   // ─────────────────────────────────────────────────────────────
   async createPayment(
     expenseId: number,
@@ -201,13 +217,8 @@ export class PurchaseExpensePaymentService {
       throw new BadRequestException('Use cash endpoints for CASH expenses');
     }
 
-    const accounting = await this.paymentRepo.findAccountingByExpenseId(expenseId);
-    if (!accounting?.expense_journal_entry_id) {
-      throw new BadRequestException(
-        'Book the expense to the ledger before creating payment',
-      );
-    }
-
+    // Prevent duplicate payment creation.
+    // There is intentionally NO requirement that the expense is already booked.
     const existing = await this.paymentRepo.findExistingPayment(expenseId);
     if (existing) {
       return {
@@ -224,11 +235,11 @@ export class PurchaseExpensePaymentService {
         'Journal lines are required (from Book Payment modal)',
       );
     }
-
     if (!dto.ledger_account_id) {
       throw new BadRequestException('ledger_account_id is required');
     }
 
+    // ── AMOUNT / FX ──────────────────────────────────────────
     const amountForeign = Number(expense.amount ?? 0);
     if (amountForeign <= 0) {
       throw new BadRequestException('Expense has zero/negative amount');
@@ -238,8 +249,10 @@ export class PurchaseExpensePaymentService {
       .toString()
       .trim()
       .toUpperCase();
+
     const invoiceDate = expense.date ? new Date(expense.date) : new Date();
     const localCurrency = await this.resolveLocalCurrency(expense.company_key);
+
     const paymentFxRate = await this.resolveFxRate(
       paymentCurrency,
       invoiceDate,
@@ -252,8 +265,10 @@ export class PurchaseExpensePaymentService {
           .slice(0, 10)}`,
       );
     }
+
     const amountLocal = Math.round(amountForeign * paymentFxRate * 100) / 100;
 
+    // ── FISCAL PERIOD ────────────────────────────────────────
     let fiscalPeriodId = dto.fiscal_period_id;
     if (fiscalPeriodId) {
       await this.fiscalPeriodService.validateFiscalPeriod(fiscalPeriodId);
@@ -265,8 +280,15 @@ export class PurchaseExpensePaymentService {
       fiscalPeriodId = period.id;
     }
 
-    const totalDebit = dto.lines.reduce((s, l) => s + Number(l.debit || 0), 0);
-    const totalCredit = dto.lines.reduce((s, l) => s + Number(l.credit || 0), 0);
+    // ── VALIDATE JOURNAL LINES ───────────────────────────────
+    const totalDebit = dto.lines.reduce(
+      (sum, line) => sum + Number(line.debit || 0),
+      0,
+    );
+    const totalCredit = dto.lines.reduce(
+      (sum, line) => sum + Number(line.credit || 0),
+      0,
+    );
     if (Math.abs(totalDebit - totalCredit) > 0.01) {
       throw new BadRequestException('Lines must balance');
     }
@@ -274,6 +296,14 @@ export class PurchaseExpensePaymentService {
       throw new BadRequestException(`Total must equal ${amountLocal}`);
     }
 
+    // Voucher date = payment date (dto.date / dto.payment_date if sent, else today).
+    // NOT the invoice date, so the BP series/year follows the actual payment period.
+    const voucherDate =
+      this.toYmd((dto as any).date) ??
+      this.toYmd((dto as any).payment_date) ??
+      this.toYmd(new Date())!;
+
+    // ── STEP 1: payment record ───────────────────────────────
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -312,26 +342,48 @@ export class PurchaseExpensePaymentService {
       await queryRunner.release();
     }
 
-    const journal = await this.voucherService.createManualJournal({
-      date: (expense.date || new Date().toISOString()).toString().slice(0, 10),
-      fiscal_period_id: fiscalPeriodId,
-      narration:
-        dto.narration ||
-        `PE payment ${expense.invoice_number || expenseId}`,
-      reference: `PE-PAYMENT-${paymentId}`,
-      lines: dto.lines.map((l) => ({
-        account_id: l.account_id,
-        debit: Number(l.debit || 0),
-        credit: Number(l.credit || 0),
-        line_narration: l.line_narration,
-      })),
-      voucher_type: 'PAYMENT',
-    });
+    // ── STEP 2: create + post BP voucher (no draft left behind) ──
+    let journal: { id: number; voucher_number: string } | undefined;
+    try {
+      journal = await this.voucherService.createManualJournal({
+        date: voucherDate,
+        fiscal_period_id: fiscalPeriodId,
+        narration:
+          dto.narration ||
+          `PE payment ${expense.invoice_number || expenseId}`,
+        reference: `PE-PAYMENT-${paymentId}`,
+        lines: dto.lines.map((line) => ({
+          account_id: line.account_id,
+          debit: Number(line.debit || 0),
+          credit: Number(line.credit || 0),
+          line_narration: line.line_narration,
+        })),
+        // Keep BANK_PAYMENT so the voucher gets the BP series.
+        voucher_type: 'BANK_PAYMENT',
+      });
 
-    const posted = await this.voucherService.postVoucher(journal.voucher_number, {
-      user_id: createdBy ?? 1,
-    });
+      // Post by journal ID, not voucher number, so a duplicate
+      // number can never resolve to the wrong journal row.
+      await this.postingService.postJournal(journal.id, createdBy ?? 1);
+    } catch (e) {
+      if (journal?.id) {
+        await this.voucherService
+          .deleteVoucher(journal.id)
+          .catch((err) =>
+            this.logger.warn(
+              `Cleanup of draft journal ${journal!.id} failed: ${err?.message}`,
+            ),
+          );
+      }
+      throw e;
+    }
 
+    const posted = {
+      journal_id: journal.id,
+      voucher_number: journal.voucher_number,
+    };
+
+    // ── STEP 3: finalize payment posting ─────────────────────
     const qr2 = this.dataSource.createQueryRunner();
     await qr2.connect();
     await qr2.startTransaction();
@@ -351,10 +403,12 @@ export class PurchaseExpensePaymentService {
       await qr2.release();
     }
 
-    // Best-effort inventory-DB sync — separate connection, outside the
-    // accounts-DB transaction above.
+    // ── STEP 4: sync status to inventory DB (best-effort) ────
     try {
-      await this.expenseRepo.markPaymentPosted(expenseId, String(posted.voucher_number));
+      await this.expenseRepo.markPaymentPosted(
+        expenseId,
+        String(posted.voucher_number),
+      );
     } catch (err) {
       this.logger.error(
         `Failed to sync accounting_status to purchase_expense for expense ${expenseId}`,
@@ -634,7 +688,7 @@ export class PurchaseExpensePaymentService {
       pdfBuffer,
     );
 
-    const fileName = `PE_Payment_Voucher_${payment.voucher_number ?? payment.id}.pdf`;
+    const fileName = `Bank_Payment_Voucher_${payment.voucher_number ?? payment.id}.pdf`;
     return new StreamableFile(pdfBuffer, {
       type: 'application/pdf',
       disposition: `attachment; filename="${fileName}"`,
@@ -765,88 +819,134 @@ export class PurchaseExpensePaymentService {
     };
   }
 
+    /**
+   * ALL cash purchase expenses with their cash/allocation status.
+   *   NOT_PAID  -> no payment row yet
+   *   CASH_PAID -> cash paid, journal not allocated/posted yet
+   *   PAID      -> cash allocated and posted to the ledger
+   */
   async getPendingCashAllocations(companyKey?: number) {
-    const params: any[] = [];
-    let companyFilter = '';
-    if (companyKey != null) {
-      companyFilter = ' AND pep.company_key = ?';
-      params.push(companyKey);
-  }
+    const expenses = await this.expenseRepo.findCashPurchaseExpenses(companyKey);
+    if (!expenses.length) return [];
 
-    const rows = await this.dataSource.query(
-      `
-      SELECT
-        pep.id AS payment_id,
-        pep.expense_id,
-        pep.invoice_number,
-        pep.invoice_date,
-        pep.amount,
-        pep.currency_code,
-        pep.exchange_rate,
-        pep.local_currency,
-        pep.local_amount,
-        pep.payment_status,
-        pep.is_posted,
-        pep.voucher_number AS payment_voucher_number,
-        pep.ledger_account_id,
-        pep.narration,
-        pep.created_at,
-        ct.id AS cash_transaction_id,
-        ct.payee_name,
-        ct.payment_date,
-        acc.expense_journal_entry_id,
-        acc.expense_voucher_number
-      FROM purchase_expense_payments pep
-      LEFT JOIN cash_transactions ct
-        ON ct.purchase_expense_payment_id = pep.id
-      LEFT JOIN purchase_expense_accounting acc
-        ON acc.expense_id = pep.expense_id
-      WHERE UPPER(pep.payment_mode) = 'CASH'
-        AND IFNULL(pep.is_posted, 0) = 0
-        ${companyFilter}
-      ORDER BY pep.created_at DESC
-      `,
-      params,
+    const ids = expenses.map((e) => Number(e.expense_id)).filter(Boolean);
+    const ph = ids.map(() => '?').join(',');
+
+    const [payRows, accRows, localCurrency] = await Promise.all([
+      this.dataSource
+        .query(
+          `
+          SELECT
+            pep.id, pep.expense_id, pep.payment_status, pep.is_posted,
+            pep.voucher_number, pep.ledger_account_id, pep.amount,
+            pep.currency_code, pep.exchange_rate, pep.local_currency,
+            pep.local_amount, pep.narration, pep.created_at,
+            ct.id AS cash_transaction_id, ct.payment_date, ct.payee_name
+          FROM purchase_expense_payments pep
+          LEFT JOIN cash_transactions ct
+            ON ct.purchase_expense_payment_id = pep.id
+          WHERE pep.expense_id IN (${ph})
+          ORDER BY pep.id DESC
+          `,
+          ids,
+        )
+        .catch(() => []),
+      this.dataSource
+        .query(
+          `
+          SELECT expense_id, expense_journal_entry_id, expense_voucher_number
+          FROM purchase_expense_accounting
+          WHERE expense_id IN (${ph})
+          `,
+          ids,
+        )
+        .catch(() => []),
+      this.resolveLocalCurrency(companyKey),
+    ]);
+
+    const payMap = new Map<number, any>();
+    for (const p of payRows as any[]) {
+      const k = Number(p.expense_id);
+      if (!payMap.has(k)) payMap.set(k, p); // newest row wins
+    }
+    const accMap = new Map<number, any>(
+      (accRows as any[]).map((a) => [Number(a.expense_id), a]),
     );
 
-    return rows.map((row: any) => {
-      const expenseBooked = !!row.expense_journal_entry_id;
-      const isPosted = Number(row.is_posted) === 1;
-      const isPaid =
-        isPosted || String(row.payment_status || '').toUpperCase() === 'PAID';
+    const rows = await Promise.all(
+      expenses.map(async (e) => {
+        const expenseId = Number(e.expense_id);
+        const pay = payMap.get(expenseId);
+        const acc = accMap.get(expenseId);
 
-      // Priority: Paid > Expense Booked > Cash Paid (this list is always at
-      // least "cash paid" since the payment row already exists with mode=CASH).
-      let status: 'PAID' | 'EXPENSE_BOOKED' | 'CASH_PAID' = 'CASH_PAID';
-      if (isPaid) status = 'PAID';
-      else if (expenseBooked) status = 'EXPENSE_BOOKED';
+        const currency = String(e.currency_code || localCurrency || 'BIF')
+          .trim()
+          .toUpperCase();
+        const amount = Number(e.amount ?? 0);
 
-      return {
-        paymentId: Number(row.payment_id),
-        expenseId: Number(row.expense_id),
-        invoiceNumber: row.invoice_number,
-        invoiceDate: row.invoice_date,
-        paymentDate: row.payment_date || row.created_at,
-        amount: Number(row.amount),
-        localAmount: Number(row.local_amount ?? row.amount),
-        currencyCode: row.currency_code,
-        localCurrency: row.local_currency,
-        exchangeRate: row.exchange_rate != null ? Number(row.exchange_rate) : null,
-        payeeName: row.payee_name,
-        narration: row.narration,
-        cashLedgerId:
-          row.ledger_account_id != null ? Number(row.ledger_account_id) : null,
-        cashTransactionId:
-          row.cash_transaction_id != null ? Number(row.cash_transaction_id) : null,
+        // Paid rows keep the rate used at payment time; unpaid rows use the invoice-date rate.
+        let fxRate: number | null =
+          pay?.exchange_rate != null ? Number(pay.exchange_rate) : null;
+        if (fxRate == null) {
+          fxRate = await this.resolveFxRate(
+            currency,
+            e.date ? new Date(e.date) : new Date(),
+            localCurrency,
+          ).catch(() => null);
+        }
+        const localAmount =
+          pay?.local_amount != null
+            ? Number(pay.local_amount)
+            : fxRate != null
+              ? Math.round(amount * fxRate * 100) / 100
+              : null;
 
-        status,
-        cashPaid: true,
-        expenseBooked,
-        expenseVoucherNumber: row.expense_voucher_number ?? null,
-        isPosted,
-        paymentVoucherNumber: row.payment_voucher_number ?? null,
-      };
-    });
+        const expenseBooked = !!acc?.expense_journal_entry_id;
+        const isPosted =
+          !!pay &&
+          (Number(pay.is_posted) === 1 ||
+            String(pay.payment_status || '').toUpperCase() === 'PAID');
+
+        const status: 'NOT_PAID' | 'CASH_PAID' | 'PAID' = isPosted
+          ? 'PAID'
+          : pay
+            ? 'CASH_PAID'
+            : 'NOT_PAID';
+
+        return {
+          paymentId: pay ? Number(pay.id) : null,
+          expenseId,
+          invoiceNumber: e.invoice_number || e.invoice_or_voucher_number,
+          invoiceDate: e.date,
+          paymentDate: pay?.payment_date || pay?.created_at || null,
+          amount,
+          localAmount,
+          currencyCode: currency,
+          localCurrency,
+          exchangeRate: fxRate,
+          payeeName: pay?.payee_name || e.supporting_account_name || null,
+          narration: pay?.narration ?? e.remarks ?? null,
+          cashLedgerId:
+            pay?.ledger_account_id != null ? Number(pay.ledger_account_id) : null,
+          cashTransactionId:
+            pay?.cash_transaction_id != null
+              ? Number(pay.cash_transaction_id)
+              : null,
+
+          status,
+          cashPaid: status !== 'NOT_PAID',
+          cashAllocated: status === 'PAID',
+          expenseBooked,
+          expenseJournalPosted: expenseBooked, // bookExpense posts immediately
+          expenseVoucherNumber: acc?.expense_voucher_number ?? null,
+          isPosted,
+          paymentPosted: isPosted,
+          paymentVoucherNumber: pay?.voucher_number ?? null,
+        };
+      }),
+    );
+
+    return rows;
   }
 
   async allocateCashPayment(
@@ -1005,7 +1105,7 @@ export class PurchaseExpensePaymentService {
 
       doc
         .fontSize(16)
-        .text('Purchase Expense Payment Voucher', { align: 'center' });
+        .text('Bank Payment Voucher', { align: 'center' });
       doc.moveDown();
       doc.fontSize(10);
       doc.text(`Voucher No: ${payment.voucher_number ?? '-'}`);

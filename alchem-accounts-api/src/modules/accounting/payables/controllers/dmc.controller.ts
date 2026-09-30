@@ -13,6 +13,7 @@ import {
 import { DmcService } from '../services/dmc.service';
 import { BookDmcExpenseDto } from '../dto/dmc/book-dmc-expense.dto';
 import { AllocateDmcCashDto } from '../dto/dmc/allocate-dmc-cash.dto';
+import { CreateDmcCashPaymentDto } from '../dto/dmc/create-dmc-cash-payment.dto';
 
 @Controller('dmcs')
 export class DmcController {
@@ -53,5 +54,24 @@ export class DmcController {
   @Get(':dmcId')
   async getDetail(@Param('dmcId', ParseIntPipe) dmcId: number) {
     return this.service.getDetail(dmcId);
+  }
+
+  @Get('cash')
+  async getCashList(@Req() req: any, @Query('company_key') companyKey?: string) {
+    const key = companyKey ? Number(companyKey) : req.user?.company_key ? Number(req.user.company_key) : undefined;
+    const all = await this.service.getList(key);
+    return all.filter(
+      (r) => String(r.modeOfPayment ?? '').trim().toUpperCase() === 'CASH',
+    );
+  }
+
+  @Post('cash-paid')
+  async createCashPayment(@Body() dto: CreateDmcCashPaymentDto, @Req() req: any) {
+    return this.service.createCashPayment(dto, req.user?.id ?? 1);
+  }
+
+  @Get(':dmcId/reimbursement-preview')
+  async reimbursementPreview(@Param('dmcId', ParseIntPipe) dmcId: number) {
+    return this.service.getReimbursementPreview(dmcId);
   }
 }

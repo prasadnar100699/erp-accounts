@@ -3,6 +3,8 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
+  Logger,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -11,18 +13,25 @@ import { BookDmcExpenseDto } from '../dto/dmc/book-dmc-expense.dto';
 import { AllocateDmcCashDto } from '../dto/dmc/allocate-dmc-cash.dto';
 import { VoucherService } from '../../voucher/services/voucher.service';
 import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
+import { CashTransactionRepository } from '../../cashier/repositories/cash-transaction.repository';
+import { CreateDmcCashPaymentDto } from '../dto/dmc/create-dmc-cash-payment.dto';
+import { PostingService } from '../../voucher/services/posting.service';
+
 
 const toNumberOrNull = (value: unknown): number | null =>
   value === null || value === undefined || value === '' ? null : Number(value);
 
 @Injectable()
 export class DmcService {
+  private readonly logger = new Logger(DmcService.name);
   constructor(
     private readonly repo: DmcRepository,
     @InjectDataSource()
     private readonly accountsDataSource: DataSource,
     private readonly voucherService: VoucherService,
+    private readonly postingService: PostingService,
     private readonly fiscalPeriodService: FiscalPeriodService,
+    private readonly cashTxRepo: CashTransactionRepository,
   ) {}
 
   async getList(companyKey?: number) {
@@ -59,26 +68,30 @@ export class DmcService {
     const dmcIds = rows.map((r) => Number(r.dmcid)).filter(Boolean);
 
     let accountingMap = new Map<number, any>();
+    let cashMap = new Map<number, any>();
 
     if (dmcIds.length) {
-      const accountingRows = await this.repo
-        .findAccountingByDmcIds(dmcIds)
-        .catch(() => []);
+      const [accountingRows, cashRows] = await Promise.all([
+        this.repo.findAccountingByDmcIds(dmcIds).catch(() => []),
+        this.repo.findCashTransactionsByDmcIds(dmcIds).catch(() => []),
+      ]);
 
       accountingMap = new Map(
         (accountingRows as any[]).map((a) => [Number(a.dmc_id), a]),
       );
+      for (const c of cashRows as any[]) {
+        const k = Number(c.source_id);
+        if (!cashMap.has(k)) cashMap.set(k, c); // newest wins
+      }
     }
 
     return rows.map((row) => {
       const dmcId = Number(row.dmcid);
-      const acc = accountingMap.get(dmcId);
-
-      return this.mapSingle(row, acc);
+      return this.mapSingle(row, accountingMap.get(dmcId), cashMap.get(dmcId));
     });
   }
 
-  private mapSingle(row: any, acc?: any) {
+  private mapSingle(row: any, acc?: any, cash?: any) {
     // ─────────────────────────────────────────────────────────────
     // Accounting states
     // ─────────────────────────────────────────────────────────────
@@ -195,6 +208,11 @@ export class DmcService {
         acc?.reimbursement_amount != null
           ? Number(acc.reimbursement_amount)
           : null,
+      
+      cashPaid: !!cash,
+      cashTransactionId: cash?.id != null ? Number(cash.id) : null,
+      cashPaidDate: cash?.payment_date ?? null,
+      cashPaidByName: cash?.paid_by_name ?? null,
 
       // ─────────────────────────────
       // Overall accounting state
@@ -475,30 +493,52 @@ export class DmcService {
       );
     }
 
-    const journal = await this.voucherService.createManualJournal({
-      date: dto.date,
-      fiscal_period_id: dto.fiscal_period_id,
-      narration:
-        dto.narration ||
-        `Cash allocation for DMC ${header.dmc_number ?? dto.dmc_id}`,
-      reference:
-        dto.reference ||
-        header.cheque_number ||
-        header.dmc_number ||
-        `DMC-ALLOC-${dto.dmc_id}`,
-      lines: dto.lines.map((l) => ({
-        account_id: l.account_id,
-        debit: Number(l.debit || 0),
-        credit: Number(l.credit || 0),
-        line_narration: l.line_narration,
-      })),
-      voucher_type: 'JOURNAL',
-    });
+        // Bank/cheque DMC → BANK_PAYMENT (BP); Cash DMC → CASH_PAYMENT (CP)
+    const isCashDmc =
+      String(header.mode_of_payment ?? '').trim().toUpperCase() === 'CASH';
+    const voucherType = isCashDmc ? 'CASH_PAYMENT' : 'BANK_PAYMENT';
+    const voucherLabel = isCashDmc ? 'Cash Payment' : 'Bank Payment';
 
-    const posted = await this.voucherService.postVoucher(
-      journal.voucher_number,
-      { user_id: userId },
-    );
+    let journal: { id: number; voucher_number: string } | undefined;
+    try {
+      journal = await this.voucherService.createManualJournal({
+        date: dto.date,
+        fiscal_period_id: dto.fiscal_period_id,
+        narration:
+          dto.narration ||
+          `${voucherLabel} for DMC ${header.dmc_number ?? dto.dmc_id}`,
+        reference:
+          dto.reference ||
+          header.cheque_number ||
+          header.dmc_number ||
+          `DMC-PAYMENT-${dto.dmc_id}`,
+        lines: dto.lines.map((l) => ({
+          account_id: l.account_id,
+          debit: Number(l.debit || 0),
+          credit: Number(l.credit || 0),
+          line_narration: l.line_narration,
+        })),
+        voucher_type: voucherType,
+      });
+
+      await this.postingService.postJournal(journal.id, userId);
+    } catch (e) {
+      if (journal?.id) {
+        await this.voucherService
+          .deleteVoucher(journal.id)
+          .catch((err) =>
+            this.logger.warn(
+              `Cleanup of draft journal ${journal!.id} failed: ${err?.message}`,
+            ),
+          );
+      }
+      throw e;
+    }
+
+    const posted = {
+      journal_id: journal.id,
+      voucher_number: journal.voucher_number,
+    };
 
     const queryRunner = this.accountsDataSource.createQueryRunner();
     await queryRunner.connect();
@@ -525,10 +565,11 @@ export class DmcService {
 
     return {
       success: true,
-      message: 'DMC cash allocated to ledger',
+      message: `DMC ${voucherLabel} voucher posted`,
       dmc_id: dto.dmc_id,
       journal_entry_id: Number(posted.journal_id),
       voucher_number: posted.voucher_number,
+      voucher_type: voucherType,
       payment_id: dto.payment_id ?? null,
       dmc_allocated: true,
     };
@@ -548,5 +589,265 @@ export class DmcService {
       throw new NotFoundException(`DMC ${dmcId} not found`);
     }
     throw new BadRequestException('DMC voucher PDF not implemented yet');
+  }
+
+  async createCashPayment(dto: CreateDmcCashPaymentDto, userId: number) {
+    const header = await this.repo.findById(dto.dmc_id);
+    if (!header) {
+      throw new NotFoundException(`DMC ${dto.dmc_id} not found`);
+    }
+
+    const mode = String(header.mode_of_payment ?? '').trim().toUpperCase();
+    if (mode !== 'CASH') {
+      throw new BadRequestException(
+        'Only CASH mode DMC can be confirmed here. Use allocate-cash for bank/cheque.',
+      );
+    }
+
+    const existingCash = await this.repo.findCashTransactionByDmcId(dto.dmc_id);
+    if (existingCash) {
+      throw new ConflictException('Cash payment already recorded for this DMC');
+    }
+
+    // Optional: block if allocation already posted
+    const acc = await this.repo.findAccountingByDmcId(dto.dmc_id).catch(() => null);
+    if (acc?.allocation_journal_entry_id) {
+      throw new ConflictException('DMC cash already allocated to ledger');
+    }
+
+    const amount = Number(header.total_amount ?? 0);
+    if (amount <= 0) {
+      throw new BadRequestException('DMC has zero/negative amount');
+    }
+
+    let ledgerAccountId = dto.ledger_account_id ?? null;
+    if (ledgerAccountId == null) {
+      ledgerAccountId = await this.resolveDefaultCashLedgerId();
+    }
+    if (ledgerAccountId == null) {
+      throw new BadRequestException('No Cash ledger account configured');
+    }
+
+    const localCurrency = await this.resolveLocalCurrency(header.company_key);
+    // DMC amounts in this system are treated as local (same as PE cash when currency = local)
+    const currency = localCurrency;
+    const fxRate = 1;
+    const localAmount = amount;
+
+    const queryRunner = this.accountsDataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    try {
+      await this.cashTxRepo.insert(
+        {
+          source_type: 'DMC',
+          source_id: dto.dmc_id,
+          source_ref:
+            header.dmc_number ||
+            header.voucher_number ||
+            `DMC-${dto.dmc_id}`,
+          company_key:
+            header.company_key != null ? Number(header.company_key) : null,
+          payment_date:
+            dto.payment_date || new Date().toISOString().slice(0, 10),
+          amount,
+          currency_code: currency,
+          local_currency: localCurrency,
+          exchange_rate: fxRate,
+          local_amount: localAmount,
+          payee_name: null,
+          payee_key: null,
+          narration:
+            dto.remarks ||
+            `Cash paid - DMC ${header.dmc_number || dto.dmc_id}`,
+          remarks: dto.remarks ?? null,
+          paid_by: userId,
+          paid_by_name: null,
+          ledger_account_id: ledgerAccountId,
+          // no purchase_expense_payment_id for DMC
+        },
+        queryRunner,
+      );
+      await queryRunner.commitTransaction();
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+
+    return {
+      success: true,
+      message: 'Cash payment recorded (not posted to ledger)',
+      dmc_id: dto.dmc_id,
+      payment_status: 'CASH_PAID',
+      is_posted: false,
+    };
+  }
+
+  private async resolveDefaultCashLedgerId(): Promise<number | null> {
+    const rows = await this.accountsDataSource.query(`
+      SELECT id FROM chart_of_accounts
+      WHERE UPPER(IFNULL(account_type,'')) IN ('CASH','CASH_AND_BANK')
+        OR UPPER(name) LIKE '%CASH%'
+      ORDER BY id ASC
+      LIMIT 1
+    `);
+    return rows?.[0]?.id != null ? Number(rows[0].id) : null;
+  }
+
+  private async resolveLocalCurrency(
+    _companyKey?: number | string | null,
+  ): Promise<string> {
+    try {
+      const rows = await this.accountsDataSource.query(
+        `SELECT default_currency FROM company_fiscal_settings ORDER BY id ASC LIMIT 1`,
+      );
+      const code = rows?.[0]?.default_currency;
+      if (code && String(code).trim()) return String(code).trim().toUpperCase();
+    } catch {}
+    return 'BIF';
+  }
+
+  /**
+   * Preview lines for Reimbursable JV = reverse of the payment (allocation) voucher.
+   * Works for both bank (BP) and cash (CP). Amounts scaled to reimbursable_amount.
+   */
+  async getReimbursementPreview(dmcId: number) {
+    const header = await this.repo.findById(dmcId);
+    if (!header) {
+      throw new NotFoundException(`DMC ${dmcId} not found`);
+    }
+
+    const acc = await this.repo.findAccountingByDmcId(dmcId);
+    if (!acc?.expense_journal_entry_id) {
+      throw new BadRequestException(
+        'Book the DMC expense before creating the reimbursable journal voucher',
+      );
+    }
+    if (!acc?.allocation_journal_entry_id) {
+      throw new BadRequestException(
+        'Create the payment voucher (Bank/Cash) before the reimbursable journal voucher',
+      );
+    }
+    if (acc?.reimbursement_journal_entry_id) {
+      throw new ConflictException(
+        'Reimbursement journal voucher already posted',
+      );
+    }
+
+    const totalAmount = Number(header.total_amount ?? 0);
+    let reimbursableAmount = Number(header.reimbursable_amount ?? 0);
+    if (reimbursableAmount <= 0 && (header.total_reimbursable == 1 || header.total_reimbursable === true)) {
+      reimbursableAmount = totalAmount;
+    }
+    if (reimbursableAmount <= 0) {
+      throw new BadRequestException('DMC has zero reimbursable amount');
+    }
+    if (totalAmount <= 0) {
+      throw new BadRequestException('DMC has zero total amount');
+    }
+
+    const scale = reimbursableAmount / totalAmount;
+
+    // Load payment (allocation) journal lines
+    const paymentJournalId = Number(acc.allocation_journal_entry_id);
+    const [journalRows, lineRows] = await Promise.all([
+      this.accountsDataSource.query(
+        `
+        SELECT id, voucher_number, voucher_type, description, date, is_posted
+        FROM journal_entries
+        WHERE id = ?
+        LIMIT 1
+        `,
+        [paymentJournalId],
+      ),
+      this.accountsDataSource.query(
+        `
+        SELECT
+          jl.account_id,
+          jl.debit,
+          jl.credit,
+          jl.line_description,
+          coa.code AS account_code,
+          coa.name AS account_name
+        FROM journal_lines jl
+        LEFT JOIN chart_of_accounts coa ON coa.id = jl.account_id
+        WHERE jl.journal_id = ?
+        ORDER BY jl.id
+        `,
+        [paymentJournalId],
+      ),
+    ]);
+
+    const journal = journalRows?.[0];
+    if (!journal) {
+      throw new NotFoundException(
+        `Payment journal ${paymentJournalId} not found`,
+      );
+    }
+    if (!lineRows?.length) {
+      throw new BadRequestException(
+        'Payment voucher has no lines to reverse',
+      );
+    }
+
+    // Reverse: Dr ↔ Cr, scale to reimbursable portion
+    const lines = (lineRows as any[]).map((row, index) => {
+      const origDebit = Number(row.debit || 0);
+      const origCredit = Number(row.credit || 0);
+      const revDebit = Math.round(origCredit * scale * 100) / 100;
+      const revCredit = Math.round(origDebit * scale * 100) / 100;
+      return {
+        key: String(index + 1),
+        account_id: Number(row.account_id),
+        account_code: row.account_code ?? null,
+        account_name: row.account_name ?? null,
+        debit: revDebit,
+        credit: revCredit,
+        line_narration:
+          row.line_description ||
+          `Reversal of ${journal.voucher_number || 'payment'}`,
+      };
+    });
+
+    // Fix rounding so totals still match reimbursableAmount
+    const sumDebit = lines.reduce((s, l) => s + l.debit, 0);
+    const sumCredit = lines.reduce((s, l) => s + l.credit, 0);
+    const debitDiff = Math.round((reimbursableAmount - sumDebit) * 100) / 100;
+    const creditDiff = Math.round((reimbursableAmount - sumCredit) * 100) / 100;
+    if (Math.abs(debitDiff) >= 0.01) {
+      const firstDr = lines.find((l) => l.debit > 0);
+      if (firstDr) firstDr.debit = Math.round((firstDr.debit + debitDiff) * 100) / 100;
+    }
+    if (Math.abs(creditDiff) >= 0.01) {
+      const firstCr = lines.find((l) => l.credit > 0);
+      if (firstCr) firstCr.credit = Math.round((firstCr.credit + creditDiff) * 100) / 100;
+    }
+
+    const isCash =
+      String(header.mode_of_payment ?? '').trim().toUpperCase() === 'CASH';
+
+    return {
+      dmc_id: dmcId,
+      dmc_number: header.dmc_number ?? null,
+      mode_of_payment: header.mode_of_payment ?? null,
+      payment_voucher_number: journal.voucher_number ?? acc.allocation_voucher_number ?? null,
+      payment_voucher_type: journal.voucher_type ?? (isCash ? 'CASH_PAYMENT' : 'BANK_PAYMENT'),
+      payment_journal_id: paymentJournalId,
+      total_amount: totalAmount,
+      reimbursable_amount: reimbursableAmount,
+      scale,
+      suggested_date: new Date().toISOString().slice(0, 10),
+      suggested_narration: `Reimbursement (reverse of ${journal.voucher_number || 'payment'}) - DMC ${
+        header.dmc_number || dmcId
+      }${header.payment_purpose ? ` / ${header.payment_purpose}` : ''}`,
+      suggested_reference:
+        header.dmc_number ||
+        header.voucher_number ||
+        `DMC-REIMB-${dmcId}`,
+      lines,
+    };
   }
 }

@@ -1,28 +1,14 @@
 import api from '@/lib/api';
+import { getPendingCashAllocations } from '@/features/payables/purchase-expense/api/purchaseExpensePaymentApi';
+import type { PendingAllocation } from '@/features/payables/purchase-expense/types/cashAllocation.types';
 
-export interface PurchaseCashExpense {
-  expenseId: number;
-  invoiceNumber: string | null;
-  invoiceOrVoucherNumber: string | null;
-  date: string | null;
-  supportingAccountName?: string;
-  amount: number | null;
-  currencyCode?: string;
-  paymentMethod?: string;
-  transportMode?: string;
-  remarks?: string | null;
-  containerNo?: string | null;
-  status?: string;
-  paymentStatus?: string;
-  paymentId?: number | null;
-}
+export type PurchaseCashExpense = PendingAllocation;
 
-export async function getPurchaseCashExpenses(companyKey?: number | null) {
-  const { data } = await api.get('/purchase-expenses/cash', {
-    params: companyKey != null ? { company_key: companyKey } : undefined,
-  });
-  // backend may return array or { items }
-  return Array.isArray(data) ? data : (data?.items ?? data?.data ?? []);
+/** ALL cash purchase expenses with status (NOT_PAID / CASH_PAID / PAID). */
+export async function getPurchaseCashExpenses(
+  companyKey: number,
+): Promise<PurchaseCashExpense[]> {
+  return getPendingCashAllocations(companyKey);
 }
 
 export async function confirmCashPayment(payload: {

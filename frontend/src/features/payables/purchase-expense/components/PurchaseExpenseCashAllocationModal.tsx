@@ -238,7 +238,7 @@ export default function PurchaseExpenseCashAllocationModal({
         title={
           <div>
             <div>
-              Add Entries - Invoice{' '}
+              Cash Payment Voucher - Invoice{' '}
               {row?.invoiceNumber || row?.expenseId || ''}
             </div>
             <Text type="secondary" style={{ fontSize: 12, fontWeight: 400 }}>

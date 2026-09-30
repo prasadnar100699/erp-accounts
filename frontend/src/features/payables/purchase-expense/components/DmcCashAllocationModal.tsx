@@ -20,6 +20,7 @@ import dayjs from 'dayjs';
 import api from '@/lib/api';
 import type { Dmc } from '../types/dmc.types';
 import { allocateDmcCash } from '../api/dmcApi';
+import { isDmcCash } from '../utils/dmc.utils';
 import CreateCoaAccountModal, {
   type CreatedCoaAccount,
 } from '@/components/coa/CreateCoaAccountModal';
@@ -78,6 +79,13 @@ export default function DmcCashAllocationModal({
   const [coaLineKey, setCoaLineKey] = useState<string | null>(null);
 
   const expected = Number(dmc?.totalAmount ?? 0);
+
+  // BP for bank/cheque DMCs, CP for cash DMCs (series chosen on server from mode_of_payment)
+  const isCash = dmc ? isDmcCash(dmc) : false;
+  const voucherLabel = isCash ? 'Cash Payment Voucher' : 'Bank Payment Voucher';
+  const voucherTypeLabel = isCash ? 'Cash Payment' : 'Bank Payment';
+  const voucherSeries = isCash ? 'CP' : 'BP';
+
   const totalDebit = lines.reduce(
     (sum, line) => sum + (line.drCr === 'Dr' ? Number(line.amount) : 0),
     0,
@@ -126,13 +134,16 @@ export default function DmcCashAllocationModal({
   useEffect(() => {
     if (!open || !dmc) return;
     const amount = Number(dmc.totalAmount ?? 0);
+    const cash = isDmcCash(dmc);
+    const typeLabel = cash ? 'Cash Payment' : 'Bank Payment';
+
     setDate(
       dmc.dmcDate
         ? dayjs(dmc.dmcDate).format('YYYY-MM-DD')
         : dayjs().format('YYYY-MM-DD'),
     );
     setNarration(
-      `Cash allocation - DMC ${dmc.dmcNumber || dmc.dmcId}${
+      `${typeLabel} - DMC ${dmc.dmcNumber || dmc.dmcId}${
         dmc.paymentPurpose ? ` / ${dmc.paymentPurpose}` : ''
       }`,
     );
@@ -181,7 +192,7 @@ export default function DmcCashAllocationModal({
 
   const handleSave = async () => {
     if (!dmc || !fiscalPeriodId) {
-      setError('Select an open fiscal period before allocating this DMC.');
+      setError('Select an open fiscal period before creating this payment voucher.');
       return;
     }
     if (!narration.trim()) {
@@ -212,12 +223,13 @@ export default function DmcCashAllocationModal({
           line_narration: '',
         })),
       });
-      message.success('DMC cash allocation posted');
+      message.success(`DMC ${voucherTypeLabel} voucher posted`);
       onSuccess();
       onClose();
     } catch (err: any) {
       setError(
-        err?.response?.data?.message || 'Failed to post cash allocation',
+        err?.response?.data?.message ||
+          `Failed to create ${voucherLabel.toLowerCase()}`,
       );
     } finally {
       setSaving(false);
@@ -231,8 +243,8 @@ export default function DmcCashAllocationModal({
         title={
           <div>
             <div>
-              Add Entries - DMC{' '}
-              {dmc?.dmcNumber || dmc?.dmcId || ''}
+              {isCash ? 'Create Cash Payment Voucher' : 'Bank Payment Voucher'}{' '}
+              - DMC {dmc?.dmcNumber || dmc?.dmcId || ''}
             </div>
             <Text type="secondary" style={{ fontSize: 12, fontWeight: 400 }}>
               {dmc?.paymentPurpose || 'Purpose not provided'}
@@ -253,7 +265,7 @@ export default function DmcCashAllocationModal({
             disabled={!isBalanced || accountsLoading || !narration.trim()}
             onClick={handleSave}
           >
-            Accept
+            Create {voucherLabel}
           </Button>,
         ]}
       >
@@ -287,7 +299,7 @@ export default function DmcCashAllocationModal({
           </div>
 
           <Row gutter={16}>
-            <Col span={8}>
+            <Col span={6}>
               <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>
                 Date
               </Text>
@@ -297,17 +309,27 @@ export default function DmcCashAllocationModal({
                 onChange={(event) => setDate(event.target.value)}
               />
             </Col>
-            <Col span={8}>
+            <Col span={6}>
+              <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>
+                Voucher No.
+              </Text>
+              <Input
+                value={`${voucherSeries}-XXXX`}
+                readOnly
+                style={{ background: '#fafafa' }}
+              />
+            </Col>
+            <Col span={6}>
               <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>
                 Voucher Type
               </Text>
               <Input
-                value="DMC Cash Allocation"
+                value={voucherTypeLabel}
                 readOnly
                 style={{ background: '#fafafa', fontWeight: 500 }}
               />
             </Col>
-            <Col span={8}>
+            <Col span={6}>
               <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>
                 DMC No
               </Text>

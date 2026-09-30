@@ -1,20 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Table,
-  Button,
-  Modal,
-  Form,
-  Input,
-  Select,
-  Space,
-  Tag,
-  Typography,
-  message,
-  Spin,
-  Popconfirm,
-  Row,
-  Empty,
-  Tooltip,
+  Table, Button, Modal, Form, Input, Select, Space, Tag, Typography, message, Spin, Popconfirm, Empty, Tooltip,
 } from 'antd';
 import { PlusOutlined, DeleteOutlined, ReloadOutlined, CreditCardOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
@@ -39,6 +25,12 @@ interface PaymentMode {
   is_active?: boolean;
 }
 
+const apiError = (err: any, fallback: string) => {
+  const detail = err?.response?.data?.detail ?? err?.response?.data?.message;
+  if (Array.isArray(detail)) return detail.map((e: any) => e.msg || e.message || e).join(', ');
+  return typeof detail === 'string' ? detail : fallback;
+};
+
 const PaymentModeSettings: React.FC = () => {
   const [form] = Form.useForm();
   const [modes, setModes] = useState<PaymentMode[]>([]);
@@ -52,14 +44,14 @@ const PaymentModeSettings: React.FC = () => {
     try {
       const [modesRes, accountsRes] = await Promise.all([
         api.get('/accounting/payment-modes').catch((err) => {
-          throw new Error(`Failed to load payment modes: ${err.response?.data?.detail || err.message}`);
+          throw new Error(`Failed to load payment modes: ${apiError(err, err.message)}`);
         }),
         api.get('/accounting/chart-of-accounts?is_active=true').catch((err) => {
-          throw new Error(`Failed to load chart of accounts: ${err.response?.data?.detail || err.message}`);
+          throw new Error(`Failed to load chart of accounts: ${apiError(err, err.message)}`);
         }),
       ]);
-      setModes(modesRes.data || []);
-      setAccounts(accountsRes.data.data || accountsRes.data || []);
+      setModes(modesRes.data?.data || modesRes.data || []);
+      setAccounts(accountsRes.data?.data || accountsRes.data || []);
     } catch (err: any) {
       message.error(err.message || 'Failed to load payment modes');
     } finally {
@@ -86,14 +78,7 @@ const PaymentModeSettings: React.FC = () => {
       loadData();
     } catch (err: any) {
       if (err?.errorFields) return;
-      let errorMsg = 'Failed to add payment mode';
-      const detail = err.response?.data?.detail;
-      if (Array.isArray(detail)) {
-        errorMsg = detail.map((e: any) => e.msg || e.message).join(', ');
-      } else if (typeof detail === 'string') {
-        errorMsg = detail;
-      }
-      message.error(errorMsg);
+      message.error(apiError(err, 'Failed to add payment mode'));
     } finally {
       setSubmitting(false);
     }
@@ -105,7 +90,7 @@ const PaymentModeSettings: React.FC = () => {
       message.success('Payment mode deleted');
       loadData();
     } catch (err) {
-      message.error('Failed to delete payment mode');
+      message.error(apiError(err, 'Failed to delete payment mode'));
     }
   };
 
@@ -115,9 +100,15 @@ const PaymentModeSettings: React.FC = () => {
       message.success(`Ledger updated for ${mode.name}`);
       loadData();
     } catch (err) {
-      message.error('Failed to update ledger mapping');
+      message.error(apiError(err, 'Failed to update ledger mapping'));
     }
   };
+
+  const accountOptions = accounts.map((acc) => (
+    <Option key={acc.id} value={acc.id}>
+      {acc.code} - {acc.name} ({acc.account_type})
+    </Option>
+  ));
 
   const columns: ColumnsType<PaymentMode> = [
     {
@@ -137,23 +128,19 @@ const PaymentModeSettings: React.FC = () => {
     {
       title: 'Ledger Account',
       key: 'ledger',
-      width: 280,
+      width: 300,
       render: (_, r) => (
         <Tooltip title="Select a ledger account for this payment mode">
           <Select
             placeholder="Select ledger account"
             value={r.ledger_account_id || undefined}
-            style={{ width: 260 }}
+            style={{ width: '100%', minWidth: 220 }}
             onChange={(val) => updateLedger(r, val)}
             allowClear
             showSearch
             optionFilterProp="children"
           >
-            {accounts.map((acc) => (
-              <Option key={acc.id} value={acc.id}>
-                {acc.code} - {acc.name} ({acc.account_type})
-              </Option>
-            ))}
+            {accountOptions}
           </Select>
         </Tooltip>
       ),
@@ -161,13 +148,13 @@ const PaymentModeSettings: React.FC = () => {
     {
       title: 'Status',
       dataIndex: 'is_active',
-      width: 100,
+      width: 90,
       render: (v: boolean) => <Tag color={v === false ? 'default' : 'success'}>{v === false ? 'Inactive' : 'Active'}</Tag>,
     },
     {
       title: 'Actions',
       key: 'actions',
-      width: 90,
+      width: 80,
       render: (_, r) => (
         <Popconfirm
           title="Delete this payment mode?"
@@ -175,15 +162,15 @@ const PaymentModeSettings: React.FC = () => {
           okButtonProps={{ danger: true }}
           onConfirm={() => handleDelete(r.id)}
         >
-          <Button icon={<DeleteOutlined />} size="small" danger />
+          <Button icon={<DeleteOutlined />} size="small" danger aria-label="Delete payment mode" />
         </Popconfirm>
       ),
     },
   ];
 
   return (
-    <div className="p-6">
-      <Row justify="space-between" align="middle" className="mb-6">
+    <div className="p-3 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4 sm:mb-6">
         <div>
           <Title level={4} style={{ margin: 0 }}>
             <CreditCardOutlined className="mr-2" />
@@ -191,7 +178,7 @@ const PaymentModeSettings: React.FC = () => {
           </Title>
           <Text type="secondary">Manage payment methods and their ledger mapping</Text>
         </div>
-        <Space>
+        <Space wrap>
           <Button icon={<ReloadOutlined />} onClick={loadData}>
             Refresh
           </Button>
@@ -206,14 +193,15 @@ const PaymentModeSettings: React.FC = () => {
             New Payment Mode
           </Button>
         </Space>
-      </Row>
+      </div>
 
       <Spin spinning={loading}>
         <Table
           columns={columns}
           dataSource={modes}
           rowKey="id"
-          pagination={{ pageSize: 12 }}
+          pagination={{ pageSize: 12, showSizeChanger: false }}
+          scroll={{ x: 'max-content' }}
           locale={{ emptyText: <Empty description="No payment modes configured" /> }}
         />
       </Spin>
@@ -223,14 +211,12 @@ const PaymentModeSettings: React.FC = () => {
         open={modalVisible}
         onCancel={() => setModalVisible(false)}
         footer={[
-          <Button key="cancel" onClick={() => setModalVisible(false)}>
-            Cancel
-          </Button>,
+          <Button key="cancel" onClick={() => setModalVisible(false)}>Cancel</Button>,
           <Button key="submit" type="primary" loading={submitting} onClick={handleAdd}>
             Create Payment Mode
           </Button>,
         ]}
-        width={500}
+        width="min(92vw, 500px)"
         destroyOnHidden
       >
         <Form form={form} layout="vertical">
@@ -246,11 +232,7 @@ const PaymentModeSettings: React.FC = () => {
           </Form.Item>
           <Form.Item label="Ledger Account" name="ledger_account_id">
             <Select placeholder="Select a ledger account (optional)" showSearch optionFilterProp="children" allowClear>
-              {accounts.map((acc) => (
-                <Option key={acc.id} value={acc.id}>
-                  {acc.code} - {acc.name} ({acc.account_type})
-                </Option>
-              ))}
+              {accountOptions}
             </Select>
           </Form.Item>
         </Form>

@@ -40,8 +40,11 @@ export class VoucherNumberService {
       .createQueryBuilder()
       .select('j.voucher_number', 'voucher_number')
       .from(JournalEntry, 'j')
-      .where('UPPER(j.voucher_type) = :voucherType', { voucherType: voucherType.toUpperCase() })
-      .andWhere('YEAR(j.date) = :year', { year })
+      .where(
+        `(j.voucher_number LIKE :likePattern
+          OR (UPPER(j.voucher_type) = :voucherType AND YEAR(j.date) = :year))`,
+        { likePattern, voucherType: voucherType.toUpperCase(), year },
+      )
       .setLock('pessimistic_write')
       .getRawMany();
 

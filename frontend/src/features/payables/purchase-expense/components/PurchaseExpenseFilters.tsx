@@ -1,4 +1,4 @@
-import { Select, DatePicker, Button, Space } from 'antd';
+import { Select, DatePicker, Button } from 'antd';
 import dayjs from 'dayjs';
 import type { PurchaseExpenseFilters as Filters } from '../types/purchaseExpense.types';
 
@@ -19,6 +19,18 @@ export function PurchaseExpenseFilters({
 }: Props) {
   return (
     <div className="flex flex-wrap items-center gap-2 px-5 py-2 border-b border-slate-100 bg-white">
+      <Select
+        value={filters.type ?? 'ALL'}
+        onChange={(v) => setFilters({ ...filters, type: v })}
+        style={{ width: 160 }}
+        size="small"
+        options={[
+          { value: 'ALL', label: 'All Types' },
+          { value: 'Purchase Expense', label: 'Purchase Expense' },
+          { value: 'Exoneration', label: 'Exoneration' },
+        ]}
+      />
+
       <Select
         value={filters.status}
         onChange={(v) => setFilters({ ...filters, status: v })}

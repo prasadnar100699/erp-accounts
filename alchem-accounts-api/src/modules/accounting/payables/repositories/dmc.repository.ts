@@ -311,4 +311,52 @@ export class DmcRepository {
       ],
     );
   }
+
+  async findCashPaidDmcIds(dmcIds: number[]): Promise<Set<number>> {
+    if (!dmcIds.length) return new Set();
+    const placeholders = dmcIds.map(() => '?').join(',');
+    const rows = await this.accountsDataSource.query(
+      `
+      SELECT source_id
+      FROM cash_transactions
+      WHERE source_type = 'DMC'
+        AND source_id IN (${placeholders})
+        AND IFNULL(status, '') <> 'CANCELLED'
+      `,
+      dmcIds,
+    );
+    return new Set((rows as any[]).map((r) => Number(r.source_id)));
+  }
+
+  async findCashTransactionByDmcId(dmcId: number) {
+    const rows = await this.accountsDataSource.query(
+      `
+      SELECT *
+      FROM cash_transactions
+      WHERE source_type = 'DMC'
+        AND source_id = ?
+        AND IFNULL(status, '') <> 'CANCELLED'
+      LIMIT 1
+      `,
+      [dmcId],
+    );
+    return rows[0] ?? null;
+  }
+
+  /** Cash-book rows for these DMCs (newest first). */
+  async findCashTransactionsByDmcIds(dmcIds: number[]) {
+    if (!dmcIds.length) return [];
+    const placeholders = dmcIds.map(() => '?').join(',');
+    return this.accountsDataSource.query(
+      `
+      SELECT id, source_id, payment_date, paid_by_name, local_amount
+      FROM cash_transactions
+      WHERE source_type = 'DMC'
+        AND source_id IN (${placeholders})
+        AND IFNULL(status, '') <> 'CANCELLED'
+      ORDER BY id DESC
+      `,
+      dmcIds,
+    );
+  }
 }

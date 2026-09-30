@@ -1,42 +1,12 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import {
-  Card,
-  Button,
-  Upload,
-  Form,
-  DatePicker,
-  Select,
-  Input,
-  Switch,
-  Table,
-  Space,
-  Typography,
-  Row,
-  Col,
-  Statistic,
-  Alert,
-  Tag,
-  message,
-  Spin,
-  Divider,
-  Steps,
-  Result,
-  Tooltip,
-  Tabs,
+  Card, Button, Upload, Form, DatePicker, Select, Input, Switch, Table, Space, Typography,
+  Row, Col, Statistic, Alert, Tag, message, Spin, Divider, Steps, Result, Tooltip, Tabs,
 } from 'antd';
 import {
-  DownloadOutlined,
-  UploadOutlined,
-  CheckCircleOutlined,
-  CloseCircleOutlined,
-  FileExcelOutlined,
-  ReloadOutlined,
-  InfoCircleOutlined,
-  ThunderboltOutlined,
-  ApartmentOutlined,
-  AccountBookOutlined,
-  FolderOutlined,
-  FileTextOutlined,
+  DownloadOutlined, UploadOutlined, CheckCircleOutlined, CloseCircleOutlined, FileExcelOutlined,
+  ReloadOutlined, InfoCircleOutlined, ThunderboltOutlined, ApartmentOutlined, AccountBookOutlined,
+  FolderOutlined, FileTextOutlined, ShopOutlined, TeamOutlined,
 } from '@ant-design/icons';
 import type { UploadFile, RcFile } from 'antd/es/upload/interface';
 import type { ColumnsType } from 'antd/es/table';
@@ -44,7 +14,7 @@ import dayjs, { Dayjs } from 'dayjs';
 import api from '@/lib/api';
 import { useFiscalPeriod } from '@/context/FiscalPeriodContext';
 
-const { Title, Text, Paragraph } = Typography;
+const { Text, Paragraph } = Typography;
 const { Dragger } = Upload;
 const { TextArea } = Input;
 
@@ -78,7 +48,7 @@ async function downloadBlob(url: string, filename: string) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   COA types
+   Ledger (COA / Suppliers / Clients) types
    ═══════════════════════════════════════════════════════════════════════════ */
 
 interface CoaRowResult {
@@ -96,6 +66,7 @@ interface CoaRowResult {
   status: RowStatus;
   errors: string[];
   alreadyExists?: boolean;
+  partyKey?: number | null; // suppliers / clients only
 }
 
 interface CoaPreview {
@@ -115,6 +86,8 @@ interface CoaConfirmResult {
   total: number;
   groupCount: number;
   ledgerCount: number;
+  partiesLinked?: number;
+  partiesSkipped?: number;
 }
 
 interface CoaFormValues {
@@ -211,10 +184,68 @@ function useExcelUpload() {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   COA Import Panel
+   Ledger import panel — one component, three configurations
    ═══════════════════════════════════════════════════════════════════════════ */
 
-const CoaImportPanel: React.FC = () => {
+interface LedgerImportConfig {
+  /** Backend base path; template / validate / confirm are appended. */
+  basePath: string;
+  templateFile: string;
+  intro: string;
+  dropText: string;
+  resultTitle: string;
+  /** Present for the Suppliers / Clients tabs. */
+  party?: 'Supplier' | 'Client';
+  rules: React.ReactNode[];
+}
+
+const COA_CONFIG: LedgerImportConfig = {
+  basePath: '/accounting/coa/import',
+  templateFile: 'coa-import-template.xlsx',
+  intro: 'Bulk-create groups and ledgers from Excel. Parents must appear above children.',
+  dropText: 'Click or drag COA Excel file here',
+  resultTitle: 'Chart of Accounts imported successfully',
+  rules: [
+    'Account Code + Name + Type are required. Type: ASSET, LIABILITY, EQUITY, INCOME, EXPENSE.',
+    'Is Group = YES for folders, NO for postable ledgers.',
+    <>Parent Code must exist in the sheet <em>above</em> this row, or already in the COA.</>,
+    'Enable "Update existing" to overwrite accounts that already have the same code.',
+  ],
+};
+
+const SUPPLIER_CONFIG: LedgerImportConfig = {
+  basePath: '/accounting/coa/import/suppliers',
+  templateFile: 'coa-suppliers-import-template.xlsx',
+  intro:
+    'Create payable ledgers (2100-xxxx, "Creditors - name") for every supplier in the supplier master — the same format AP auto-creates.',
+  dropText: 'Click or drag the Suppliers Excel file here',
+  resultTitle: 'Supplier ledgers imported successfully',
+  party: 'Supplier',
+  rules: [
+    'Download the template — it lists every active supplier from the supplier master.',
+    'Do not change Account Code, Type, Parent Code or Party Key. You may edit the name or delete rows you do not need.',
+    'Each row is linked to its supplier, so AP will use these ledgers instead of creating new ones.',
+    'Use "Only not yet imported" to skip suppliers whose ledger already exists.',
+  ],
+};
+
+const CLIENT_CONFIG: LedgerImportConfig = {
+  basePath: '/accounting/coa/import/clients',
+  templateFile: 'coa-clients-import-template.xlsx',
+  intro:
+    'Create receivable ledgers (1100-xxxx, "Debtors - name") for every client in the client master — the same format AR auto-creates.',
+  dropText: 'Click or drag the Clients Excel file here',
+  resultTitle: 'Client ledgers imported successfully',
+  party: 'Client',
+  rules: [
+    'Download the template — it lists every active client from the client master.',
+    'Do not change Account Code, Type, Parent Code or Party Key. You may edit the name or delete rows you do not need.',
+    'Each row is linked to the client\'s debtor account, so AR will use these ledgers instead of creating new ones.',
+    'Use "Only not yet imported" to skip clients whose ledger already exists.',
+  ],
+};
+
+const LedgerImportPanel: React.FC<{ config: LedgerImportConfig }> = ({ config }) => {
   const [form] = Form.useForm<CoaFormValues>();
   const { selectedFile, clear, uploadProps } = useExcelUpload();
 
@@ -223,7 +254,10 @@ const CoaImportPanel: React.FC = () => {
   const [validating, setValidating] = useState(false);
   const [posting, setPosting] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [onlyMissing, setOnlyMissing] = useState(true);
   const [currentStep, setCurrentStep] = useState(0);
+
+  const isParty = !!config.party;
 
   const handleReset = () => {
     clear();
@@ -234,7 +268,6 @@ const CoaImportPanel: React.FC = () => {
     form.setFieldsValue({ updateExisting: false, defaultCurrency: 'INR' });
   };
 
-  // Clear preview when file changes
   useEffect(() => {
     setPreview(null);
     setConfirmResult(null);
@@ -244,9 +277,11 @@ const CoaImportPanel: React.FC = () => {
   const handleDownloadTemplate = async () => {
     setDownloading(true);
     try {
-      await downloadBlob('/accounting/coa/import/template', 'coa-import-template.xlsx');
-      message.success('COA template downloaded');
+      const qs = isParty && onlyMissing ? '?onlyMissing=true' : '';
+      await downloadBlob(`${config.basePath}/template${qs}`, config.templateFile);
+      message.success('Template downloaded');
     } catch (err: any) {
+      // blob responses hide the JSON body; fall back to a generic message
       message.error(err.response?.data?.message || 'Failed to download template');
     } finally {
       setDownloading(false);
@@ -273,7 +308,7 @@ const CoaImportPanel: React.FC = () => {
       setConfirmResult(null);
 
       const res = await api.post<CoaPreview>(
-        '/accounting/coa/import/validate',
+        `${config.basePath}/validate`,
         buildFormData(selectedFile, values),
         { headers: { 'Content-Type': 'multipart/form-data' } },
       );
@@ -303,23 +338,22 @@ const CoaImportPanel: React.FC = () => {
       setPosting(true);
 
       const res = await api.post<CoaConfirmResult>(
-        '/accounting/coa/import/confirm',
+        `${config.basePath}/confirm`,
         buildFormData(selectedFile, values),
         { headers: { 'Content-Type': 'multipart/form-data' } },
       );
 
       setConfirmResult(res.data);
       setCurrentStep(2);
-      message.success(
-        `Imported ${res.data.created} new + ${res.data.updated} updated accounts`,
-      );
+      message.success(`Imported ${res.data.created} new + ${res.data.updated} updated accounts`);
     } catch (err: any) {
       const data = err.response?.data;
       if (data?.preview) {
         setPreview(data.preview);
         message.error(data.message || 'Cannot import — sheet has errors');
       } else {
-        message.error(data?.message || data?.detail || 'Failed to import accounts');
+        const msg = data?.message || data?.detail || 'Failed to import accounts';
+        message.error(typeof msg === 'string' ? msg : 'Failed to import accounts');
       }
     } finally {
       setPosting(false);
@@ -327,13 +361,7 @@ const CoaImportPanel: React.FC = () => {
   };
 
   const columns: ColumnsType<CoaRowResult> = [
-    {
-      title: '#',
-      dataIndex: 'rowNumber',
-      width: 50,
-      fixed: 'left',
-      render: (v) => <Text type="secondary">{v}</Text>,
-    },
+    { title: '#', dataIndex: 'rowNumber', width: 50, fixed: 'left', render: (v) => <Text type="secondary">{v}</Text> },
     {
       title: 'Account',
       key: 'account',
@@ -346,12 +374,18 @@ const CoaImportPanel: React.FC = () => {
         </div>
       ),
     },
-    {
-      title: 'Type',
-      dataIndex: 'accountType',
-      width: 100,
-      render: (v) => <Tag>{v}</Tag>,
-    },
+    ...(isParty
+      ? ([
+          {
+            title: `${config.party} Key`,
+            dataIndex: 'partyKey',
+            width: 110,
+            render: (v: number | null | undefined) =>
+              v ? <Text className="font-mono text-xs">{v}</Text> : <Text type="secondary">—</Text>,
+          },
+        ] as ColumnsType<CoaRowResult>)
+      : []),
+    { title: 'Type', dataIndex: 'accountType', width: 100, render: (v) => <Tag>{v}</Tag> },
     {
       title: 'Kind',
       dataIndex: 'isGroup',
@@ -382,6 +416,7 @@ const CoaImportPanel: React.FC = () => {
     {
       title: 'Errors',
       dataIndex: 'errors',
+      width: 260,
       ellipsis: true,
       render: (errs: string[]) =>
         errs?.length ? (
@@ -396,38 +431,54 @@ const CoaImportPanel: React.FC = () => {
 
   return (
     <div>
-      <Row justify="space-between" align="middle" className="mb-4">
-        <Text type="secondary">
-          Bulk-create groups and ledgers from Excel. Parents must appear above children.
-        </Text>
-        <Space>
-          <Button icon={<ReloadOutlined />} onClick={handleReset}>Reset</Button>
-          <Button icon={<DownloadOutlined />} loading={downloading} onClick={handleDownloadTemplate}>
-            Download Template
-          </Button>
-        </Space>
+      <Row justify="space-between" align="middle" gutter={[12, 12]} className="mb-4">
+        <Col xs={24} lg={12}>
+          <Text type="secondary">{config.intro}</Text>
+        </Col>
+        <Col>
+          <Space wrap>
+            {isParty && (
+              <Tooltip title="Leave out ledgers that already exist in the Chart of Accounts">
+                <Space size={6}>
+                  <Switch size="small" checked={onlyMissing} onChange={setOnlyMissing} />
+                  <Text className="text-xs">Only not yet imported</Text>
+                </Space>
+              </Tooltip>
+            )}
+            <Button icon={<ReloadOutlined />} onClick={handleReset}>Reset</Button>
+            <Button icon={<DownloadOutlined />} loading={downloading} onClick={handleDownloadTemplate}>
+              Download Template
+            </Button>
+          </Space>
+        </Col>
       </Row>
 
       <Card size="small" className="mb-4" styles={{ body: { padding: '12px 20px' } }}>
         <Steps
           current={currentStep}
           size="small"
-          items={[
-            { title: 'Upload & Options' },
-            { title: 'Validate' },
-            { title: 'Imported' },
-          ]}
+          items={[{ title: 'Upload & Options' }, { title: 'Validate' }, { title: 'Imported' }]}
         />
       </Card>
 
       {confirmResult && (
         <Result
           status="success"
-          title="Chart of Accounts imported successfully"
+          title={config.resultTitle}
           subTitle={
-            <div>
-              {confirmResult.created} created · {confirmResult.updated} updated ·{' '}
-              {confirmResult.groupCount} groups · {confirmResult.ledgerCount} ledgers
+            <div className="space-y-1">
+              <div>
+                {confirmResult.created} created · {confirmResult.updated} updated ·{' '}
+                {confirmResult.groupCount} groups · {confirmResult.ledgerCount} ledgers
+              </div>
+              {isParty && (
+                <div>
+                  {confirmResult.partiesLinked ?? 0} {config.party!.toLowerCase()}(s) linked
+                  {confirmResult.partiesSkipped
+                    ? ` · ${confirmResult.partiesSkipped} skipped (already linked to another ledger)`
+                    : ''}
+                </div>
+              )}
             </div>
           }
           extra={<Button type="primary" onClick={handleReset}>Import Another Batch</Button>}
@@ -437,22 +488,19 @@ const CoaImportPanel: React.FC = () => {
 
       {!confirmResult && (
         <>
-          <Card
-            title={<Space><FileExcelOutlined /><span>Upload file & options</span></Space>}
-            className="mb-4"
-          >
+          <Card title={<Space><FileExcelOutlined /><span>Upload file & options</span></Space>} className="mb-4">
             <Form
               form={form}
               layout="vertical"
               initialValues={{ updateExisting: false, defaultCurrency: 'INR' }}
             >
               <Row gutter={24}>
-                <Col xs={24} md={14}>
+                <Col xs={24} md={14} className="mb-4 md:mb-0">
                   <Dragger {...uploadProps}>
                     <p className="ant-upload-drag-icon">
                       <UploadOutlined style={{ color: '#1677ff' }} />
                     </p>
-                    <p className="ant-upload-text">Click or drag COA Excel file here</p>
+                    <p className="ant-upload-text">{config.dropText}</p>
                     <p className="ant-upload-hint">Use the official template. Only .xlsx / .xls.</p>
                   </Dragger>
                 </Col>
@@ -472,15 +520,13 @@ const CoaImportPanel: React.FC = () => {
                     <Switch checkedChildren="Yes" unCheckedChildren="No" />
                   </Form.Item>
 
-                  <Form.Item label="Default Currency" name="defaultCurrency">
+                  <Form.Item
+                    label="Default Currency"
+                    name="defaultCurrency"
+                    tooltip={isParty ? 'Only used for rows with a blank currency' : undefined}
+                  >
                     <Select
-                      options={[
-                        { value: 'INR', label: 'INR' },
-                        { value: 'USD', label: 'USD' },
-                        { value: 'EUR', label: 'EUR' },
-                        { value: 'GBP', label: 'GBP' },
-                        { value: 'AED', label: 'AED' },
-                      ]}
+                      options={['INR', 'USD', 'EUR', 'GBP', 'AED', 'BIF'].map((c) => ({ value: c, label: c }))}
                     />
                   </Form.Item>
                 </Col>
@@ -527,22 +573,19 @@ const CoaImportPanel: React.FC = () => {
               }
             >
               <Row gutter={16} className="mb-4">
-                <Col xs={12} sm={6}><Statistic title="Total Rows" value={preview.totalRows} /></Col>
-                <Col xs={12} sm={6}>
+                <Col xs={12} sm={6} className="mb-3"><Statistic title="Total Rows" value={preview.totalRows} /></Col>
+                <Col xs={12} sm={6} className="mb-3">
                   <Statistic title="Valid" value={preview.validRows} valueStyle={{ color: '#16a34a' }} />
                 </Col>
-                <Col xs={12} sm={6}>
+                <Col xs={12} sm={6} className="mb-3">
                   <Statistic
                     title="Errors"
                     value={preview.errorRows}
                     valueStyle={{ color: preview.errorRows > 0 ? '#dc2626' : undefined }}
                   />
                 </Col>
-                <Col xs={12} sm={6}>
-                  <Statistic
-                    title="Groups / Ledgers"
-                    value={`${preview.groupCount} / ${preview.ledgerCount}`}
-                  />
+                <Col xs={12} sm={6} className="mb-3">
+                  <Statistic title="Groups / Ledgers" value={`${preview.groupCount} / ${preview.ledgerCount}`} />
                 </Col>
               </Row>
 
@@ -583,7 +626,7 @@ const CoaImportPanel: React.FC = () => {
                   dataSource={preview.rows}
                   rowKey={(r) => `${r.rowNumber}-${r.accountCode}`}
                   size="small"
-                  scroll={{ x: 900, y: 400 }}
+                  scroll={{ x: 1000, y: 400 }}
                   pagination={{ pageSize: 50, showSizeChanger: true, showTotal: (t) => `${t} rows` }}
                   rowClassName={(r) => (r.status === 'ERROR' ? 'bg-red-50' : '')}
                 />
@@ -594,12 +637,13 @@ const CoaImportPanel: React.FC = () => {
       )}
 
       <Card size="small" className="mt-4 bg-slate-50 border-dashed">
-        <Paragraph type="secondary" className="mb-1 text-xs"><strong>COA import rules</strong></Paragraph>
+        <Paragraph type="secondary" className="mb-1 text-xs">
+          <strong>{isParty ? `${config.party} import rules` : 'COA import rules'}</strong>
+        </Paragraph>
         <ul className="text-xs text-slate-500 m-0 pl-4 space-y-1">
-          <li>Account Code + Name + Type are required. Type: ASSET, LIABILITY, EQUITY, INCOME, EXPENSE.</li>
-          <li>Is Group = YES for folders, NO for postable ledgers.</li>
-          <li>Parent Code must exist in the sheet <em>above</em> this row, or already in the COA.</li>
-          <li>Enable &quot;Update existing&quot; to overwrite accounts that already have the same code.</li>
+          {config.rules.map((r, i) => (
+            <li key={i}>{r}</li>
+          ))}
         </ul>
       </Card>
     </div>
@@ -631,9 +675,7 @@ const OpeningBalancePanel: React.FC = () => {
     setCurrentStep(0);
     form.resetFields();
     form.setFieldsValue({
-      asOfDate: currentFiscalPeriod?.start_date
-        ? dayjs(currentFiscalPeriod.start_date)
-        : dayjs().startOf('year'),
+      asOfDate: currentFiscalPeriod?.start_date ? dayjs(currentFiscalPeriod.start_date) : dayjs().startOf('year'),
       fiscalPeriodId: currentFiscalPeriod?.id,
       voucherNumberMode: 'AUTO',
       overwriteExisting: false,
@@ -738,13 +780,7 @@ const OpeningBalancePanel: React.FC = () => {
   };
 
   const columns: ColumnsType<ObRowResult> = [
-    {
-      title: '#',
-      dataIndex: 'rowNumber',
-      width: 50,
-      fixed: 'left',
-      render: (v) => <Text type="secondary">{v}</Text>,
-    },
+    { title: '#', dataIndex: 'rowNumber', width: 50, fixed: 'left', render: (v) => <Text type="secondary">{v}</Text> },
     {
       title: 'Account',
       key: 'account',
@@ -753,9 +789,7 @@ const OpeningBalancePanel: React.FC = () => {
       render: (_, r) => (
         <div>
           <Text strong className="font-mono text-xs">{r.accountCode}</Text>
-          {r.accountName && (
-            <div className="text-xs text-slate-500 truncate max-w-[200px]">{r.accountName}</div>
-          )}
+          {r.accountName && <div className="text-xs text-slate-500 truncate max-w-[200px]">{r.accountName}</div>}
         </div>
       ),
     },
@@ -770,34 +804,19 @@ const OpeningBalancePanel: React.FC = () => {
       ),
     },
     {
-      title: 'Debit',
-      dataIndex: 'debit',
-      width: 110,
-      align: 'right',
+      title: 'Debit', dataIndex: 'debit', width: 110, align: 'right',
       render: (v) => (v != null && v > 0 ? <span className="font-mono">{fmt(v)}</span> : '—'),
     },
     {
-      title: 'Credit',
-      dataIndex: 'credit',
-      width: 110,
-      align: 'right',
+      title: 'Credit', dataIndex: 'credit', width: 110, align: 'right',
       render: (v) => (v != null && v > 0 ? <span className="font-mono">{fmt(v)}</span> : '—'),
     },
-    {
-      title: 'Currency',
-      dataIndex: 'currency',
-      width: 80,
-      render: (v) => v || 'INR',
-    },
-    {
-      title: 'As Of',
-      dataIndex: 'asOfDate',
-      width: 110,
-      render: (v) => (v ? dayjs(v).format('DD-MMM-YYYY') : '—'),
-    },
+    { title: 'Currency', dataIndex: 'currency', width: 80, render: (v) => v || 'INR' },
+    { title: 'As Of', dataIndex: 'asOfDate', width: 110, render: (v) => (v ? dayjs(v).format('DD-MMM-YYYY') : '—') },
     {
       title: 'Errors',
       dataIndex: 'errors',
+      width: 260,
       ellipsis: true,
       render: (errs: string[]) =>
         errs?.length ? (
@@ -811,9 +830,7 @@ const OpeningBalancePanel: React.FC = () => {
   ];
 
   const initialValues: Partial<ObFormValues> = {
-    asOfDate: currentFiscalPeriod?.start_date
-      ? dayjs(currentFiscalPeriod.start_date)
-      : dayjs().startOf('year'),
+    asOfDate: currentFiscalPeriod?.start_date ? dayjs(currentFiscalPeriod.start_date) : dayjs().startOf('year'),
     fiscalPeriodId: currentFiscalPeriod?.id,
     voucherNumberMode: 'AUTO',
     overwriteExisting: false,
@@ -821,27 +838,25 @@ const OpeningBalancePanel: React.FC = () => {
 
   return (
     <div>
-      <Row justify="space-between" align="middle" className="mb-4">
-        <Text type="secondary">
-          Import starting balances as one balanced OPENING_BALANCE voucher.
-        </Text>
-        <Space>
-          <Button icon={<ReloadOutlined />} onClick={handleReset}>Reset</Button>
-          <Button icon={<DownloadOutlined />} loading={downloading} onClick={handleDownloadTemplate}>
-            Download Template
-          </Button>
-        </Space>
+      <Row justify="space-between" align="middle" gutter={[12, 12]} className="mb-4">
+        <Col xs={24} lg={12}>
+          <Text type="secondary">Import starting balances as one balanced OPENING_BALANCE voucher.</Text>
+        </Col>
+        <Col>
+          <Space wrap>
+            <Button icon={<ReloadOutlined />} onClick={handleReset}>Reset</Button>
+            <Button icon={<DownloadOutlined />} loading={downloading} onClick={handleDownloadTemplate}>
+              Download Template
+            </Button>
+          </Space>
+        </Col>
       </Row>
 
       <Card size="small" className="mb-4" styles={{ body: { padding: '12px 20px' } }}>
         <Steps
           current={currentStep}
           size="small"
-          items={[
-            { title: 'Upload & Options' },
-            { title: 'Validate' },
-            { title: 'Posted' },
-          ]}
+          items={[{ title: 'Upload & Options' }, { title: 'Validate' }, { title: 'Posted' }]}
         />
       </Card>
 
@@ -852,12 +867,11 @@ const OpeningBalancePanel: React.FC = () => {
           subTitle={
             <div className="space-y-1">
               <div>
-                Voucher:{' '}
-                <Text strong className="font-mono text-base">{confirmResult.voucherNumber}</Text>
+                Voucher: <Text strong className="font-mono text-base">{confirmResult.voucherNumber}</Text>
               </div>
               <div>
-                {confirmResult.accountsPosted} accounts · Debit {fmt(confirmResult.totalDebit)} ·
-                Credit {fmt(confirmResult.totalCredit)}
+                {confirmResult.accountsPosted} accounts · Debit {fmt(confirmResult.totalDebit)} · Credit{' '}
+                {fmt(confirmResult.totalCredit)}
               </div>
             </div>
           }
@@ -868,13 +882,10 @@ const OpeningBalancePanel: React.FC = () => {
 
       {!confirmResult && (
         <>
-          <Card
-            title={<Space><FileExcelOutlined /><span>Upload file & options</span></Space>}
-            className="mb-4"
-          >
+          <Card title={<Space><FileExcelOutlined /><span>Upload file & options</span></Space>} className="mb-4">
             <Form form={form} layout="vertical" initialValues={initialValues} requiredMark="optional">
               <Row gutter={24}>
-                <Col xs={24} md={14}>
+                <Col xs={24} md={14} className="mb-4 md:mb-0">
                   <Dragger {...uploadProps}>
                     <p className="ant-upload-drag-icon">
                       <UploadOutlined style={{ color: '#1677ff' }} />
@@ -928,12 +939,7 @@ const OpeningBalancePanel: React.FC = () => {
                   )}
 
                   <Form.Item label="Batch Narration" name="narration">
-                    <TextArea
-                      rows={2}
-                      placeholder="Opening balance import from Tally…"
-                      maxLength={500}
-                      showCount
-                    />
+                    <TextArea rows={2} placeholder="Opening balance import from Tally…" maxLength={500} showCount />
                   </Form.Item>
 
                   <Form.Item
@@ -994,44 +1000,34 @@ const OpeningBalancePanel: React.FC = () => {
               }
             >
               <Row gutter={16} className="mb-4">
-                <Col xs={12} sm={4}><Statistic title="Total Rows" value={preview.totalRows} /></Col>
-                <Col xs={12} sm={4}>
+                <Col xs={12} sm={8} lg={4} className="mb-3"><Statistic title="Total Rows" value={preview.totalRows} /></Col>
+                <Col xs={12} sm={8} lg={4} className="mb-3">
                   <Statistic title="Valid" value={preview.validRows} valueStyle={{ color: '#16a34a' }} />
                 </Col>
-                <Col xs={12} sm={4}>
+                <Col xs={12} sm={8} lg={4} className="mb-3">
                   <Statistic
                     title="Errors"
                     value={preview.errorRows}
                     valueStyle={{ color: preview.errorRows > 0 ? '#dc2626' : undefined }}
                   />
                 </Col>
-                <Col xs={12} sm={4}>
+                <Col xs={12} sm={8} lg={4} className="mb-3">
                   <Statistic
-                    title="Total Debit"
-                    value={preview.totalDebit}
-                    precision={2}
-                    prefix="₹"
+                    title="Total Debit" value={preview.totalDebit} precision={2} prefix="₹"
                     valueStyle={{ fontFamily: 'monospace', fontSize: 15 }}
                   />
                 </Col>
-                <Col xs={12} sm={4}>
+                <Col xs={12} sm={8} lg={4} className="mb-3">
                   <Statistic
-                    title="Total Credit"
-                    value={preview.totalCredit}
-                    precision={2}
-                    prefix="₹"
+                    title="Total Credit" value={preview.totalCredit} precision={2} prefix="₹"
                     valueStyle={{ fontFamily: 'monospace', fontSize: 15 }}
                   />
                 </Col>
-                <Col xs={12} sm={4}>
+                <Col xs={12} sm={8} lg={4} className="mb-3">
                   <Statistic
-                    title="Difference"
-                    value={preview.difference}
-                    precision={2}
-                    prefix="₹"
+                    title="Difference" value={preview.difference} precision={2} prefix="₹"
                     valueStyle={{
-                      fontFamily: 'monospace',
-                      fontSize: 15,
+                      fontFamily: 'monospace', fontSize: 15,
                       color: preview.isBalanced ? '#16a34a' : '#dc2626',
                     }}
                   />
@@ -1051,8 +1047,7 @@ const OpeningBalancePanel: React.FC = () => {
                         {' · '}
                         Total Credit: <strong>₹{fmt(preview.totalCredit)}</strong>
                         {' · '}
-                        Difference:{' '}
-                        <strong className="text-red-600">₹{fmt(Math.abs(preview.difference))}</strong>
+                        Difference: <strong className="text-red-600">₹{fmt(Math.abs(preview.difference))}</strong>
                         {preview.difference > 0 ? ' (extra debit)' : ' (extra credit)'}
                       </div>
                       <div className="text-slate-600">
@@ -1124,46 +1119,29 @@ const OpeningBalancePanel: React.FC = () => {
 };
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   Main page — tabs for COA + Opening Balance
+   Main page — COA, Suppliers, Clients, Opening Balances
    ═══════════════════════════════════════════════════════════════════════════ */
+
+const tabLabel = (icon: React.ReactNode, text: string) => (
+  <span className="flex items-center gap-2 px-1">
+    {icon}
+    {text}
+  </span>
+);
 
 const DataImport: React.FC = () => {
   return (
-    <div className="p-6 max-w-7xl mx-auto">
-      <div className="mb-6">
-        <Title level={4} style={{ margin: 0 }}>
-          Data Import
-        </Title>
-        <Text type="secondary">
-          Bulk-import Chart of Accounts and Opening Balances from Excel
-        </Text>
-      </div>
-
+    <div className="p-3 sm:p-6 max-w-7xl mx-auto">
       <Tabs
         defaultActiveKey="coa"
         type="card"
         size="large"
+        destroyInactiveTabPane
         items={[
-          {
-            key: 'coa',
-            label: (
-              <span className="flex items-center gap-2 px-1">
-                <ApartmentOutlined />
-                Chart of Accounts
-              </span>
-            ),
-            children: <CoaImportPanel />,
-          },
-          {
-            key: 'opening_balance',
-            label: (
-              <span className="flex items-center gap-2 px-1">
-                <AccountBookOutlined />
-                Opening Balances
-              </span>
-            ),
-            children: <OpeningBalancePanel />,
-          },
+          { key: 'coa', label: tabLabel(<ApartmentOutlined />, 'Chart of Accounts'), children: <LedgerImportPanel config={COA_CONFIG} /> },
+          { key: 'suppliers', label: tabLabel(<ShopOutlined />, 'Suppliers'), children: <LedgerImportPanel config={SUPPLIER_CONFIG} /> },
+          { key: 'clients', label: tabLabel(<TeamOutlined />, 'Clients'), children: <LedgerImportPanel config={CLIENT_CONFIG} /> },
+          { key: 'opening_balance', label: tabLabel(<AccountBookOutlined />, 'Opening Balances'), children: <OpeningBalancePanel /> },
         ]}
       />
     </div>

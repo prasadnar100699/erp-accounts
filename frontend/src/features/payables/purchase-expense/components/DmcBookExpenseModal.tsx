@@ -26,10 +26,10 @@ import {
 import dayjs from 'dayjs';
 import api from '@/lib/api';
 import type { Dmc } from '../types/dmc.types';
-import { bookDmcExpense } from '../api/dmcApi';
 import CreateCoaAccountModal, {
   type CreatedCoaAccount,
 } from '@/components/coa/CreateCoaAccountModal';
+import { bookDmcExpense } from '../api/dmcApi';
 
 const { Title, Text } = Typography;
 
@@ -101,6 +101,11 @@ export default function DmcBookExpenseModal({
       : Number(dmc?.totalAmount ?? 0);
   const localCurrency = 'BIF';
 
+  const journalVoucherLabel =
+    mode === 'reimbursement'
+      ? 'Reimbursable Journal Voucher'
+      : 'DMC Expense Journal Voucher';
+
   const totalDebit = lines.reduce(
     (sum, l) => sum + (l.drCr === 'Dr' ? Number(l.amount) : 0),
     0,
@@ -167,7 +172,6 @@ export default function DmcBookExpenseModal({
             }`,
     });
 
-    // Dr Expense · Cr DMC advance / cheque account
     setLines([emptyLine('1', 'Dr', amt), emptyLine('2', 'Cr', amt)]);
   }, [open, dmc, expected, form, mode]);
 
@@ -259,7 +263,7 @@ export default function DmcBookExpenseModal({
         fiscal_period_id: fiscalPeriodId,
         narration: values.narration,
         reference: values.reference || undefined,
-        mode, // 'expense' | 'reimbursement'
+        mode,
         lines: lines.map((l) => ({
           account_id: Number(l.accountId),
           debit: l.drCr === 'Dr' ? Number(l.amount) : 0,
@@ -271,9 +275,7 @@ export default function DmcBookExpenseModal({
       if (res?.already_booked) {
         message.warning(
           res.message ||
-            (mode === 'reimbursement'
-              ? `Reimbursement already booked (voucher: ${res.voucher_number})`
-              : `Importation Expenses already booked (voucher: ${res.voucher_number})`),
+            `${journalVoucherLabel} already posted (voucher: ${res.voucher_number})`,
         );
         onSuccess?.();
         onClose();
@@ -282,9 +284,9 @@ export default function DmcBookExpenseModal({
 
       message.success(
         res?.message ||
-          (mode === 'reimbursement'
-            ? `Reimbursement JV posted${res?.voucher_number ? ` · ${res.voucher_number}` : ''}`
-            : `DMC expense booked${res?.voucher_number ? ` · ${res.voucher_number}` : ''}`),
+          `${journalVoucherLabel} posted${
+            res?.voucher_number ? ` · ${res.voucher_number}` : ''
+          }`,
       );
       onSuccess?.();
       onClose();
@@ -292,9 +294,7 @@ export default function DmcBookExpenseModal({
       const msg =
         err?.response?.data?.detail ||
         err?.response?.data?.message ||
-        (mode === 'reimbursement'
-          ? 'Failed to create reimbursement JV'
-          : 'Failed to book DMC expense');
+        `Failed to create ${journalVoucherLabel}`;
       message.error(typeof msg === 'object' ? JSON.stringify(msg) : msg);
     } finally {
       setLoading(false);
@@ -406,9 +406,7 @@ export default function DmcBookExpenseModal({
         title={
           <Space>
             <Title level={5} style={{ margin: 0 }}>
-              {mode === 'reimbursement'
-                ? 'Create Reimbursable Journal Voucher'
-                : 'Book DMC Expense'}
+              {journalVoucherLabel}
             </Title>
             {dmc && (
               <Text type="secondary" style={{ fontSize: 13 }}>
@@ -421,7 +419,7 @@ export default function DmcBookExpenseModal({
         open={open}
         onCancel={onClose}
         width={900}
-        destroyOnClose
+        destroyOnHidden
         footer={[
           <Button key="cancel" onClick={onClose}>
             Cancel
@@ -434,9 +432,7 @@ export default function DmcBookExpenseModal({
             disabled={!canSave}
             onClick={handleSave}
           >
-            {mode === 'reimbursement'
-              ? 'Create & Post Reimbursement JV'
-              : 'Book & Post'}
+            Post Journal Voucher
           </Button>,
         ]}
       >
@@ -454,11 +450,7 @@ export default function DmcBookExpenseModal({
             type="info"
             showIcon
             style={{ marginBottom: 16 }}
-            message={
-              mode === 'reimbursement'
-                ? 'DMC reimbursement journal voucher'
-                : 'DMC expense booking'
-            }
+            message={journalVoucherLabel}
             description={
               mode === 'reimbursement'
                 ? `Create the reimbursement journal voucher for the reimbursable amount. Total must equal ${expected.toFixed(
@@ -472,7 +464,7 @@ export default function DmcBookExpenseModal({
 
           <Form form={form} layout="vertical">
             <Row gutter={16}>
-              <Col span={8}>
+              <Col span={6}>
                 <Form.Item
                   name="date"
                   label="Date"
@@ -481,17 +473,27 @@ export default function DmcBookExpenseModal({
                   <Input prefix={<CalendarOutlined />} type="date" />
                 </Form.Item>
               </Col>
-              <Col span={8}>
-                <Form.Item name="reference" label="Reference">
-                  <Input placeholder="DMC / voucher no" />
+              <Col span={6}>
+                <Form.Item label="Voucher No.">
+                  <Input
+                    value="JV-XXXX"
+                    readOnly
+                    style={{ background: '#fafafa' }}
+                  />
                 </Form.Item>
               </Col>
-              <Col span={8}>
-                <Form.Item label="Expected (local)">
+              <Col span={6}>
+                <Form.Item label="Voucher Type">
                   <Input
+                    value="Journal Voucher"
                     readOnly
-                    value={`${localCurrency} ${expected.toFixed(2)}`}
+                    style={{ background: '#fafafa', fontWeight: 500 }}
                   />
+                </Form.Item>
+              </Col>
+              <Col span={6}>
+                <Form.Item name="reference" label="Reference">
+                  <Input placeholder="DMC / voucher no" />
                 </Form.Item>
               </Col>
             </Row>

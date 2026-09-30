@@ -11,12 +11,13 @@ import {
 import type { Dmc } from '../types/dmc.types';
 import { formatAmount, formatDate } from '../utils/formatters';
 import { getReimbursementTagColor } from '../utils/purchaseExpense.utils';
-// import {
-//   isDmcAllocated,
-//   isDmcBooked,
-//   isDmcCash,
-//   isDmcVoucherReady,
-// } from '../utils/dmc.utils';
+import { PurchaseExpenseProgress } from './PurchaseExpenseProgress';
+import {
+  getDmcCashStatus,
+  getDmcCashStatusLabel,
+  getDmcCashStatusColor,
+  isDmcAllocated,
+} from '../utils/dmc.utils';
 
 const { Text } = Typography;
 
@@ -25,6 +26,8 @@ const actionBtnStyle = (color: string): CSSProperties => ({ color });
 interface Props {
   data: Dmc[];
   loading: boolean;
+  /** bank = cheque/bank list; cash = cash DMC list */
+  mode?: 'bank' | 'cash';
   onView: (record: Dmc) => void;
   onBookExpense: (record: Dmc) => void;
   onAddEntries: (record: Dmc) => void;
@@ -57,6 +60,7 @@ const ACCOUNTING_STATUS_CONFIG: Record<
 export function DmcTable({
   data,
   loading,
+  mode = 'bank',
   onView,
   onBookExpense,
   onAddEntries,
@@ -89,13 +93,59 @@ export function DmcTable({
         new Date(a.dmcDate ?? a.entryDate ?? 0).getTime() -
         new Date(b.dmcDate ?? b.entryDate ?? 0).getTime(),
       render: (_, r) => (
-        <span
-          style={{ fontSize: 12 }}
-          className="text-slate-600"
-        >
+        <span style={{ fontSize: 12 }} className="text-slate-600">
           {formatDate(r.dmcDate || r.entryDate)}
         </span>
       ),
+    },
+    
+    // Unified Status: tag + progress (same pattern as Importation Expense)
+    {
+      title: 'Status',
+      key: 'status',
+      width: 270,
+      render: (_, r) => {
+        const isCash = mode === 'cash';
+        const cashStatus = getDmcCashStatus(r);
+        const cfg = ACCOUNTING_STATUS_CONFIG[r.accountingStatus || 'NOT_BOOKED'] ?? {
+          label: String(r.accountingStatus || 'NOT_BOOKED'),
+          color: 'default',
+        };
+        const allocated = isDmcAllocated(r);
+
+        return (
+          <Space direction="vertical" size={2}>
+            {isCash ? (
+              <Tag
+                color={getDmcCashStatusColor(cashStatus)}
+                style={{ margin: 0, fontSize: 11 }}
+              >
+                {getDmcCashStatusLabel(cashStatus)}
+              </Tag>
+            ) : (
+              <Tag color={cfg.color} style={{ margin: 0, fontSize: 11 }}>
+                {cfg.label}
+              </Tag>
+            )}
+
+            <PurchaseExpenseProgress
+              mode={mode}
+              expenseBooked={!!r.dmcBooked}
+              expenseJournalPosted={!!r.dmcBooked}
+              paymentCreated={allocated}
+              paymentPosted={allocated}
+              cashPaid={!!r.cashPaid || allocated}
+              cashAllocated={allocated}
+            />
+
+            {isCash && cashStatus !== 'NOT_PAID' && r.cashPaidDate && (
+              <Text type="secondary" style={{ fontSize: 11 }}>
+                {formatDate(r.cashPaidDate)}
+              </Text>
+            )}
+          </Space>
+        );
+      },
     },
 
     {
@@ -121,13 +171,9 @@ export function DmcTable({
       align: 'right',
       width: 130,
       sorter: (a, b) =>
-        Number(a.totalAmount ?? 0) -
-        Number(b.totalAmount ?? 0),
+        Number(a.totalAmount ?? 0) - Number(b.totalAmount ?? 0),
       render: (val) => (
-        <span
-          className="font-mono text-slate-800"
-          style={{ fontSize: 12 }}
-        >
+        <span className="font-mono text-slate-800" style={{ fontSize: 12 }}>
           {formatAmount(val)}
         </span>
       ),
@@ -141,10 +187,7 @@ export function DmcTable({
       render: (val) => (
         <span
           className="font-mono"
-          style={{
-            fontSize: 12,
-            fontWeight: 600,
-          }}
+          style={{ fontSize: 12, fontWeight: 600 }}
         >
           {formatAmount(val)}
         </span>
@@ -157,17 +200,11 @@ export function DmcTable({
       width: 150,
       align: 'center',
       render: (_, r) => {
-        const value =
-          r.reimbursementStatus ||
-          'No Reimbursable';
-
+        const value = r.reimbursementStatus || 'No Reimbursable';
         return (
           <Tag
             color={getReimbursementTagColor(value)}
-            style={{
-              fontSize: 11,
-              margin: 0,
-            }}
+            style={{ fontSize: 11, margin: 0 }}
           >
             {value}
           </Tag>
@@ -180,10 +217,7 @@ export function DmcTable({
       dataIndex: 'modeOfPayment',
       width: 100,
       render: (val) => (
-        <span
-          style={{ fontSize: 12 }}
-          className="text-slate-600"
-        >
+        <span style={{ fontSize: 12 }} className="text-slate-600">
           {val || '—'}
         </span>
       ),
@@ -194,14 +228,12 @@ export function DmcTable({
       dataIndex: 'chequeNumber',
       width: 110,
       render: (val) => (
-        <span
-          style={{ fontSize: 12 }}
-          className="text-slate-600"
-        >
+        <span style={{ fontSize: 12 }} className="text-slate-600">
           {val || '—'}
         </span>
       ),
     },
+
     {
       title: 'IE Voucher',
       dataIndex: 'voucherNumber',
@@ -209,19 +241,12 @@ export function DmcTable({
       ellipsis: true,
       render: (val) => (
         <Tooltip title="Importation Expense Voucher">
-          <span
-            style={{ fontSize: 12 }}
-            className="text-slate-600"
-          >
+          <span style={{ fontSize: 12 }} className="text-slate-600">
             {val || '—'}
           </span>
         </Tooltip>
       ),
     },
-
-    // ─────────────────────────────────────────────────────────
-    // EXPENSE JV
-    // ─────────────────────────────────────────────────────────
 
     {
       title: 'Expense JV',
@@ -232,24 +257,16 @@ export function DmcTable({
           <div className="flex flex-col">
             <Tag
               color="purple"
-              style={{
-                fontSize: 11,
-                margin: 0,
-                width: 'fit-content',
-              }}
+              style={{ fontSize: 11, margin: 0, width: 'fit-content' }}
             >
               Booked
             </Tag>
-
             {r.dmcExpenseVoucherNumber && (
               <Tooltip title="Expense Journal Voucher">
                 <Text
                   className="font-mono text-purple-700"
                   ellipsis
-                  style={{
-                    fontSize: 11,
-                    marginTop: 2,
-                  }}
+                  style={{ fontSize: 11, marginTop: 2 }}
                 >
                   {r.dmcExpenseVoucherNumber}
                 </Text>
@@ -257,21 +274,11 @@ export function DmcTable({
             )}
           </div>
         ) : (
-          <Tag
-            color="default"
-            style={{
-              fontSize: 11,
-              margin: 0,
-            }}
-          >
+          <Tag color="default" style={{ fontSize: 11, margin: 0 }}>
             Not Booked
           </Tag>
         ),
     },
-
-    // ─────────────────────────────────────────────────────────
-    // PAYMENT / ALLOCATION JV
-    // ─────────────────────────────────────────────────────────
 
     {
       title: 'Payment JV',
@@ -282,24 +289,16 @@ export function DmcTable({
           <div className="flex flex-col">
             <Tag
               color="blue"
-              style={{
-                fontSize: 11,
-                margin: 0,
-                width: 'fit-content',
-              }}
+              style={{ fontSize: 11, margin: 0, width: 'fit-content' }}
             >
               Allocated
             </Tag>
-
             {r.dmcAllocationVoucherNumber && (
-              <Tooltip title="Payment / Allocation Journal Voucher">
+              <Tooltip title="Payment / Allocation Voucher">
                 <Text
                   className="font-mono text-blue-700"
                   ellipsis
-                  style={{
-                    fontSize: 11,
-                    marginTop: 2,
-                  }}
+                  style={{ fontSize: 11, marginTop: 2 }}
                 >
                   {r.dmcAllocationVoucherNumber}
                 </Text>
@@ -307,41 +306,20 @@ export function DmcTable({
             )}
           </div>
         ) : (
-          <Tag
-            color="default"
-            style={{
-              fontSize: 11,
-              margin: 0,
-            }}
-          >
+          <Tag color="default" style={{ fontSize: 11, margin: 0 }}>
             Not Created
           </Tag>
         ),
     },
-
-    // ─────────────────────────────────────────────────────────
-    // REIMBURSEMENT JV
-    // ─────────────────────────────────────────────────────────
 
     {
       title: 'Reimbursement JV',
       key: 'reimbursementJV',
       width: 155,
       render: (_, r) => {
-        // No reimbursable amount means reimbursement JV
-        // is not applicable.
-        if (
-          Number(r.reimbursableAmount ?? 0) <= 0 &&
-          !r.reimbursementBooked
-        ) {
+        if (Number(r.reimbursableAmount ?? 0) <= 0 && !r.reimbursementBooked) {
           return (
-            <Tag
-              color="default"
-              style={{
-                fontSize: 11,
-                margin: 0,
-              }}
-            >
+            <Tag color="default" style={{ fontSize: 11, margin: 0 }}>
               Not Applicable
             </Tag>
           );
@@ -352,24 +330,16 @@ export function DmcTable({
             <div className="flex flex-col">
               <Tag
                 color="green"
-                style={{
-                  fontSize: 11,
-                  margin: 0,
-                  width: 'fit-content',
-                }}
+                style={{ fontSize: 11, margin: 0, width: 'fit-content' }}
               >
                 Reimbursed
               </Tag>
-
               {r.reimbursementVoucherNumber && (
                 <Tooltip title="Reimbursement Journal Voucher">
                   <Text
                     className="font-mono text-green-700"
                     ellipsis
-                    style={{
-                      fontSize: 11,
-                      marginTop: 2,
-                    }}
+                    style={{ fontSize: 11, marginTop: 2 }}
                   >
                     {r.reimbursementVoucherNumber}
                   </Text>
@@ -380,56 +350,12 @@ export function DmcTable({
         }
 
         return (
-          <Tag
-            color="orange"
-            style={{
-              fontSize: 11,
-              margin: 0,
-            }}
-          >
+          <Tag color="orange" style={{ fontSize: 11, margin: 0 }}>
             Pending
           </Tag>
         );
       },
     },
-
-    // ─────────────────────────────────────────────────────────
-    // OVERALL ACCOUNTING STATUS
-    // ─────────────────────────────────────────────────────────
-
-    {
-      title: 'Accounting Status',
-      key: 'accountingStatus',
-      width: 155,
-      align: 'center',
-      render: (_, r) => {
-        const status =
-          r.accountingStatus ||
-          'NOT_BOOKED';
-
-        const config =
-          ACCOUNTING_STATUS_CONFIG[status] ?? {
-            label: status,
-            color: 'default',
-          };
-
-        return (
-          <Tag
-            color={config.color}
-            style={{
-              fontSize: 11,
-              margin: 0,
-            }}
-          >
-            {config.label}
-          </Tag>
-        );
-      },
-    },
-
-    // ─────────────────────────────────────────────────────────
-    // ACTIONS
-    // ─────────────────────────────────────────────────────────
 
     {
       title: 'Actions',
@@ -437,10 +363,8 @@ export function DmcTable({
       width: 230,
       align: 'center',
       fixed: 'right',
-
       render: (_, record) => (
         <Space size={2}>
-          {/* View */}
           <Tooltip title="View Details">
             <Button
               type="text"
@@ -452,8 +376,7 @@ export function DmcTable({
             />
           </Tooltip>
 
-          {/* Book Expense / Expense JV */}
-          <Tooltip title="Book Expense / Journal Voucher">
+          <Tooltip title="Book Expense">
             <Button
               type="text"
               shape="circle"
@@ -464,8 +387,13 @@ export function DmcTable({
             />
           </Tooltip>
 
-          {/* Payment Voucher */}
-          <Tooltip title="Create Payment Voucher">
+          <Tooltip
+            title={
+              mode === 'cash'
+                ? 'Create Cash Payment Voucher'
+                : 'Create Bank Payment Voucher'
+            }
+          >
             <Button
               type="text"
               shape="circle"
@@ -476,7 +404,6 @@ export function DmcTable({
             />
           </Tooltip>
 
-          {/* Reimbursable Journal Voucher */}
           <Tooltip title="Create Reimbursable Journal Voucher">
             <Button
               type="text"
@@ -502,22 +429,17 @@ export function DmcTable({
       tableLayout="fixed"
       scroll={{
         y: 'calc(100vh - 280px)',
-        x: 1750,
+        x: 1870,
       }}
       pagination={{
         pageSize: 50,
         showSizeChanger: true,
         pageSizeOptions: ['20', '50', '100'],
-        showTotal: (t, r) =>
-          `${r[0]}-${r[1]} of ${t}`,
+        showTotal: (t, r) => `${r[0]}-${r[1]} of ${t}`,
         size: 'small',
-        style: {
-          margin: '4px 12px',
-        },
+        style: { margin: '4px 12px' },
       }}
-      rowClassName={() =>
-        'hover:bg-slate-50 transition'
-      }
+      rowClassName={() => 'hover:bg-slate-50 transition'}
       className="purchase-expense-table"
     />
   );
