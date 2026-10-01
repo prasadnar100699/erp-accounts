@@ -43,11 +43,12 @@ export interface BSData {
   assets: BSAccount[];
   liabilities: BSAccount[];
   equity: BSAccount[];
-  current_year_profit: number;
-  total_assets: number;
-  total_liabilities: number;
-  total_equity: number;
-  is_balanced: boolean;
+  currentYearProfit: number;
+  totalAssets: number;
+  totalLiabilities: number;
+  totalEquity: number;
+  difference: number;
+  isBalanced: boolean;
 }
 
 export interface FiscalPeriodMeta {
@@ -292,40 +293,57 @@ export const BalanceSheet: React.FC = () => {
     setIsLoading(true);
     setIsError(false);
     setErrorMsg('');
+
     try {
-      const res = await axios.get('/api/v1/balance-sheet/', {
+      const res = await axios.get('/api/v1/balance-sheet', {
         params: {
-          ...(filters.fromDate ? { from_date: filters.fromDate } : {}),
-          ...(filters.toDate ? { to_date: filters.toDate } : {}),
-          company_id: filters.companyId,
-          include_zero_balance: filters.includeZero,
+          ...(filters.fromDate ? { fromDate: filters.fromDate } : {}),
+          ...(filters.toDate ? { toDate: filters.toDate } : {}),
+          // only send if your DTO actually accepts them
+          ...(filters.companyId ? { company_id: filters.companyId } : {}),
         },
       });
-      if (res.data?.success) {
-        setData(res.data.data);
 
-        const fp: FiscalPeriodMeta | undefined = res.data.fiscalPeriod;
-        if (fp) {
-          setFilters(prev => ({
-            ...prev,
-            fromDate: prev.fromDate || fp.fromDate,
-            toDate: prev.toDate || fp.toDate,
-            fiscalPeriod: fp.name || prev.fiscalPeriod,
-          }));
-        }
-      } else {
+      // Controller shape:
+      // { success: true, data: BalanceSheetResponse, fiscalPeriod: {...} }
+      if (!res.data?.success || !res.data.data) {
         throw new Error(res.data?.message || 'Unexpected response');
+      }
+
+      const payload = res.data.data;
+
+      setData({
+        assets: payload.assets ?? [],
+        liabilities: payload.liabilities ?? [],
+        equity: payload.equity ?? [],
+        currentYearProfit: Number(payload.currentYearProfit ?? 0),
+        totalAssets: Number(payload.totalAssets ?? 0),
+        totalLiabilities: Number(payload.totalLiabilities ?? 0),
+        totalEquity: Number(payload.totalEquity ?? 0),
+        difference: Number(payload.difference ?? 0),
+        isBalanced: Boolean(payload.isBalanced),
+      });
+
+      const fp: FiscalPeriodMeta | undefined = res.data.fiscalPeriod;
+      if (fp) {
+        setFilters((prev) => ({
+          ...prev,
+          fromDate: prev.fromDate || fp.fromDate,
+          toDate: prev.toDate || fp.toDate,
+          fiscalPeriod: fp.name || prev.fiscalPeriod,
+        }));
       }
     } catch (err: any) {
       setIsError(true);
       setErrorMsg(
-        err?.response?.data?.message || err?.message || 'Failed to load balance sheet data.'
+        err?.response?.data?.message ||
+          err?.message ||
+          'Failed to load balance sheet data.',
       );
     } finally {
       setIsLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters.fromDate, filters.toDate, filters.companyId, filters.includeZero]);
+  }, [filters.fromDate, filters.toDate, filters.companyId]);
 
   useEffect(() => {
     fetchData();
@@ -417,12 +435,16 @@ export const BalanceSheet: React.FC = () => {
   const showLiabilities = filters.category === 'all' || filters.category === 'liabilities';
   const showEquity = filters.category === 'all' || filters.category === 'equity';
 
-  const totalAssets = data?.total_assets ?? 0;
-  const totalLiabilities = data?.total_liabilities ?? 0;
-  const totalEquity = data?.total_equity ?? 0;
-  const currentYearProfit = data?.current_year_profit ?? 0;
-  const isBalanced = data?.is_balanced ?? true;
-  const diff = Math.abs(totalAssets - (totalLiabilities + totalEquity));
+  // ─── Derived values (use camelCase) ───────────────────────────────────────────
+
+  const totalAssets = data?.totalAssets ?? 0;
+  const totalLiabilities = data?.totalLiabilities ?? 0;
+  const totalEquity = data?.totalEquity ?? 0;
+  const currentYearProfit = data?.currentYearProfit ?? 0;
+  const isBalanced = data?.isBalanced ?? true;
+  const diff =
+    data?.difference ??
+    Math.abs(totalAssets - (totalLiabilities + totalEquity));
 
   const isEmpty = !isLoading && !isError && data !== null && totalRows === 0;
 
@@ -530,7 +552,7 @@ export const BalanceSheet: React.FC = () => {
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50 shadow-sm"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-              Refresh
+              Apply Filters
             </button>
             <button
               disabled={isLoading}

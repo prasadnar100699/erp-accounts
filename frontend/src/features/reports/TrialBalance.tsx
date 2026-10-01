@@ -1,61 +1,135 @@
 // frontend/src/features/reports/TrialBalance.tsx
 import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import {
-  Download,
-  Printer,
-  Activity,
-  CheckCircle2,
-  AlertTriangle,
-  ChevronRight,
-  ChevronDown,
-  Search,
-  RefreshCw,
-  FileText,
-  XCircle,
-  Loader2,
-  SlidersHorizontal,
-} from 'lucide-react';
-import { useTrialBalance, useTrialBalanceRefresh } from '@/hooks/useTrialBalance';
-import type { TBRow, TBTotals } from '@/services/trialBalanceApi';
+  Table,
+  Button,
+  Select,
+  Tag,
+  Space,
+  Empty,
+  Typography,
+  Input,
+  DatePicker,
+  Modal,
+  Alert,
+  Checkbox,
+  Divider,
+  message,
+  Tooltip,
+  Dropdown,
+} from 'antd';
+import {
+  ReloadOutlined,
+  SearchOutlined,
+  DownloadOutlined,
+  PrinterOutlined,
+  FilePdfOutlined,
+  InfoCircleOutlined,
+  CaretRightOutlined,
+  CaretDownOutlined,
+  CheckCircleOutlined,
+  ExclamationCircleOutlined,
+  ClearOutlined,
+  MoreOutlined,
+} from '@ant-design/icons';
+import type { ColumnsType } from 'antd/es/table';
+import type { MenuProps } from 'antd';
+import dayjs from 'dayjs';
 
-// ─── Filter types ─────────────────────────────────────────────────────────────
-// NOTE: fromDate/toDate/fiscalPeriod are no longer seeded with client-side
-// guesses (no more "current month" math or localStorage reads on mount).
-// They start empty/undefined and are populated once from the backend's
-// resolved fiscal period, which comes back attached to the first report
-// response (`data.fiscalPeriod`). The user can still override the dates
-// manually afterward — once they do, the backend simply respects the
-// explicit fromDate/toDate instead of falling back to the active period.
+import { useTrialBalance, useTrialBalanceRefresh } from '@/hooks/useTrialBalance';
+import {
+  fetchTrialBalanceFilterOptions,
+  type TBRow,
+  type TBTotals,
+} from '@/services/trialBalanceApi';
+
+const { Text } = Typography;
+
+// ─── Types ───────────────────────────────────────────────────────────────────
+
+type PeriodPreset = 'fiscal' | 'ytd' | 'thisMonth' | 'lastMonth' | 'custom';
+type BalanceFilter = 'ALL' | 'DR' | 'CR';
+type ViewMode = 'detailed' | 'condensed';
 
 export interface TBFilters {
-  fromDate: string;      // '' until backend resolves it
-  toDate: string;        // '' until backend resolves it
+  fromDate: string;
+  toDate: string;
   fiscalPeriodName: string;
+  period: PeriodPreset;
   search: string;
+  groupId: string;
+  accountType: string;
+  balanceType: BalanceFilter;
+  view: ViewMode;
   includeZero: boolean;
+  onlyWithTransactions: boolean;
   expandAll: boolean;
-  accountGroup: string;
+  showOpening: boolean;
+  showPeriod: boolean;
 }
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
+const DEFAULT_FILTERS: TBFilters = {
+  fromDate: '',
+  toDate: '',
+  fiscalPeriodName: '',
+  period: 'fiscal',
+  search: '',
+  groupId: '',
+  accountType: '',
+  balanceType: 'ALL',
+  view: 'detailed',
+  includeZero: false,
+  onlyWithTransactions: false,
+  expandAll: true,
+  showOpening: true,
+  showPeriod: true,
+};
 
-function fmt(v: number | string | null | undefined): string {
-  const amount = Number(v || 0);
-  return amount.toLocaleString('en-IN', {
+/** Fallback only if the filter-options API fails */
+const FALLBACK_NATURE_OPTIONS = [
+  { value: '', label: 'All Natures' },
+  { value: 'ASSET', label: 'Assets' },
+  { value: 'LIABILITY', label: 'Liabilities' },
+  { value: 'EQUITY', label: 'Equity / Capital' },
+  { value: 'INCOME', label: 'Income' },
+  { value: 'EXPENSE', label: 'Expenses' },
+];
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+const fmt = (v: number | string | null | undefined): string =>
+  Number(v || 0).toLocaleString('en-IN', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-}
 
-function matchSearch(r: TBRow, q: string): boolean {
-  if (!q) return true;
-  const lq = q.toLowerCase();
-  return r.name.toLowerCase().includes(lq) || r.code.toLowerCase().includes(lq);
-}
+const pad = (n: number) => String(n).padStart(2, '0');
+const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const display = (s: string) => (s ? dayjs(s).format('DD-MMM-YYYY') : '—');
 
-function anyChildMatch(r: TBRow, q: string): boolean {
-  if (matchSearch(r, q)) return true;
-  return (r.children ?? []).some(c => anyChildMatch(c, q));
+function presetRange(
+  key: PeriodPreset,
+  fiscal: { from: string; to: string } | null,
+): { from: string; to: string } | null {
+  const now = new Date();
+  switch (key) {
+    case 'fiscal':
+      return fiscal;
+    case 'ytd':
+      return fiscal ? { from: fiscal.from, to: ymd(now) } : null;
+    case 'thisMonth':
+      return {
+        from: ymd(new Date(now.getFullYear(), now.getMonth(), 1)),
+        to: ymd(new Date(now.getFullYear(), now.getMonth() + 1, 0)),
+      };
+    case 'lastMonth':
+      return {
+        from: ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1)),
+        to: ymd(new Date(now.getFullYear(), now.getMonth(), 0)),
+      };
+    default:
+      return null;
+  }
 }
 
 function highlightText(text: string, q: string): React.ReactNode {
@@ -65,7 +139,7 @@ function highlightText(text: string, q: string): React.ReactNode {
   return (
     <>
       {text.slice(0, idx)}
-      <mark className="bg-yellow-100 dark:bg-yellow-900/40 text-yellow-800 dark:text-yellow-300 rounded-sm px-0.5">
+      <mark style={{ background: '#fff1b8', padding: '0 2px', borderRadius: 2 }}>
         {text.slice(idx, idx + q.length)}
       </mark>
       {text.slice(idx + q.length)}
@@ -73,118 +147,284 @@ function highlightText(text: string, q: string): React.ReactNode {
   );
 }
 
-// ─── Sub-components ───────────────────────────────────────────────────────────
+const amount = (v: number) =>
+  v === 0 ? <span style={{ color: '#d9d9d9' }}>0.00</span> : fmt(v);
 
-interface NumCellProps { value: number; className?: string }
-const NumCell: React.FC<NumCellProps> = ({ value, className = '' }) => (
-  <td className={`px-3 py-2 text-right font-mono text-xs tabular-nums  whitespace-nowrap ${
-    value === 0 ? 'text-slate-300 dark:text-slate-700' : 'text-slate-800 dark:text-slate-200'
-  } ${className}`}>
-    {fmt(value)}
-  </td>
-);
+type TBView = TBRow & { hasChildren: boolean };
 
-const SkeletonRow: React.FC<{ cols: number }> = ({ cols }) => (
-  <tr>
-    {Array.from({ length: cols }).map((_, i) => (
-      <td key={i} className="px-3 py-2">
-        <div className="h-3 bg-slate-200 dark:bg-slate-700 rounded animate-pulse"
-          style={{ width: i === 2 ? '60%' : i === 0 ? '20%' : '80%' }} />
-      </td>
-    ))}
-  </tr>
-);
+// ─── Formula modal ───────────────────────────────────────────────────────────
 
-// ─── Visible row type ─────────────────────────────────────────────────────────
-
-interface VisibleRow {
-  row: TBRow;
-  depth: number;
+interface FormulaModalProps {
+  open: boolean;
+  onClose: () => void;
+  fromDate: string;
+  toDate: string;
+  example: TBRow | null;
 }
 
-// ─── Main Component ───────────────────────────────────────────────────────────
+const FormulaModal: React.FC<FormulaModalProps> = ({ open, onClose, fromDate, toDate, example }) => {
+  const side = (n: number) => (Math.abs(n) < 0.005 ? '' : n > 0 ? ' Dr' : ' Cr');
+  const ex = example
+    ? (() => {
+        const openingNet = example.openingDebit - example.openingCredit;
+        const closingNet = openingNet + example.periodDebit - example.periodCredit;
+        return { openingNet, closingNet };
+      })()
+    : null;
+
+  const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+    <div style={{ marginBottom: 12 }}>
+      <Text strong style={{ display: 'block', marginBottom: 4 }}>
+        {title}
+      </Text>
+      <div style={{ fontSize: 13, color: '#434343', lineHeight: 1.55 }}>{children}</div>
+    </div>
+  );
+
+  return (
+    <Modal
+      title={
+        <Space>
+          <InfoCircleOutlined style={{ color: '#1677ff' }} />
+          How the Trial Balance is calculated
+        </Space>
+      }
+      open={open}
+      onCancel={onClose}
+      width={720}
+      footer={
+        <Button type="primary" onClick={onClose}>
+          Close
+        </Button>
+      }
+      styles={{ body: { maxHeight: '70vh', overflowY: 'auto' } }}
+    >
+      <Section title="Data source">
+        All figures come from posted entries in the General Ledger (
+        <Text code>general_ledger_entries</Text>), in the base currency. The <b>To</b> date is
+        inclusive.
+      </Section>
+
+      <Section title="Per-ledger formulas">
+        <ul style={{ margin: 0, paddingLeft: 18 }}>
+          <li>
+            <b>Opening balance</b> = <Text code>Σ Debit − Σ Credit</Text> of all entries dated{' '}
+            <b>before</b> {display(fromDate)}. Positive → Debit, negative → Credit.
+          </li>
+          <li>
+            <b>Transactions</b> = <Text code>Σ Debit</Text> and <Text code>Σ Credit</Text> of
+            entries from {display(fromDate)} to {display(toDate)} (inclusive).
+          </li>
+          <li>
+            <b>Closing balance</b> = <Text code>Opening + Debit − Credit</Text>. Positive → Debit
+            (Dr), negative → Credit (Cr).
+          </li>
+        </ul>
+      </Section>
+
+      <Section title="Groups">
+        A group shows the <b>net</b> of everything under it. Children of Dr 100 and Cr 40 therefore
+        give a net Dr 60.
+      </Section>
+
+      <Section title="Grand total and the Dr = Cr check">
+        <ul style={{ margin: 0, paddingLeft: 18 }}>
+          <li>Grand totals add each <b>ledger</b> once (groups are never double-counted).</li>
+          <li>
+            <b>Difference</b> = Total Closing Debit − Total Closing Credit. Books are balanced when
+            the difference is below 0.01 and period Debit = period Credit.
+          </li>
+        </ul>
+      </Section>
+
+      {example && ex && (
+        <>
+          <Divider style={{ margin: '10px 0' }} />
+          <Section title="Example from your data">
+            <div
+              style={{
+                border: '1px solid #f0f0f0',
+                background: '#fafafa',
+                borderRadius: 6,
+                padding: 10,
+                fontFamily: 'monospace',
+                fontSize: 12,
+              }}
+            >
+              <div style={{ fontFamily: 'inherit', fontWeight: 600, marginBottom: 4 }}>
+                {example.code} — {example.name}
+              </div>
+              <div>
+                Opening = {fmt(example.openingDebit)} − {fmt(example.openingCredit)} ={' '}
+                {fmt(Math.abs(ex.openingNet))}
+                {side(ex.openingNet)}
+              </div>
+              <div>
+                Transactions = Dr {fmt(example.periodDebit)} , Cr {fmt(example.periodCredit)}
+              </div>
+              <div>
+                Closing = {fmt(Math.abs(ex.openingNet))}
+                {side(ex.openingNet)} + {fmt(example.periodDebit)} − {fmt(example.periodCredit)} ={' '}
+                <b>
+                  {fmt(Math.abs(ex.closingNet))}
+                  {side(ex.closingNet)}
+                </b>
+              </div>
+            </div>
+          </Section>
+        </>
+      )}
+    </Modal>
+  );
+};
+
+// ─── Main Component ──────────────────────────────────────────────────────────
 
 export const TrialBalance: React.FC = () => {
-  // ── State ──────────────────────────────────────────────────────────────────
-  const [filters, setFilters] = useState<TBFilters>({
-    fromDate: '',
-    toDate: '',
-    fiscalPeriodName: '',
-    search: '',
-    includeZero: false,
-    expandAll: true,
-    accountGroup: 'all',
-  });
-
+  const [filters, setFilters] = useState<TBFilters>(DEFAULT_FILTERS);
+  const [fiscalRange, setFiscalRange] = useState<{ from: string; to: string } | null>(null);
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   const [searchRaw, setSearchRaw] = useState('');
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [groupOptions, setGroupOptions] = useState<any[]>([]);
+  // Dynamic filter options from DB (via reports module)
+  const [natureOptions, setNatureOptions] = useState<Array<{ value: string; label: string }>>([
+    { value: '', label: 'All Natures' },
+  ]);
+  const [groupOptions, setGroupOptions] = useState<Array<{ value: string; label: string }>>([
+    { value: '', label: 'All Groups' },
+  ]);
 
-  // Only load account groups on mount — fiscal period no longer needs a
-  // separate round trip; it rides along with the trial-balance response.
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [printing, setPrinting] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+
+  // Load Nature + Group lists from backend (chart_of_accounts)
   useEffect(() => {
-    const loadGroups = async () => {
-      try {
-        const groupRes = await fetch(`/api/v1/trial-balance/account-groups`);
-        const groupJson = await groupRes.json();
-        setGroupOptions(groupJson.success && Array.isArray(groupJson.data) ? groupJson.data : []);
-      } catch (err) {
-        console.error('Error loading account groups:', err);
-        setGroupOptions([]);
-      }
+    let cancelled = false;
+    fetchTrialBalanceFilterOptions()
+      .then((opts) => {
+        if (cancelled) return;
+        setNatureOptions([
+          { value: '', label: 'All Natures' },
+          ...(opts.accountTypes ?? []),
+        ]);
+        setGroupOptions([
+          { value: '', label: 'All Groups' },
+          ...(opts.groups ?? []).map((g) => ({
+            value: String(g.id),
+            label: g.label || `${g.code} - ${g.name}`,
+          })),
+        ]);
+      })
+      .catch((err) => {
+        console.error('Failed to load TB filter options from API', err);
+        if (!cancelled) {
+          setNatureOptions(FALLBACK_NATURE_OPTIONS);
+          setGroupOptions([{ value: '', label: 'All Groups' }]);
+        }
+      });
+    return () => {
+      cancelled = true;
     };
-    loadGroups();
   }, []);
 
-  // ── API ────────────────────────────────────────────────────────────────────
-  // fromDate/toDate are only sent once the user has explicitly set them
-  // (or once the backend has echoed back its resolved defaults, which we
-  // then store so subsequent refetches are pinned to the same range).
-  const queryParams = useMemo(() => ({
-    ...(filters.fromDate ? { from_date: filters.fromDate } : {}),
-    ...(filters.toDate ? { to_date: filters.toDate } : {}),
-    include_zero_balance: filters.includeZero,
-  }), [filters.fromDate, filters.toDate, filters.includeZero]);
+  const queryParams = useMemo(
+    () => ({
+      ...(filters.fromDate ? { from_date: filters.fromDate } : {}),
+      ...(filters.toDate ? { to_date: filters.toDate } : {}),
+      ...(filters.search ? { search: filters.search } : {}),
+      ...(filters.groupId ? { groupId: Number(filters.groupId) } : {}),
+      ...(filters.accountType ? { accountType: filters.accountType } : {}),
+      ...(filters.balanceType !== 'ALL' ? { balanceType: filters.balanceType } : {}),
+      ...(filters.view === 'condensed' ? { view: 'condensed' as const } : {}),
+      ...(filters.onlyWithTransactions ? { onlyWithTransactions: true } : {}),
+      include_zero_balance: filters.includeZero,
+    }),
+    [
+      filters.fromDate,
+      filters.toDate,
+      filters.search,
+      filters.groupId,
+      filters.accountType,
+      filters.balanceType,
+      filters.view,
+      filters.onlyWithTransactions,
+      filters.includeZero,
+    ],
+  );
 
   const { data, isLoading, isError, error, refetch } = useTrialBalance({ params: queryParams });
   const invalidate = useTrialBalanceRefresh();
 
   const rows: TBRow[] = data?.rows ?? [];
-  const totals: TBTotals = data?.totals ?? {
-    openingDebit: 0, openingCredit: 0,
-    periodDebit: 0, periodCredit: 0,
-    closingDebit: 0, closingCredit: 0,
+  const zeroTotals: TBTotals = {
+    openingDebit: 0,
+    openingCredit: 0,
+    periodDebit: 0,
+    periodCredit: 0,
+    closingDebit: 0,
+    closingCredit: 0,
   };
-  const isBalanced = data?.isBalanced ?? true;
-  const diff = Math.abs(totals.closingDebit - totals.closingCredit);
+  const totals: TBTotals = data?.displayedTotals ?? data?.totals ?? zeroTotals;
 
-  // Backend resolved a fiscal period (either explicitly or as the active
-  // default) — sync it into filters so the date inputs reflect it and the
-  // fiscal period name displays without a second API call.
+  const booksBalanced = data?.isBalanced ?? true;
+  const booksDiff = Math.abs(data?.difference ?? 0);
+  const closingNet = totals.closingDebit - totals.closingCredit;
+  const shownDiff = Math.abs(closingNet);
+  const shownBalanced = shownDiff < 0.01;
+
+  const hasRowFilter =
+    !!filters.search ||
+    !!filters.groupId ||
+    !!filters.accountType ||
+    filters.balanceType !== 'ALL' ||
+    filters.onlyWithTransactions;
+
+  // Sync fiscal period resolved by backend into local filter state
   useEffect(() => {
-    const fp = (data as any)?.fiscalPeriod;
-    if (fp && (fp.fromDate !== filters.fromDate || fp.toDate !== filters.toDate)) {
-      setFilters(prev => ({
+    const fp = data?.fiscalPeriod;
+    if (!fp) return;
+    setFiscalRange((prev) => prev ?? { from: fp.fromDate, to: fp.toDate });
+    setFilters((prev) => {
+      const next = {
         ...prev,
         fromDate: prev.fromDate || fp.fromDate,
         toDate: prev.toDate || fp.toDate,
         fiscalPeriodName: fp.name || prev.fiscalPeriodName,
-      }));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+      };
+      return next.fromDate === prev.fromDate &&
+        next.toDate === prev.toDate &&
+        next.fiscalPeriodName === prev.fiscalPeriodName
+        ? prev
+        : next;
+    });
   }, [data]);
 
-  // ── Filter helpers ─────────────────────────────────────────────────────────
   const setFilter = useCallback(<K extends keyof TBFilters>(key: K, value: TBFilters[K]) => {
-    setFilters(prev => ({ ...prev, [key]: value }));
+    setFilters((prev) => ({ ...prev, [key]: value }));
   }, []);
 
+  const handlePeriodPreset = (key: PeriodPreset) => {
+    const range = presetRange(key, fiscalRange);
+    setFilters((prev) => ({
+      ...prev,
+      period: key,
+      ...(range ? { fromDate: range.from, toDate: range.to } : {}),
+    }));
+  };
+
+  const handleDateChange = (key: 'fromDate' | 'toDate', val: dayjs.Dayjs | null) => {
+    if (!val) return;
+    setFilters((prev) => ({ ...prev, [key]: val.format('YYYY-MM-DD'), period: 'custom' }));
+  };
+
   const handleSearchInput = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setSearchRaw(e.target.value);
+    const value = e.target.value;
+    setSearchRaw(value);
     if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(() => setFilter('search', e.target.value), 200);
+    searchTimer.current = setTimeout(() => setFilter('search', value), 300);
   };
 
   const handleExpandAllChange = (checked: boolean) => {
@@ -192,398 +432,711 @@ export const TrialBalance: React.FC = () => {
     if (checked) setCollapsed(new Set());
   };
 
-  const toggleCollapsed = (id: number) => {
-    setFilter('expandAll', false);
-    setCollapsed(prev => {
+  const toggleCollapsed = useCallback((id: number) => {
+    setFilters((prev) => ({ ...prev, expandAll: false }));
+    setCollapsed((prev) => {
       const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
-  };
+  }, []);
 
-  const handleRefresh = () => {
+  const handleRefresh = async () => {
     invalidate();
-    refetch();
+    try {
+      await refetch();
+      message.success('Trial balance refreshed');
+    } catch {
+      message.error('Failed to refresh trial balance');
+    }
   };
 
   const handleClearFilters = () => {
-    setFilters(prev => ({
-      ...prev,
-      search: '',
-      includeZero: false,
-      expandAll: true,
-      accountGroup: 'all',
+    setFilters((prev) => ({
+      ...DEFAULT_FILTERS,
+      fromDate: prev.fromDate,
+      toDate: prev.toDate,
+      fiscalPeriodName: prev.fiscalPeriodName,
+      period: prev.period,
     }));
     setSearchRaw('');
     setCollapsed(new Set());
   };
 
-  // ── Build visible rows from nested tree ────────────────────────────────────
-  const visibleRows = useMemo<VisibleRow[]>(() => {
-    const q = filters.search.trim();
-    const expand = filters.expandAll;
-    const result: VisibleRow[] = [];
+  const activeFilterCount =
+    (filters.search ? 1 : 0) +
+    (filters.groupId ? 1 : 0) +
+    (filters.accountType ? 1 : 0) +
+    (filters.balanceType !== 'ALL' ? 1 : 0) +
+    (filters.view !== 'detailed' ? 1 : 0) +
+    (filters.includeZero ? 1 : 0) +
+    (filters.onlyWithTransactions ? 1 : 0) +
+    (!filters.expandAll ? 1 : 0) +
+    (!filters.showOpening ? 1 : 0) +
+    (!filters.showPeriod ? 1 : 0);
 
-    function walk(nodes: TBRow[]) {
-      for (const r of nodes) {
-        const matchDirect = matchSearch(r, q);
-        const matchInChild = (r.children ?? []).some(c => anyChildMatch(c, q));
-        if (q && !matchDirect && !matchInChild) continue;
+  const visibleRows = useMemo<TBView[]>(() => {
+    const out: TBView[] = [];
+    let collapsedLevel: number | null = null;
 
-        if (filters.accountGroup !== 'all') {
-          const topGroups: Record<string, string[]> = {
-            Assets: ['Assets'],
-            Liabilities: ['Liabilities', 'Accounts Payable'],
-            Income: ['Income'],
-            Expenses: ['Expenses'],
-            Equity: ['Equity'],
-          };
-          const allowed = topGroups[filters.accountGroup] ?? [];
-          if (r.level === 0 && !allowed.some(a => r.name.toLowerCase().includes(a.toLowerCase()))) continue;
-        }
-
-        const hasChildren = (r.children ?? []).length > 0;
-        const isExpanded = expand || !!q ? true : !collapsed.has(r.id);
-
-        result.push({ row: r, depth: r.level });
-
-        if (hasChildren && isExpanded) walk(r.children);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (collapsedLevel !== null) {
+        if (r.level > collapsedLevel) continue;
+        collapsedLevel = null;
       }
+      const hasChildren = (rows[i + 1]?.level ?? -1) > r.level;
+      out.push({ ...r, hasChildren });
+      const expanded = filters.expandAll || !!filters.search || !collapsed.has(r.id);
+      if (hasChildren && !expanded) collapsedLevel = r.level;
     }
+    return out;
+  }, [rows, filters.expandAll, filters.search, collapsed]);
 
-    walk(rows);
-    return result;
-  }, [rows, filters.search, filters.expandAll, filters.accountGroup, collapsed]);
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [filters, data]);
 
   const isEmpty = !isLoading && !isError && visibleRows.length === 0;
 
-  // ─── Render ────────────────────────────────────────────────────────────────
-  return (
-    <div className="flex flex-col min-h-0 bg-white dark:bg-slate-950">
+  const exampleRow = useMemo(
+    () =>
+      rows.find(
+        (r) =>
+          !r.isGroup && (r.openingDebit || r.openingCredit || r.periodDebit || r.periodCredit),
+      ) ?? null,
+    [rows],
+  );
 
-      {/* ── Page Header ──────────────────────────────────────────────────── */}
-      <div className="flex justify-between items-end border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-6 py-4 gap-4 flex-wrap">
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            onClick={handleRefresh}
-            disabled={isLoading}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50 shadow-sm"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-          <button
-            disabled={isLoading}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50 shadow-sm"
-          >
-            <Download className="w-3.5 h-3.5 text-green-600" />
-            Export Excel
-          </button>
-          <button
-            disabled={isLoading}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50 shadow-sm"
-          >
-            <FileText className="w-3.5 h-3.5 text-red-500" />
-            Export PDF
-          </button>
-          <button
-            disabled={isLoading}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50 shadow-sm"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            Print
-          </button>
-        </div>
-      </div>
+  const handleExportCsv = () => {
+    if (!rows.length) {
+      message.warning('No data available to export');
+      return;
+    }
+    const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+    const lines = [
+      [
+        'Code',
+        'Particulars',
+        'Opening Dr',
+        'Opening Cr',
+        'Period Dr',
+        'Period Cr',
+        'Closing Dr',
+        'Closing Cr',
+        'Closing Balance',
+      ]
+        .map(esc)
+        .join(','),
+      ...rows.map((r) =>
+        [
+          r.code,
+          '  '.repeat(r.level) + r.name,
+          r.openingDebit,
+          r.openingCredit,
+          r.periodDebit,
+          r.periodCredit,
+          r.closingDebit,
+          r.closingCredit,
+          r.closingBalance ? `${r.closingBalance} ${r.closingBalanceType}` : '0',
+        ]
+          .map(esc)
+          .join(','),
+      ),
+      [
+        '',
+        'TOTAL',
+        totals.openingDebit,
+        totals.openingCredit,
+        totals.periodDebit,
+        totals.periodCredit,
+        totals.closingDebit,
+        totals.closingCredit,
+        shownBalanced ? 'BALANCED' : `DIFF ${closingNet.toFixed(2)}`,
+      ]
+        .map(esc)
+        .join(','),
+    ];
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `trial-balance_${filters.fromDate}_${filters.toDate}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    message.success(`${rows.length} row(s) exported successfully`);
+  };
 
-      {/* ── Filters ──────────────────────────────────────────────────────── */}
-      <div className="border-b border-slate-200 dark:border-slate-800 px-6 py-3 bg-white dark:bg-slate-950 flex flex-wrap gap-3 items-end sticky top-0 z-10">
-        {/* From date — placeholder until backend resolves the active period */}
-        <div className="flex flex-col gap-0.5">
-          <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">From</label>
-          <input
-            type="date"
-            value={filters.fromDate}
-            onChange={e => setFilter('fromDate', e.target.value)}
-            className="text-xs px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 h-7"
-          />
-        </div>
-        {/* To date */}
-        <div className="flex flex-col gap-0.5">
-          <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">To</label>
-          <input
-            type="date"
-            value={filters.toDate}
-            onChange={e => setFilter('toDate', e.target.value)}
-            className="text-xs px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 h-7"
-          />
-        </div>
-        {/* Fiscal period — read-only, comes from backend */}
-        <div className="flex flex-col gap-0.5">
-          <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">Fiscal Period</label>
-          <div className="h-7 px-3 flex items-center rounded border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 min-w-[120px]">
-            {filters.fiscalPeriodName || '—'}
-          </div>
-        </div>
-        {/* Account group */}
-        <div className="flex flex-col gap-0.5">
-          <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">Group</label>
-          <select
-            value={filters.accountGroup}
-            onChange={e => setFilter('accountGroup', e.target.value)}
-            className="text-xs px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 h-7"
-          >
-            <option value="all">All Groups</option>
-            {(groupOptions ?? []).map((group) => (
-              <option key={group?.id} value={group?.name}>
-                {group?.code} - {group?.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        {/* Ledger search */}
-        <div className="flex flex-col gap-0.5">
-          <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">Search</label>
-          <div className="relative">
-            <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Code or name…"
-              value={searchRaw}
-              onChange={handleSearchInput}
-              className="text-xs pl-6 pr-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 h-7 w-44"
-            />
-          </div>
-        </div>
+  const handlePrint = () => setPrinting(true);
+  useEffect(() => {
+    if (!printing) return;
+    const t = setTimeout(() => {
+      window.print();
+      setPrinting(false);
+    }, 200);
+    return () => clearTimeout(t);
+  }, [printing]);
 
-        {/* Checkboxes */}
-        <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer mt-auto mb-0.5">
-          <input
-            type="checkbox"
-            checked={filters.includeZero}
-            onChange={e => setFilter('includeZero', e.target.checked)}
-            className="rounded border-slate-300 dark:border-slate-600 text-blue-600"
-          />
-          Zero balances
-        </label>
-        <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer mt-auto mb-0.5">
-          <input
-            type="checkbox"
-            checked={filters.expandAll}
-            onChange={e => handleExpandAllChange(e.target.checked)}
-            className="rounded border-slate-300 dark:border-slate-600 text-blue-600"
-          />
-          Expand all
-        </label>
+  // ── Columns ────────────────────────────────────────────────────────────────
 
-        {/* Active filters indicator */}
-        <div className="ml-auto flex items-center gap-2 mt-auto mb-0.5">
-          {(filters.search || !filters.expandAll || filters.includeZero || filters.accountGroup !== 'all') && (
-            <button
-              onClick={handleClearFilters}
-              className="flex items-center gap-1 text-[10px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
+  const COL_W = 120;
+  const tintClosing = () => ({ style: { background: '#f5f9ff' } });
+
+  const columns: ColumnsType<TBView> = useMemo(() => {
+    const debit = (title: string, key: keyof TBRow, tint = false) => ({
+      title,
+      dataIndex: key as string,
+      key: String(key),
+      width: COL_W,
+      align: 'right' as const,
+      className: 'tabular-nums whitespace-nowrap',
+      onCell: tint ? tintClosing : undefined,
+      render: (v: number) => amount(Number(v)),
+    });
+
+    const cols: ColumnsType<TBView> = [
+      {
+        title: 'Code',
+        dataIndex: 'code',
+        key: 'code',
+        width: 110,
+        render: (code: string) => (
+          <Text className="font-mono text-xs" style={{ color: '#1677ff' }} strong>
+            {code}
+          </Text>
+        ),
+      },
+      {
+        title: 'Particulars',
+        key: 'name',
+        width: 320,
+        render: (_: unknown, r: TBView) => {
+          const expanded = filters.expandAll || !!filters.search || !collapsed.has(r.id);
+          return (
+            <div
+              className="flex items-center gap-1 whitespace-nowrap"
+              style={{ paddingLeft: r.level * 16 }}
             >
-              <XCircle className="w-3 h-3" />
-              Clear filters
-            </button>
-          )}
-          <span className="text-[10px] text-slate-400 dark:text-slate-600">
-            <SlidersHorizontal className="w-3 h-3 inline mr-1" />
-            {visibleRows.length} rows
+              {r.hasChildren ? (
+                expanded ? (
+                  <CaretDownOutlined style={{ fontSize: 11, color: '#8c8c8c' }} />
+                ) : (
+                  <CaretRightOutlined style={{ fontSize: 11, color: '#8c8c8c' }} />
+                )
+              ) : (
+                <span style={{ display: 'inline-block', width: 11 }} />
+              )}
+              <span className={r.isGroup ? 'font-semibold' : ''} title={r.name}>
+                {highlightText(r.name, filters.search)}
+              </span>
+            </div>
+          );
+        },
+      },
+    ];
+
+    if (filters.showOpening) {
+      cols.push({
+        title: 'Opening',
+        align: 'center',
+        children: [debit('Debit', 'openingDebit'), debit('Credit', 'openingCredit')],
+      });
+    }
+
+    if (filters.showPeriod) {
+      cols.push({
+        title: 'Transactions',
+        align: 'center',
+        children: [debit('Debit', 'periodDebit'), debit('Credit', 'periodCredit')],
+      });
+    }
+
+    cols.push({
+      title: 'Closing',
+      align: 'center',
+      children: [
+        debit('Debit', 'closingDebit', true),
+        debit('Credit', 'closingCredit', true),
+        {
+          title: 'Balance',
+          key: 'closingBalance',
+          width: 130,
+          align: 'right',
+          className: 'tabular-nums whitespace-nowrap',
+          onCell: tintClosing,
+          render: (_: unknown, r: TBView) =>
+            r.closingBalance === 0 ? (
+              <span style={{ color: '#d9d9d9' }}>—</span>
+            ) : (
+              <>
+                {fmt(r.closingBalance)}{' '}
+                <Text type="secondary" className="text-xs">
+                  {r.closingBalanceType}
+                </Text>
+              </>
+            ),
+        },
+      ],
+    });
+
+    return cols;
+  }, [filters.showOpening, filters.showPeriod, filters.expandAll, filters.search, collapsed]);
+
+  const leafCount = 2 + (filters.showOpening ? 2 : 0) + (filters.showPeriod ? 2 : 0) + 3;
+  const scrollX =
+    110 +
+    320 +
+    COL_W * ((filters.showOpening ? 2 : 0) + (filters.showPeriod ? 2 : 0) + 2) +
+    130;
+
+  const renderSummary = () => {
+    let i = 0;
+    const num = (v: number) => {
+      const idx = i++;
+      return (
+        <Table.Summary.Cell key={idx} index={idx} align="right">
+          <span className="tabular-nums font-semibold">{fmt(v)}</span>
+        </Table.Summary.Cell>
+      );
+    };
+
+    const totalCells: React.ReactNode[] = [
+      <Table.Summary.Cell key="lbl" index={0} colSpan={2}>
+        <Text strong>Grand Total{hasRowFilter ? ' (filtered)' : ''}</Text>
+      </Table.Summary.Cell>,
+    ];
+    i = 2;
+    if (filters.showOpening) totalCells.push(num(totals.openingDebit), num(totals.openingCredit));
+    if (filters.showPeriod) totalCells.push(num(totals.periodDebit), num(totals.periodCredit));
+    totalCells.push(num(totals.closingDebit), num(totals.closingCredit));
+    {
+      const idx = i++;
+      totalCells.push(
+        <Table.Summary.Cell key={idx} index={idx} align="right">
+          <span className="tabular-nums font-semibold">
+            {shownBalanced ? '—' : `${fmt(shownDiff)} ${closingNet > 0 ? 'Dr' : 'Cr'}`}
           </span>
+        </Table.Summary.Cell>,
+      );
+    }
+
+    const bad = !shownBalanced && !hasRowFilter;
+
+    return (
+      <Table.Summary fixed>
+        <Table.Summary.Row style={{ background: '#fafafa' }}>{totalCells}</Table.Summary.Row>
+        <Table.Summary.Row style={{ background: bad ? '#fff1f0' : '#fafafa' }}>
+          <Table.Summary.Cell index={0} colSpan={leafCount - 3}>
+            <Text type="secondary" style={{ fontSize: 11, textTransform: 'uppercase' }}>
+              Difference (Dr – Cr){hasRowFilter ? ' — of displayed rows' : ''}
+            </Text>
+          </Table.Summary.Cell>
+          <Table.Summary.Cell index={leafCount - 3} colSpan={3} align="right">
+            {shownBalanced ? (
+              <Text strong style={{ color: '#389e0d' }}>
+                <CheckCircleOutlined /> Balanced
+              </Text>
+            ) : (
+              <Text strong type={hasRowFilter ? 'secondary' : 'danger'}>
+                {!hasRowFilter && <ExclamationCircleOutlined />} {fmt(shownDiff)}{' '}
+                {closingNet > 0 ? 'Dr' : 'Cr'}
+              </Text>
+            )}
+          </Table.Summary.Cell>
+        </Table.Summary.Row>
+      </Table.Summary>
+    );
+  };
+
+  const moreMenuItems: MenuProps['items'] = [
+    {
+      key: 'formula',
+      icon: <InfoCircleOutlined />,
+      label: 'How it is calculated',
+      onClick: () => setInfoOpen(true),
+    },
+    {
+      key: 'csv',
+      icon: <DownloadOutlined />,
+      label: 'Export CSV',
+      disabled: isLoading || isError || isEmpty,
+      onClick: handleExportCsv,
+    },
+    {
+      key: 'pdf',
+      icon: <FilePdfOutlined />,
+      label: 'Export PDF / Print',
+      disabled: isLoading || isError || isEmpty,
+      onClick: handlePrint,
+    },
+    { type: 'divider' },
+    {
+      key: 'clear',
+      icon: <ClearOutlined />,
+      label: `Clear filters${activeFilterCount ? ` (${activeFilterCount})` : ''}`,
+      disabled: activeFilterCount === 0,
+      onClick: handleClearFilters,
+    },
+  ];
+
+  // ─── Render ────────────────────────────────────────────────────────────────
+
+  return (
+    <div className="flex flex-col h-full bg-white overflow-hidden">
+      {/* ═══════════════ SINGLE COMPACT TOOLBAR ═══════════════ */}
+      <div
+        className="print:hidden flex-shrink-0 border-b bg-white"
+        style={{ padding: '8px 12px' }}
+      >
+        {/* Row 1: Title + period label + actions */}
+        <div
+          className="flex flex-wrap items-center gap-x-2 gap-y-2"
+          style={{ marginBottom: 8 }}
+        >
+          <Space size={6} align="center" style={{ marginRight: 4 }}>
+            <Text strong style={{ fontSize: 15, whiteSpace: 'nowrap' }}>
+              Trial Balance
+            </Text>
+            {!isLoading && !isError && data && (
+              booksBalanced ? (
+                <Tag color="success" icon={<CheckCircleOutlined />} style={{ margin: 0 }}>
+                  Balanced
+                </Tag>
+              ) : (
+                <Tag color="error" icon={<ExclamationCircleOutlined />} style={{ margin: 0 }}>
+                  Out of balance
+                </Tag>
+              )
+            )}
+          </Space>
+
+          <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+            {filters.fiscalPeriodName ? `${filters.fiscalPeriodName} · ` : ''}
+            {filters.fromDate && filters.toDate
+              ? `${display(filters.fromDate)} → ${display(filters.toDate)}`
+              : 'Resolving…'}
+          </Text>
+
+          <div style={{ flex: 1 }} />
+
+          <Space size={6} wrap>
+            <Button
+              size="small"
+              icon={<ReloadOutlined />}
+              onClick={handleRefresh}
+              loading={isLoading}
+            >
+              Refresh
+            </Button>
+            <Button
+              size="small"
+              icon={<DownloadOutlined />}
+              disabled={isLoading || isError || isEmpty}
+              onClick={handleExportCsv}
+            >
+              CSV
+            </Button>
+            <Button
+              size="small"
+              icon={<PrinterOutlined />}
+              disabled={isLoading || isError || isEmpty}
+              onClick={handlePrint}
+            >
+              Print
+            </Button>
+            <Dropdown menu={{ items: moreMenuItems }} trigger={['click']}>
+              <Button size="small" icon={<MoreOutlined />} />
+            </Dropdown>
+          </Space>
+        </div>
+
+        {/* Row 2: All filters — Nature & Group come from DB */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+          <Select
+            size="small"
+            value={filters.period}
+            onChange={(v) => handlePeriodPreset(v as PeriodPreset)}
+            style={{ width: 150 }}
+            options={[
+              {
+                value: 'fiscal',
+                label: filters.fiscalPeriodName
+                  ? `Fiscal (${filters.fiscalPeriodName})`
+                  : 'Fiscal Period',
+              },
+              { value: 'ytd', label: 'Year to Date' },
+              { value: 'thisMonth', label: 'This Month' },
+              { value: 'lastMonth', label: 'Last Month' },
+              { value: 'custom', label: 'Custom' },
+            ]}
+          />
+
+          <DatePicker
+            size="small"
+            value={filters.fromDate ? dayjs(filters.fromDate) : null}
+            onChange={(val) => handleDateChange('fromDate', val)}
+            disabledDate={(cur) =>
+              !!filters.toDate && !!cur && cur.isAfter(dayjs(filters.toDate), 'day')
+            }
+            format="DD-MMM-YY"
+            allowClear={false}
+            style={{ width: 118 }}
+            placeholder="From"
+          />
+          <DatePicker
+            size="small"
+            value={filters.toDate ? dayjs(filters.toDate) : null}
+            onChange={(val) => handleDateChange('toDate', val)}
+            disabledDate={(cur) =>
+              !!filters.fromDate && !!cur && cur.isBefore(dayjs(filters.fromDate), 'day')
+            }
+            format="DD-MMM-YY"
+            allowClear={false}
+            style={{ width: 118 }}
+            placeholder="To"
+          />
+
+          {/* Nature — dynamic from chart_of_accounts.account_type */}
+          <Select
+            size="small"
+            value={filters.accountType}
+            onChange={(v) => setFilter('accountType', v)}
+            style={{ width: 130 }}
+            options={natureOptions}
+            placeholder="Nature"
+          />
+
+          {/* Group — dynamic from chart_of_accounts (is_group = 1) */}
+          <Select
+            size="small"
+            showSearch
+            value={filters.groupId}
+            onChange={(v) => setFilter('groupId', v)}
+            style={{ width: 170 }}
+            optionFilterProp="label"
+            placeholder="Group"
+            options={groupOptions}
+          />
+
+          <Select
+            size="small"
+            value={filters.balanceType}
+            onChange={(v) => setFilter('balanceType', v as BalanceFilter)}
+            style={{ width: 110 }}
+            options={[
+              { value: 'ALL', label: 'All Bal.' },
+              { value: 'DR', label: 'Debit only' },
+              { value: 'CR', label: 'Credit only' },
+            ]}
+          />
+
+          <Select
+            size="small"
+            value={filters.view}
+            onChange={(v) => setFilter('view', v as ViewMode)}
+            style={{ width: 130 }}
+            options={[
+              { value: 'detailed', label: 'Detailed' },
+              { value: 'condensed', label: 'Condensed' },
+            ]}
+          />
+
+          <Input
+            size="small"
+            placeholder="Search…"
+            prefix={<SearchOutlined style={{ color: '#bfbfbf' }} />}
+            value={searchRaw}
+            onChange={handleSearchInput}
+            allowClear
+            onClear={() => {
+              setSearchRaw('');
+              setFilter('search', '');
+            }}
+            style={{ width: 160 }}
+          />
+
+          <Space size={4} wrap>
+            <Tooltip title="Show zero balances">
+              <Checkbox
+                checked={filters.includeZero}
+                onChange={(e) => setFilter('includeZero', e.target.checked)}
+                style={{ fontSize: 12 }}
+              >
+                <span className="hidden sm:inline">Zero</span>
+              </Checkbox>
+            </Tooltip>
+            <Tooltip title="Only accounts with transactions in period">
+              <Checkbox
+                checked={filters.onlyWithTransactions}
+                onChange={(e) => setFilter('onlyWithTransactions', e.target.checked)}
+                style={{ fontSize: 12 }}
+              >
+                <span className="hidden sm:inline">Txns</span>
+              </Checkbox>
+            </Tooltip>
+            <Tooltip title="Show Opening columns">
+              <Checkbox
+                checked={filters.showOpening}
+                onChange={(e) => setFilter('showOpening', e.target.checked)}
+                style={{ fontSize: 12 }}
+              >
+                <span className="hidden sm:inline">Opening</span>
+              </Checkbox>
+            </Tooltip>
+            <Tooltip title="Show Transactions columns">
+              <Checkbox
+                checked={filters.showPeriod}
+                onChange={(e) => setFilter('showPeriod', e.target.checked)}
+                style={{ fontSize: 12 }}
+              >
+                <span className="hidden sm:inline">Period</span>
+              </Checkbox>
+            </Tooltip>
+            <Tooltip title="Expand / collapse all groups">
+              <Checkbox
+                checked={filters.expandAll}
+                disabled={filters.view === 'condensed'}
+                onChange={(e) => handleExpandAllChange(e.target.checked)}
+                style={{ fontSize: 12 }}
+              >
+                <span className="hidden sm:inline">Expand</span>
+              </Checkbox>
+            </Tooltip>
+          </Space>
+
+          {activeFilterCount > 0 && (
+            <Button
+              size="small"
+              type="link"
+              icon={<ClearOutlined />}
+              onClick={handleClearFilters}
+              style={{ paddingInline: 4 }}
+            >
+              Clear ({activeFilterCount})
+            </Button>
+          )}
+
+          <Text type="secondary" style={{ fontSize: 11, marginLeft: 'auto' }}>
+            {visibleRows.length} rows
+          </Text>
         </div>
       </div>
 
-      {/* ── Table ────────────────────────────────────────────────────────── */}
-      <div className="flex-1 overflow-auto relative">
-        <table className="w-full table-fixed text-sm border-collapse">
-          <thead className="sticky top-0 z-30 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 shadow-sm">
-            <tr className="text-left">
-              <th className="w-6 px-2 py-2" />
-              <th className="w-[90px] px-2 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                Code
-              </th>
-              <th className="w-[28%] px-3 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                Ledger Name
-              </th>
-              <th className="w-[12%] px-2 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right">
-                Op. Debit
-              </th>
-              <th className="w-[12%] px-2 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right">
-                Op. Credit
-              </th>
-              <th className="w-[12%] px-2 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right">
-                Pd. Debit
-              </th>
-              <th className="w-[12%] px-2 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right">
-                Pd. Credit
-              </th>
-              <th className="w-[12%] px-2 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right bg-blue-50 dark:bg-blue-950/40">
-                Cl. Debit
-              </th>
-              <th className="w-[12%] px-2 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right bg-blue-50 dark:bg-blue-950/40">
-                Cl. Credit
-              </th>
-            </tr>
-          </thead>
-
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-
-            {isLoading && Array.from({ length: 12 }).map((_, i) => (
-              <SkeletonRow key={i} cols={9} />
-            ))}
-
-            {isError && !isLoading && (
-              <tr>
-                <td colSpan={9} className="px-6 py-16 text-center">
-                  <div className="flex flex-col items-center gap-3">
-                    <AlertTriangle className="w-8 h-8 text-red-400" />
-                    <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
-                      {(error as Error)?.message || 'Failed to load trial balance data.'}
-                    </p>
-                    <button
-                      onClick={handleRefresh}
-                      className="px-4 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors"
-                    >
-                      Retry
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            )}
-
-            {isEmpty && (
-              <tr>
-                <td colSpan={9} className="px-6 py-16 text-center">
-                  <div className="flex flex-col items-center gap-3">
-                    <Activity className="w-8 h-8 text-slate-300 dark:text-slate-600" />
-                    <p className="text-sm font-medium text-slate-500 dark:text-slate-400">No trial balance records found</p>
-                    <button
-                      onClick={handleClearFilters}
-                      className="px-4 py-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800 rounded-md hover:bg-blue-50 dark:hover:bg-blue-950/30 transition-colors"
-                    >
-                      Clear filters
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            )}
-
-            {!isLoading && !isError && visibleRows.map(({ row: r }) => {
-              const isGroup = r.isGroup;
-              const hasChildren = (r.children ?? []).length > 0;
-              const isExpanded = filters.expandAll || filters.search ? true : !collapsed.has(r.id);
-
-              return (
-                <tr
-                  key={r.id}
-                  onClick={() => hasChildren ? toggleCollapsed(r.id) : undefined}
-                  className={`
-                    transition-colors
-                    ${isGroup
-                      ? 'bg-slate-50/60 dark:bg-slate-800/30 hover:bg-slate-100/80 dark:hover:bg-slate-800/60 cursor-pointer'
-                      : 'hover:bg-blue-50/30 dark:hover:bg-blue-950/10 cursor-default'}
-                    ${r.level === 0 ? 'border-t-2 border-t-slate-200 dark:border-t-slate-700' : ''}
-                  `}
-                >
-                  <td className="w-6 px-1 py-2 text-center">
-                    {hasChildren ? (
-                      isExpanded
-                        ? <ChevronDown className="w-3.5 h-3.5 text-slate-400 inline" />
-                        : <ChevronRight className="w-3.5 h-3.5 text-slate-400 inline" />
-                    ) : null}
-                  </td>
-
-                  <td className="px-3 py-2 font-mono text-[11px] text-blue-600 dark:text-blue-400 font-semibold whitespace-nowrap">
-                    {r.code}
-                  </td>
-
-                  <td
-                    className={`px-3 py-2 text-xs truncate ${
-                      isGroup
-                        ? 'font-semibold text-slate-700 dark:text-slate-200'
-                        : 'font-normal text-slate-700 dark:text-slate-300'
-                    }`}
-                    style={{ paddingLeft: `${r.level * 14 + 12}px` }}
-                  >
-                    {highlightText(r.name, filters.search)}
-                  </td>
-
-                  <NumCell value={r.openingDebit} />
-                  <NumCell value={r.openingCredit} />
-
-                  <NumCell value={r.periodDebit} />
-                  <NumCell value={r.periodCredit} />
-
-                  <NumCell value={r.closingDebit}  className="bg-blue-50/40 dark:bg-blue-950/20" />
-                  <NumCell value={r.closingCredit} className="bg-blue-50/40 dark:bg-blue-950/20" />
-                </tr>
-              );
-            })}
-          </tbody>
-
-          {!isLoading && !isError && !isEmpty && (
-            <tfoot>
-              <tr className="bg-slate-900 dark:bg-slate-800 text-white font-bold sticky bottom-0">
-                <td />
-                <td />
-                <td className="px-3 py-3 text-[10px] uppercase tracking-widest text-slate-300">
-                  Grand Total
-                </td>
-                <td className="px-3 py-3 text-right font-mono text-xs tabular-nums text-slate-100 border-l border-slate-700">
-                  {fmt(totals.openingDebit)}
-                </td>
-                <td className="px-3 py-3 text-right font-mono text-xs tabular-nums text-slate-100 border-l border-slate-700">
-                  {fmt(totals.openingCredit)}
-                </td>
-                <td className="px-3 py-3 text-right font-mono text-xs tabular-nums text-slate-100 border-l border-slate-700">
-                  {fmt(totals.periodDebit)}
-                </td>
-                <td className="px-3 py-3 text-right font-mono text-xs tabular-nums text-slate-100 border-l border-slate-700">
-                  {fmt(totals.periodCredit)}
-                </td>
-                <td className="px-3 py-3 text-right font-mono text-xs tabular-nums text-blue-300 border-l border-slate-700 bg-blue-900/30">
-                  {fmt(totals.closingDebit)}
-                </td>
-                <td className="px-3 py-3 text-right font-mono text-xs tabular-nums text-blue-300 border-l border-slate-700 bg-blue-900/30">
-                  {fmt(totals.closingCredit)}
-                </td>
-              </tr>
-
-              <tr className={`${isBalanced ? 'bg-slate-800' : 'bg-red-900'} sticky bottom-0 text-white`}>
-                <td colSpan={6} className="px-4 py-2 text-[10px] uppercase tracking-widest text-slate-400">
-                  Difference (Dr – Cr)
-                </td>
-                <td
-                  colSpan={3}
-                  className={`px-3 py-2 text-right font-mono text-xs font-bold ${
-                    isBalanced ? 'text-green-400' : 'text-red-300'
-                  }`}
-                >
-                  {isBalanced ? '✓ Balanced' : `⚠ ${fmt(diff)}`}
-                </td>
-              </tr>
-            </tfoot>
-          )}
-        </table>
+      {/* Print-only title */}
+      <div className="hidden print:block px-4 py-2 text-sm font-semibold">
+        Trial Balance — {filters.fiscalPeriodName} ({display(filters.fromDate)} to{' '}
+        {display(filters.toDate)})
       </div>
 
-      {/* ── Balance Status Banner ─────────────────────────────────────────── */}
-      {!isLoading && !isError && !isEmpty && (
-        <div
-          className={`flex items-center gap-3 px-6 py-2.5 border-t text-xs font-semibold tracking-wide uppercase ${
-            isBalanced
-              ? 'bg-green-50 dark:bg-green-900/20 border-green-100 dark:border-green-800 text-green-700 dark:text-green-400'
-              : 'bg-red-50 dark:bg-red-900/20 border-red-100 dark:border-red-800 text-red-700 dark:text-red-400'
-          }`}
-        >
-          {isBalanced
-            ? <><CheckCircle2 className="w-4 h-4" /> Ledger Balance Verified: Debits Equal Credits</>
-            : <><AlertTriangle className="w-4 h-4" /> Imbalance Detected: Difference of {fmt(diff)} — Review Postings</>
-          }
-          {isLoading && <Loader2 className="w-3 h-3 ml-auto animate-spin text-slate-400" />}
+      {/* Error */}
+      {isError && !isLoading && (
+        <div style={{ padding: '8px 12px' }} className="flex-shrink-0">
+          <Alert
+            type="error"
+            showIcon
+            message="Failed to load trial balance"
+            description={(error as Error)?.message || 'Please try again.'}
+            action={
+              <Button size="small" danger onClick={handleRefresh}>
+                Retry
+              </Button>
+            }
+          />
         </div>
       )}
+
+      {/* Table */}
+      <div className="flex-1 flex flex-col overflow-hidden min-h-0">
+        <Table<TBView>
+          columns={columns}
+          dataSource={isError ? [] : visibleRows}
+          rowKey="id"
+          loading={isLoading}
+          bordered
+          size="small"
+          sticky
+          rowClassName={(r) => (r.isGroup ? 'bg-slate-50 font-semibold' : '')}
+          onRow={(r) => ({
+            onClick: () => {
+              if (r.hasChildren) toggleCollapsed(r.id);
+            },
+            style: { cursor: r.hasChildren ? 'pointer' : 'default' },
+          })}
+          locale={{
+            emptyText: (
+              <Empty
+                description={
+                  hasRowFilter || filters.includeZero
+                    ? 'No ledgers match your filters'
+                    : 'No trial balance records found for this period'
+                }
+              >
+                {activeFilterCount > 0 && (
+                  <Button size="small" onClick={handleClearFilters}>
+                    Clear filters
+                  </Button>
+                )}
+              </Empty>
+            ),
+          }}
+          pagination={
+            printing
+              ? false
+              : {
+                  current: currentPage,
+                  pageSize,
+                  total: visibleRows.length,
+                  showSizeChanger: true,
+                  pageSizeOptions: ['25', '50', '100', '200'],
+                  showTotal: (total, range) => `${range[0]}-${range[1]} of ${total}`,
+                  onChange: (page, size) => {
+                    setCurrentPage(page);
+                    if (size && size !== pageSize) {
+                      setPageSize(size);
+                      setCurrentPage(1);
+                    }
+                  },
+                  size: 'small',
+                  position: ['bottomRight'],
+                }
+          }
+          scroll={printing ? { x: scrollX } : { x: scrollX, y: 'calc(100vh - 280px)' }}
+          summary={isEmpty || isError ? undefined : renderSummary}
+        />
+      </div>
+
+      {/* Slim status bar */}
+      {!isLoading && !isError && data && !isEmpty && (
+        <div className="flex-shrink-0 print:hidden border-t" style={{ padding: '4px 12px' }}>
+          <Alert
+            banner
+            type={booksBalanced ? 'success' : 'error'}
+            showIcon
+            style={{ padding: '4px 8px' }}
+            message={
+              booksBalanced
+                ? 'Books verified: total debits equal total credits across all accounts'
+                : `Imbalance: debits and credits differ by ${fmt(booksDiff)}`
+            }
+            action={
+              <Button size="small" type="link" onClick={() => setInfoOpen(true)}>
+                How calculated?
+              </Button>
+            }
+          />
+        </div>
+      )}
+
+      <FormulaModal
+        open={infoOpen}
+        onClose={() => setInfoOpen(false)}
+        fromDate={filters.fromDate}
+        toDate={filters.toDate}
+        example={exampleRow}
+      />
     </div>
   );
 };

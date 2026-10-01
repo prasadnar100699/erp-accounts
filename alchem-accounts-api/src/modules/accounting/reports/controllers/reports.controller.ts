@@ -4,7 +4,9 @@ import {
   Get,
   InternalServerErrorException,
   Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 
 import { TrialBalanceService } from '../services/trial-balance.service';
 import { ProfitLossService } from '../services/profit-loss.service';
@@ -36,18 +38,76 @@ export class ReportsController {
   // Trial Balance
   // ─────────────────────────────────────────────
   @Get('trial-balance')
-  async getTrialBalance(@Query() query: TrialBalanceQueryDto) {
+  async getTrialBalance(@Query() q: TrialBalanceQueryDto) {
     const range = await this.reportsService.resolveDateRange(
-      query.fromDate,
-      query.toDate,
-      query.fiscalPeriodId,
+      q.fromDate,
+      q.toDate,
+      q.fiscalPeriodId,
     );
+    this.assertDateRange(range.fromDate, range.toDate);
 
-    return await this.trialBalanceService.getTrialBalance(
+    const data = await this.trialBalanceService.getTrialBalance(
       range.fromDate,
       range.toDate,
-      query.includeZeroBalance,
+      {
+        includeZeroBalance: q.includeZeroBalance,
+        onlyWithTransactions: q.onlyWithTransactions,
+        search: q.search,
+        accountType: q.accountType,
+        groupId: q.groupId,
+        view: q.view,
+        balanceType: q.balanceType,
+        page: q.page,
+        limit: q.limit,
+      },
     );
+
+    return {
+      ...data,
+      fiscalPeriod: {
+        id: range.fiscalPeriodId,
+        name: range.fiscalName,
+        fromDate: range.fromDate,
+        toDate: range.toDate,
+      },
+    };
+  }
+
+  @Get('trial-balance/export')
+  async exportTrialBalance(@Query() q: TrialBalanceQueryDto, @Res() res: Response) {
+    const range = await this.reportsService.resolveDateRange(
+      q.fromDate,
+      q.toDate,
+      q.fiscalPeriodId,
+    );
+    this.assertDateRange(range.fromDate, range.toDate);
+
+    const csv = await this.trialBalanceService.exportCsv(range.fromDate, range.toDate, {
+      includeZeroBalance: q.includeZeroBalance,
+      onlyWithTransactions: q.onlyWithTransactions,
+      search: q.search,
+      accountType: q.accountType,
+      groupId: q.groupId,
+      view: q.view,
+      balanceType: q.balanceType,
+    });
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="trial-balance_${range.fromDate}_${range.toDate}.csv"`,
+    );
+    res.send(csv);
+  }
+
+  @Get('trial-balance/filter-options')
+  async getTrialBalanceFilterOptions() {
+    try {
+      const data = await this.reportsService.getTrialBalanceFilterOptions();
+      return { success: true, data };
+    } catch (err) {
+      throw new InternalServerErrorException((err as Error).message);
+    }
   }
 
   @Get('debug')
@@ -82,21 +142,55 @@ export class ReportsController {
   // Cash Flow
   // ─────────────────────────────────────────────
   @Get('cash-flow')
-  async getCashFlow(@Query() query: CashFlowQueryDto) {
-    const range = await this.reportsService.resolveDateRange(
-      query.fromDate,
-      query.toDate,
-      query.fiscalPeriodId,
+  async getCashFlow(
+    @Query() query: CashFlowQueryDto,
+  ) {
+    const range =
+      await this.reportsService.resolveDateRange(
+        query.fromDate,
+        query.toDate,
+        query.fiscalPeriodId,
+      );
+
+    this.assertDateRange(
+      range.fromDate,
+      range.toDate,
     );
-    this.assertDateRange(range.fromDate, range.toDate);
 
     try {
-      return await this.cashFlowService.generateCashFlow(
-        range.fromDate,
-        range.toDate,
-      );
+      const data =
+        await this.cashFlowService.generateCashFlow(
+          range.fromDate,
+          range.toDate,
+          {
+            activityType:
+              query.activityType,
+
+            search:
+              query.search,
+
+            view:
+              query.view,
+
+            cashAccountId:
+              query.cashAccountId,
+          },
+        );
+
+      return {
+        ...data,
+
+        fiscalPeriod: {
+          id: range.fiscalPeriodId,
+          name: range.fiscalName,
+          fromDate: range.fromDate,
+          toDate: range.toDate,
+        },
+      };
     } catch (err) {
-      throw new InternalServerErrorException((err as Error).message);
+      throw new InternalServerErrorException(
+        (err as Error).message,
+      );
     }
   }
 
