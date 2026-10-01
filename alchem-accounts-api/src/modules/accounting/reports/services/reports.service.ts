@@ -2,6 +2,7 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { ReportsRepository } from '../repositories/reports.repository';
 import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
+import { PL_SECTIONS } from '../dto/profit-loss.dto';
 
 export interface ResolvedRange {
   fromDate: string;
@@ -47,12 +48,42 @@ export class ReportsService {
     toDate?: string,
     fiscalPeriodId?: number,
   ): Promise<ResolvedRange> {
+
+    const cleanDate = (value?: string): string | undefined => {
+      if (value === undefined || value === null) {
+        return undefined;
+      }
+
+      const valueString = String(value).trim();
+
+      if (
+        !valueString ||
+        valueString === 'undefined' ||
+        valueString === 'null'
+      ) {
+        return undefined;
+      }
+
+      // Only accept YYYY-MM-DD / ISO-like date strings
+      if (!/^\d{4}-\d{2}-\d{2}/.test(valueString)) {
+        return undefined;
+      }
+
+      return valueString.slice(0, 10);
+    };
+
+    fromDate = cleanDate(fromDate);
+    toDate = cleanDate(toDate);
+
     // Explicit fiscal period requested — use it as the source of truth.
     if (fiscalPeriodId) {
-      const period = await this.fiscalPeriodService.getFiscalPeriodById(fiscalPeriodId);
+      const period =
+        await this.fiscalPeriodService.getFiscalPeriodById(fiscalPeriodId);
+
       if (!period) {
         throw new BadRequestException('Fiscal period not found');
       }
+
       return {
         fromDate: fromDate ?? this.toDateString(period.start_date),
         toDate: toDate ?? this.toDateString(period.end_date),
@@ -61,10 +92,13 @@ export class ReportsService {
       };
     }
 
-    // Both dates supplied — resolve which fiscal period contains fromDate,
-    // just for reference/response metadata (doesn't override the given dates).
+    // Both valid dates supplied.
     if (fromDate && toDate) {
-      const period = await this.fiscalPeriodService.getFiscalPeriodForDate(new Date(fromDate));
+      const period =
+        await this.fiscalPeriodService.getFiscalPeriodForDate(
+          new Date(fromDate),
+        );
+
       return {
         fromDate,
         toDate,
@@ -73,8 +107,10 @@ export class ReportsService {
       };
     }
 
-    // Nothing supplied — fall back entirely to the active fiscal period.
-    const active = await this.fiscalPeriodService.getCurrentFiscalPeriod();
+    // Nothing valid supplied — use active fiscal period.
+    const active =
+      await this.fiscalPeriodService.getCurrentFiscalPeriod();
+
     if (!active) {
       throw new BadRequestException(
         'No active fiscal period configured and no date range was provided',
@@ -90,7 +126,74 @@ export class ReportsService {
   }
 
   private toDateString(d: Date | string): string {
-    const date = d instanceof Date ? d : new Date(d);
-    return date.toISOString().slice(0, 10);
+    if (typeof d === 'string') return d.slice(0, 10);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  async getTrialBalanceFilterOptions() {
+    const [accountTypes, groups] = await Promise.all([
+      this.reportsRepository.getAccountTypes(),
+      this.reportsRepository.getFilterGroups(),
+    ]);
+
+    const NATURE_LABELS: Record<string, string> = {
+      ASSET: 'Assets',
+      LIABILITY: 'Liabilities',
+      EQUITY: 'Equity / Capital',
+      INCOME: 'Income',
+      EXPENSE: 'Expenses',
+    };
+
+    return {
+      accountTypes: accountTypes.map((t) => ({
+        value: t,
+        label: NATURE_LABELS[t] ?? t.charAt(0) + t.slice(1).toLowerCase(),
+      })),
+      groups: groups.map((g) => ({
+        id: g.id,
+        code: g.code,
+        name: g.name,
+        parentId: g.parent_id,
+        accountType: g.account_type,
+        label: `${g.code} - ${g.name}`,
+      })),
+    };
+  }
+
+  async getProfitLossFilterOptions() {
+    const coa = await this.reportsRepository.getChartOfAccounts();
+
+    const groups = coa
+      .filter((a) => {
+        const type = (a.account_type ?? '').toUpperCase();
+        return (
+          Boolean(Number(a.is_group)) &&
+          Boolean(Number(a.is_active)) &&
+          (type === 'INCOME' || type === 'EXPENSE')
+        );
+      })
+      .map((a) => ({
+        id: Number(a.id),
+        code: a.code,
+        name: a.name,
+        parentId: a.parent_id ? Number(a.parent_id) : null,
+        accountType: (a.account_type ?? '').toUpperCase(),
+      }))
+      .sort((a, b) => a.code.localeCompare(b.code));
+
+    return {
+      sections: [...PL_SECTIONS],
+      views: ['detailed', 'condensed'] as const,
+      groups,
+      // optional defaults the UI can pre-select
+      defaults: {
+        view: 'detailed' as const,
+        includeZeroBalance: false,
+        compare: false,
+      },
+    };
   }
 }

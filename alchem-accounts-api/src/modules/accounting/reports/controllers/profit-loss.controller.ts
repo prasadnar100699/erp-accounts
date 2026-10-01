@@ -1,7 +1,9 @@
+// src/modules/accounting/reports/controllers/profit-loss.controller.ts
 import {
   BadRequestException,
   Controller,
   Get,
+  HttpException,
   InternalServerErrorException,
   Query,
 } from '@nestjs/common';
@@ -23,25 +25,29 @@ export class ProfitLossController {
   }
 
   @Get()
-  async getProfitLoss(@Query() query: ProfitLossQueryDto) {
+  async getProfitLoss(@Query() q: ProfitLossQueryDto) {
     const range = await this.reportsService.resolveDateRange(
-      query.fromDate,
-      query.toDate,
-      query.fiscalPeriodId,
+      q.fromDate,
+      q.toDate,
+      q.fiscalPeriodId,
     );
 
     if (new Date(range.fromDate) > new Date(range.toDate)) {
-      throw new BadRequestException('from_date cannot be greater than to_date');
+      throw new BadRequestException('fromDate cannot be greater than toDate');
     }
 
     try {
-      const data = await this.profitLossService.getProfitLoss(
-        range.fromDate,
-        range.toDate,
-      );
+      const data = await this.profitLossService.getProfitLoss(range.fromDate, range.toDate, {
+        section: q.section,
+        groupId: q.groupId,
+        search: q.search,
+        view: q.view,
+        includeZeroBalance: q.includeZeroBalance,
+        compare: q.compare,
+      });
+
       return {
-        success: true,
-        data,
+        ...data,
         fiscalPeriod: {
           id: range.fiscalPeriodId,
           name: range.fiscalName,
@@ -49,6 +55,17 @@ export class ProfitLossController {
           toDate: range.toDate,
         },
       };
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw new InternalServerErrorException((err as Error).message);
+    }
+  }
+
+  @Get('filter-options')
+  async getFilterOptions() {
+    try {
+      const data = await this.reportsService.getProfitLossFilterOptions();
+      return { success: true, data };
     } catch (err) {
       throw new InternalServerErrorException((err as Error).message);
     }
