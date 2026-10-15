@@ -1,11 +1,13 @@
 // src/modules/accounting/coa-import/coa-import.module.ts
 /**
  * Wire this module into AccountingModule (or AppModule).
- * Requires VoucherModule (PostingService, VoucherNumberService) and
+ * Requires VoucherModule (PostingService, VoucherNumberService),
+ * CoaModule (CoaRepository, used by CoaImportService), and
  * named connections: default, inventory, sales.
  *
- * If you already have a CoaImportModule for general COA import, merge
- * providers/controllers instead of registering twice.
+ * Registers both:
+ *  - General COA import  (CoaImportController: template / validate / confirm)
+ *  - Party import        (CoaPartyImportController: suppliers / clients)
  */
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -21,8 +23,17 @@ import { JournalLine } from '../entities/journal-line.entity';
 
 import { VoucherModule } from '../voucher/voucher.module';
 import { CurrenciesModule } from '../currency/currency.module';
+import { CoaModule } from '../coa/coa.module';
 
 import { CoaImportBatch } from '../entities/coa-import-batch.entity';
+
+// General COA import
+import { CoaImportController } from './controllers/coa-import.controller';
+import { CoaImportTemplateService } from './services/coa-import-template.service';
+import { CoaImportService } from './services/coa-import.service';
+import { CoaImportRepository } from './repository/coa-import.repository';
+
+// Party (supplier / client) import
 import { CoaPartyImportController } from './controllers/coa-party-import.controller';
 import { CoaPartyTemplateService } from './services/coa-party-template.service';
 import { CoaPartyImportService } from './services/coa-party-import.service';
@@ -44,15 +55,25 @@ import { CoaPartyImportSessionService } from './services/coa-party-import-sessio
     TypeOrmModule.forFeature([ClientMaster], 'sales'),
     VoucherModule,
     CurrenciesModule,
+    CoaModule, // exports CoaRepository, needed by CoaImportService
   ],
-  controllers: [CoaPartyImportController],
+  controllers: [CoaImportController, CoaPartyImportController],
   providers: [
+    // General COA import
+    CoaImportTemplateService,
+    CoaImportService,
+    CoaImportRepository,
+
+    // Party import
     CoaPartyTemplateService,
     CoaPartyImportService,
     CoaPartyOpeningService,
     CoaPartyImportSessionService,
   ],
   exports: [
+    CoaImportTemplateService,
+    CoaImportService,
+    CoaImportRepository,
     CoaPartyTemplateService,
     CoaPartyImportService,
     CoaPartyOpeningService,

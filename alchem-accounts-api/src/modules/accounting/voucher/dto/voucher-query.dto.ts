@@ -50,29 +50,51 @@ export class VoucherQueryDto {
   to_date?: string;
 
   @IsOptional()
-  @Transform(({ value }) => {
+  @Transform(({ value, obj }) => {
     const raw = typeof value === 'string' ? value.toLowerCase() : value;
-    if (raw === 'draft' || raw === 'posted') return raw;
-    if (raw === 'all' || raw === undefined || raw === null) return undefined;
+
+    if (raw === 'draft' || raw === 'posted') {
+      obj.is_posted = raw === 'posted';
+      return raw;
+    }
+
+    if (raw === 'all' || raw === undefined || raw === null) {
+      return undefined;
+    }
+
     return raw;
   })
   @IsString()
   status?: 'draft' | 'posted';
 
-  // ✅ Fixed boolean transform
-  @IsOptional()
-  @Transform(({ value, obj }) => {
-    if (value === 'true' || value === true || value === '1') return true;
-    if (value === 'false' || value === false || value === '0') return false;
+  private _is_posted?: boolean;
 
-    const status = typeof obj?.status === 'string' ? obj.status.toLowerCase() : obj?.status;
-    if (status === 'posted') return true;
-    if (status === 'draft') return false;
+  @IsOptional()
+  @IsBoolean()
+  get is_posted(): boolean | undefined {
+    if (this._is_posted !== undefined) {
+      return this._is_posted;
+    }
+
+    if (this.status === 'draft') return false;
+    if (this.status === 'posted') return true;
 
     return undefined;
-  })
-  @IsBoolean()
-  is_posted?: boolean;
+  }
+
+  set is_posted(value: boolean | string | undefined) {
+    if (value === 'true' || value === true || value === '1') {
+      this._is_posted = true;
+      return;
+    }
+
+    if (value === 'false' || value === false || value === '0') {
+      this._is_posted = false;
+      return;
+    }
+
+    this._is_posted = undefined;
+  }
 
   @IsOptional()
   @Type(() => Number)
