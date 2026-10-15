@@ -81,7 +81,7 @@ export const Settings: React.FC = () => {
   }
 
   return (
-    <div className="p-2 sm:p-4 max-w-[1400px] mx-auto">
+    <div className="p-2 max-w-[1400px] mx-auto">
       <Tabs
         activeKey={activeTab}
         onChange={(key) => setActiveTab(key as SettingsTab)}
