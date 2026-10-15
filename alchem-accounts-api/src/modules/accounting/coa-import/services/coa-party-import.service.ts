@@ -63,6 +63,37 @@ export class CoaPartyImportService {
     @InjectDataSource('sales') private readonly salesDs: DataSource,
   ) {}
 
+  private async generateUniqueAutoCode(
+    type: PartyType,
+    partyKey: number,
+    reservedCodes: Set<string>,
+  ): Promise<string> {
+    const cfg = PARTY_CONFIG[type];
+
+    // A marks an automatically generated account code.
+    const base =
+      `${cfg.parentFallbackCode}-A-${String(partyKey).padStart(4, '0')}`;
+
+    let candidate = base;
+    let suffix = 2;
+
+    while (true) {
+      const normalized = candidate.toUpperCase();
+
+      const existsInSheet = reservedCodes.has(normalized);
+
+      const existsInCoa = await this.coaRepo.findOne({
+        where: { code: normalized } as any,
+      });
+
+      if (!existsInSheet && !existsInCoa) {
+        return normalized;
+      }
+
+      candidate = `${base}-${suffix++}`;
+    }
+  }
+
   /* ───────────── parse ───────────── */
 
   parsePartyFile(type: PartyType, buffer: Buffer): PartyImportRow[] {
@@ -91,8 +122,15 @@ export class CoaPartyImportService {
     );
 
     const idx = {
-      code: header.findIndex((h) => h.includes('account code') || h === 'code'),
-      name: header.findIndex((h) => h.includes('account name') || h === 'name'),
+      code: header.findIndex(
+        (h) => h.includes('account code') || h === 'code',
+      ),
+      name: header.findIndex(
+        (h) =>
+          h.includes('account name') ||
+          h.includes('client name') ||
+          h === 'name',
+      ),
       currency: header.findIndex((h) => h.includes('currency')),
       openingDebit: header.findIndex(
         (h) => h.includes('opening debit') || h === 'debit',
@@ -107,9 +145,9 @@ export class CoaPartyImportService {
       ),
     };
 
-    if (idx.code < 0 || idx.name < 0) {
+    if (idx.name < 0 || (idx.code < 0 && type !== 'CLIENT')) {
       throw new BadRequestException(
-        `Missing required columns. Expected headers: ${PARTY_TEMPLATE_HEADERS.join(', ')}`,
+        `Missing required columns. Expected a client/account name and the required party details. Account Code is optional for client imports.`,
       );
     }
     if (idx.partyKey < 0) {
@@ -121,7 +159,8 @@ export class CoaPartyImportService {
     const rows: PartyImportRow[] = [];
     for (let i = 1; i < aoa.length; i++) {
       const r = aoa[i] || [];
-      const accountCode = this.cellText(r[idx.code]);
+      const accountCode =
+        idx.code >= 0 ? this.cellText(r[idx.code]) : '';
       const accountName = this.cellText(r[idx.name]);
       const partyKeyRaw = idx.partyKey >= 0 ? r[idx.partyKey] : null;
 
@@ -132,6 +171,29 @@ export class CoaPartyImportService {
 
       const partyKeyNum = Number(String(partyKeyRaw ?? '').replace(/,/g, '').trim());
       const partyKey = Number.isFinite(partyKeyNum) && partyKeyNum > 0 ? partyKeyNum : undefined;
+
+      const openingDebit =
+        idx.openingDebit >= 0
+          ? this.cellAmount(r[idx.openingDebit])
+          : 0;
+
+      const openingCredit =
+        idx.openingCredit >= 0
+          ? this.cellAmount(r[idx.openingCredit])
+          : 0;
+
+      // Apply this filtering only to CLIENT imports.
+      // Supplier import behaviour remains unchanged.
+      if (type === 'CLIENT') {
+        const hasClientName = Boolean(accountName.trim());
+        const hasPartyKey = Boolean(partyKey);
+        const hasOpeningBalance =
+          openingDebit > 0 || openingCredit > 0;
+
+        if (!hasClientName || !hasPartyKey || !hasOpeningBalance) {
+          continue;
+        }
+      }
 
       rows.push({
         rowNumber: i + 1,
@@ -151,10 +213,8 @@ export class CoaPartyImportService {
           idx.description >= 0
             ? this.cellText(r[idx.description])
             : undefined,
-        openingDebit:
-          idx.openingDebit >= 0 ? this.cellAmount(r[idx.openingDebit]) : 0,
-        openingCredit:
-          idx.openingCredit >= 0 ? this.cellAmount(r[idx.openingCredit]) : 0,
+        openingDebit,
+        openingCredit,
         partyKey,
         status: 'VALID',
         errors: [],
@@ -190,10 +250,30 @@ export class CoaPartyImportService {
 
     for (const row of rows) {
       const errors: string[] = [];
-      const codeKey = row.accountCode.trim().toUpperCase();
+      let codeKey = (row.accountCode || '').trim().toUpperCase();
 
-      if (!row.accountCode?.trim()) {
-        errors.push('Account Code is required (fill it in the template).');
+      // Auto-generate only for CLIENT imports.
+      // Require client name, Party Key and a non-zero opening balance.
+      if (
+        type === 'CLIENT' &&
+        !codeKey &&
+        row.accountName?.trim() &&
+        row.partyKey &&
+        (row.openingDebit > 0 || row.openingCredit > 0)
+      ) {
+        codeKey = await this.generateUniqueAutoCode(
+          type,
+          row.partyKey,
+          seenCodes,
+        );
+
+        row.accountCode = codeKey;
+      }
+
+      if (!codeKey) {
+        errors.push(
+          'Account Code is required or could not be generated.',
+        );
       }
       if (!row.accountName?.trim()) {
         errors.push('Account Name is required.');
@@ -201,7 +281,9 @@ export class CoaPartyImportService {
       if (codeKey && seenCodes.has(codeKey)) {
         errors.push('Duplicate Account Code in this sheet.');
       }
-      if (codeKey) seenCodes.add(codeKey);
+      if (codeKey) {
+        seenCodes.add(codeKey);
+      }
 
       if (!row.partyKey) {
         errors.push('Party Key is required (use the downloaded template).');
@@ -247,6 +329,7 @@ export class CoaPartyImportService {
 
       results.push({
         ...row,
+        accountCode: codeKey,
         currency: row.currency || options.defaultCurrency || 'INR',
         status: errors.length > 0 ? 'ERROR' : 'VALID',
         errors,
@@ -297,14 +380,39 @@ export class CoaPartyImportService {
 
     for (const row of rows) {
       const errors: string[] = [];
-      const codeKey = (row.accountCode || '').trim().toUpperCase();
+      const od = Number(row.openingDebit || 0);
+      const oc = Number(row.openingCredit || 0);
 
-      if (!codeKey) errors.push('Account Code is required.');
+      let codeKey = (row.accountCode || '').trim().toUpperCase();
+
+      if (
+        type === 'CLIENT' &&
+        !codeKey &&
+        row.accountName?.trim() &&
+        row.partyKey &&
+        (od > 0 || oc > 0)
+      ) {
+        codeKey = await this.generateUniqueAutoCode(
+          type,
+          row.partyKey,
+          seenCodes,
+        );
+
+        row.accountCode = codeKey;
+      }
+
+      if (!codeKey) {
+        errors.push(
+          'Account Code is required or could not be generated.',
+        );
+      }
       if (!row.accountName?.trim()) errors.push('Account Name is required.');
       if (codeKey && seenCodes.has(codeKey)) {
         errors.push('Duplicate Account Code in this session.');
       }
-      if (codeKey) seenCodes.add(codeKey);
+      if (codeKey) {
+        seenCodes.add(codeKey);
+      }
 
       if (!row.partyKey) {
         errors.push('Party Key is required.');
@@ -320,8 +428,6 @@ export class CoaPartyImportService {
         seenKeys.add(row.partyKey);
       }
 
-      const od = Number(row.openingDebit || 0);
-      const oc = Number(row.openingCredit || 0);
       if (od < 0) errors.push('Opening Debit cannot be negative.');
       if (oc < 0) errors.push('Opening Credit cannot be negative.');
       if (od > 0 && oc > 0) {
@@ -347,7 +453,7 @@ export class CoaPartyImportService {
 
       out.push({
         ...row,
-        accountCode: codeKey || row.accountCode,
+        accountCode: codeKey,
         currency: row.currency || options.defaultCurrency || 'INR',
         openingDebit: od,
         openingCredit: oc,

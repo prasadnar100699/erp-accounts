@@ -18,8 +18,12 @@ async function bootstrap() {
    */
   await ensureDatabaseExists();
 
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    bodyParser: false,
+  });
 
+  app.useBodyParser('json', { limit: '2mb' });
+  app.useBodyParser('urlencoded', { extended: true, limit: '2mb' });
   app.set('trust proxy', 1);
 
   // No-cache headers
