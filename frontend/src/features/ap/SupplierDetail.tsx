@@ -5,7 +5,6 @@ import api from "../../lib/api";
 import { Download, Search, Settings2, Eye, PlusCircle } from "lucide-react";
 import InvoiceDetailsPopup from "./InvoiceDetailsPopup";
 import AddPaymentModal from "./AddPaymentModal";
-import { createPaymentFromWaiting } from "../../lib/api";
 import { useFiscalPeriod } from "../../context/FiscalPeriodContext";
 import {
   Button,
@@ -25,6 +24,9 @@ const { Text } = Typography;
 
 interface CommercialInvoice {
   id: string;
+  // Ids read by AddPaymentModal (backend returns `id` = payment_waiting_id)
+  waiting_id?: string | number;
+  payment_waiting_id?: string | number;
   invoice_number: string;
   invoice_date: string;
   supplier_key: string;
@@ -162,6 +164,8 @@ export default function SupplierDetailPage() {
       const res = await api.get("/fx/suggested-rate", {
         params: { currency, rate_date: todayStr },
       });
+      // AP uses the BYR (supplier) rate first — same rule as the backend
+      // ApFxRateService used by the invoice popup and voucher creation.
       const rate = Number(
         res.data?.suggested_rate_byr ??
           res.data?.suggested_rate ??
@@ -207,7 +211,8 @@ export default function SupplierDetailPage() {
 
   const processedInvoices = useMemo(() => {
     if (!data) return [];
-    let list = data.invoices;
+    // Copy before filtering/sorting so we never mutate `data.invoices`
+    let list = [...data.invoices];
 
     const q = searchQuery.trim().toLowerCase();
     if (q) list = list.filter((inv) => inv.invoice_number.toLowerCase().includes(q));
@@ -250,6 +255,11 @@ export default function SupplierDetailPage() {
         },
         supplier: d.supplier || null,
         amounts: {
+          // Keep every field the API returns (currency, foreign_amount,
+          // local_currency, exchange_rate, local_amount, invoice_fx_rate,
+          // fx_rate_date, fx_rate_source, ...). Previously only 4 fields were
+          // copied, which wiped the FX data and left the popup blank.
+          ...amounts,
           gross_amount: amounts.gross_amount ?? 0,
           tax_amount: amounts.credit_amount ?? 0,
           other_charges: amounts.partial_paid_amount ?? 0,
@@ -271,18 +281,6 @@ export default function SupplierDetailPage() {
     }
     setAddPaymentInvoice(inv);
     setAddPaymentOpen(true);
-  };
-
-  const handleAddPaymentSubmit = async (_amount: number, _remark: string, bankId?: number | null) => {
-    if (!addPaymentInvoice) return;
-    try {
-      await createPaymentFromWaiting(addPaymentInvoice.id, bankId);
-      setAddPaymentOpen(false);
-      setAddPaymentInvoice(null);
-      await fetchData();
-    } catch (err: any) {
-      alert(err?.response?.data?.detail || "Failed to create payment Voucher");
-    }
   };
 
   const handleExportCSV = () => {
@@ -752,51 +750,43 @@ export default function SupplierDetailPage() {
         popupData={popupData}
       />
 
-            {addPaymentInvoice && (
-              <AddPaymentModal
-                open={addPaymentOpen}
-                onClose={() => {
-                  setAddPaymentOpen(false);
-                  setAddPaymentInvoice(null);
-                }}
-                paymentData={{
-                  supplier_id: data.supplier.id,
-                  supplier_name: data.supplier.name,
-                  supplier_category: data.supplier.supplier_category,
+      {addPaymentInvoice && (
+        <AddPaymentModal
+          open={addPaymentOpen}
+          onClose={() => {
+            setAddPaymentOpen(false);
+            setAddPaymentInvoice(null);
+          }}
+          paymentData={{
+            supplier_id: data.supplier.id,
+            supplier_name: data.supplier.name,
+            supplier_category: data.supplier.supplier_category,
 
-                  invoice_number: addPaymentInvoice.invoice_number,
+            invoice_number: addPaymentInvoice.invoice_number,
 
-                  total_amount: addPaymentInvoice.total_amount,
+            total_amount: addPaymentInvoice.total_amount,
 
-                  remaining_amount:
-                    addPaymentInvoice.amount_need_to_pay ??
-                    addPaymentInvoice.total_amount,
+            remaining_amount:
+              addPaymentInvoice.amount_need_to_pay ??
+              addPaymentInvoice.total_amount,
 
-                  bank_key: addPaymentInvoice.bank_key,
-                  bank_name: addPaymentInvoice.bank_name,
+            bank_key: addPaymentInvoice.bank_key,
+            bank_name: addPaymentInvoice.bank_name,
 
-                  ledger_account_id:
-                    addPaymentInvoice.ledger_account_id,
+            ledger_account_id: addPaymentInvoice.ledger_account_id,
+            ledger_name: addPaymentInvoice.ledger_name,
+            ledger_code: addPaymentInvoice.ledger_code,
 
-                  ledger_name:
-                    addPaymentInvoice.ledger_name,
+            currency: data.supplier.currency.split(',')[0].trim(),
 
-                  ledger_code:
-                    addPaymentInvoice.ledger_code,
-
-                  currency:
-                    data.supplier.currency
-                      .split(',')[0]
-                      .trim(),
-
-                  waiting_id:
-                    addPaymentInvoice.waiting_id ||
-                    addPaymentInvoice.payment_waiting_id ||
-                    addPaymentInvoice.id,
-                }}
-                onSuccess={fetchData}
-              />
-            )}
+            waiting_id:
+              addPaymentInvoice.waiting_id ||
+              addPaymentInvoice.payment_waiting_id ||
+              addPaymentInvoice.id,
+          }}
+          onSuccess={fetchData}
+        />
+      )}
     </div>
   );
 }

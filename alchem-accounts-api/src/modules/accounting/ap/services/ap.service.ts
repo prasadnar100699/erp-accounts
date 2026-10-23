@@ -20,6 +20,7 @@ import { CompletePaymentDto } from '../dto/complete-payment.dto';
 import { PaymentWaitingRepository } from '../repositories/payment-waiting.repository';
 import { PurchaseRepository } from '../repositories/purchase.repository';
 import { CompanyService } from '../../company/company.service';
+import { ApFxRateService } from './ap-fx-rate.service';
 
 
 export interface SupplierPaymentResponse {
@@ -153,6 +154,7 @@ export class ApService {
     private readonly paymentWaitingRepository: PaymentWaitingRepository,
     private readonly purchaseRepository: PurchaseRepository,
     private readonly companyService: CompanyService,
+    private readonly apFxRateService: ApFxRateService,
   ) {}
 
   /**
@@ -614,6 +616,15 @@ export class ApService {
     };
   }
 
+  /**
+   * Invoice details popup.
+   *
+   * FX (AP side) — uses the SAME resolver as voucher creation
+   * (ApFxRateService → forex_rate_byr first), so what the popup shows is what
+   * the voucher will lock:
+   *   - exchange_rate / local_amount : AP rate for today (payment date)
+   *   - invoice_fx_rate              : AP rate on the invoice date
+   */
   async getInvoiceDetails(paymentWaitingId: number): Promise<any> {
     const waitingRows = await this.purchaseDataSource.manager.query(
       `
@@ -681,6 +692,35 @@ export class ApService {
           String(currency.currency_key) === String(waiting.supplier_currency),
       )?.currency_code ?? 'N/A';
 
+    // ── FX: AP (BYR) rate via the shared resolver ──
+    const localCurrency = await this.resolveLocalCurrency();
+    const hasCurrency = Boolean(currencyCode) && currencyCode !== 'N/A';
+
+    // Rate for today (the default payment date)
+    const resolvedRate = hasCurrency
+      ? await this.apFxRateService.resolveApRate(
+          currencyCode,
+          new Date(),
+          localCurrency,
+        )
+      : null;
+
+    // Rate on the invoice date (what realized FX is measured against later)
+    const invoiceRateResolved =
+      hasCurrency && waiting.invoice_date
+        ? await this.apFxRateService.resolveApRate(
+            currencyCode,
+            waiting.invoice_date,
+            localCurrency,
+          )
+        : null;
+
+    const exchangeRate = resolvedRate?.rate ?? null;
+    const localAmount =
+      exchangeRate != null
+        ? Math.round(payableAmount * exchangeRate * 100) / 100
+        : null;
+
     return {
       invoice: {
         id: waiting.payment_waiting_id,
@@ -715,9 +755,14 @@ export class ApService {
         total_amount: payableAmount,
         currency: currencyCode,
         foreign_amount: payableAmount,
-        local_currency: await this.resolveLocalCurrency(),
-        exchange_rate: null,
-        local_amount: null,
+        local_currency: localCurrency,
+        exchange_rate: exchangeRate,
+        local_amount: localAmount,
+        invoice_fx_rate: invoiceRateResolved?.rate ?? null,
+        invoice_fx_rate_date: invoiceRateResolved?.rate_date ?? null,
+        fx_rate_date: resolvedRate?.rate_date ?? null,
+        fx_rate_source: resolvedRate?.source ?? null, // LOCAL | EXACT | EARLIER
+        fx_rate_column: resolvedRate?.column ?? null, // forex_rate_byr expected
       },
       products,
     };

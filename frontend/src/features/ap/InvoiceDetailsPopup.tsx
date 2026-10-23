@@ -12,11 +12,20 @@ interface InvoiceDetailsPopupProps {
   slipDownloadDateTime?: string | null;
 }
 
+// Standard grouping (1,234,567.89)
 const fmt = (n: number | null | undefined, d = 2) =>
-  (n ?? 0).toLocaleString('en-IN', {
+  (n ?? 0).toLocaleString('en-US', {
     minimumFractionDigits: d,
     maximumFractionDigits: d,
   });
+
+// 'YYYY-MM-DD' -> 'DD/MM/YYYY' (no timezone shift)
+const fmtYmd = (value: string | null | undefined): string => {
+  if (!value) return '—';
+  const ymd = String(value).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return '—';
+  return ymd.split('-').reverse().join('/');
+};
 
 export default function InvoiceDetailsPopup({
   showPopup,
@@ -28,19 +37,16 @@ export default function InvoiceDetailsPopup({
 }: InvoiceDetailsPopupProps) {
   const [bankDetails, setBankDetails] = useState<any>(null);
   const [bankDetailsLoading, setBankDetailsLoading] = useState(false);
-  const [bankDetailsError, setBankDetailsError] = useState<string | null>(null);
 
   const [documents, setDocuments] = useState<any[]>([]);
   const [documentsLoading, setDocumentsLoading] = useState(false);
-  const [documentsError, setDocumentsError] = useState<string | null>(null);
 
+  // Escape to close
   useEffect(() => {
     if (!showPopup) return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setShowPopup(false);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowPopup(false);
     };
-
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [showPopup, setShowPopup]);
@@ -52,7 +58,7 @@ export default function InvoiceDetailsPopup({
     return date.toLocaleDateString('en-GB');
   };
 
-  // Documents (optional — ignore if endpoint missing)
+  // Documents (soft-fail)
   useEffect(() => {
     if (!popupData?.invoice?.id && !popupData?.invoice?.invoice_number) {
       setDocuments([]);
@@ -60,63 +66,38 @@ export default function InvoiceDetailsPopup({
     }
     const key = popupData.invoice.id || popupData.invoice.invoice_number;
     setDocumentsLoading(true);
-    setDocumentsError(null);
     api
       .get(`/documents?transaction_key=${key}`)
       .then((res) => setDocuments(Array.isArray(res.data) ? res.data : res.data?.data || []))
-      .catch(() => {
-        setDocuments([]);
-        setDocumentsError(null); // soft-fail: no documents is fine
-      })
+      .catch(() => setDocuments([]))
       .finally(() => setDocumentsLoading(false));
   }, [popupData?.invoice?.id, popupData?.invoice?.invoice_number]);
 
-  // Bank details — prefer data already on popup (from payment details API).
-  // Only call extra endpoint if we have invoice_number and no payment bank.
+  // Bank details (prefer payment data, soft-fail otherwise)
   useEffect(() => {
     if (!popupData) {
       setBankDetails(null);
       return;
     }
-
-    // Already have bank from payment details response
     if (popupData.payment?.bank_name || popupData.invoice?.bank_name) {
       setBankDetails({
         bank_name: popupData.payment?.bank_name || popupData.invoice?.bank_name,
         ledger_name: popupData.payment?.ledger_name,
         ledger_code: popupData.payment?.ledger_code,
-        account_no: null,
-        account_holder_name: null,
-        ifsc: null,
-        address: null,
-        iban_code: null,
-        swift_code: null,
         from_payment: true,
       });
-      setBankDetailsError(null);
       setBankDetailsLoading(false);
       return;
     }
-
     if (!popupData?.invoice?.invoice_number) {
       setBankDetails(null);
       return;
     }
-
     setBankDetailsLoading(true);
-    setBankDetailsError(null);
     api
       .get(`/ap/invoices/${encodeURIComponent(popupData.invoice.invoice_number)}/banks`)
-      .then((res) => {
-        setBankDetails(
-          res.data?.company_bank_details ? res.data.company_bank_details : null,
-        );
-      })
-      .catch(() => {
-        // Soft-fail — show N/A instead of red error when endpoint missing
-        setBankDetails(null);
-        setBankDetailsError(null);
-      })
+      .then((res) => setBankDetails(res.data?.company_bank_details ?? null))
+      .catch(() => setBankDetails(null))
       .finally(() => setBankDetailsLoading(false));
   }, [popupData]);
 
@@ -135,260 +116,244 @@ export default function InvoiceDetailsPopup({
         ? Math.round(foreignAmt * Number(fxRate) * 100) / 100
         : null;
 
+  const paymentStatus = popupData?.invoice?.payment_status || 'N/A';
+  const statusColor =
+    paymentStatus.toLowerCase().includes('paid')
+      ? 'bg-emerald-100 text-emerald-800'
+      : paymentStatus.toLowerCase().includes('pending')
+        ? 'bg-amber-100 text-amber-800'
+        : 'bg-slate-100 text-slate-700';
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-40"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3"
       onClick={() => setShowPopup(false)}
     >
       <div
-        className="bg-white rounded-lg shadow-2xl w-full max-w-4xl max-h-[90vh] relative flex flex-col"
-        style={{ boxSizing: 'border-box' }}
+        className="bg-white rounded-xl shadow-2xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden"
         role="dialog"
         aria-modal="true"
         aria-label="Invoice details"
-        onClick={(event) => event.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
       >
-        <button
-          className="absolute top-3 right-4 z-30 text-gray-400 hover:text-gray-700 text-2xl font-bold"
-          onClick={() => setShowPopup(false)}
-          aria-label="Close invoice details"
-          title="Close"
-        >
-          ×
-        </button>
-        {!popupLoading && !popupError && popupData && (
-          <div className="sticky top-0 bg-white z-20 border-b border-slate-200 px-6 py-4 flex justify-between items-start">
-            <div>
-              <div className="text-2xl font-bold text-slate-800">
-                Invoice {popupData.invoice?.invoice_number || 'N/A'}
-              </div>
-              <div className="text-xs text-slate-500 mt-1">
-                Date: {formatDate(popupData.invoice?.invoice_date)}
-                {popupData.payment?.voucher_number && (
-                  <>
-                    {' · '}
-                    Voucher:{' '}
-                    <span className="font-mono font-semibold text-slate-700">
-                      {popupData.payment.voucher_number}
-                    </span>
-                  </>
-                )}
-                {slipDownloadDateTime && (
-                  <>
-                    <br />
-                    <span className="text-green-700">
-                      Slip Downloaded:{' '}
-                      {new Date(slipDownloadDateTime).toLocaleString('en-GB')}
-                    </span>
-                  </>
-                )}
-              </div>
+        {/* ── Header ─────────────────────────────────────────────── */}
+        <div className="relative bg-slate-50 border-b border-slate-200 px-5 py-3.5">
+          <button
+            className="absolute top-3 right-3 w-7 h-7 flex items-center justify-center rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-200 transition-colors"
+            onClick={() => setShowPopup(false)}
+            aria-label="Close"
+          >
+            ×
+          </button>
 
-              <div className="mt-2 flex flex-col gap-y-1 text-xs">
-                <div className="flex flex-wrap gap-x-8 gap-y-1 items-center">
-                  <span className="text-slate-500">Against Type:</span>
-                  <span className="font-bold text-slate-800 mr-6">
-                    {popupData.invoice?.against_type || 'N/A'}
-                  </span>
-                  <span className="text-slate-500">Order For:</span>
-                  <span className="font-bold text-slate-800 mr-6">
-                    {popupData.invoice?.order_for || 'N/A'}
-                  </span>
-                  <span className="text-slate-500">License Number:</span>
-                  <span className="font-bold text-slate-800 mr-6">
-                    {popupData.invoice?.license_number || 'N/A'}
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-x-8 gap-y-1 items-center">
-                  <span className="text-slate-500">Payment Terms:</span>
-                  <span className="font-bold text-slate-800 mr-6">
-                    {popupData.invoice?.payment_terms || 'N/A'}
-                  </span>
-                  <span className="text-slate-500">Payment Status:</span>
-                  <span className="font-bold text-blue-700 mr-6">
-                    {popupData.invoice?.payment_status || 'N/A'}
-                  </span>
-                  <span className="text-slate-500">Remark:</span>
-                  <span className="font-bold text-slate-800">
-                    {popupData.invoice?.remark || 'N/A'}
-                  </span>
+          {popupLoading || popupError || !popupData ? null : (
+            <>
+              <div className="flex items-start gap-3 pr-8">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <h2 className="text-lg font-bold text-slate-900 tracking-tight">
+                      {popupData.invoice?.invoice_number || 'N/A'}
+                    </h2>
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${statusColor}`}
+                    >
+                      {paymentStatus}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-0.5">
+                    <span>Date: {formatDate(popupData.invoice?.invoice_date)}</span>
+                    {popupData.payment?.voucher_number && (
+                      <span>
+                        Voucher:{' '}
+                        <span className="font-mono font-medium text-slate-700">
+                          {popupData.payment.voucher_number}
+                        </span>
+                      </span>
+                    )}
+                    {slipDownloadDateTime && (
+                      <span className="text-emerald-600">
+                        Slip: {new Date(slipDownloadDateTime).toLocaleString('en-GB')}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
 
-          </div>
-        )}
+              {/* Meta row */}
+              <div className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1 text-[11px]">
+                {[
+                  ['Against', popupData.invoice?.against_type],
+                  ['Order For', popupData.invoice?.order_for],
+                  ['License', popupData.invoice?.license_number],
+                  ['Terms', popupData.invoice?.payment_terms],
+                  ['Remark', popupData.invoice?.remark],
+                ].map(([label, val]) => (
+                  <div key={label as string} className="flex items-baseline gap-1">
+                    <span className="text-slate-400">{label}:</span>
+                    <span className="font-medium text-slate-700">{val || '—'}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
 
+        {/* ── Body ───────────────────────────────────────────────── */}
         <div className="flex-1 overflow-y-auto">
           {popupLoading ? (
-            <div className="text-center py-16">
+            <div className="flex items-center justify-center py-20">
               <LoadingSpinner size="large" />
             </div>
           ) : popupError ? (
             <div className="text-center text-red-600 py-16 px-6">
-              <p className="font-semibold">{popupError}</p>
+              <p className="font-semibold text-sm">{popupError}</p>
             </div>
           ) : popupData ? (
-            <div>
-              {/* DOCUMENTS */}
-              <div className="px-6 py-4">
-                <h3 className="text-sm font-bold text-slate-700 mb-2">Documents</h3>
-                {documentsLoading ? (
-                  <div className="text-xs text-slate-500">Loading documents...</div>
-                ) : documentsError ? (
-                  <div className="text-xs text-red-600">{documentsError}</div>
-                ) : documents.length === 0 ? (
-                  <div className="text-xs text-slate-400">
-                    No documents found for this invoice.
-                  </div>
+            <div className="divide-y divide-slate-100">
+              {/* Documents – compact list */}
+              <section className="px-5 py-3">
+                <div className="flex items-center justify-between mb-1.5">
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Documents
+                  </h3>
+                  {documentsLoading && (
+                    <span className="text-[10px] text-slate-400">Loading…</span>
+                  )}
+                </div>
+                {!documentsLoading && documents.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic">No documents</p>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs border border-slate-200 rounded-lg">
-                      <thead className="bg-slate-100 border-b border-slate-200">
-                        <tr className="text-left text-slate-700 font-bold">
-                          <th className="px-3 py-2">Name</th>
-                          <th className="px-3 py-2">Category</th>
-                          <th className="px-3 py-2">Type</th>
-                          <th className="px-3 py-2">Action</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200">
-                        {documents.map((doc, idx) => (
-                          <tr key={doc.document_key || idx}>
-                            <td className="px-3 py-2 font-semibold text-slate-900">
-                              {doc.document_name || 'N/A'}
-                            </td>
-                            <td className="px-3 py-2">
-                              {doc.category_desc || doc.doc_category_key || 'N/A'}
-                            </td>
-                            <td className="px-3 py-2">
-                              {doc.doc_desc || doc.doc_type_key || 'N/A'}
-                            </td>
-                            <td className="px-3 py-2">
-                              {doc.download_url ? (
-                                <a
-                                  href={doc.download_url}
-                                  download={doc.document_name || 'document'}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-green-600 hover:underline"
-                                >
-                                  Download
-                                </a>
-                              ) : (
-                                <span className="text-slate-400">N/A</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-
-              {/* SUMMARY CARDS */}
-              <div className="grid grid-cols-3 gap-4 px-6 py-4 bg-slate-50 border-b border-slate-200">
-                {/* Supplier */}
-                {popupData.supplier && (
-                  <div className="bg-white rounded-lg border border-slate-200 p-4">
-                    <div className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-3">
-                      Supplier
-                    </div>
-                    <div className="space-y-2 text-xs">
-                      <div className="font-semibold text-slate-900 truncate">
-                        {popupData.supplier.name || 'N/A'}
-                      </div>
-                      <div>
-                        <span className="text-slate-500">Code:</span>
-                        <div className="font-mono text-slate-900 text-xs">
-                          {popupData.supplier.code || 'N/A'}
-                        </div>
-                      </div>
-                      <div>
-                        <span className="text-slate-500">Tax #:</span>
-                        <div className="font-semibold text-slate-900">
-                          {popupData.supplier.tax_number || 'N/A'}
-                        </div>
-                      </div>
-                      <div>
-                        <span className="text-slate-500">Credit Days:</span>
-                        <div className="font-semibold text-slate-900">
-                          {popupData.supplier.credit_days || 'N/A'}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Amount + FX */}
-                <div className="bg-white rounded-lg border border-slate-200 p-4 ring-1 ring-blue-200">
-                  <div className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-3">
-                    Amount Summary
-                  </div>
-                  <div className="space-y-2">
-                    <div>
-                      <div className="text-xs text-slate-500">
-                        Foreign Amount ({currency})
-                      </div>
-                      <div className="text-xl font-bold text-slate-900 font-mono">
-                        {currency} {fmt(foreignAmt)}
-                      </div>
-                    </div>
-
-                    <div className="border-t border-slate-200 pt-2 space-y-1">
-                      <div className="flex justify-between text-xs">
-                        <span className="text-slate-500">FX Rate (pay):</span>
-                        <span className="font-mono font-semibold text-blue-700">
-                          {fxRate != null ? fmt(Number(fxRate), 4) : '—'}
-                        </span>
-                      </div>
-                      {popupData.amounts?.invoice_fx_rate != null && (
-                        <div className="flex justify-between text-xs">
-                          <span className="text-slate-500">Invoice FX Rate:</span>
-                          <span className="font-mono font-semibold">
-                            {fmt(Number(popupData.amounts.invoice_fx_rate), 4)}
+                  <ul className="space-y-1">
+                    {documents.map((doc, idx) => (
+                      <li
+                        key={doc.document_key || idx}
+                        className="flex items-center justify-between gap-3 text-xs py-1"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="font-medium text-slate-800 truncate block">
+                            {doc.document_name || 'Untitled'}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            {[doc.category_desc || doc.doc_category_key, doc.doc_desc || doc.doc_type_key]
+                              .filter(Boolean)
+                              .join(' · ') || '—'}
                           </span>
                         </div>
-                      )}
-                      <div className="flex justify-between text-xs">
-                        <span className="text-slate-500">Tax:</span>
-                        <span className="font-semibold">
-                          {fmt(popupData.amounts?.tax_amount)}
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-xs">
-                        <span className="text-slate-500">Other Charges:</span>
-                        <span className="font-semibold">
-                          {fmt(popupData.amounts?.other_charges)}
-                        </span>
-                      </div>
-                    </div>
+                        {doc.download_url ? (
+                          <a
+                            href={doc.download_url}
+                            download={doc.document_name || 'document'}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="shrink-0 text-[11px] font-medium text-emerald-600 hover:text-emerald-700 hover:underline"
+                          >
+                            Download
+                          </a>
+                        ) : (
+                          <span className="text-[11px] text-slate-300">—</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
 
-                    <div className="border-t border-slate-200 pt-2 bg-emerald-50 -mx-4 px-4 py-2 rounded">
-                      <div className="flex justify-between text-xs items-center">
-                        <span className="font-bold text-slate-700">
-                          Local Amount ({localCcy})
+              {/* 3-column summary */}
+              <section className="px-5 py-3.5 grid grid-cols-3 gap-3">
+                {/* Supplier */}
+                {popupData.supplier && (
+                  <div className="rounded-lg border border-slate-200 bg-white p-3">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                      Supplier
+                    </div>
+                    <div className="text-sm font-semibold text-slate-900 truncate leading-tight">
+                      {popupData.supplier.name || 'N/A'}
+                    </div>
+                    <div className="mt-1.5 space-y-1 text-[11px]">
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-400">Code</span>
+                        <span className="font-mono text-slate-700 truncate">
+                          {popupData.supplier.code || '—'}
                         </span>
-                        <span className="font-bold text-emerald-700 text-lg font-mono">
-                          {localAmt != null ? `${localCcy} ${fmt(localAmt)}` : '—'}
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-400">Tax #</span>
+                        <span className="font-medium text-slate-700 truncate">
+                          {popupData.supplier.tax_number || '—'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-400">Credit</span>
+                        <span className="font-medium text-slate-700">
+                          {popupData.supplier.credit_days ?? '—'}d
                         </span>
                       </div>
                     </div>
+                  </div>
+                )}
+
+                {/* Amount */}
+                <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3 ring-1 ring-blue-100">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                    Amount
+                  </div>
+                  <div className="text-base font-bold text-slate-900 font-mono leading-none">
+                    {currency} {fmt(foreignAmt)}
+                  </div>
+                  <div className="mt-2 space-y-1 text-[11px]">
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">FX Rate</span>
+                      <span className="font-mono font-semibold text-blue-700">
+                        {fxRate != null ? fmt(Number(fxRate), 4) : '—'}
+                      </span>
+                    </div>
+                    {popupData.amounts?.fx_rate_date && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Rate date</span>
+                        <span className="font-mono text-slate-600">
+                          {fmtYmd(popupData.amounts.fx_rate_date)}
+                          {popupData.amounts.fx_rate_source === 'EARLIER' ? ' *' : ''}
+                        </span>
+                      </div>
+                    )}
+                    {popupData.amounts?.invoice_fx_rate != null && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Inv. FX</span>
+                        <span className="font-mono text-slate-600">
+                          {fmt(Number(popupData.amounts.invoice_fx_rate), 4)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Tax</span>
+                      <span className="font-medium">{fmt(popupData.amounts?.tax_amount)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Other</span>
+                      <span className="font-medium">{fmt(popupData.amounts?.other_charges)}</span>
+                    </div>
+                  </div>
+                  <div className="mt-2.5 pt-2 border-t border-blue-200/60 flex justify-between items-baseline">
+                    <span className="text-[10px] font-semibold text-slate-600 uppercase">
+                      Local ({localCcy})
+                    </span>
+                    <span className="text-sm font-bold font-mono text-emerald-700">
+                      {localAmt != null ? fmt(localAmt) : '—'}
+                    </span>
                   </div>
                 </div>
 
-                {/* Bank — from payment details, no hard error */}
-                <div className="bg-white rounded-lg border border-slate-200 p-3 max-w-xs">
-                  <div className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">
+                {/* Bank / Payment */}
+                <div className="rounded-lg border border-slate-200 bg-white p-3">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
                     Bank / Payment
                   </div>
                   {bankDetailsLoading ? (
-                    <div className="text-xs text-slate-400">Loading...</div>
+                    <div className="text-xs text-slate-400 py-4 text-center">Loading…</div>
                   ) : (
-                    <div className="grid grid-cols-1 gap-y-1 text-xs">
+                    <div className="space-y-1.5 text-[11px]">
                       <div>
-                        <span className="text-slate-500">Bank Name:</span>{' '}
+                        <span className="text-slate-400 block">Bank</span>
                         <span className="font-semibold text-blue-700">
                           {bankDetails?.bank_name ||
                             popupData.payment?.bank_name ||
@@ -397,14 +362,14 @@ export default function InvoiceDetailsPopup({
                         </span>
                       </div>
                       <div>
-                        <span className="text-slate-500">Payment Mode:</span>{' '}
-                        <span className="font-semibold">
+                        <span className="text-slate-400 block">Mode</span>
+                        <span className="font-medium text-slate-800">
                           {popupData.payment?.payment_mode || 'N/A'}
                         </span>
                       </div>
                       <div>
-                        <span className="text-slate-500">Ledger:</span>{' '}
-                        <span>
+                        <span className="text-slate-400 block">Ledger</span>
+                        <span className="text-slate-800 truncate">
                           {popupData.payment?.ledger_name
                             ? `${popupData.payment.ledger_name}${
                                 popupData.payment.ledger_code
@@ -414,61 +379,59 @@ export default function InvoiceDetailsPopup({
                             : bankDetails?.ledger_name || 'N/A'}
                         </span>
                       </div>
-                      <div>
-                        <span className="text-slate-500">Voucher:</span>{' '}
-                        <span className="font-mono">
-                          {popupData.payment?.voucher_number || 'N/A'}
-                        </span>
-                      </div>
                       {bankDetails?.account_no && (
                         <div>
-                          <span className="text-slate-500">Account No:</span>{' '}
-                          <span className="font-mono">{bankDetails.account_no}</span>
+                          <span className="text-slate-400 block">A/c No</span>
+                          <span className="font-mono text-slate-800">{bankDetails.account_no}</span>
                         </div>
                       )}
-                      {bankDetails?.swift_code && (
-                        <div>
-                          <span className="text-slate-500">SWIFT:</span>{' '}
-                          <span>{bankDetails.swift_code}</span>
-                        </div>
-                      )}
-                      {bankDetails?.iban_code && (
-                        <div>
-                          <span className="text-slate-500">IBAN:</span>{' '}
-                          <span>{bankDetails.iban_code}</span>
+                      {(bankDetails?.swift_code || bankDetails?.iban_code) && (
+                        <div className="flex gap-3 pt-0.5">
+                          {bankDetails.swift_code && (
+                            <div>
+                              <span className="text-slate-400 block">SWIFT</span>
+                              <span className="font-mono text-[10px]">{bankDetails.swift_code}</span>
+                            </div>
+                          )}
+                          {bankDetails.iban_code && (
+                            <div>
+                              <span className="text-slate-400 block">IBAN</span>
+                              <span className="font-mono text-[10px]">{bankDetails.iban_code}</span>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
                   )}
                 </div>
-              </div>
-
-              {/* FOOTER */}
-              <div className="bg-slate-50 border-t border-slate-200 px-6 py-4 flex flex-wrap justify-end gap-6 text-sm font-semibold">
-                <div className="flex gap-2 items-center">
-                  <span className="text-slate-600">Foreign:</span>
-                  <span className="font-mono text-slate-900">
-                    {currency} {fmt(foreignAmt)}
-                  </span>
-                </div>
-                <div className="flex gap-2 items-center">
-                  <span className="text-slate-600">FX Rate:</span>
-                  <span className="font-mono text-blue-700">
-                    {fxRate != null ? fmt(Number(fxRate), 4) : '—'}
-                  </span>
-                </div>
-                <div className="flex gap-2 items-center border-l border-slate-300 pl-6">
-                  <span className="text-slate-700">Local:</span>
-                  <span className="font-mono text-lg text-emerald-600 font-bold">
-                    {localAmt != null ? `${localCcy} ${fmt(localAmt)}` : '—'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="h-4" />
+              </section>
             </div>
           ) : null}
         </div>
+
+        {/* ── Sticky footer totals ───────────────────────────────── */}
+        {!popupLoading && !popupError && popupData && (
+          <div className="border-t border-slate-200 bg-slate-50 px-5 py-2.5 flex flex-wrap items-center justify-end gap-x-6 gap-y-1 text-xs">
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-slate-500">Foreign</span>
+              <span className="font-mono font-semibold text-slate-900">
+                {currency} {fmt(foreignAmt)}
+              </span>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-slate-500">FX</span>
+              <span className="font-mono font-semibold text-blue-700">
+                {fxRate != null ? fmt(Number(fxRate), 4) : '—'}
+              </span>
+            </div>
+            <div className="flex items-baseline gap-1.5 pl-4 border-l border-slate-300">
+              <span className="text-slate-600 font-medium">Local</span>
+              <span className="font-mono text-base font-bold text-emerald-600">
+                {localAmt != null ? `${localCcy} ${fmt(localAmt)}` : '—'}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
