@@ -35,7 +35,7 @@ interface Supplier {
   currency: string;
   outstanding: number;
   open_bills: number;
-  last_activity: string;
+  last_activity: string | null;
   supplier_category: string;
 }
 
@@ -120,8 +120,58 @@ const formatDate = (iso: string): string => {
   }
 };
 
-const formatAmount = (amount: number, decimals: number, showSeparator: boolean): string => {
-  return amount.toLocaleString(undefined, {
+const numericValue = (value?: number | null): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : 0;
+
+const normalizeSuppliers = (data: unknown): Supplier[] => {
+  if (!Array.isArray(data)) {
+    throw new Error('Supplier API returned an invalid response');
+  }
+
+  return data.map((item: unknown, index: number) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(`Supplier API returned an invalid record at index ${index}`);
+    }
+
+    const record = item as Record<string, unknown>;
+    const getValue = (...keys: string[]) =>
+      keys.map((key) => record[key]).find((value) => value !== undefined && value !== null);
+    const getText = (fallback: string, ...keys: string[]) => {
+      const value = getValue(...keys);
+      return typeof value === 'string' || typeof value === 'number' ? String(value) : fallback;
+    };
+    const getNumber = (...keys: string[]) => {
+      const value = getValue(...keys);
+      const parsed = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+    const id = getText('', 'id', 'supplier_id', 'supplier_key', 'supplierId', 'supplierKey');
+    if (!id) {
+      throw new Error(`Supplier API record at index ${index} is missing its identifier`);
+    }
+    const lastActivity = getValue('last_activity', 'updated_dt', 'updated_at');
+
+    return {
+      id,
+      name: getText('—', 'name', 'supplier_name', 'supplierName'),
+      contact: getText('', 'contact', 'supplier_address', 'supplierAddress'),
+      currency: getText('N/A', 'currency', 'currency_code', 'supplier_currency'),
+      outstanding: getNumber(
+        'outstanding',
+        'outstanding_amount',
+        'outstanding_balance',
+        'total_outstanding',
+        'totalOutstanding'
+      ),
+      open_bills: getNumber('open_bills', 'openBills', 'open_bill_count', 'bill_count'),
+      last_activity: typeof lastActivity === 'string' ? lastActivity : null,
+      supplier_category: getText('—', 'supplier_category', 'category', 'supplierCategory'),
+    };
+  });
+};
+
+const formatAmount = (amount: number | null | undefined, decimals: number, showSeparator: boolean): string => {
+  return numericValue(amount).toLocaleString(undefined, {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
     useGrouping: showSeparator,
@@ -196,8 +246,8 @@ export const Suppliers: React.FC = () => {
     try {
       setLoading(true);
       setError(null);
-      const response = await api.get<Supplier[]>('/ap/suppliers');
-      setSuppliers(response.data);
+      const response = await api.get<unknown>('/ap/suppliers');
+      setSuppliers(normalizeSuppliers(response.data));
       if (notify) {
         message.success('Suppliers refreshed');
       }
@@ -230,31 +280,31 @@ export const Suppliers: React.FC = () => {
     if (q) {
       list = list.filter(
         (s) =>
-          s.name.toLowerCase().includes(q) || s.contact.toLowerCase().includes(q)
+          (s.name ?? '').toLowerCase().includes(q) || (s.contact ?? '').toLowerCase().includes(q)
       );
     }
 
     if (categoryFilter === 'domestic') {
-      list = list.filter((s) => s.supplier_category.toLowerCase() === 'domestic');
+      list = list.filter((s) => (s.supplier_category ?? '').toLowerCase() === 'domestic');
     } else if (categoryFilter === 'international') {
-      list = list.filter((s) => s.supplier_category.toLowerCase() === 'international');
+      list = list.filter((s) => (s.supplier_category ?? '').toLowerCase() === 'international');
     }
 
-    if (outstandingFilter === 'positive') list = list.filter((s) => s.outstanding > 0);
-    else if (outstandingFilter === 'zero') list = list.filter((s) => s.outstanding === 0);
-    else if (outstandingFilter === 'high') list = list.filter((s) => s.outstanding > 10000);
+    if (outstandingFilter === 'positive') list = list.filter((s) => numericValue(s.outstanding) > 0);
+    else if (outstandingFilter === 'zero') list = list.filter((s) => numericValue(s.outstanding) === 0);
+    else if (outstandingFilter === 'high') list = list.filter((s) => numericValue(s.outstanding) > 10000);
 
-    if (openBillsFilter === 'none') list = list.filter((s) => s.open_bills === 0);
-    else if (openBillsFilter === 'any') list = list.filter((s) => s.open_bills > 0);
-    else if (openBillsFilter === 'multiple') list = list.filter((s) => s.open_bills > 1);
+    if (openBillsFilter === 'none') list = list.filter((s) => numericValue(s.open_bills) === 0);
+    else if (openBillsFilter === 'any') list = list.filter((s) => numericValue(s.open_bills) > 0);
+    else if (openBillsFilter === 'multiple') list = list.filter((s) => numericValue(s.open_bills) > 1);
 
     list.sort((a, b) => {
       if (sortOrder === 'latest') return new Date(b.last_activity).getTime() - new Date(a.last_activity).getTime();
       if (sortOrder === 'oldest') return new Date(a.last_activity).getTime() - new Date(b.last_activity).getTime();
-      if (sortOrder === 'outstanding_desc') return b.outstanding - a.outstanding;
-      if (sortOrder === 'outstanding_asc') return a.outstanding - b.outstanding;
-      if (sortOrder === 'bills_desc') return b.open_bills - a.open_bills;
-      if (sortOrder === 'name_asc') return a.name.localeCompare(b.name);
+      if (sortOrder === 'outstanding_desc') return numericValue(b.outstanding) - numericValue(a.outstanding);
+      if (sortOrder === 'outstanding_asc') return numericValue(a.outstanding) - numericValue(b.outstanding);
+      if (sortOrder === 'bills_desc') return numericValue(b.open_bills) - numericValue(a.open_bills);
+      if (sortOrder === 'name_asc') return (a.name ?? '').localeCompare(b.name ?? '');
       return 0;
     });
 
@@ -360,7 +410,7 @@ export const Suppliers: React.FC = () => {
         onResize: handleResize('supplier_category'),
       }),
       render: (category: string) => {
-        const isInternational = category.toLowerCase() === 'international';
+        const isInternational = (category ?? '').toLowerCase() === 'international';
         return (
           <Tag color={isInternational ? 'orange' : 'blue'} className="text-xs font-bold">
             {category}
@@ -381,7 +431,7 @@ export const Suppliers: React.FC = () => {
       render: (amt: number) => (
         <span
           className={`font-mono font-semibold text-xs ${
-            amt > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-400'
+            numericValue(amt) > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-400'
           }`}
         >
           {formatAmount(amt, decimals, showSeparator)}
@@ -411,9 +461,9 @@ export const Suppliers: React.FC = () => {
         onResize: handleResize('open_bills'),
       }),
       render: (n: number) =>
-        n > 0 ? (
-          <Tag color={n > 3 ? 'orange' : 'blue'} className="text-xs font-bold">
-            {n}
+        numericValue(n) > 0 ? (
+          <Tag color={numericValue(n) > 3 ? 'orange' : 'blue'} className="text-xs font-bold">
+            {numericValue(n)}
           </Tag>
         ) : (
           <span className="text-slate-400 text-xs">—</span>
@@ -622,14 +672,14 @@ export const Suppliers: React.FC = () => {
         <Text>
           International:{' '}
           <Text strong>
-            {processedSuppliers.filter((s) => s.supplier_category.toLowerCase() === 'international').length}
+            {processedSuppliers.filter((s) => (s.supplier_category ?? '').toLowerCase() === 'international').length}
           </Text>
         </Text>
         <Text>
           Total Outstanding:{' '}
           <Text strong>
             {formatAmount(
-              processedSuppliers.reduce((s, r) => s + r.outstanding, 0),
+              processedSuppliers.reduce((sum, supplier) => sum + numericValue(supplier.outstanding), 0),
               decimals,
               showSeparator
             )}
@@ -638,7 +688,7 @@ export const Suppliers: React.FC = () => {
         <Text>
           Open Bills:{' '}
           <Text strong type="warning">
-            {processedSuppliers.reduce((s, r) => s + r.open_bills, 0)}
+            {processedSuppliers.reduce((sum, supplier) => sum + numericValue(supplier.open_bills), 0)}
           </Text>
         </Text>
         <Text type="secondary" className="ml-auto text-xs">
