@@ -26,6 +26,7 @@ import { PurchaseRepository } from './repositories/purchase.repository';
 // Services
 import { ApService } from './services/ap.service';
 import { SupplierPaymentService } from './services/supplier-payment.service';
+import { ApFxRateService } from './services/ap-fx-rate.service';
 
 // Controller
 import { ApController } from './controllers/ap.controller';
@@ -61,6 +62,7 @@ import { BankSlipService } from './services/bank-slip.service';
   providers: [
     ApService,
     SupplierPaymentService,
+    ApFxRateService,
 
     // Repositories
     ApPaymentRepository,
@@ -75,6 +77,7 @@ import { BankSlipService } from './services/bank-slip.service';
     // Services
     ApService,
     SupplierPaymentService,
+    ApFxRateService,
 
     // Repositories shared with BankSlipModule
     ApPaymentRepository,

@@ -1,6 +1,5 @@
 // src/modules/accounting/ap/services/supplier-payment.service.ts
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
 import { CompletePaymentDto } from '../dto/complete-payment.dto';
@@ -16,15 +15,12 @@ import { CreateSupplierVoucherDto } from '../dto/create-supplier-voucher.dto';
 import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
 import { EventPostingService } from '../../posting/services/event-posting.service';
 import type { PostingContext } from '../../posting/interfaces/posting-context.interface';
-import { CompanyService } from '../../company/company.service';
+import { ApFxRateService } from './ap-fx-rate.service';
 
 @Injectable()
 export class SupplierPaymentService {
   constructor(
     private readonly dataSource: DataSource,
-
-    @InjectDataSource('inventory')
-    private readonly inventoryDataSource: DataSource,
 
     private readonly fiscalPeriodService: FiscalPeriodService,
     private readonly voucherNumberService: VoucherNumberService,
@@ -33,25 +29,22 @@ export class SupplierPaymentService {
     private readonly apInvoiceStateRepository: ApInvoiceStateRepository,
     private readonly apAuditRepository: ApAuditRepository,
     private readonly eventPostingService: EventPostingService,
-    private readonly companyService: CompanyService,
+    private readonly apFxRateService: ApFxRateService,
   ) {}
-
-  private get userDb(): string {
-    return (
-      process.env.USER_DB_NAME?.trim() ||
-      process.env.USER_SERVICE_DB_NAME?.trim() ||
-      'alchem_user_service'
-    );
-  }
 
   /**
    * Creates the AP payment voucher — used for BOTH domestic and
    * international invoices (createInternationalPayment simply delegates
-   * here). The invoice currency and the FX rate resolved/applied at
-   * creation time are persisted directly onto ap_payments
-   * (currency, payment_fx_rate, local_currency, local_amount) so the rate
-   * actually charged on this voucher is preserved even if ap_invoice_state
-   * is later revalued.
+   * here).
+   *
+   * FX rules (AP side):
+   *   payment rate  = dto.exchangeRate | dto.paymentRate | AP (BYR) rate on payment date
+   *   invoice rate  = AP (BYR) rate on invoice date (only when ap_invoice_state
+   *                   has no invoice_fx_rate yet) — so realized FX on
+   *                   revaluation = amount × (payment_rate − invoice_rate)
+   *                   is meaningful instead of always zero.
+   * The payment rate is locked onto ap_payments (currency, payment_fx_rate,
+   * local_currency, local_amount).
    */
   async createDomesticPayment(
     invoice: PaymentWaitingList,
@@ -128,14 +121,8 @@ export class SupplierPaymentService {
       const finalBankId = dto.bankId ?? bankConfig.bankId;
       const finalBankName = dto.bankName ?? bankConfig.bankName;
 
-      // ── Currency + FX (same rules as PurchaseSyncService.syncInvoice) ──
-      // This logic is identical for domestic and international invoices —
-      // the only thing that differs between them is which bank/ledger gets
-      // resolved upstream in ApService.createVoucher(). The rate resolved
-      // here is what gets locked onto this voucher permanently.
-      const localCurrency = await this.resolveLocalCurrency(
-        invoice.company_key ?? dto.companyKey,
-      );
+      // ── Currency + FX ──
+      const localCurrency = await this.apFxRateService.resolveLocalCurrency();
 
       const paymentCurrency = this.resolvePaymentCurrency(
         invoice,
@@ -143,16 +130,17 @@ export class SupplierPaymentService {
         localCurrency,
       );
 
-      // Prefer explicit rate from DTO; otherwise resolve from daily rates
+      // Prefer explicit rate from DTO; otherwise resolve AP (BYR) rate
+      // for the payment date.
       let paymentFxRate: number | null =
-        (dto as any).exchangeRate != null
-          ? Number((dto as any).exchangeRate)
-          : (dto as any).paymentRate != null
-            ? Number((dto as any).paymentRate)
+        dto.exchangeRate != null
+          ? Number(dto.exchangeRate)
+          : dto.paymentRate != null
+            ? Number(dto.paymentRate)
             : null;
 
       if (paymentFxRate == null) {
-        paymentFxRate = await this.resolveFxRate(
+        paymentFxRate = await this.apFxRateService.resolveApRateValue(
           paymentCurrency,
           paymentDate,
           localCurrency,
@@ -160,14 +148,14 @@ export class SupplierPaymentService {
       }
 
       if (paymentFxRate == null) {
-        const dateStr = paymentDate.toISOString().slice(0, 10);
+        const dateStr = this.apFxRateService.toDateString(paymentDate);
         throw new BadRequestException(
           `Exchange rate not found for ${paymentCurrency} on ${dateStr}. ` +
             `Please add the conversion rate in Daily FX Rates before creating the payment voucher.`,
         );
       }
 
-      if (Number(paymentFxRate) <= 0) {
+      if (!(Number(paymentFxRate) > 0)) {
         throw new BadRequestException(
           `Invalid exchange rate (${paymentFxRate}) for ${paymentCurrency}.`,
         );
@@ -181,11 +169,6 @@ export class SupplierPaymentService {
         Math.round(foreignTotal * paymentFxRate * 100) / 100;
 
       // === Create Payment Record ===
-      // Operational amounts stay in FOREIGN currency (matches waiting list /
-      // purchase invoice state). currency / payment_fx_rate / local_currency
-      // / local_amount are the FX snapshot locked in at voucher-creation
-      // time — requires the ap_payments migration adding these 4 columns
-      // (see 2026-08-29-add-fx-columns-to-ap-payments.sql).
       const payment = await this.apPaymentRepository.createPayment(
         {
           source_payment_waiting_id: invoice.payment_waiting_id,
@@ -240,6 +223,26 @@ export class SupplierPaymentService {
           queryRunner.manager,
         );
 
+      // Invoice-date rate: keep any rate already on the state; otherwise
+      // resolve the AP rate for the INVOICE date; last resort = payment rate.
+      let invoiceFxRate: number | null =
+        existing?.invoice_fx_rate != null && Number(existing.invoice_fx_rate) > 0
+          ? Number(existing.invoice_fx_rate)
+          : null;
+
+      if (invoiceFxRate == null) {
+        const invoiceDateForRate =
+          invoice.invoice_date ?? dto.invoiceDate ?? paymentDate;
+        invoiceFxRate = await this.apFxRateService.resolveApRateValue(
+          paymentCurrency,
+          invoiceDateForRate as any,
+          localCurrency,
+        );
+      }
+      if (invoiceFxRate == null) {
+        invoiceFxRate = paymentFxRate;
+      }
+
       if (existing) {
         await this.apInvoiceStateRepository.updateState(
           existing.id,
@@ -248,6 +251,8 @@ export class SupplierPaymentService {
             payment_date: paymentDate,
             outstanding_amount: foreignAmount,
             currency_code: paymentCurrency,
+            invoice_fx_rate: invoiceFxRate,
+            payment_fx_rate: paymentFxRate,
             updated_at: new Date(),
           },
           queryRunner.manager,
@@ -265,8 +270,10 @@ export class SupplierPaymentService {
             currency_code: paymentCurrency,
             total_amount: foreignAmount,
             outstanding_amount: foreignAmount,
-            exchange_rate: paymentFxRate,
-            invoice_fx_rate: paymentFxRate,
+            exchange_rate: invoiceFxRate,
+            invoice_fx_rate: invoiceFxRate,
+            payment_fx_rate: paymentFxRate,
+            payment_date: paymentDate,
             company_key:
               invoice.company_key ?? dto.companyKey ?? undefined,
             status: 'PAYMENT_CREATED',
@@ -277,7 +284,6 @@ export class SupplierPaymentService {
       }
 
       // === Audit Log ===
-      // fx snapshot as of voucher creation, then the query-runner manager.
       await this.apAuditRepository.logAction(
         payment.id,
         'PAYMENT_CREATED',
@@ -303,10 +309,10 @@ export class SupplierPaymentService {
         paymentStatus: payment.payment_status,
         bankId: payment.bank_id,
         bankName: payment.bank_name,
-        // FX — same shape as purchase invoice sync response
         currency: paymentCurrency,
         local_currency: localCurrency,
         exchange_rate: paymentFxRate,
+        invoice_fx_rate: invoiceFxRate,
         foreign_amount: foreignAmount,
         local_amount: localAmount,
         foreign_total: foreignTotal,
@@ -397,13 +403,8 @@ export class SupplierPaymentService {
       const completedAt = new Date();
       const oldStatus = payment.payment_status ?? 'READY_FOR_PAYMENT';
 
-      const localCurrency = await this.resolveLocalCurrency(
-        payment.company_key,
-      );
+      const localCurrency = await this.apFxRateService.resolveLocalCurrency();
 
-      // Prefer the FX snapshot stored directly on ap_payments (locked in at
-      // create time); fall back to ap_invoice_state for rows created before
-      // the currency/payment_fx_rate columns existed.
       const invoiceState = payment.source_payment_waiting_id
         ? await this.apInvoiceStateRepository.findBySourceInvoiceId(
             payment.source_payment_waiting_id,
@@ -419,28 +420,46 @@ export class SupplierPaymentService {
         .toString()
         .toUpperCase();
 
-      // Prefer rate locked at create; else resolve for completion date
-      let paymentFxRate: number | null =
-        (payment as any).payment_fx_rate != null
-          ? Number((payment as any).payment_fx_rate)
-          : invoiceState?.invoice_fx_rate != null
-            ? Number(invoiceState.invoice_fx_rate)
+      // Rate priority at completion:
+      //   1. explicit override on the complete call (dto.payment_rate / paymentRate)
+      //   2. rate locked on ap_payments at voucher create
+      //   3. ap_invoice_state.payment_fx_rate
+      //   4. AP (BYR) rate resolved for the completion date
+      // NOTE: ap_invoice_state.invoice_fx_rate is deliberately NOT used as a
+      // payment-rate fallback any more — it is the invoice-date rate and
+      // using it here would zero out realized FX.
+      const overrideRate =
+        dto.payment_rate != null
+          ? Number(dto.payment_rate)
+          : dto.paymentRate != null
+            ? Number(dto.paymentRate)
             : null;
 
+      let paymentFxRate: number | null =
+        overrideRate != null && overrideRate > 0
+          ? overrideRate
+          : (payment as any).payment_fx_rate != null &&
+              Number((payment as any).payment_fx_rate) > 0
+            ? Number((payment as any).payment_fx_rate)
+            : invoiceState?.payment_fx_rate != null &&
+                Number(invoiceState.payment_fx_rate) > 0
+              ? Number(invoiceState.payment_fx_rate)
+              : null;
+
       if (paymentFxRate == null) {
-        paymentFxRate = await this.resolveFxRate(
+        paymentFxRate = await this.apFxRateService.resolveApRateValue(
           paymentCurrency,
           completedAt,
           localCurrency,
         );
       }
 
-      // Strict (same as purchase): refuse if foreign and no rate
+      // Strict: refuse if foreign and no rate
       if (
         paymentCurrency !== localCurrency.toUpperCase() &&
         paymentFxRate == null
       ) {
-        const dateStr = completedAt.toISOString().slice(0, 10);
+        const dateStr = this.apFxRateService.toDateString(completedAt);
         throw new BadRequestException(
           `Exchange rate not found for ${paymentCurrency} on ${dateStr}. ` +
             `Please add the conversion rate in Daily FX Rates before completing payment.`,
@@ -449,9 +468,6 @@ export class SupplierPaymentService {
 
       const rateForPosting = paymentFxRate ?? 1;
 
-      // ── FX amounts, computed once here — used by the ap_payments update
-      // below, the audit log, and the GL posting further down. Must be
-      // declared before completePayment() since local_amount needs it. ──
       const foreignAmount =
         payment.amount_need_to_pay != null
           ? Number(payment.amount_need_to_pay)
@@ -475,9 +491,6 @@ export class SupplierPaymentService {
           confirmed_by: currentUser?.id ?? null,
           confirmed_at: completedAt,
           slip_path: proofFilePath ?? payment.slip_path ?? null,
-          // Persist the rate actually used for posting, in case it had to
-          // be re-resolved here (payment created before columns existed,
-          // or no rate was locked at creation for some other reason).
           payment_fx_rate: rateForPosting,
           currency: paymentCurrency,
           local_currency: localCurrency,
@@ -505,7 +518,6 @@ export class SupplierPaymentService {
         );
       }
 
-      // fx snapshot as of completion, then the query-runner manager.
       await this.apAuditRepository.logAction(
         paymentId,
         'PAYMENT_COMPLETED',
@@ -521,10 +533,6 @@ export class SupplierPaymentService {
         },
         queryRunner.manager,
       );
-
-      // ── FX conversion (journal/GL in local currency) ──
-      // foreignAmount / foreignTotal / amountForPosting / totalAmountForPosting
-      // already computed above.
 
       const referenceNoForPosting =
         payment.receipt_no?.trim() || `AP-${payment.id}`;
@@ -545,6 +553,8 @@ export class SupplierPaymentService {
       const narrationForPosting =
         payment.remark != null ? payment.remark : undefined;
 
+      const isForeign = paymentCurrency !== localCurrency.toUpperCase();
+
       const postingContext: PostingContext = {
         reference_id: payment.id,
         reference_no: referenceNoForPosting,
@@ -553,8 +563,8 @@ export class SupplierPaymentService {
         company_id: companyIdForPosting,
         amount: amountForPosting,
         total_amount: totalAmountForPosting,
-        foreign_currency: paymentCurrency !== localCurrency.toUpperCase() ? paymentCurrency : undefined,
-        foreign_amount: paymentCurrency !== localCurrency.toUpperCase() ? foreignAmount : undefined,
+        foreign_currency: isForeign ? paymentCurrency : undefined,
+        foreign_amount: isForeign ? foreignAmount : undefined,
         exchange_rate: rateForPosting === 1 ? undefined : rateForPosting,
         payment_mode: payment.payment_mode ?? 'BANK',
         bank_id: payment.bank_id ?? undefined,
@@ -596,24 +606,6 @@ export class SupplierPaymentService {
     }
   }
 
-  private async resolveLocalCurrency(
-    _companyKey?: number | string | null,
-  ): Promise<string> {
-    try {
-      const profile = await this.companyService.getCompanyProfile();
-      const code = profile?.default_currency;
-      if (code && String(code).trim()) {
-        return String(code).trim().toUpperCase();
-      }
-    } catch (e) {
-      console.warn(
-        '[SUPPLIER_PAYMENT] Could not load company default_currency',
-        e,
-      );
-    }
-    return 'BIF';
-  }
-
   private resolvePaymentCurrency(
     invoice: any,
     dto: CreateSupplierVoucherDto,
@@ -629,69 +621,5 @@ export class SupplierPaymentService {
     if (fromInvoice) return String(fromInvoice).trim().toUpperCase();
 
     return localCurrency.toUpperCase();
-  }
-
-  private async resolveFxRate(
-    currencyCode: string,
-    rateDate: Date,
-    localCurrency: string,
-  ): Promise<number | null> {
-    const code = (currencyCode || localCurrency).toUpperCase();
-    if (code === localCurrency.toUpperCase()) {
-      return 1;
-    }
-
-    const dateStr =
-      rateDate instanceof Date
-        ? rateDate.toISOString().slice(0, 10)
-        : String(rateDate).substring(0, 10);
-
-    // Exact date match
-    const exact = await this.inventoryDataSource.query(
-      `
-      SELECT
-        COALESCE(f.market_rate, f.forex_rate_avg) AS exchange_rate
-      FROM forex_rate_master f
-      INNER JOIN \`${this.userDb}\`.currency_master cm
-        ON cm.currency_key = f.currency_key
-      AND CAST(IFNULL(cm.delete_flag, 0) AS UNSIGNED) = 0
-      WHERE UPPER(TRIM(cm.currency_code)) = ?
-        AND DATE(f.forex_rate_date) = DATE(?)
-        AND IFNULL(f.is_delete, 0) = 0
-        AND IFNULL(f.active_status, 1) = 1
-      ORDER BY f.forex_rate_key DESC
-      LIMIT 1
-      `,
-      [code, dateStr],
-    );
-
-    if (exact?.length && Number(exact[0].exchange_rate) > 0) {
-      return Number(exact[0].exchange_rate);
-    }
-
-    // Nearest earlier rate (purchase-style fallback)
-    const fallback = await this.inventoryDataSource.query(
-      `
-      SELECT
-        COALESCE(f.market_rate, f.forex_rate_avg) AS exchange_rate
-      FROM forex_rate_master f
-      INNER JOIN \`${this.userDb}\`.currency_master cm
-        ON cm.currency_key = f.currency_key
-      AND CAST(IFNULL(cm.delete_flag, 0) AS UNSIGNED) = 0
-      WHERE UPPER(TRIM(cm.currency_code)) = ?
-        AND DATE(f.forex_rate_date) <= DATE(?)
-        AND IFNULL(f.is_delete, 0) = 0
-        AND IFNULL(f.active_status, 1) = 1
-      ORDER BY f.forex_rate_date DESC, f.forex_rate_key DESC
-      LIMIT 1
-      `,
-      [code, dateStr],
-    );
-
-    if (fallback?.length && Number(fallback[0].exchange_rate) > 0) {
-      return Number(fallback[0].exchange_rate);
-    }
-
-    return null;
   }
 }

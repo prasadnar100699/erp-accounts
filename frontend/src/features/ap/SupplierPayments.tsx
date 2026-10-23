@@ -71,8 +71,9 @@ const fmtDate = (iso: string): string =>
       })
     : '—';
 
+// Standard grouping (1,234,567.89)
 const fmtNum = (n: number | null | undefined, decimals = 2): string =>
-  (n ?? 0).toLocaleString('en-IN', {
+  (n ?? 0).toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
@@ -223,8 +224,17 @@ export const SupplierPayments: React.FC = () => {
     setPage(1);
   }, [search, statusFilter]);
 
+  // Foreign amounts in different currencies must not be added together:
+  // the foreign total is only shown when the filtered rows share one currency.
+  const foreignCurrencies = useMemo(
+    () => Array.from(new Set(filteredPayments.map((p) => p.currency))),
+    [filteredPayments],
+  );
+  const singleForeignCurrency =
+    foreignCurrencies.length === 1 ? foreignCurrencies[0] : null;
   const totalForeign = filteredPayments.reduce((s, p) => s + p.foreign_amount, 0);
   const totalLocal = filteredPayments.reduce((s, p) => s + (p.local_amount ?? 0), 0);
+  const footerLocalCurrency = filteredPayments[0]?.local_currency ?? 'BIF';
 
   // ─── CSV Export ───────────────────────────────────────────────────────────
 
@@ -333,6 +343,7 @@ export const SupplierPayments: React.FC = () => {
           other_charges: 0,
           foreign_amount: data.foreignAmount ?? data.amount,
           exchange_rate: data.exchangeRate,
+          invoice_fx_rate: data.invoiceFxRate,
           local_currency: data.localCurrency,
           local_amount: data.localAmount,
           currency: data.currency,
@@ -773,13 +784,17 @@ export const SupplierPayments: React.FC = () => {
           <Text style={{ fontSize: 12 }}>
             Foreign:{' '}
             <Text strong style={{ fontFamily: 'monospace', color: '#0f172a' }}>
-              {fmtNum(totalForeign)}
+              {singleForeignCurrency
+                ? `${singleForeignCurrency} ${fmtNum(totalForeign)}`
+                : foreignCurrencies.length > 1
+                  ? 'Mixed currencies'
+                  : '—'}
             </Text>
           </Text>
           <Text style={{ fontSize: 12 }}>
             Local:{' '}
             <Text strong style={{ fontFamily: 'monospace', color: '#059669' }}>
-              BIF {fmtNum(totalLocal)}
+              {footerLocalCurrency} {fmtNum(totalLocal)}
             </Text>
           </Text>
         </div>
@@ -847,6 +862,6 @@ export const SupplierPayments: React.FC = () => {
       />
     </div>
   );
-};
+}
 
 export default SupplierPayments;
