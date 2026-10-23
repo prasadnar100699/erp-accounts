@@ -134,17 +134,26 @@ export default function SupplierDetailPage() {
   const [addPaymentOpen, setAddPaymentOpen] = useState(false);
   const [addPaymentInvoice, setAddPaymentInvoice] = useState<CommercialInvoice | null>(null);
 
-  // ── Today's FX Rate (for the supplier's invoice currency) ──
+  // ── Latest saved FX rate (for the supplier's invoice currency) ──
   const [todayFxRate, setTodayFxRate] = useState<number | null>(null);
   const [fxRateLoading, setFxRateLoading] = useState(false);
   const [fxRateSource, setFxRateSource] = useState<string | null>(null);
+  const [fxRateDate, setFxRateDate] = useState<string | null>(null);
 
-  const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const todayStr = useMemo(() => {
+    const today = new Date();
+    return [
+      today.getFullYear(),
+      String(today.getMonth() + 1).padStart(2, "0"),
+      String(today.getDate()).padStart(2, "0"),
+    ].join("-");
+  }, []);
 
   const fetchTodayFxRate = async (currency: string) => {
     if (!currency || currency === "N/A") {
       setTodayFxRate(null);
       setFxRateSource(null);
+      setFxRateDate(null);
       return;
     }
 
@@ -153,12 +162,18 @@ export default function SupplierDetailPage() {
       const res = await api.get("/fx/suggested-rate", {
         params: { currency, rate_date: todayStr },
       });
-      const rate = Number(res.data?.suggested_rate ?? res.data?.rate);
+      const rate = Number(
+        res.data?.suggested_rate_byr ??
+          res.data?.suggested_rate ??
+          res.data?.rate,
+      );
       setTodayFxRate(rate > 0 ? rate : null);
       setFxRateSource(res.data?.source ?? null);
+      setFxRateDate(res.data?.rate_date ?? null);
     } catch {
       setTodayFxRate(null);
       setFxRateSource(null);
+      setFxRateDate(null);
     } finally {
       setFxRateLoading(false);
     }
@@ -323,7 +338,7 @@ export default function SupplierDetailPage() {
       ),
     },
     {
-      title: "TODAY'S FX RATE",
+      title: "LATEST FX RATE",
       key: "today_fx_rate",
       align: "center" as const,
       render: () => {
@@ -332,7 +347,7 @@ export default function SupplierDetailPage() {
         }
         if (todayFxRate == null) {
           return (
-            <Tag color="error" className="text-xs" title="No rate found for today. Add it in Daily FX Rates.">
+            <Tag color="error" className="text-xs" title="No saved FX rate was found. Add it in Daily FX Rates.">
               Not set
             </Tag>
           );
@@ -340,7 +355,12 @@ export default function SupplierDetailPage() {
         return (
           <span
             className="font-mono text-xs text-slate-700 dark:text-slate-300"
-            title={fxRateSource ? `Source: ${fxRateSource}` : undefined}
+            title={[
+              fxRateSource ? `Source: ${fxRateSource}` : null,
+              fxRateDate ? `Rate date: ${formatDate(fxRateDate)}` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           >
             {formatRate(todayFxRate)}
           </span>
@@ -538,8 +558,12 @@ export default function SupplierDetailPage() {
             </Text>
             {!fxRateLoading && (
               <Text className="text-xs">
-                Today's FX Rate ({supplier.currency.split(",")[0].trim()}):{" "}
-                <Text strong>{todayFxRate != null ? formatRate(todayFxRate) : "Not set"}</Text>
+                Latest FX Rate ({supplier.currency.split(",")[0].trim()}):{" "}
+                <Text strong>
+                  {todayFxRate != null
+                    ? `${formatRate(todayFxRate)}${fxRateDate ? ` (as of ${formatDate(fxRateDate)})` : ""}`
+                    : "Not set"}
+                </Text>
               </Text>
             )}
             <Text type="secondary" className="ml-auto text-xs">
@@ -669,10 +693,10 @@ export default function SupplierDetailPage() {
               </p>
             </div>
 
-            {/* Today's FX Rate */}
+            {/* Latest saved FX rate */}
             <div>
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">
-                Today's FX Rate
+                Latest FX Rate
               </p>
               {fxRateLoading ? (
                 <p className="text-xs text-slate-400">Loading…</p>
@@ -684,6 +708,11 @@ export default function SupplierDetailPage() {
                       ({fxRateSource})
                     </span>
                   ) : null}
+                  {fxRateDate && (
+                    <span className="ml-1 text-[10px] text-slate-400 font-sans font-normal">
+                      as of {formatDate(fxRateDate)}
+                    </span>
+                  )}
                 </p>
               ) : (
                 <Tag color="error" className="text-xs">Rate not set</Tag>

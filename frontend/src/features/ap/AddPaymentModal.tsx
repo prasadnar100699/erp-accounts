@@ -156,7 +156,10 @@ const AddPaymentModal: React.FC<Props> = ({
           params: { currency: invoiceCurrency, rate_date: rateDate },
         });
         const rate = Number(
-          res.data?.suggested_rate ?? res.data?.rate ?? res.data?.exchange_rate,
+          res.data?.suggested_rate_byr ??
+            res.data?.suggested_rate ??
+            res.data?.rate ??
+            res.data?.exchange_rate,
         );
         const local =
           (res.data?.local_currency || res.data?.base_currency || localCurrency)

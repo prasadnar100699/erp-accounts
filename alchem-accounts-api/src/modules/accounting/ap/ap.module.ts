@@ -29,6 +29,7 @@ import { SupplierPaymentService } from './services/supplier-payment.service';
 
 // Controller
 import { ApController } from './controllers/ap.controller';
+import { InvoiceDetailsController } from './controllers/invoice-details.controller';
 import { BankSlipService } from './services/bank-slip.service';
 
 @Module({
@@ -54,6 +55,7 @@ import { BankSlipService } from './services/bank-slip.service';
 
   controllers: [
     ApController,
+    InvoiceDetailsController,
   ],
 
   providers: [

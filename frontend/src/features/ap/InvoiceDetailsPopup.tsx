@@ -34,6 +34,17 @@ export default function InvoiceDetailsPopup({
   const [documentsLoading, setDocumentsLoading] = useState(false);
   const [documentsError, setDocumentsError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!showPopup) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowPopup(false);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showPopup, setShowPopup]);
+
   const formatDate = (dateString: string | null | undefined): string => {
     if (!dateString) return 'N/A';
     const date = new Date(dateString);
@@ -125,11 +136,26 @@ export default function InvoiceDetailsPopup({
         : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-40">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-40"
+      onClick={() => setShowPopup(false)}
+    >
       <div
         className="bg-white rounded-lg shadow-2xl w-full max-w-4xl max-h-[90vh] relative flex flex-col"
         style={{ boxSizing: 'border-box' }}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Invoice details"
+        onClick={(event) => event.stopPropagation()}
       >
+        <button
+          className="absolute top-3 right-4 z-30 text-gray-400 hover:text-gray-700 text-2xl font-bold"
+          onClick={() => setShowPopup(false)}
+          aria-label="Close invoice details"
+          title="Close"
+        >
+          ×
+        </button>
         {!popupLoading && !popupError && popupData && (
           <div className="sticky top-0 bg-white z-20 border-b border-slate-200 px-6 py-4 flex justify-between items-start">
             <div>
@@ -190,13 +216,6 @@ export default function InvoiceDetailsPopup({
               </div>
             </div>
 
-            <button
-              className="text-gray-400 hover:text-gray-700 text-2xl font-bold"
-              onClick={() => setShowPopup(false)}
-              aria-label="Close"
-            >
-              ×
-            </button>
           </div>
         )}
 

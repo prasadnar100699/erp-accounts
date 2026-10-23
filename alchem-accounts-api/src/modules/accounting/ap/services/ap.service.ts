@@ -614,6 +614,115 @@ export class ApService {
     };
   }
 
+  async getInvoiceDetails(paymentWaitingId: number): Promise<any> {
+    const waitingRows = await this.purchaseDataSource.manager.query(
+      `
+      SELECT
+        pw.*,
+        sm.supplier_name,
+        sm.supplier_code,
+        sm.supplier_address,
+        sm.tax_number,
+        sm.credit_days,
+        sm.supplier_currency
+      FROM payment_waiting_list pw
+      LEFT JOIN supplier_master sm ON sm.supplier_key = pw.supplier_key
+      WHERE pw.payment_waiting_id = ?
+        AND (pw.deleted = b'0' OR pw.deleted IS NULL)
+      LIMIT 1
+      `,
+      [paymentWaitingId],
+    );
+
+    const waiting = waitingRows[0];
+    if (!waiting) {
+      throw new NotFoundException(
+        `Invoice ${paymentWaitingId} not found`,
+      );
+    }
+
+    const bankConfiguration = waiting.bank_key
+      ? await this.bankConfigurationService.getBankConfiguration(
+          Number(waiting.bank_key),
+        )
+      : null;
+
+    const commercialInvoices = await this.purchaseDataSource.manager.query(
+      `
+      SELECT commercial_invoice_key, gross_amount, tax_amount, total_amount
+      FROM commercial_invoice
+      WHERE invoice_number = ? AND supplier_key = ?
+      LIMIT 1
+      `,
+      [waiting.invoice_number, waiting.supplier_key],
+    );
+    const commercialInvoice = commercialInvoices[0] ?? null;
+    const products = commercialInvoice
+      ? await this.purchaseDataSource.manager.query(
+          `
+          SELECT *
+          FROM commercial_invoice_details
+          WHERE commercial_invoice_key = ?
+          `,
+          [commercialInvoice.commercial_invoice_key],
+        )
+      : [];
+
+    const payableAmount = Number(
+      waiting.amount_need_to_pay ??
+        waiting.total_amount ??
+        commercialInvoice?.total_amount ??
+        0,
+    );
+    const currencies = await this.currenciesService.getCurrencies();
+    const currencyCode =
+      currencies.find(
+        (currency) =>
+          String(currency.currency_key) === String(waiting.supplier_currency),
+      )?.currency_code ?? 'N/A';
+
+    return {
+      invoice: {
+        id: waiting.payment_waiting_id,
+        invoice_number: waiting.invoice_number,
+        invoice_date: waiting.invoice_date,
+        supplier_key: waiting.supplier_key,
+        bank_key: waiting.bank_key,
+        bank_name: bankConfiguration?.bankName ?? null,
+        shipment_status: '',
+        linked_document: false,
+        payment_type: waiting.payment_type ?? null,
+        against_type: waiting.against_type,
+        license_number: waiting.license_number,
+        order_for: waiting.order_for,
+        payment_terms: waiting.payment_terms,
+        remark: waiting.remark,
+        payment_status: waiting.payment_status,
+      },
+      supplier: {
+        name: waiting.supplier_name,
+        code: waiting.supplier_code,
+        address: waiting.supplier_address,
+        tax_number: waiting.tax_number,
+        credit_days: waiting.credit_days,
+      },
+      amounts: {
+        gross_amount: Number(
+          commercialInvoice?.gross_amount ?? waiting.total_amount ?? payableAmount,
+        ),
+        credit_amount: Number(waiting.credit_amount ?? waiting.tax_amount ?? commercialInvoice?.tax_amount ?? 0),
+        partial_paid_amount: Number(waiting.partial_paid_amount ?? 0),
+        total_amount: payableAmount,
+        currency: currencyCode,
+        foreign_amount: payableAmount,
+        local_currency: await this.resolveLocalCurrency(),
+        exchange_rate: null,
+        local_amount: null,
+      },
+      products,
+    };
+  }
+
   async createVoucher(dto: any, currentUser: any) {
     this.logger.log('================ CREATE PAYMENT VOUCHER ================');
     this.logger.debug(dto);

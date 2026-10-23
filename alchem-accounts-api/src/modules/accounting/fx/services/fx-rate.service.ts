@@ -253,12 +253,20 @@ export class FxRateService {
     const localCurrency = getLocalCurrency();
     const normalizedCurrency = currency.toUpperCase().trim();
 
-    const saved = await this.fxDailyRateRepository.findByCurrencyAndDate(normalizedCurrency, rateDate);
+    const saved =
+      (await this.fxDailyRateRepository.findByCurrencyAndDate(
+        normalizedCurrency,
+        rateDate,
+      )) ??
+      (await this.fxDailyRateRepository.findLatestBeforeDate(
+        normalizedCurrency,
+        rateDate,
+      ));
     if (saved) {
       return {
         success: true,
         currency: normalizedCurrency,
-        rate_date: rateDate,
+        rate_date: saved.rate_date,
         source: 'DATABASE',
         suggested_rate: saved.exchange_rate != null ? Number(saved.exchange_rate) : null,
         suggested_rate_byr: saved.rate_byr != null ? Number(saved.rate_byr) : null,

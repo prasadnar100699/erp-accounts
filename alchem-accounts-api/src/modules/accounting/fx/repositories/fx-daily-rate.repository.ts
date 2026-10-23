@@ -154,6 +154,8 @@ export class FxDailyRateRepository {
     currencyCode: string,
     beforeDate: string,
   ): Promise<{
+    rate_date: string;
+    currency_code: string;
     exchange_rate: number | null;
     rate_byr: number | null;
     rate_slr: number | null;
@@ -164,6 +166,8 @@ export class FxDailyRateRepository {
     const rows = await this.inventoryDs.query(
       `
       SELECT
+        DATE(f.forex_rate_date) AS rate_date,
+        UPPER(TRIM(cm.currency_code)) AS currency_code,
         f.forex_rate_byr AS rate_byr,
         f.forex_rate_slr AS rate_slr,
         COALESCE(f.market_rate, f.forex_rate_avg, f.forex_rate_byr, f.forex_rate_slr) AS exchange_rate
