@@ -556,6 +556,8 @@ export class ApService {
       supplier_category: displayCategory as 'DOMESTIC' | 'INTERNATIONAL',
     };
 
+    // Only filter by status = APPROVED (and not soft-deleted).
+    // Do NOT filter on payment_status.
     const invoiceQuery = `
       SELECT pwl.*
       FROM payment_waiting_list pwl

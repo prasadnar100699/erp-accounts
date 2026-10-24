@@ -60,7 +60,7 @@ interface SupplierDetail {
   contact: string;
   currency: string;
   supplier_code: string;
-  supplier_category: 'INTERNATIONAL' | 'DOMESTIC';
+  supplier_category: "INTERNATIONAL" | "DOMESTIC";
   address: string;
   tax_number: string;
   credit_days: number;
@@ -97,15 +97,14 @@ const formatRate = (rate: number): string =>
     maximumFractionDigits: 6,
   });
 
-const getPaymentStatusTag = (status: string | undefined) => {
-  const s = status || "";
-  const label = s.replace(/_/g, " ") || "Pending";
-  if (s === "PAYMENT_SUCCESS") return <Tag color="success">{label}</Tag>;
-  if (s === "BANK_SLIP_GENERATED") return <Tag color="blue">{label}</Tag>;
-  if (s === "PAYMENT_CREATED") return <Tag color="purple">{label}</Tag>;
-  if (s === "READY_FOR_PAYMENT") return <Tag color="warning">{label}</Tag>;
-  if (s === "FETCHED") return <Tag color="geekblue">{label}</Tag>;
-  return <Tag color="default">{label || "Pending"}</Tag>;
+/** Display the approval `status` column (APPROVED / PENDING / REJECTED). */
+const getStatusTag = (status: string | undefined) => {
+  const s = (status || "").toUpperCase();
+  if (s === "APPROVED") return <Tag color="success">APPROVED</Tag>;
+  if (s === "PENDING" || s === "APPROVAL PENDING")
+    return <Tag color="warning">{s || "PENDING"}</Tag>;
+  if (s === "REJECTED") return <Tag color="error">REJECTED</Tag>;
+  return <Tag color="default">{s || "—"}</Tag>;
 };
 
 // ─── Component ──────────────────────────────────────────────────────────────────
@@ -197,8 +196,12 @@ export default function SupplierDetailPage() {
     }
   };
 
-  useEffect(() => { fetchData(); }, [id, currentFiscalPeriod]);
-  useEffect(() => { setPage(1); }, [searchQuery, statusFilter, sortOrder]);
+  useEffect(() => {
+    fetchData();
+  }, [id, currentFiscalPeriod]);
+  useEffect(() => {
+    setPage(1);
+  }, [searchQuery, statusFilter, sortOrder]);
 
   // Fetch today's FX rate whenever the supplier's currency becomes known/changes
   useEffect(() => {
@@ -217,12 +220,17 @@ export default function SupplierDetailPage() {
     const q = searchQuery.trim().toLowerCase();
     if (q) list = list.filter((inv) => inv.invoice_number.toLowerCase().includes(q));
 
+    // Filter by approval `status` (not payment_status)
     if (statusFilter !== "all")
-      list = list.filter((inv) => (inv.payment_status || "PENDING") === statusFilter);
+      list = list.filter(
+        (inv) => (inv.status || "").toUpperCase() === statusFilter.toUpperCase(),
+      );
 
     list.sort((a, b) => {
-      if (sortOrder === "latest") return new Date(b.invoice_date).getTime() - new Date(a.invoice_date).getTime();
-      if (sortOrder === "oldest") return new Date(a.invoice_date).getTime() - new Date(b.invoice_date).getTime();
+      if (sortOrder === "latest")
+        return new Date(b.invoice_date).getTime() - new Date(a.invoice_date).getTime();
+      if (sortOrder === "oldest")
+        return new Date(a.invoice_date).getTime() - new Date(b.invoice_date).getTime();
       if (sortOrder === "amount_desc") return b.total_amount - a.total_amount;
       if (sortOrder === "amount_asc") return a.total_amount - b.total_amount;
       return 0;
@@ -275,8 +283,8 @@ export default function SupplierDetailPage() {
   };
 
   const handleAddPaymentClick = (inv: CommercialInvoice) => {
-    if (!["FETCHED", "READY_FOR_PAYMENT"].includes(inv.payment_status || "")) {
-      alert("This invoice is not ready for payment.");
+    if ((inv.status || "").toUpperCase() !== "APPROVED") {
+      alert("This invoice is not approved for payment.");
       return;
     }
     setAddPaymentInvoice(inv);
@@ -285,13 +293,13 @@ export default function SupplierDetailPage() {
 
   const handleExportCSV = () => {
     if (!data) return;
-    const headers = ["Invoice #", "Date", "Bank", "Total Payable", "Payment Status"];
+    const headers = ["Invoice #", "Date", "Bank", "Total Payable", "Status"];
     const rows = processedInvoices.map((inv) => [
       inv.invoice_number,
       formatDate(inv.invoice_date),
       inv.bank_name || "—",
       inv.total_amount,
-      inv.payment_status?.replace(/_/g, " ") || "Pending",
+      inv.status || "—",
     ]);
     const csv = [headers, ...rows]
       .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
@@ -322,7 +330,9 @@ export default function SupplierDetailPage() {
       dataIndex: "invoice_date",
       key: "invoice_date",
       render: (v: string) => (
-        <span className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">{formatDate(v)}</span>
+        <span className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+          {formatDate(v)}
+        </span>
       ),
     },
     {
@@ -345,7 +355,11 @@ export default function SupplierDetailPage() {
         }
         if (todayFxRate == null) {
           return (
-            <Tag color="error" className="text-xs" title="No saved FX rate was found. Add it in Daily FX Rates.">
+            <Tag
+              color="error"
+              className="text-xs"
+              title="No saved FX rate was found. Add it in Daily FX Rates."
+            >
               Not set
             </Tag>
           );
@@ -371,7 +385,9 @@ export default function SupplierDetailPage() {
       key: "bank_name",
       ellipsis: true,
       render: (v: string) => (
-        <span className="text-xs text-slate-600 dark:text-slate-400" title={v}>{v || "—"}</span>
+        <span className="text-xs text-slate-600 dark:text-slate-400" title={v}>
+          {v || "—"}
+        </span>
       ),
     },
     {
@@ -387,10 +403,10 @@ export default function SupplierDetailPage() {
     },
     {
       title: "STATUS",
-      dataIndex: "payment_status",
-      key: "payment_status",
+      dataIndex: "status",
+      key: "status",
       align: "center" as const,
-      render: getPaymentStatusTag,
+      render: getStatusTag,
     },
     {
       title: "ACTIONS",
@@ -405,7 +421,7 @@ export default function SupplierDetailPage() {
           >
             <Eye className="w-3.5 h-3.5" />
           </button>
-          {(!inv.payment_status || ["FETCHED", "READY_FOR_PAYMENT"].includes(inv.payment_status)) && (
+          {(inv.status || "").toUpperCase() === "APPROVED" && (
             <button
               className="p-1.5 rounded-md hover:bg-green-50 dark:hover:bg-green-900/30 transition-colors text-green-600 dark:text-green-400"
               title="Create Payment Voucher"
@@ -427,8 +443,12 @@ export default function SupplierDetailPage() {
           <Skeleton.Input active style={{ width: 480 }} />
         </div>
         <div className="flex gap-6 p-6">
-          <div className="flex-1"><Skeleton active paragraph={{ rows: 10 }} /></div>
-          <div className="w-64"><Skeleton active paragraph={{ rows: 8 }} /></div>
+          <div className="flex-1">
+            <Skeleton active paragraph={{ rows: 10 }} />
+          </div>
+          <div className="w-64">
+            <Skeleton active paragraph={{ rows: 8 }} />
+          </div>
         </div>
       </div>
     );
@@ -437,8 +457,13 @@ export default function SupplierDetailPage() {
   if (error) {
     return (
       <div className="flex flex-col items-center justify-center h-96 gap-4">
-        <Text type="danger" className="text-base">{error}</Text>
-        <Link to="/payables/suppliers" className="px-4 py-2 bg-blue-600 text-white rounded-md text-sm hover:bg-blue-700 transition-colors">
+        <Text type="danger" className="text-base">
+          {error}
+        </Text>
+        <Link
+          to="/payables/suppliers"
+          className="px-4 py-2 bg-blue-600 text-white rounded-md text-sm hover:bg-blue-700 transition-colors"
+        >
           ← Back to Suppliers
         </Link>
       </div>
@@ -455,16 +480,27 @@ export default function SupplierDetailPage() {
   return (
     <div className="flex flex-col h-full bg-white dark:bg-slate-900 overflow-hidden">
       <div className="flex flex-1 overflow-hidden">
-
         {/* ── LEFT: Invoices table ── */}
         <div className="flex flex-col flex-1 overflow-hidden border-r border-slate-200 dark:border-slate-700">
-
           {/* Breadcrumb */}
           <div className="shrink-0 px-5 py-2.5 border-b bg-slate-50 dark:bg-slate-800/40">
             <Breadcrumb
               items={[
-                { href: "/payables/suppliers", title: <><HomeOutlined /> Suppliers</> },
-                { title: <span className="font-semibold text-slate-700 dark:text-slate-300">{supplier.name}</span> },
+                {
+                  href: "/payables/suppliers",
+                  title: (
+                    <>
+                      <HomeOutlined /> Suppliers
+                    </>
+                  ),
+                },
+                {
+                  title: (
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      {supplier.name}
+                    </span>
+                  ),
+                },
               ]}
             />
           </div>
@@ -490,11 +526,9 @@ export default function SupplierDetailPage() {
               size="small"
               options={[
                 { value: "all", label: "All Statuses" },
-                { value: "READY_FOR_PAYMENT", label: "Ready for Payment" },
-                { value: "FETCHED", label: "Fetched" },
-                { value: "BANK_SLIP_GENERATED", label: "Bank Slip Generated" },
-                { value: "PAYMENT_SUCCESS", label: "Payment Success" },
+                { value: "APPROVED", label: "Approved" },
                 { value: "PENDING", label: "Pending" },
+                { value: "REJECTED", label: "Rejected" },
               ]}
             />
 
@@ -515,13 +549,19 @@ export default function SupplierDetailPage() {
               {/* Decimals */}
               <div className="flex items-center gap-1.5">
                 <Settings2 className="w-3 h-3 text-slate-400" />
-                <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Dec</span>
+                <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">
+                  Dec
+                </span>
                 <select
                   value={decimals}
                   onChange={(e) => setDecimals(Number(e.target.value))}
                   className="px-1.5 py-0.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-xs text-slate-700 dark:text-slate-300 outline-none"
                 >
-                  {[0, 2, 3, 4].map((d) => <option key={d} value={d}>{d}</option>)}
+                  {[0, 2, 3, 4].map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -540,7 +580,12 @@ export default function SupplierDetailPage() {
                 </button>
               </div>
 
-              <Button size="small" icon={<Download className="w-3 h-3" />} onClick={handleExportCSV} className="flex items-center gap-1">
+              <Button
+                size="small"
+                icon={<Download className="w-3 h-3" />}
+                onClick={handleExportCSV}
+                className="flex items-center gap-1"
+              >
                 Export
               </Button>
             </div>
@@ -549,7 +594,8 @@ export default function SupplierDetailPage() {
           {/* Summary bar */}
           <div className="shrink-0 px-5 py-2 border-b bg-white dark:bg-slate-900 text-sm flex flex-wrap items-center gap-x-6">
             <Text>
-              Total Payable: <Text strong>{formatAmount(totalPayable, decimals, showSeparator)}</Text>
+              Total Payable:{" "}
+              <Text strong>{formatAmount(totalPayable, decimals, showSeparator)}</Text>
             </Text>
             <Text>
               Invoices: <Text strong>{processedInvoices.length}</Text>
@@ -583,7 +629,9 @@ export default function SupplierDetailPage() {
               sticky
               rowClassName={(record) =>
                 `hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors ${
-                  record.payment_status === "READY_FOR_PAYMENT" ? "bg-amber-50/30 dark:bg-amber-900/10" : ""
+                  (record.status || "").toUpperCase() === "APPROVED"
+                    ? "bg-green-50/20 dark:bg-green-900/10"
+                    : ""
                 }`
               }
               locale={{
@@ -592,7 +640,9 @@ export default function SupplierDetailPage() {
                     image={<InboxOutlined style={{ fontSize: 40, color: "#cbd5e1" }} />}
                     description={
                       <Text type="secondary">
-                        {searchQuery ? `No invoices found for "${searchQuery}"` : "No invoices found"}
+                        {searchQuery
+                          ? `No invoices found for "${searchQuery}"`
+                          : "No invoices found"}
                       </Text>
                     }
                   />
@@ -605,7 +655,10 @@ export default function SupplierDetailPage() {
           <div className="shrink-0 px-5 py-3 border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
             <div className="flex items-center justify-between">
               <Text type="secondary" className="text-xs">
-                Showing {Math.min((page - 1) * pageSize + 1, processedInvoices.length)}–{Math.min(page * pageSize, processedInvoices.length)} of {processedInvoices.length} invoices
+                Showing{" "}
+                {Math.min((page - 1) * pageSize + 1, processedInvoices.length)}–
+                {Math.min(page * pageSize, processedInvoices.length)} of{" "}
+                {processedInvoices.length} invoices
               </Text>
               <div className="flex items-center gap-2">
                 <Button
@@ -620,7 +673,11 @@ export default function SupplierDetailPage() {
                 </span>
                 <Button
                   size="small"
-                  onClick={() => setPage(Math.min(Math.ceil(processedInvoices.length / pageSize), page + 1))}
+                  onClick={() =>
+                    setPage(
+                      Math.min(Math.ceil(processedInvoices.length / pageSize), page + 1),
+                    )
+                  }
                   disabled={page >= Math.ceil(processedInvoices.length / pageSize)}
                 >
                   Next
@@ -647,9 +704,10 @@ export default function SupplierDetailPage() {
 
         {/* ── RIGHT: Supplier card ── */}
         <div className="w-80 shrink-0 flex flex-col overflow-y-auto bg-white dark:bg-slate-900">
-
           <div className="shrink-0 px-5 py-3 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-700">
-            <Text strong className="text-sm text-slate-800 dark:text-slate-200">Supplier Details</Text>
+            <Text strong className="text-sm text-slate-800 dark:text-slate-200">
+              Supplier Details
+            </Text>
           </div>
 
           <div className="flex-1 px-5 py-4 space-y-4">
@@ -657,13 +715,20 @@ export default function SupplierDetailPage() {
               { label: "Supplier Name", value: supplier.name, bold: true },
               { label: "Supplier Code", value: supplier.supplier_code },
               { label: "Category", value: supplier.supplier_category, bold: true },
-              // { label: "Contact", value: supplier.contact },
               { label: "Address", value: supplier.address || "N/A" },
               { label: "Tax Number", value: supplier.tax_number || "N/A" },
             ].map(({ label, value, bold }) => (
               <div key={label}>
-                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">{label}</p>
-                <p className={`text-xs break-words ${bold ? "font-semibold text-slate-900 dark:text-slate-100" : "text-slate-700 dark:text-slate-300"}`}>
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">
+                  {label}
+                </p>
+                <p
+                  className={`text-xs break-words ${
+                    bold
+                      ? "font-semibold text-slate-900 dark:text-slate-100"
+                      : "text-slate-700 dark:text-slate-300"
+                  }`}
+                >
                   {value}
                 </p>
               </div>
@@ -671,21 +736,31 @@ export default function SupplierDetailPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">Credit Days</p>
-                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">{supplier.credit_days}</p>
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">
+                  Credit Days
+                </p>
+                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  {supplier.credit_days}
+                </p>
               </div>
               <div>
-                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Currency</p>
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                  Currency
+                </p>
                 <div className="flex flex-wrap gap-1">
                   {currencyArray.map((c) => (
-                    <Tag key={c} color="blue" className="text-xs font-semibold">{c.trim()}</Tag>
+                    <Tag key={c} color="blue" className="text-xs font-semibold">
+                      {c.trim()}
+                    </Tag>
                   ))}
                 </div>
               </div>
             </div>
 
             <div>
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">Credit Limit</p>
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">
+                Credit Limit
+              </p>
               <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                 {formatAmount(supplier.credit_limit, 2, true)}
               </p>
@@ -713,27 +788,39 @@ export default function SupplierDetailPage() {
                   )}
                 </p>
               ) : (
-                <Tag color="error" className="text-xs">Rate not set</Tag>
+                <Tag color="error" className="text-xs">
+                  Rate not set
+                </Tag>
               )}
             </div>
 
             {/* Quick stats */}
             <div className="pt-3 border-t border-slate-100 dark:border-slate-700 space-y-2.5">
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Quick Stats</p>
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                Quick Stats
+              </p>
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-500 dark:text-slate-400">Total Invoices</span>
                 <Text strong>{data.invoices.length}</Text>
               </div>
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-500 dark:text-slate-400">Ready for Payment</span>
-                <Tag color="warning" className="text-xs">
-                  {data.invoices.filter((i) => i.payment_status === "READY_FOR_PAYMENT").length}
+                <span className="text-slate-500 dark:text-slate-400">Approved</span>
+                <Tag color="success" className="text-xs">
+                  {
+                    data.invoices.filter(
+                      (i) => (i.status || "").toUpperCase() === "APPROVED",
+                    ).length
+                  }
                 </Tag>
               </div>
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-500 dark:text-slate-400">All-time Payable</span>
                 <span className="font-mono font-semibold text-xs text-slate-900 dark:text-slate-100">
-                  {formatAmount(data.invoices.reduce((s, i) => s + i.total_amount, 0), 2, true)}
+                  {formatAmount(
+                    data.invoices.reduce((s, i) => s + i.total_amount, 0),
+                    2,
+                    true,
+                  )}
                 </span>
               </div>
             </div>
@@ -767,8 +854,7 @@ export default function SupplierDetailPage() {
             total_amount: addPaymentInvoice.total_amount,
 
             remaining_amount:
-              addPaymentInvoice.amount_need_to_pay ??
-              addPaymentInvoice.total_amount,
+              addPaymentInvoice.amount_need_to_pay ?? addPaymentInvoice.total_amount,
 
             bank_key: addPaymentInvoice.bank_key,
             bank_name: addPaymentInvoice.bank_name,
@@ -777,7 +863,7 @@ export default function SupplierDetailPage() {
             ledger_name: addPaymentInvoice.ledger_name,
             ledger_code: addPaymentInvoice.ledger_code,
 
-            currency: data.supplier.currency.split(',')[0].trim(),
+            currency: data.supplier.currency.split(",")[0].trim(),
 
             waiting_id:
               addPaymentInvoice.waiting_id ||
