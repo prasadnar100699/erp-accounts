@@ -9,6 +9,7 @@ import { DataSource, QueryRunner } from 'typeorm';
 import { ChartOfAccount } from '../../entities/coa.entity';
 import { EmployeeCoaMapping } from '../../entities/employee-coa-mapping.entity';
 import { PostingContext } from '../interfaces/posting-context.interface';
+import { CompanyService } from '../../company/company.service';
 
 @Injectable()
 export class EmployeeLedgerService {
@@ -17,6 +18,7 @@ export class EmployeeLedgerService {
   constructor(
     @InjectDataSource() private readonly defaultDataSource: DataSource,
     @InjectDataSource('hrms') private readonly hrmsDataSource: DataSource,
+    private readonly companyService: CompanyService,
   ) {}
 
   public async resolveEmployeeLedger(
@@ -78,8 +80,7 @@ export class EmployeeLedgerService {
     if (!account) {
       const currency =
         (context.currency as string) ||
-        parent.currency ||
-        'BIF';
+        (await this.companyService.getDefaultCurrency());
 
       const newAccount = coaRepo.create({
         code,

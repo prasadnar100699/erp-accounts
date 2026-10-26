@@ -8,6 +8,8 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, QueryRunner, Repository } from 'typeorm';
 
+import { CompanyService } from '../../company/company.service';
+
 import { ChartOfAccount } from '../../entities/coa.entity';
 import { JournalEntry } from '../../entities/journal-entry.entity';
 import { JournalLine } from '../../entities/journal-line.entity';
@@ -56,6 +58,7 @@ export class CoaPartyOpeningService {
     private readonly coaRepo: Repository<ChartOfAccount>,
     private readonly postingService: PostingService,
     private readonly voucherNumberService: VoucherNumberService,
+    private readonly companyService: CompanyService,
   ) {}
 
   /**
@@ -170,6 +173,9 @@ export class CoaPartyOpeningService {
 
     const narration = `${params.type} party opening balances — import session ${params.sessionId}`;
 
+    const journalCurrency =
+  params.currency || (await this.companyService.getDefaultCurrency());
+
     const journal = queryRunner.manager.create(JournalEntry, {
       date: params.voucherDate,
       description: narration,
@@ -182,7 +188,7 @@ export class CoaPartyOpeningService {
       is_posted: false,
       is_system_generated: true,
       company_id: params.companyId ?? null,
-      currency: params.currency || 'BIF',
+      currency: journalCurrency,
       exchange_rate: 1,
     } as any);
 

@@ -33,7 +33,7 @@ export class ApSyncRepository {
     const params: any[] = [];
     let sql = `
       SELECT company_key, default_currency
-      FROM company_master
+      FROM \`${this.userDb}\`.company_master
     `;
     if (companyKey != null) {
       sql += ` WHERE company_key = ?`;
@@ -41,7 +41,6 @@ export class ApSyncRepository {
     }
     sql += ` LIMIT 1`;
 
-    // Must use users connection — company_master lives in user DB
     const rows = await this.usersDs.query(sql, params);
     const row = rows?.[0];
 
@@ -76,7 +75,7 @@ export class ApSyncRepository {
     const currencyRows = await this.usersDs.query(
       `
       SELECT currency_code
-      FROM currency_master
+      FROM \`${this.userDb}\`.currency_master
       WHERE currency_key = ?
         AND CAST(IFNULL(delete_flag, 0) AS UNSIGNED) = 0
       LIMIT 1

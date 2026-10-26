@@ -21,8 +21,6 @@ import { CurrenciesRepository } from './repositories/currencies.repository';
     CurrenciesService,
     CurrenciesRepository,
   ],
-  exports: [
-    CurrenciesService,
-  ],
+  exports: [CurrenciesService],
 })
 export class CurrenciesModule {}

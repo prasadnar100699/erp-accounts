@@ -52,7 +52,7 @@ export function DmcDetailsDrawer({ open, dmc, onClose }: Props) {
           },
           { key: 'mode', label: 'Mode of Payment', children: dmc.modeOfPayment || dash },
           { key: 'cheque', label: 'Cheque No', children: dmc.chequeNumber || dash },
-          { key: 'chequeDate', label: 'Cheque Date', children: formatDate(dmc.chequeDate) },
+          { key: 'chequeDate', label: 'Payment Date', children: formatDate(dmc.chequeDate) },
           { key: 'voucher', label: 'Advance Voucher', children: dmc.voucherNumber || dash },
           {
             key: 'expenseBooking',

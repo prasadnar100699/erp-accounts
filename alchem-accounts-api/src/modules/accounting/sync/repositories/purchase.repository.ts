@@ -155,6 +155,7 @@ export class PurchaseRepository {
         ON po.purchase_order_key = spi.purchase_order_key
       LEFT JOIN \`${this.userDb}\`.currency_master cm
         ON cm.currency_key = po.currency_key
+        AND CAST(IFNULL(cm.delete_flag, 0) AS UNSIGNED) = 0
       WHERE IFNULL(ci.accounting_posted, 0) = 0
         AND ci.shipment_status = 'GRN-DONE'
       ORDER BY ci.invoice_date DESC
@@ -180,7 +181,7 @@ export class PurchaseRepository {
       currencyCode: row.currencyCode
         ? String(row.currencyCode).trim().toUpperCase()
         : null,
-      // Enriched later by PurchaseSyncService
+      // Enriched later by PurchaseSyncService from company profile
       localCurrency: null,
       invoiceFxRate: null,
       fxRateMissing: false,
@@ -190,7 +191,7 @@ export class PurchaseRepository {
   /**
    * Resolves invoice currency code via:
    * commercial_invoice → sup_prof_inv → purchase_order.currency_key → currency_master.
-   * Returns null when unresolved (caller decides local-currency fallback — no hardcoded BIF).
+   * Returns null when unresolved (caller falls back to company local currency — no hardcoded BIF).
    */
   public async getInvoiceCurrency(invoiceId: number): Promise<string | null> {
     const keyRow = await this.dataSource.query(
@@ -218,7 +219,7 @@ export class PurchaseRepository {
     const currencyRow = await this.usersDataSource.query(
       `
       SELECT currency_code AS currencyCode
-      FROM currency_master
+      FROM \`${this.userDb}\`.currency_master
       WHERE currency_key = ?
         AND CAST(IFNULL(delete_flag, 0) AS UNSIGNED) = 0
       LIMIT 1

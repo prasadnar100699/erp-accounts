@@ -1,3 +1,4 @@
+// src/modules/accounting/company/company.service.ts
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -5,6 +6,9 @@ import { ConfigService } from '@nestjs/config';
 
 @Injectable()
 export class CompanyService {
+  private currencyCache: { value: string; expiresAt: number } | null = null;
+  private static readonly CURRENCY_TTL_MS = 5 * 60 * 1000;
+
   constructor(
     @InjectDataSource('users') private readonly userDb: DataSource,
     private readonly configService: ConfigService,
@@ -75,5 +79,79 @@ export class CompanyService {
       [userKey],
     );
     return rows?.[0]?.company_key != null ? String(rows[0].company_key) : null;
+  }
+
+  /**
+   * Returns the company default currency CODE (e.g. "INR", "USD").
+   * company_master.default_currency stores currency_key — we resolve it
+   * against currency_master.currency_code.
+   */
+  async getDefaultCurrency(companyKey?: number | string): Promise<string> {
+    const useCache =
+      companyKey === undefined || companyKey === null || companyKey === '';
+
+    if (useCache && this.currencyCache && this.currencyCache.expiresAt > Date.now()) {
+      return this.currencyCache.value;
+    }
+
+    const profile = await this.getCompanyProfile(companyKey);
+    const raw = profile?.default_currency;
+
+    if (raw === null || raw === undefined || raw === '') {
+      throw new NotFoundException(
+        'Company default_currency is not configured in company_master.',
+      );
+    }
+
+    const currencyCode = await this.resolveCurrencyCode(raw);
+
+    if (!currencyCode) {
+      throw new NotFoundException(
+        `Company default_currency key "${raw}" could not be resolved to a currency code.`,
+      );
+    }
+
+    if (useCache) {
+      this.currencyCache = {
+        value: currencyCode,
+        expiresAt: Date.now() + CompanyService.CURRENCY_TTL_MS,
+      };
+    }
+
+    return currencyCode;
+  }
+
+  /**
+   * Resolve currency_key (or already-a-code) → uppercase currency_code.
+   * Looks up alchem_user_service.currency_master (or whatever USER_DB_NAME is).
+   */
+  private async resolveCurrencyCode(raw: unknown): Promise<string | null> {
+    const value = String(raw ?? '').trim();
+    if (!value) return null;
+
+    // Already a code (letters only)?
+    if (/^[A-Za-z]{3,}$/.test(value)) {
+      return value.toUpperCase();
+    }
+
+    // Numeric key → lookup
+    const key = Number(value);
+    if (!Number.isFinite(key) || key <= 0) return null;
+
+    const userDbName = this.configService.get<string>('USER_DB_NAME');
+    const rows = await this.userDb.query(
+      `
+      SELECT currency_code
+      FROM ${userDbName}.currency_master
+      WHERE currency_key = ?
+        AND (delete_flag = 0 OR delete_flag IS NULL)
+        AND (active_status = 1 OR active_status IS NULL)
+      LIMIT 1
+      `,
+      [key],
+    );
+
+    const code = rows?.[0]?.currency_code;
+    return code ? String(code).trim().toUpperCase() : null;
   }
 }

@@ -1,3 +1,4 @@
+// src/modules/accounting/sync/services/sales-sync.service.ts
 import {
   Injectable,
   Logger,
@@ -5,13 +6,13 @@ import {
   BadRequestException,
   ConflictException,
 } from '@nestjs/common';
-import { DataSource, QueryRunner } from 'typeorm';
+import { DataSource, QueryRunner, ObjectLiteral } from 'typeorm';
 import { SalesRepository } from '../repositories/sales.repository';
+import { ApSyncRepository } from '../repositories/ap-sync.repository';
 import { CustomerLedgerService } from '../../posting/services/customer-ledger.service';
 import { EventPostingService } from '../../posting/services/event-posting.service';
 import { SalesHead as SalesInvoice } from '../../integration/entities/sales-head.entity';
 import { PostingContext } from '../../posting/interfaces/posting-context.interface';
-import { ObjectLiteral } from 'typeorm';
 
 export interface SyncResult {
   invoiceId: number;
@@ -36,6 +37,7 @@ export class SalesSyncService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly salesRepository: SalesRepository,
+    private readonly apSyncRepository: ApSyncRepository,
     private readonly customerLedgerService: CustomerLedgerService,
     private readonly eventPostingService: EventPostingService,
   ) {}
@@ -43,7 +45,37 @@ export class SalesSyncService {
   // ==================== LISTING ====================
 
   public async getPendingInvoices(params: any = {}) {
-    return this.salesRepository.getPendingInvoices(params);
+    const result = await this.salesRepository.getPendingInvoices(params);
+
+    // Fill currency from company profile (repo leaves it null — no hardcoded BIF)
+    const byCompany = new Map<number | undefined, string>();
+
+    const data = await Promise.all(
+      (result.data || []).map(async (row: any) => {
+        const companyKey =
+          row.company_key != null && row.company_key !== ''
+            ? Number(row.company_key)
+            : undefined;
+
+        let currency = row.currency;
+        if (!currency) {
+          if (!byCompany.has(companyKey)) {
+            try {
+              const code =
+                await this.apSyncRepository.getCompanyLocalCurrency(companyKey);
+              byCompany.set(companyKey, code);
+            } catch {
+              byCompany.set(companyKey, null as any);
+            }
+          }
+          currency = byCompany.get(companyKey) ?? null;
+        }
+
+        return { ...row, currency };
+      }),
+    );
+
+    return { ...result, data };
   }
 
   public async getPendingCount(): Promise<number> {
@@ -53,7 +85,9 @@ export class SalesSyncService {
   // ==================== SYNC METHODS ====================
 
   public async syncInvoice(invoiceId: number): Promise<SyncResult> {
-    this.logger.log(`Initiating accounting module ledger synchronization for Invoice ID: ${invoiceId}`);
+    this.logger.log(
+      `Initiating accounting module ledger synchronization for Invoice ID: ${invoiceId}`,
+    );
 
     const queryRunner: QueryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -62,7 +96,8 @@ export class SalesSyncService {
     try {
       const invoice = await this.salesRepository.getInvoice(invoiceId);
       const lines = await this.salesRepository.getInvoiceLines(invoiceId);
-      const discountAmount = await this.salesRepository.getInvoiceDiscount(invoiceId);
+      const discountAmount =
+        await this.salesRepository.getInvoiceDiscount(invoiceId);
 
       this.validateInvoice(invoice, lines);
 
@@ -81,11 +116,26 @@ export class SalesSyncService {
         );
       }
 
-      const postingContext = this.buildPostingContext(invoice, lines, discountAmount);
+      const companyId = Number(invoice.companyKey) || undefined;
+      const localCurrency =
+        await this.apSyncRepository.getCompanyLocalCurrency(companyId);
+
+      const postingContext = this.buildPostingContext(
+        invoice,
+        lines,
+        discountAmount,
+        localCurrency,
+      );
 
       const operationalPostingResult = isCashInvoice
-        ? await this.eventPostingService.postCashSalesInvoice(postingContext, queryRunner)
-        : await this.eventPostingService.postSalesInvoice(postingContext, queryRunner);
+        ? await this.eventPostingService.postCashSalesInvoice(
+            postingContext,
+            queryRunner,
+          )
+        : await this.eventPostingService.postSalesInvoice(
+            postingContext,
+            queryRunner,
+          );
 
       if (!operationalPostingResult?.journalEntryId) {
         throw new Error(
@@ -93,11 +143,16 @@ export class SalesSyncService {
         );
       }
 
-      await this.salesRepository.markPosted(invoiceId, operationalPostingResult.journalEntryId);
+      await this.salesRepository.markPosted(
+        invoiceId,
+        operationalPostingResult.journalEntryId,
+      );
 
       await queryRunner.commitTransaction();
 
-      this.logger.log(`Successfully synchronized Invoice ID: ${invoiceId} to Ledger Account.`);
+      this.logger.log(
+        `Successfully synchronized Invoice ID: ${invoiceId} to Ledger Account.`,
+      );
       return {
         invoiceId,
         invoiceNo: invoice.salesInvNo,
@@ -107,7 +162,8 @@ export class SalesSyncService {
     } catch (error: any) {
       await queryRunner.rollbackTransaction();
 
-      const exceptionMessage = error.message || 'Unknown integration mapping pipeline error context';
+      const exceptionMessage =
+        error.message || 'Unknown integration mapping pipeline error context';
       this.logger.error(
         `Failed to complete structural accounting synchronization for Invoice ID: ${invoiceId}. Error: ${exceptionMessage}`,
       );
@@ -126,7 +182,9 @@ export class SalesSyncService {
   }
 
   public async syncPendingInvoices(): Promise<BulkSyncSummary> {
-    this.logger.log('Starting execution sweep sequence tracking pending sales entries...');
+    this.logger.log(
+      'Starting execution sweep sequence tracking pending sales entries...',
+    );
 
     const pendingInvoices = await this.salesRepository.getAllPendingInvoices();
 
@@ -151,11 +209,16 @@ export class SalesSyncService {
   }
 
   public async syncInvoiceByNumber(invoiceNumber: string): Promise<SyncResult> {
-    this.logger.log(`Resolving invoice synchronization query tracking code sequence: ${invoiceNumber}`);
-    const invoice = await this.salesRepository.getInvoiceByNumber(invoiceNumber);
+    this.logger.log(
+      `Resolving invoice synchronization query tracking code sequence: ${invoiceNumber}`,
+    );
+    const invoice =
+      await this.salesRepository.getInvoiceByNumber(invoiceNumber);
 
     if (!invoice) {
-      throw new NotFoundException(`Sales Lookup Boundary Violation: Reference code [${invoiceNumber}] could not be found.`);
+      throw new NotFoundException(
+        `Sales Lookup Boundary Violation: Reference code [${invoiceNumber}] could not be found.`,
+      );
     }
 
     return this.syncInvoice(invoice.salesInvId);
@@ -168,7 +231,8 @@ export class SalesSyncService {
     const totalAmount = Number(invoice.total_amount);
     const netAmount = Number(invoice.net_amount);
     const taxAmount = Number(invoice.tax_amount);
-    const discountAmount = await this.salesRepository.getInvoiceDiscount(invoiceId);
+    const discountAmount =
+      await this.salesRepository.getInvoiceDiscount(invoiceId);
 
     const isCashInvoice = String(invoice.invoice_type || '')
       .toUpperCase()
@@ -178,14 +242,24 @@ export class SalesSyncService {
     const revenueAmount = totalAmount + discountAmount;
     const customerLedgerAmount = totalAmount + taxAmount;
 
-    // COGS – use lines (or 0 if lines are empty / cost missing)
     const lines = await this.salesRepository.getInvoiceLines(invoiceId);
     const cogsAmount = totalAmount > 0 ? totalAmount : 0;
+
+    const companyId = Number(invoice.company_key) || undefined;
+    let localCurrency: string | null = null;
+    try {
+      localCurrency =
+        await this.apSyncRepository.getCompanyLocalCurrency(companyId);
+    } catch {
+      localCurrency = null;
+    }
 
     const accountingPreview: any[] = [
       {
         entry_type: 'DEBIT',
-        account: isCashInvoice ? 'Cash In Hand' : 'Customer / Accounts Receivable',
+        account: isCashInvoice
+          ? 'Cash In Hand'
+          : 'Customer / Accounts Receivable',
         amount: customerLedgerAmount,
         description: isCashInvoice
           ? `Cash received from ${invoice.customer_name} (incl. tax)`
@@ -217,7 +291,6 @@ export class SalesSyncService {
       },
     );
 
-    // COGS pair (only when > 0)
     if (cogsAmount > 0) {
       accountingPreview.push(
         {
@@ -248,6 +321,8 @@ export class SalesSyncService {
         customer_name: invoice.customer_name,
         client_id: invoice.client_id,
         company_key: invoice.company_key,
+        currency_code: localCurrency,
+        local_currency: localCurrency,
         total_amount: totalAmount,
         net_amount: netAmount,
         tax_amount: taxAmount,
@@ -272,9 +347,12 @@ export class SalesSyncService {
   private buildPostingContext(
     invoice: SalesInvoice,
     lines: ObjectLiteral[],
-    discountAmount: number
+    discountAmount: number,
+    localCurrency: string,
   ): PostingContext {
-    this.logger.debug(`Structuring analytical accounting map layout context for Invoice ID: ${invoice.salesInvId}`);
+    this.logger.debug(
+      `Structuring analytical accounting map layout context for Invoice ID: ${invoice.salesInvId}`,
+    );
 
     const totalAmount = Number(invoice.finalTotal ?? 0);
     const netAmount = Number(invoice.finalAmount ?? 0);
@@ -295,18 +373,24 @@ export class SalesSyncService {
       invoice_number: invoice.salesInvNo,
       invoice_type: (invoice as any).invType,
 
-      invoice_date: invoice.invoiceDate ? new Date(invoice.invoiceDate) : new Date(),
-      due_date: (invoice as any).due_date || (invoice as any).dueDate
-        ? new Date((invoice as any).due_date || (invoice as any).dueDate)
+      invoice_date: invoice.invoiceDate
+        ? new Date(invoice.invoiceDate)
         : new Date(),
+      due_date:
+        (invoice as any).due_date || (invoice as any).dueDate
+          ? new Date((invoice as any).due_date || (invoice as any).dueDate)
+          : new Date(),
       client_id: Number(invoice.clientId),
-      company_key: invoice.companyKey != null ? String(invoice.companyKey) : undefined,
+      company_key:
+        invoice.companyKey != null ? String(invoice.companyKey) : undefined,
 
       grand_total: customerLedgerAmount,
       invoice_amount: customerLedgerAmount,
 
       company_id: Number(invoice.companyKey || 0),
-      branch_id: invoice.warehouseId ? Number(invoice.warehouseId) : undefined,
+      branch_id: invoice.warehouseId
+        ? Number(invoice.warehouseId)
+        : undefined,
       customer_id: Number(invoice.clientId),
 
       amount: customerLedgerAmount,
@@ -321,28 +405,32 @@ export class SalesSyncService {
       debit_account_id: undefined,
 
       fiscal_period_id: undefined,
-      currency: 'BIF',
-      exchange_rate: 1.0000,
+      currency: localCurrency,
+      exchange_rate: 1.0,
 
       description: `Sales Invoice - ${invoice.salesInvNo}`,
       narration: `Sales Invoice - ${invoice.salesInvNo}`,
 
-      invoice_lines: lines.length > 0
-        ? lines.map((line) => ({
-            line_id: line.id || line.sales_inv_detail_id,
-            item_id: line.item_id || line.product_id,
-            quantity: Number(line.qty || line.quantity || 0),
-            unit_price: Number(line.rate || line.unit_price || 0),
-            gross_amount: Number(line.amount || line.gross_amount || 0),
-            tax_amount: Number(line.tax_amount || 0),
-            net_amount: Number(line.net_amount || line.final_amount || 0),
-            department_id: line.department_id || invoice.departmentId,
-          }))
-        : [],
+      invoice_lines:
+        lines.length > 0
+          ? lines.map((line) => ({
+              line_id: line.id || line.sales_inv_detail_id,
+              item_id: line.item_id || line.product_id,
+              quantity: Number(line.qty || line.quantity || 0),
+              unit_price: Number(line.rate || line.unit_price || 0),
+              gross_amount: Number(line.amount || line.gross_amount || 0),
+              tax_amount: Number(line.tax_amount || 0),
+              net_amount: Number(line.net_amount || line.final_amount || 0),
+              department_id: line.department_id || invoice.departmentId,
+            }))
+          : [],
     } as PostingContext;
   }
 
-  private validateInvoice(invoice: SalesInvoice, lines: ObjectLiteral[]): void {
+  private validateInvoice(
+    invoice: SalesInvoice,
+    lines: ObjectLiteral[],
+  ): void {
     if (invoice.accountingPosted === 1) {
       throw new ConflictException(
         `Data State Guard Conflict: Invoice context matching ID ${invoice.salesInvId} is already marked synced.`,
@@ -362,7 +450,7 @@ export class SalesSyncService {
 
     return lines.reduce((sum, line) => {
       const qty = Number(line.qty ?? line.quantity ?? 0);
-      const cost = Number(line.cost_price ?? 0); // only real cost
+      const cost = Number(line.cost_price ?? 0);
       return sum + qty * cost;
     }, 0);
   }

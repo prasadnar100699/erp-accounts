@@ -24,6 +24,7 @@ import { JournalLine } from '../entities/journal-line.entity';
 import { VoucherModule } from '../voucher/voucher.module';
 import { CurrenciesModule } from '../currency/currency.module';
 import { CoaModule } from '../coa/coa.module';
+import { CompanyModule } from '../company/company.module'; // ← adjust path if needed
 
 import { CoaImportBatch } from '../entities/coa-import-batch.entity';
 
@@ -56,6 +57,7 @@ import { CoaPartyImportSessionService } from './services/coa-party-import-sessio
     VoucherModule,
     CurrenciesModule,
     CoaModule, // exports CoaRepository, needed by CoaImportService
+    CompanyModule, // exports CompanyService, needed by CoaImportService
   ],
   controllers: [CoaImportController, CoaPartyImportController],
   providers: [

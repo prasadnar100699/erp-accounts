@@ -1,5 +1,5 @@
 // src/modules/accounting/coa-import/services/coa-party-template.service.ts
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import * as XLSX from 'xlsx';
@@ -7,7 +7,7 @@ import * as XLSX from 'xlsx';
 import { ChartOfAccount } from '../../entities/coa.entity';
 import { SupplierMaster } from '../../integration/entities/supplier-master.entity';
 import { ClientMaster } from '../../integration/entities/client-master.entity';
-import { CurrenciesService } from '../../currency/services/currencies.service';
+import { CompanyService } from '../../company/company.service';
 import {
   PARTY_CONFIG,
   PARTY_TEMPLATE_HEADERS,
@@ -22,13 +22,31 @@ interface PartyRow {
 
 @Injectable()
 export class CoaPartyTemplateService {
+  private readonly logger = new Logger(CoaPartyTemplateService.name);
+
   constructor(
     @InjectRepository(ChartOfAccount)
     private readonly coaRepo: Repository<ChartOfAccount>,
     @InjectDataSource('inventory') private readonly inventoryDs: DataSource,
     @InjectDataSource('sales') private readonly salesDs: DataSource,
-    private readonly currenciesService: CurrenciesService,
+    private readonly companyService: CompanyService,
   ) {}
+
+  /**
+   * Safe company currency for templates.
+   * Never throws — falls back to empty string so the sheet still downloads.
+   */
+  private async resolveCompanyCurrency(): Promise<string> {
+    try {
+      const currency = await this.companyService.getDefaultCurrency();
+      return (currency || '').trim().toUpperCase();
+    } catch (err) {
+      this.logger.warn(
+        `Company default_currency not available for template: ${(err as Error).message}`,
+      );
+      return ''; // user can fill Currency column manually
+    }
+  }
 
   /**
    * Template columns:
@@ -37,14 +55,19 @@ export class CoaPartyTemplateService {
    *
    * Parent group is chosen in the UI (not in the sheet).
    * Account Code is left blank for the user to fill.
+   * Currency is pre-filled from company profile default_currency when available.
    */
   async generate(
     type: PartyType,
     opts: { onlyMissing?: boolean } = {},
   ): Promise<Buffer> {
     const cfg = PARTY_CONFIG[type];
+    const companyCurrency = await this.resolveCompanyCurrency();
+
     let parties =
-      type === 'SUPPLIER' ? await this.loadSuppliers() : await this.loadClients();
+      type === 'SUPPLIER'
+        ? await this.loadSuppliers(companyCurrency)
+        : await this.loadClients(companyCurrency);
 
     const parent = await this.resolveParent(type);
     const parentCode = parent?.code ?? cfg.parentFallbackCode;
@@ -60,7 +83,7 @@ export class CoaPartyTemplateService {
       rows.push([
         '', // Account Code – user fills
         `${cfg.namePrefix}${p.name}`,
-        p.currency,
+        p.currency, // company default currency (or blank if not configured)
         '', // Opening Debit
         '', // Opening Credit
         cfg.description,
@@ -83,25 +106,28 @@ export class CoaPartyTemplateService {
         '3. You may edit Account Name, Currency, Description, Is Active, or delete rows you do not want.',
       ],
       [
-        '4. Opening Debit / Opening Credit are optional. Numbers only (blank or 0 if none). Prefer one side only.',
+        '4. Currency is pre-filled from the company profile default currency when available. Change per row if needed.',
       ],
       [
-        '5. For suppliers (creditors), Opening Credit is the usual balance (amount owed). For clients, Opening Debit is usual.',
+        '5. Opening Debit / Opening Credit are optional. Numbers only (blank or 0 if none). Prefer one side only.',
       ],
       [
-        `6. Parent group is selected in the UI after upload (default suggestion: "${cfg.parentName}" / ${parentCode}). Do not put parent in this sheet.`,
+        '6. For suppliers (creditors), Opening Credit is the usual balance (amount owed). For clients, Opening Debit is usual.',
       ],
       [
-        '7. After upload: select parent → Preview (editable) → optional re-download → Post.',
+        `7. Parent group is selected in the UI after upload (default suggestion: "${cfg.parentName}" / ${parentCode}). Do not put parent in this sheet.`,
       ],
       [
-        '8. All non-zero openings are posted as ONE Opening journal voucher offset to Opening Balance Equity.',
+        '8. After upload: select parent → Preview (editable) → optional re-download → Post.',
       ],
       [
-        '9. This does not create purchase/sales invoices or change AP/AR operational outstanding.',
+        '9. All non-zero openings are posted as ONE Opening journal voucher offset to Opening Balance Equity.',
       ],
       [
-        '10. Use ?onlyMissing=true on template download to skip parties that already have a COA mapping.',
+        '10. This does not create purchase/sales invoices or change AP/AR operational outstanding.',
+      ],
+      [
+        '11. Use ?onlyMissing=true on template download to skip parties that already have a COA mapping.',
       ],
     ]);
     instr['!cols'] = [{ wch: 110 }];
@@ -198,26 +224,7 @@ export class CoaPartyTemplateService {
     return set;
   }
 
-  private async currencyResolver() {
-    const map = new Map<string, string>();
-    try {
-      const list = await this.currenciesService.getCurrencies();
-      for (const c of list) {
-        map.set(String(c.currency_key), String(c.currency_code).toUpperCase());
-      }
-    } catch {
-      /* fall through */
-    }
-    return (raw?: string | null) => {
-      const v = String(raw ?? '').trim();
-      if (!v) return 'BIF';
-      const firstKey = v.split(',')[0].trim();
-      return map.get(firstKey) ?? map.get(v) ?? 'BIF';
-    };
-  }
-
-  private async loadSuppliers(): Promise<PartyRow[]> {
-    const toCode = await this.currencyResolver();
+  private async loadSuppliers(companyCurrency: string): Promise<PartyRow[]> {
     const list = await this.inventoryDs
       .getRepository(SupplierMaster)
       .createQueryBuilder('s')
@@ -229,11 +236,11 @@ export class CoaPartyTemplateService {
     return list.map((s) => ({
       key: Number(s.supplier_key),
       name: (s.supplier_name || `Supplier ${s.supplier_key}`).trim(),
-      currency: toCode(s.supplier_currency),
+      currency: companyCurrency,
     }));
   }
 
-  private async loadClients(): Promise<PartyRow[]> {
+  private async loadClients(companyCurrency: string): Promise<PartyRow[]> {
     const list = await this.salesDs
       .getRepository(ClientMaster)
       .createQueryBuilder('c')
@@ -244,7 +251,7 @@ export class CoaPartyTemplateService {
     return list.map((c) => ({
       key: Number(c.clientId),
       name: (c.clientName || 'Unknown Client').trim(),
-      currency: 'BIF',
+      currency: companyCurrency,
     }));
   }
 }

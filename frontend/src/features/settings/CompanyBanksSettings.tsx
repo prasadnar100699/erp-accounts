@@ -67,6 +67,8 @@ interface CompanyBank {
   branch?: string;
   account_holder?: string;
   address?: string;
+  email?: string;
+  contact?: string;
   ifsc?: string;
   swift_code?: string;
   iban_code?: string;
@@ -700,6 +702,8 @@ const CompanyBanksSettings: React.FC = () => {
 
       bank_branch_name: v.bank_br_name,
       bank_address: v.address || null,
+      email: v.email || null,
+      contact: v.contact || null,
       account_holder_name: v.account_holder_name,
       account_number: v.account_no,
       ifsc_code: v.ifsc || null,
@@ -858,6 +862,8 @@ const CompanyBanksSettings: React.FC = () => {
       account_no: bank.account_number,
       account_holder_name: bank.account_holder,
       address: bank.address ?? (bank as any).bank_address,
+      email: bank.email || '',
+      contact: bank.contact || '',
       ifsc: bank.ifsc,
       swift_code: bank.swift_code,
       iban_code: bank.iban_code,
@@ -1033,6 +1039,14 @@ const CompanyBanksSettings: React.FC = () => {
       render: (v?: string) => <span className="font-mono text-xs text-gray-600">{v || '—'}</span>,
     },
     {
+      title: 'Contact',
+      dataIndex: 'contact',
+      key: 'contact',
+      width: 130,
+      ellipsis: true,
+      render: (v?: string) => v || '—',
+    },
+    {
       title: 'Currency',
       key: 'currency',
       width: 90,
@@ -1062,16 +1076,6 @@ const CompanyBanksSettings: React.FC = () => {
               <Tag color="error" style={{ cursor: 'help' }}>Ledger Missing</Tag>
             </Tooltip>
             <Tooltip title="Create a new ledger under 1120 - Bank Accounts and map it to this bank in one click">
-              <Button
-                size="small"
-                type="primary"
-                ghost
-                icon={<ThunderboltOutlined />}
-                loading={creatingLedgerFor === record.bank_id}
-                onClick={() => handleAutoCreateLedger(record)}
-              >
-                Create Ledger
-              </Button>
             </Tooltip>
           </Space>
         );
@@ -1196,6 +1200,22 @@ const CompanyBanksSettings: React.FC = () => {
           <Col span={12}>
             <Form.Item label={<span>Beneficiary Name <span style={{color: 'red'}}>*</span></span>} name="account_holder_name" rules={[{ required: true, message: 'Beneficiary name is required' }]}>
               <Input placeholder="Name as on account" />
+            </Form.Item>
+          </Col>
+        </Row>
+        <Row gutter={16}>
+          <Col xs={24} md={12}>
+            <Form.Item
+              label="Email"
+              name="email"
+              rules={[{ type: 'email', message: 'Enter a valid email' }]}
+            >
+              <Input placeholder="e.g. accounts@bank.com" />
+            </Form.Item>
+          </Col>
+          <Col xs={24} md={12}>
+            <Form.Item label="Contact" name="contact">
+              <Input placeholder="e.g. +257 79 00 00 00" />
             </Form.Item>
           </Col>
         </Row>
@@ -1549,7 +1569,7 @@ const CompanyBanksSettings: React.FC = () => {
                 rowKey={(r) => String((r as any).bank_details_key ?? r.bank_id)}
                 size="small"
                 pagination={{ pageSize: 15, showSizeChanger: true, showTotal: (t) => `${t} banks` }}
-                scroll={{ x: 1150, y: 'calc(100vh - 340px)' }}
+                scroll={{ x: 1280, y: 'calc(100vh - 340px)' }}
                 rowClassName={(r) => r.status !== 'active' ? 'opacity-50' : ''}
                 locale={{ emptyText: <Empty description="No bank accounts added yet." /> }}
               />
@@ -1706,6 +1726,8 @@ const CompanyBanksSettings: React.FC = () => {
                   <span className="font-mono">{viewBank.account_number || '—'}</span>
                 </Descriptions.Item>
                 <Descriptions.Item label="Account Holder">{viewBank.account_holder || '—'}</Descriptions.Item>
+                <Descriptions.Item label="Email">{viewBank.email || '—'}</Descriptions.Item>
+                <Descriptions.Item label="Contact">{viewBank.contact || '—'}</Descriptions.Item>
                 <Descriptions.Item label="Address">{viewBank.address || '—'}</Descriptions.Item>
                 <Descriptions.Item label="Currency">
                   {(() => {

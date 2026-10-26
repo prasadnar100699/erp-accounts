@@ -12,6 +12,7 @@ import { DataSource, QueryRunner } from 'typeorm';
 // Accounts Domain Entities (Default Database)
 import { ChartOfAccount } from '../../entities/coa.entity';
 import { ARDebtorAccount } from '../../entities/ar-debtor-account.entity';
+import { CompanyService } from '../../company/company.service';
 
 // Sales Domain Entities (Named 'sales' Database Connection mapping)
 import { ClientMaster } from '../../integration/entities/client-master.entity';
@@ -31,6 +32,7 @@ export class CustomerLedgerService {
     private readonly defaultDataSource: DataSource,
     @InjectDataSource('sales')
     private readonly salesDataSource: DataSource,
+    private readonly companyService: CompanyService,
   ) {}
 
   /**
@@ -222,7 +224,7 @@ export class CustomerLedgerService {
       is_locked: false,
       system_account: false,
       is_active: true,
-      currency: 'BIF',
+      currency: await this.companyService.getDefaultCurrency(),
       parent_id: parentId,
       is_default_control: false,
     } as any);

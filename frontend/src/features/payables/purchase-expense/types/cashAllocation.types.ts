@@ -16,6 +16,13 @@ export interface PendingAllocation {
   cashLedgerId?: number | null;
   cashTransactionId?: number | null;
 
+  // Display columns for the Cash Allocation table
+  accountName?: string | null;       // supporting account name
+  parameterNames?: string | null;    // comma-separated parameter names
+  containerNo?: string | null;
+  paymentMethod?: string | null;     // e.g. CASH
+  approvedBy?: string | null;        // approver's display name
+
   status: CashEntryStatus;
   cashPaid: boolean;
   cashAllocated: boolean;

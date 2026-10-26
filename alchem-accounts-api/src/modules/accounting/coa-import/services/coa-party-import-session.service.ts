@@ -14,6 +14,7 @@ import {
   CoaImportBatch,
   CoaImportBatchStatus,
 } from '../../entities/coa-import-batch.entity';
+import { CompanyService } from '../../company/company.service';
 import { ImportCoaOptionsDto } from '../dto/import-coa-options.dto';
 import {
   CreatePartyImportSessionDto,
@@ -38,6 +39,11 @@ const SESSION_TTL_HOURS = 24;
  * upload → validate → parent select → editable preview → post
  * (ledgers + optional opening journal).
  * Opening Balance Equity is optional — missing offset only skips the journal.
+ *
+ * Currency rules:
+ *  - Party ledgers: row currency → session default currency → company default currency.
+ *  - Opening journal header: ALWAYS the company default currency, because journal
+ *    amounts are stored in local currency.
  */
 @Injectable()
 export class CoaPartyImportSessionService {
@@ -52,6 +58,7 @@ export class CoaPartyImportSessionService {
     private readonly partyImportService: CoaPartyImportService,
     private readonly openingService: CoaPartyOpeningService,
     private readonly templateService: CoaPartyTemplateService,
+    private readonly companyService: CompanyService,
   ) {}
 
   /* ───────────── parent picker ───────────── */
@@ -111,9 +118,16 @@ export class CoaPartyImportSessionService {
       dto.offsetAccountId,
     );
 
+    // Session default currency: explicit value from the UI, else the company
+    // profile currency. Stored on the batch so later edits/confirm use the
+    // same value the user saw in the preview.
+    const sessionCurrency =
+      dto.defaultCurrency?.trim().toUpperCase() ||
+      (await this.companyService.getDefaultCurrency());
+
     const options: ImportCoaOptionsDto = {
       updateExisting: !!dto.updateExisting,
-      defaultCurrency: dto.defaultCurrency,
+      defaultCurrency: sessionCurrency,
     };
 
     const { preview, partyRows } = await this.partyImportService.validate(
@@ -141,7 +155,7 @@ export class CoaPartyImportSessionService {
       voucher_date: dto.voucherDate,
       fiscal_period_id: dto.fiscalPeriodId,
       update_existing: !!dto.updateExisting,
-      default_currency: dto.defaultCurrency || null,
+      default_currency: sessionCurrency,
       company_key: dto.companyKey || null,
       rows_json: JSON.stringify(partyRows),
       created_by: createdBy || null,
@@ -192,7 +206,10 @@ export class CoaPartyImportSessionService {
       }
       if (edit.accountCode !== undefined) row.accountCode = edit.accountCode;
       if (edit.accountName !== undefined) row.accountName = edit.accountName;
-      if (edit.currency !== undefined) row.currency = edit.currency;
+      // A cleared currency is stored as empty so validateRows re-applies the default.
+      if (edit.currency !== undefined) {
+        row.currency = edit.currency.trim().toUpperCase() || undefined;
+      }
       if (edit.openingDebit !== undefined) {
         row.openingDebit = Number(edit.openingDebit) || 0;
       }
@@ -262,9 +279,14 @@ export class CoaPartyImportSessionService {
     }
 
     const rows = this.readRows(batch);
+
+    // Company currency is the journal currency (amounts are stored in local
+    // currency). Ledger rows still use row → session default → company default.
+    const companyCurrency = await this.companyService.getDefaultCurrency();
+
     const options: ImportCoaOptionsDto = {
       updateExisting: batch.update_existing,
-      defaultCurrency: batch.default_currency || undefined,
+      defaultCurrency: batch.default_currency || companyCurrency,
     };
 
     const revalidated = await this.partyImportService.validateRows(
@@ -352,7 +374,8 @@ export class CoaPartyImportSessionService {
           // offset not required
           companyKey: batch.company_key || undefined,
           lines: openingLines,
-          currency: batch.default_currency || undefined,
+          // Journal header is always in company (local) currency.
+          currency: companyCurrency,
         },
         queryRunner,
       );

@@ -11,6 +11,7 @@ import { JournalEntry } from '../../entities/journal-entry.entity';
 import { JournalLine } from '../../entities/journal-line.entity';
 import { CompanyFiscalSettings } from '../../fiscal-period/entities/company-fiscal-settings.entity';
 import { PostingHelper } from '../helpers/posting.helper';
+import { CompanyService } from '../../company/company.service';
 
 export interface PreparedJournal {
   journal: JournalEntry;
@@ -41,6 +42,7 @@ export class JournalBuilderService {
     private readonly amountResolver: AmountResolverService,
     private readonly accountResolver: AccountResolverService,
     private readonly voucherNumberService: VoucherNumberService,
+    private readonly companyService: CompanyService,
   ) {}
 
   private async resolveFiscalPeriodId(): Promise<number> {
@@ -139,7 +141,7 @@ export class JournalBuilderService {
     const journalHeader = new JournalEntry();
     journalHeader.date = transactionDate.toISOString().split('T')[0];
     journalHeader.description = context.narration || context.description || `${event.eventName} - ${context.reference_no || context.invoice_number}`;
-    journalHeader.currency = context.currency || 'BIF';
+    journalHeader.currency = context.currency || (await this.companyService.getDefaultCurrency());
     journalHeader.exchange_rate = context.exchange_rate ? Number(context.exchange_rate) : 1;
     journalHeader.foreign_currency = context.foreign_currency ? String(context.foreign_currency).toUpperCase() : null;
     journalHeader.foreign_amount = context.foreign_amount ? Number(context.foreign_amount) : null;
@@ -372,7 +374,7 @@ export class JournalBuilderService {
     journalHeader.date = transactionDate.toISOString().split('T')[0];
     journalHeader.description =
       aggregateContext.narration || aggregateContext.description || `${event.eventName} - ${aggregateContext.reference_no}`;
-    journalHeader.currency = aggregateContext.currency || 'BIF';
+    journalHeader.currency =  aggregateContext.currency || (await this.companyService.getDefaultCurrency());
     journalHeader.exchange_rate = aggregateContext.exchange_rate ? Number(aggregateContext.exchange_rate) : 1;
     journalHeader.foreign_currency = aggregateContext.foreign_currency
       ? String(aggregateContext.foreign_currency).toUpperCase()

@@ -143,25 +143,24 @@ export class BankConfigurationService {
   }
 
   async getBankConfiguration(bankId: number): Promise<BankConfigurationResult> {
-    const [companyBankDetails, ledgerMapping, slipTemplate] = await Promise.all([
-      this.getCompanyBankDetails(bankId),
-      this.getLedgerMapping(bankId),
-      this.getBankSlipTemplate(bankId),
+    const companyBank = await this.getCompanyBankByBankKey(bankId);
+    const detailsKey: number | null = companyBank?.bank_details_key ?? null;
+
+    const [ledgerMapping, slipTemplate, bankName] = await Promise.all([
+      detailsKey ? this.getLedgerMapping(Number(detailsKey)) : null,
+      detailsKey ? this.getBankSlipTemplate(Number(detailsKey)) : null,
+      this.getBankMasterName(bankId),
     ]);
 
-    const bankName =
-      companyBankDetails?.bank_name ?? (await this.getBankMasterName(bankId));
-    const hasCompanyBank = !!companyBankDetails;
+    const hasCompanyBank = !!companyBank;
     const hasLedgerMapping = !!ledgerMapping;
     const hasSlipTemplate = !!slipTemplate;
     const configurationErrors = this.buildConfigurationErrors(
-      hasCompanyBank,
-      hasLedgerMapping,
-      hasSlipTemplate,
+      hasCompanyBank, hasLedgerMapping, hasSlipTemplate,
     );
 
     return {
-      bankId,
+      bankId, // still bank_master.bank_key
       bankName,
       ledgerAccountId: ledgerMapping?.ledgerAccountId ?? null,
       ledgerCode: ledgerMapping?.ledgerAccount?.code ?? null,
@@ -190,5 +189,21 @@ export class BankConfigurationService {
     }
 
     return config.bankId;
+  }
+
+  private async getCompanyBankByBankKey(bankKey: number): Promise<any | null> {
+    const rows: any[] = await this.inventoryDataSource.manager.query(
+      `SELECT bd.bank_details_key, bd.bank_key, bd.bank_branch_name, bd.account_number,
+              bd.account_holder_name, bd.swift_code, bd.iban_code, bd.bank_address,
+              bd.bank_currency, bd.company_key
+      FROM ${this.inventoryDbName}.bank_details bd
+      WHERE bd.bank_key = ?
+        AND bd.module_name = 'BENEFICIARY'
+        AND (bd.active_status = 1 OR bd.active_status IS NULL)
+      ORDER BY bd.is_primary DESC, bd.bank_details_key ASC
+      LIMIT 1`,
+      [bankKey],
+    );
+    return rows[0] ?? null;
   }
 }

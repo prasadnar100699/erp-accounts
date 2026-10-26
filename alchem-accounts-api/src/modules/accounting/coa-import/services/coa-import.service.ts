@@ -2,6 +2,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import * as XLSX from 'xlsx';
 import { CoaRepository } from '../../coa/repositories/coa.repository';
+import { CompanyService } from '../../company/company.service';
 import {
   CoaImportRowInputDto,
   CoaImportRowResultDto,
@@ -28,7 +29,10 @@ const VALID_NORMAL = new Set(['DEBIT', 'CREDIT']);
 
 @Injectable()
 export class CoaImportService {
-  constructor(private readonly coaRepo: CoaRepository) {}
+  constructor(
+    private readonly coaRepo: CoaRepository,
+    private readonly companyService: CompanyService,
+  ) {}
 
   async parseFile(buffer: Buffer): Promise<CoaImportRowInputDto[]> {
     const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: true });
@@ -69,7 +73,7 @@ export class CoaImportService {
         parentCode: this.cellText(row[COL.PARENT_CODE]) || undefined,
         normalBalance:
           this.cellText(row[COL.NORMAL_BALANCE]).toUpperCase() || undefined,
-        currency: this.cellText(row[COL.CURRENCY]) || undefined,
+        currency: this.cellText(row[COL.CURRENCY]).toUpperCase() || undefined,
         allowPosting:
           allowPostingExplicit !== undefined
             ? allowPostingExplicit
@@ -85,11 +89,21 @@ export class CoaImportService {
   /**
    * Validate only — no DB writes.
    * Returns a preview; controller confirm path calls CoaImportRepository.postBatch.
+   *
+   * Currency resolution per row:
+   *   row currency  →  options.defaultCurrency  →  company profile default currency
    */
   async validate(
     rows: CoaImportRowInputDto[],
     options: ImportCoaOptionsDto,
   ): Promise<CoaImportPreviewDto> {
+    // Resolve the company default ONCE per validation run, not per row.
+    // NOTE: called with no argument on purpose — company_key may be a
+    // non-numeric string and CompanyService.getCompanyProfile runs Number() on it.
+    const companyCurrency = await this.companyService.getDefaultCurrency();
+    const fallbackCurrency =
+      options.defaultCurrency?.trim().toUpperCase() || companyCurrency;
+
     const results: CoaImportRowResultDto[] = [];
     const seenCodes = new Set<string>();
     /** code → provisional result (for parent resolution within the sheet) */
@@ -206,7 +220,7 @@ export class CoaImportService {
       const result: CoaImportRowResultDto = {
         ...row,
         normalBalance,
-        currency: row.currency || options.defaultCurrency || 'INR',
+        currency: row.currency?.trim().toUpperCase() || fallbackCurrency,
         // always set so preview DTO (required boolean) is satisfied
         allowPosting:
           row.allowPosting !== undefined ? row.allowPosting : !row.isGroup,
