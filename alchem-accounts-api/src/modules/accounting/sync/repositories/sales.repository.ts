@@ -1,3 +1,4 @@
+// src/modules/accounting/sync/repositories/sales.repository.ts
 import {
   Injectable,
   Logger,
@@ -28,11 +29,9 @@ export class SalesRepository {
   public async getInvoice(invoiceId: number): Promise<SalesInvoice> {
     this.logger.debug(`Fetching Sales Invoice ID: ${invoiceId}`);
 
-    const invoice = await this.dataSource
-      .getRepository(SalesInvoice)
-      .findOne({
-        where: { salesInvId: invoiceId } as any,
-      });
+    const invoice = await this.dataSource.getRepository(SalesInvoice).findOne({
+      where: { salesInvId: invoiceId } as any,
+    });
 
     if (!invoice) {
       throw new NotFoundException(
@@ -40,16 +39,15 @@ export class SalesRepository {
       );
     }
 
-    // Debug log so we can verify the mapped property values are correct
     this.logger.debug(
       `Invoice ${invoiceId} loaded — ` +
-      `salesInvId=${invoice.salesInvId} | ` +
-      `salesInvNo=${invoice.salesInvNo} | ` +
-      `finalTotal=${invoice.finalTotal} | ` +
-      `finalAmount=${invoice.finalAmount} | ` +
-      `taxAmount=${invoice.taxAmount} | ` +
-      `approvalStatus=${invoice.approvalStatus} | ` +
-      `accountingPosted=${invoice.accountingPosted}`,
+        `salesInvId=${invoice.salesInvId} | ` +
+        `salesInvNo=${invoice.salesInvNo} | ` +
+        `finalTotal=${invoice.finalTotal} | ` +
+        `finalAmount=${invoice.finalAmount} | ` +
+        `taxAmount=${invoice.taxAmount} | ` +
+        `approvalStatus=${invoice.approvalStatus} | ` +
+        `accountingPosted=${invoice.accountingPosted}`,
     );
 
     return invoice;
@@ -58,21 +56,17 @@ export class SalesRepository {
   public async getInvoiceByNumber(invoiceNumber: string): Promise<SalesInvoice | null> {
     this.logger.debug(`Fetching Sales Invoice by number: ${invoiceNumber}`);
 
-    return this.dataSource
-      .getRepository(SalesInvoice)
-      .findOne({
-        where: { salesInvNo: invoiceNumber } as any,
-      });
+    return this.dataSource.getRepository(SalesInvoice).findOne({
+      where: { salesInvNo: invoiceNumber } as any,
+    });
   }
 
   public async getCustomer(clientId: number): Promise<ClientMaster> {
     this.logger.debug(`Fetching ClientMaster for client ID: ${clientId}`);
 
-    const client = await this.dataSource
-      .getRepository(ClientMaster)
-      .findOne({
-        where: { clientId } as any,
-      });
+    const client = await this.dataSource.getRepository(ClientMaster).findOne({
+      where: { clientId } as any,
+    });
 
     if (!client) {
       throw new NotFoundException(
@@ -84,10 +78,19 @@ export class SalesRepository {
   }
 
   /**
-   * Used by frontend listing — returns formatted data with proper customer name and amounts
+   * Used by frontend listing — returns formatted data with proper customer name and amounts.
+   * currency is left null here; SalesSyncService should fill it from company profile
+   * (ApSyncRepository.getCompanyLocalCurrency / CompanyService.getDefaultCurrency).
    */
   public async getPendingInvoices(params: any = {}): Promise<{ data: any[]; total: number }> {
-    const { skip = 0, limit = 20, search_invoice, search_customer, date_from, date_to } = params;
+    const {
+      skip = 0,
+      limit = 20,
+      search_invoice,
+      search_customer,
+      date_from,
+      date_to,
+    } = params;
 
     this.logger.debug('Fetching pending sales invoices for listing...');
 
@@ -148,7 +151,8 @@ export class SalesRepository {
       invoice_no: row.invoice_no,
       invoice_date: row.invoice_date,
       customer_name: row.customer_name || 'Unknown Customer',
-      currency: 'BIF',
+      // Do not hardcode BIF — service fills from company profile
+      currency: null as string | null,
       invoice_type: row.invoice_type,
       invoice_amount: Number(row.invoice_amount || 0),
       discount_amount: Number(row.discount_amount || 0),
@@ -204,7 +208,6 @@ export class SalesRepository {
 
     const now = new Date();
 
-    // Raw SQL — avoids SalesHead entity drift for accounting_* / journal_entry_id
     const result = await this.dataSource.query(
       `
       UPDATE sales_head
@@ -217,9 +220,10 @@ export class SalesRepository {
       [now, journalEntryId, invoiceId],
     );
 
-    // mysql2 returns ResultSetHeader; affectedRows is the reliable field
     const affected =
-      result?.affectedRows ?? result?.affected ?? (Array.isArray(result) ? result[0]?.affectedRows : 0);
+      result?.affectedRows ??
+      result?.affected ??
+      (Array.isArray(result) ? result[0]?.affectedRows : 0);
 
     if (!affected || Number(affected) === 0) {
       throw new InternalServerErrorException(
@@ -241,7 +245,7 @@ export class SalesRepository {
 
   public async getPendingCount(): Promise<number> {
     const result = await this.dataSource.query(`
-      SELECT COUNT(*) as total 
+      SELECT COUNT(*) as total
       FROM sales_head sh
       WHERE sh.approval_status = 'APPROVED'
         AND COALESCE(sh.accounting_posted, 0) = 0
@@ -271,7 +275,7 @@ export class SalesRepository {
       .select([
         'sh.sales_inv_id    AS invoice_id',
         'sh.sales_inv_no    AS invoice_no',
-        'sh.inv_type    AS invoice_type', 
+        'sh.inv_type        AS invoice_type',
         'sh.invoice_date    AS invoice_date',
         'sh.final_total     AS total_amount',
         'sh.final_amount    AS net_amount',
@@ -303,10 +307,9 @@ export class SalesRepository {
       journalEntryId?: number;
     },
   ): Promise<void> {
-    // 1. Read current received_amount
-    const rows = await this.dataSource.query(          // ← was salesDataSource
+    const rows = await this.dataSource.query(
       `SELECT received_amount, final_total, final_amount
-      FROM sales_head WHERE sales_inv_id = ? LIMIT 1`,
+       FROM sales_head WHERE sales_inv_id = ? LIMIT 1`,
       [salesInvId],
     );
     if (!rows.length) return;
@@ -316,10 +319,14 @@ export class SalesRepository {
     const newReceived = currentReceived + Number(paidAmount);
     const isFullyPaid = newReceived >= finalAmount - 0.01;
 
-    const paymentStatus = isFullyPaid ? 'PAID' : (newReceived > 0 ? 'PARTIAL' : 'UNPAID');
+    const paymentStatus = isFullyPaid
+      ? 'PAID'
+      : newReceived > 0
+        ? 'PARTIAL'
+        : 'UNPAID';
     const now = new Date();
 
-    await this.dataSource.query(                       // ← was salesDataSource
+    await this.dataSource.query(
       `
       UPDATE sales_head
       SET
@@ -338,7 +345,8 @@ export class SalesRepository {
         newReceived,
         paymentStatus,
         now,
-        isFullyPaid, now,
+        isFullyPaid,
+        now,
         options?.receiptDate ?? now,
         options?.receiptNo ?? null,
         now,
@@ -347,7 +355,6 @@ export class SalesRepository {
       ],
     );
   }
-
 
   /**
    * Sum of line-level discounts for an invoice (product_qty * product_rate * discount%).
@@ -365,7 +372,6 @@ export class SalesRepository {
     const headerDiscount = Number(rows?.[0]?.discountedAmt ?? 0);
     if (headerDiscount > 0) return headerDiscount;
 
-    // optional fallback (safe even if product table has no cost columns)
     try {
       const lineRows = await this.dataSource.query(
         `
@@ -404,8 +410,8 @@ export class SalesRepository {
   async applyCreditedAmount(salesInvId: number, creditAmount: number): Promise<void> {
     await this.dataSource.query(
       `UPDATE sales_head
-      SET credited_amount = COALESCE(credited_amount, 0) + ?
-      WHERE sales_inv_id = ?`,
+       SET credited_amount = COALESCE(credited_amount, 0) + ?
+       WHERE sales_inv_id = ?`,
       [creditAmount, salesInvId],
     );
   }

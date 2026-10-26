@@ -121,6 +121,23 @@ export class PurchaseExpenseRepository {
         cm.currency_code,
         bm.bank_name,
 
+        -- Payee bank details (bank_details -> SUPPORTING-ACCOUNTS)
+        bd.bank_details_key,
+        bd.account_holder_name AS payee_account_holder,
+        bd.account_number      AS payee_account_number,
+        bd.bank_branch_name    AS payee_bank_branch,
+        bd.swift_code          AS payee_swift_code,
+        bd.iban_code           AS payee_iban_code,
+        bd.bank_currency       AS payee_bank_currency,
+        bdbm.bank_name         AS payee_bank_name,
+
+        -- Parameter names (parameter_keys holds comma-separated landing_price_key values)
+        (
+          SELECT GROUP_CONCAT(lp.parameter_details SEPARATOR ', ')
+          FROM ${this.inventoryDb}.landing_price_param lp
+          WHERE FIND_IN_SET(lp.landing_price_key, REPLACE(pe.parameter_keys, ' ', ''))
+        ) AS parameter_names,
+
         NULL AS status,
 
         CASE
@@ -144,6 +161,22 @@ export class PurchaseExpenseRepository {
 
       LEFT JOIN \`${this.userDb}\`.bank_master bm
         ON bm.bank_key = pe.bank_key
+
+      -- One bank row per supporting account: active, primary first, newest next
+      LEFT JOIN ${this.inventoryDb}.bank_details bd
+        ON bd.bank_details_key = (
+          SELECT bd2.bank_details_key
+          FROM ${this.inventoryDb}.bank_details bd2
+          WHERE bd2.module_key  = sa.supporting_accounts_key
+            AND bd2.module_name = 'SUPPORTING-ACCOUNTS'
+            AND CAST(IFNULL(bd2.active_status, 1) AS UNSIGNED) = 1
+          ORDER BY CAST(IFNULL(bd2.is_primary, 0) AS UNSIGNED) DESC,
+                  bd2.bank_details_key DESC
+          LIMIT 1
+        )
+
+      LEFT JOIN \`${this.userDb}\`.bank_master bdbm
+        ON bdbm.bank_key = bd.bank_key
 
       WHERE (pe.active = 1 OR pe.active IS NULL)
         AND UPPER(TRIM(pe.payment_method)) = 'CASH'

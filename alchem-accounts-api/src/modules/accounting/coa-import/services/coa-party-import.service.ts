@@ -14,6 +14,7 @@ import { ApSupplierAccount } from '../../entities/ap-supplier-account.entity';
 import { ARDebtorAccount } from '../../entities/ar-debtor-account.entity';
 import { SupplierMaster } from '../../integration/entities/supplier-master.entity';
 import { ClientMaster } from '../../integration/entities/client-master.entity';
+import { CompanyService } from '../../company/company.service';
 import { ImportCoaOptionsDto } from '../dto/import-coa-options.dto';
 import { CoaImportPreviewDto, CoaImportRowDto } from '../dto/coa-import-preview.dto';
 import {
@@ -50,6 +51,9 @@ const chunk = <T,>(arr: T[], size = 500): T[][] => {
  * Parses party Excel, validates rows, creates/updates COA + mappings.
  * Opening balances are posted by CoaPartyOpeningService (session confirm),
  * not by this service's legacy confirm path unless explicitly requested.
+ *
+ * Currency resolution for every ledger:
+ *   row currency  →  options.defaultCurrency  →  company profile default currency
  */
 @Injectable()
 export class CoaPartyImportService {
@@ -61,7 +65,21 @@ export class CoaPartyImportService {
     @InjectDataSource() private readonly defaultDs: DataSource,
     @InjectDataSource('inventory') private readonly inventoryDs: DataSource,
     @InjectDataSource('sales') private readonly salesDs: DataSource,
+    private readonly companyService: CompanyService,
   ) {}
+
+  /**
+   * Resolve the fallback currency once per operation (not per row).
+   * Called with no company key on purpose: company_key may be a non-numeric
+   * string and CompanyService.getCompanyProfile runs Number() on it.
+   */
+  private async resolveFallbackCurrency(
+    options: ImportCoaOptionsDto,
+  ): Promise<string> {
+    const explicit = options.defaultCurrency?.trim().toUpperCase();
+    if (explicit) return explicit;
+    return this.companyService.getDefaultCurrency();
+  }
 
   private async generateUniqueAutoCode(
     type: PartyType,
@@ -237,6 +255,8 @@ export class CoaPartyImportService {
       throw new BadRequestException('The sheet has no data rows.');
     }
 
+    const fallbackCurrency = await this.resolveFallbackCurrency(options);
+
     const keys = [
       ...new Set(
         rows.map((r) => r.partyKey).filter((k): k is number => !!k),
@@ -330,7 +350,7 @@ export class CoaPartyImportService {
       results.push({
         ...row,
         accountCode: codeKey,
-        currency: row.currency || options.defaultCurrency || 'INR',
+        currency: row.currency?.trim().toUpperCase() || fallbackCurrency,
         status: errors.length > 0 ? 'ERROR' : 'VALID',
         errors,
         alreadyExists,
@@ -368,6 +388,7 @@ export class CoaPartyImportService {
     options: ImportCoaOptionsDto,
   ): Promise<PartyImportRow[]> {
     const cfg = PARTY_CONFIG[type];
+    const fallbackCurrency = await this.resolveFallbackCurrency(options);
     const keys = [
       ...new Set(
         rows.map((r) => r.partyKey).filter((k): k is number => !!k),
@@ -454,7 +475,7 @@ export class CoaPartyImportService {
       out.push({
         ...row,
         accountCode: codeKey,
-        currency: row.currency || options.defaultCurrency || 'INR',
+        currency: row.currency?.trim().toUpperCase() || fallbackCurrency,
         openingDebit: od,
         openingCredit: oc,
         alreadyExists,
@@ -483,6 +504,10 @@ export class CoaPartyImportService {
     const cfg = PARTY_CONFIG[type];
     const coaRepo = queryRunner.manager.getRepository(ChartOfAccount);
 
+    // Resolve once, before the loop. Reads from the users DB, which is a
+    // separate connection from the transaction held by queryRunner.
+    const fallbackCurrency = await this.resolveFallbackCurrency(options);
+
     const parent = await coaRepo.findOne({ where: { id: parentAccountId } });
     if (!parent || !parent.is_group) {
       throw new BadRequestException('Parent must be an active group account.');
@@ -495,6 +520,7 @@ export class CoaPartyImportService {
 
     for (const row of validRows) {
       const code = row.accountCode.trim().toUpperCase();
+      const rowCurrency = row.currency?.trim().toUpperCase() || fallbackCurrency;
       let account: ChartOfAccount | null = await coaRepo.findOne({
         where: { code } as any,
       });
@@ -507,7 +533,7 @@ export class CoaPartyImportService {
         }
         account.name = row.accountName.trim();
         account.description = row.description || account.description;
-        account.currency = row.currency || account.currency;
+        account.currency = rowCurrency;
         account.is_active = row.isActive !== false;
         account.parent_id = parent.id;
         account.account_type = cfg.accountType;
@@ -528,7 +554,7 @@ export class CoaPartyImportService {
           is_locked: false,
           system_account: false,
           is_active: row.isActive !== false,
-          currency: row.currency || options.defaultCurrency || 'INR',
+          currency: rowCurrency,
           parent_id: parent.id,
           is_default_control: false,
         } as Partial<ChartOfAccount>);

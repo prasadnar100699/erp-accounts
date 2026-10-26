@@ -77,20 +77,6 @@ export function PurchaseExpenseCashAllocationTable({
       ),
     },
     {
-      title: 'Paid on',
-      dataIndex: 'paymentDate',
-      key: 'paymentDate',
-      width: 115,
-      sorter: (a, b) =>
-        new Date(a.paymentDate ?? 0).getTime() -
-        new Date(b.paymentDate ?? 0).getTime(),
-      render: (v) => (
-        <span style={{ fontSize: 12 }} className="text-slate-600">
-          {v ? formatDate(v) : '—'}
-        </span>
-      ),
-    },
-    {
       title: 'Status',
       key: 'status',
       width: 270,
@@ -123,17 +109,83 @@ export function PurchaseExpenseCashAllocationTable({
       },
     },
     {
-      title: 'Payee',
-      dataIndex: 'payeeName',
-      key: 'payeeName',
+      title: 'Account Name',
+      dataIndex: 'accountName',
+      key: 'accountName',
       width: 200,
+      ellipsis: true,
+      render: (v, r) => {
+        const name = v || r.payeeName;
+        return (
+          <Tooltip title={name || ''}>
+            <span className="font-medium text-slate-800" style={{ fontSize: 13 }}>
+              {name || '—'}
+            </span>
+          </Tooltip>
+        );
+      },
+    },
+    {
+      title: 'Parameter',
+      dataIndex: 'parameterNames',
+      key: 'parameterNames',
+      width: 180,
       ellipsis: true,
       render: (v) => (
         <Tooltip title={v || ''}>
-          <span className="font-medium text-slate-800" style={{ fontSize: 13 }}>
+          <span style={{ fontSize: 12 }} className="text-slate-600">
             {v || '—'}
           </span>
         </Tooltip>
+      ),
+    },
+    {
+      title: 'Container',
+      dataIndex: 'containerNo',
+      key: 'containerNo',
+      width: 140,
+      ellipsis: true,
+      render: (v) => (
+        <span className="font-mono text-slate-600" style={{ fontSize: 12 }}>
+          {v || '—'}
+        </span>
+      ),
+    },
+    {
+      title: 'Payment Method',
+      dataIndex: 'paymentMethod',
+      key: 'paymentMethod',
+      width: 120,
+      render: (v) => (
+        <Tag style={{ margin: 0, fontSize: 11 }}>
+          {(v || 'CASH').toUpperCase()}
+        </Tag>
+      ),
+    },
+    {
+      title: 'Payment Date',
+      dataIndex: 'paymentDate',
+      key: 'paymentDate',
+      width: 125,
+      sorter: (a, b) =>
+        new Date(a.paymentDate ?? 0).getTime() -
+        new Date(b.paymentDate ?? 0).getTime(),
+      render: (v) => (
+        <span style={{ fontSize: 12 }} className="text-slate-600">
+          {v ? formatDate(v) : '—'}
+        </span>
+      ),
+    },
+    {
+      title: 'Approved By',
+      dataIndex: 'approvedBy',
+      key: 'approvedBy',
+      width: 150,
+      ellipsis: true,
+      render: (v) => (
+        <span style={{ fontSize: 12 }} className="text-slate-600">
+          {v || '—'}
+        </span>
       ),
     },
     {
@@ -256,7 +308,7 @@ export function PurchaseExpenseCashAllocationTable({
   ];
 
   return (
-    <div style={{ height: 'calc(100vh - 480px)', overflow: 'hidden' }}>
+    <div style={{ height: 'calc(100vh - 360px)', overflow: 'hidden' }}>
       {data.length === 0 && !loading ? (
         <div className="flex flex-1 items-center justify-center py-20">
           <Text type="secondary">No cash expenses found</Text>
@@ -269,7 +321,7 @@ export function PurchaseExpenseCashAllocationTable({
           loading={loading}
           size="small"
           tableLayout="fixed"
-          scroll={{ y: 'calc(100vh - 530px)', x: 1250 }}
+          scroll={{ y: 'calc(100vh - 410px)', x: 1900 }}
           pagination={{
             pageSize: 50,
             showSizeChanger: true,

@@ -27,6 +27,8 @@ export const ACCOUNT_TYPES = [
 
 export const NORMAL_BALANCES = ['DEBIT', 'CREDIT'] as const;
 
+export const DEFAULT_COA_CURRENCY = 'BIF';
+
 export class CreateCoaDto {
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
@@ -70,9 +72,7 @@ export class CreateCoaDto {
   @IsOptional()
   is_group?: boolean = false;
 
-  // Currency is intentionally left free-form here (not restricted to INR) —
-  // business rule (group → currency must be NULL) is enforced in CoaService,
-  // not at the DTO layer, per the stabilization brief.
+  // Currency is intentionally left free-form here (not restricted to INR).
   @Transform(({ value }) =>
     typeof value === 'string' ? value.trim().toUpperCase() : value,
   )

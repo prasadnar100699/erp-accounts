@@ -45,8 +45,8 @@ export class ChartOfAccount {
   @Column({ default: true })
   is_active: boolean;
 
-  @Column({ type: 'varchar', length: 10, nullable: true })
-  currency!: string | null;
+  @Column({ type: 'varchar', length: 10, default: 'BIF' })
+  currency!: string;
 
   @Column({ nullable: true, type: 'int' })
   parent_id!: number | null;

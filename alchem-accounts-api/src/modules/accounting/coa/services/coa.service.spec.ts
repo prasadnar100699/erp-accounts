@@ -46,7 +46,7 @@ describe('CoaService', () => {
   });
 
   describe('create', () => {
-    it('forces allow_posting=false and currency=null for a group even if INR was passed', async () => {
+    it('defaults a group account to BIF and still forces allow_posting=false', async () => {
       repo.findByCode.mockResolvedValue(null);
       repo.findByNameAndParent.mockResolvedValue(null);
       repo.create.mockImplementation(async (data) => ({ id: 1, ...data } as any));
@@ -56,13 +56,12 @@ describe('CoaService', () => {
         name: 'Capital Account',
         account_type: 'EQUITY',
         is_group: true,
-        currency: 'INR',
       };
 
       const result = await service.create(dto);
 
       expect(result.allow_posting).toBe(false);
-      expect(result.currency).toBeNull();
+      expect(result.currency).toBe('BIF');
     });
 
     it('keeps an explicit currency on a non-group ledger account', async () => {
@@ -82,7 +81,7 @@ describe('CoaService', () => {
       expect(result.currency).toBe('USD');
     });
 
-    it('leaves currency null for a ledger created without one', async () => {
+    it('defaults currency to BIF for a ledger created without one', async () => {
       repo.findByCode.mockResolvedValue(null);
       repo.findByNameAndParent.mockResolvedValue(null);
       repo.create.mockImplementation(async (data) => ({ id: 3, ...data } as any));
@@ -95,7 +94,7 @@ describe('CoaService', () => {
       };
 
       const result = await service.create(dto);
-      expect(result.currency ?? null).toBeNull();
+      expect(result.currency).toBe('BIF');
     });
 
     it('rejects a duplicate code', async () => {
@@ -136,16 +135,34 @@ describe('CoaService', () => {
   });
 
   describe('update', () => {
-    it('converting a ledger to a group clears allow_posting and currency', async () => {
+    it('converting a ledger to a group clears allow_posting and preserves currency', async () => {
       repo.findOne.mockResolvedValue(
         baseAccount({ is_group: false, allow_posting: true, currency: 'USD' }),
       );
-      repo.update.mockImplementation(async (id, data) => ({ ...baseAccount(), ...data } as any));
+      repo.update.mockImplementation(async (id, data) =>
+        ({ ...baseAccount({ is_group: false, currency: 'USD' }), ...data } as any),
+      );
 
       const result = await service.update(1, { is_group: true } as any);
 
       expect(result!.allow_posting).toBe(false);
-      expect(result!.currency).toBeNull();
+      expect(repo.update).toHaveBeenCalledWith(1, {
+        is_group: true,
+        allow_posting: false,
+      });
+    });
+
+    it.each([null, ''])('defaults a cleared currency (%s) to BIF', async (currency) => {
+      repo.findOne.mockResolvedValue(
+        baseAccount({ is_group: false, currency: 'USD' }),
+      );
+      repo.update.mockResolvedValue(
+        baseAccount({ is_group: false, currency: 'BIF' }),
+      );
+
+      await service.update(1, { currency } as any);
+
+      expect(repo.update).toHaveBeenCalledWith(1, { currency: 'BIF' });
     });
 
     it('rejects self-parenting', async () => {

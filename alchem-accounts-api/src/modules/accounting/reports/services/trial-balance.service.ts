@@ -101,14 +101,16 @@ export class TrialBalanceService {
     lines.push(['', 'TOTAL', t.openingDebit, t.openingCredit, t.periodDebit, t.periodCredit,
       t.closingDebit, t.closingCredit, res.isBalanced ? 'BALANCED' : `DIFF ${res.difference}`]
       .map(esc).join(','));
-    return '\uFEFF' + lines.join('\n');
+    return '﻿' + lines.join('\n');
   }
 
   // ───────────────────────────────────────────────────────────────────────
   private async build(fromDate: string, toDate: string, opts: TrialBalanceOptions) {
     const [coaRows, opening, period] = await Promise.all([
       this.reportsRepository.getChartOfAccounts(),
-      this.reportsRepository.getOpeningBalances(fromDate),
+      // toDate is passed so opening-balance journals (e.g. PARTY_OPENING_IMPORT)
+      // count as opening even when their posting_date falls inside the period.
+      this.reportsRepository.getOpeningBalances(fromDate, toDate),
       this.reportsRepository.getPeriodBalances(fromDate, toDate),
     ]);
 

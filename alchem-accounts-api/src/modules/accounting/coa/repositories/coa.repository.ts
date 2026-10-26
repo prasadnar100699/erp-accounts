@@ -5,6 +5,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, QueryRunner } from 'typeorm';
 
 import { ChartOfAccount } from '../../entities/coa.entity';
+import { DEFAULT_COA_CURRENCY } from '../dto/create-coa.dto';
 
 @Injectable()
 export class CoaRepository {
@@ -145,7 +146,7 @@ export class CoaRepository {
         normal_balance:
           data.normal_balance ?? null,
 
-        currency:
+        currency: 
           data.currency ?? null,
 
         allow_posting:
@@ -162,6 +163,7 @@ export class CoaRepository {
 
         is_locked:
           data.is_locked ?? false,
+          
 
         system_account:
           data.system_account ?? false,

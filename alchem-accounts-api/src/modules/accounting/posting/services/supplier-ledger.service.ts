@@ -19,6 +19,9 @@ import { ApSupplierAccount } from '../../entities/ap-supplier-account.entity';
 import { SupplierMaster as Supplier } from '../../integration/entities/supplier-master.entity';
 import { SupportingAccounts } from '../../integration/entities/supporting-accounts.entity';
 
+import { CompanyService } from '../../company/company.service';
+import { CurrenciesService } from '../../currency/services/currencies.service';
+
 /**
  * @class SupplierLedgerService
  * @description Enterprise orchestration service responsible for the idempotent provisioning
@@ -33,6 +36,8 @@ export class SupplierLedgerService {
     private readonly defaultDataSource: DataSource,
     @InjectDataSource('inventory')
     private readonly inventoryDataSource: DataSource,
+    private readonly companyService: CompanyService,
+    private readonly currenciesService: CurrenciesService,
   ) {}
 
   /**
@@ -350,7 +355,7 @@ export class SupplierLedgerService {
       is_locked: false,
       system_account: false,
       is_active: true,
-      currency: supplier.supplier_currency || 'BIF',
+      currency: await this.companyService.getDefaultCurrency(),
       parent_id: parentId,
       is_default_control: false,
     });
@@ -617,5 +622,32 @@ export class SupplierLedgerService {
           }
 
       }
+  }
+
+  /**
+   * supplier_currency holds a currency KEY (possibly comma-separated), not a code.
+   * Take the first entry, map it to a code, and fall back to the company currency.
+   */
+  private async resolveLedgerCurrency(
+    raw?: string | number | null,
+  ): Promise<string> {
+    // supplier_currency is a currency KEY, possibly comma-separated ("2,5")
+    const first = String(raw ?? '').split(',')[0].trim();
+
+    if (first) {
+      // Already a code such as "USD" / "BIF"
+      if (/^[A-Za-z]{3}$/.test(first)) return first.toUpperCase();
+
+      // Numeric key → code
+      const key = Number(first);
+      if (Number.isInteger(key) && key > 0) {
+        const currency = await this.currenciesService.getCurrencyById(key);
+        if (currency?.currency_code) {
+          return String(currency.currency_code).toUpperCase();
+        }
+      }
+    }
+
+    return this.companyService.getDefaultCurrency();
   }
 }

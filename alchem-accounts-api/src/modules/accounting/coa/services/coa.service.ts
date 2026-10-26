@@ -5,14 +5,17 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
-
+import { CompanyService } from '../../company/company.service';
 import { CoaRepository } from '../repositories/coa.repository';
 import { CreateCoaDto } from '../dto/create-coa.dto';
 import { UpdateCoaDto } from '../dto/update-coa.dto';
 
 @Injectable()
 export class CoaService {
-  constructor(private readonly coaRepo: CoaRepository) {}
+  constructor(
+    private readonly coaRepo: CoaRepository,
+    private readonly companyService: CompanyService,
+  ) {}
 
   async getTree() {
     return this.coaRepo.findTree();
@@ -22,11 +25,15 @@ export class CoaService {
     const code = dto.code.trim();
     const name = dto.name.trim();
 
-    // ── FIX: group → currency must always be NULL, not just posting=false ──
+    // Groups no longer lose their currency. Only posting is disabled.
     if (dto.is_group) {
       dto.allow_posting = false;
-      dto.currency = null as any;
     }
+
+    // Default currency comes from company profile when not provided.
+    dto.currency = dto.currency?.trim()
+      ? dto.currency.trim().toUpperCase()
+      : await this.companyService.getDefaultCurrency();
 
     // 1. Check unique code (global)
     const existingCode = await this.coaRepo.findByCode(code);
@@ -64,9 +71,7 @@ export class CoaService {
       throw new NotFoundException('Account not found');
     }
 
-    // ── FIX: system accounts get the same protection as locked accounts.
-    // Previously only is_locked was checked, so a system_account that
-    // wasn't also explicitly locked could still be edited through PATCH. ──
+    // System accounts get the same protection as locked accounts.
     if (account.is_locked) {
       throw new BadRequestException(
         'This account is locked and cannot be edited. Unlock it first.',
@@ -91,7 +96,7 @@ export class CoaService {
       }
     }
 
-    // ── Parent / hierarchy validation ──────────────────────────────────────
+    // Parent / hierarchy validation
     if (dto.parent_id !== undefined && dto.parent_id !== null) {
       const newParentId = dto.parent_id;
 
@@ -119,15 +124,19 @@ export class CoaService {
       }
     }
 
-    // ── Group business rule, enforced on every update too ──────────────────
+    // Groups cannot be posting accounts.
     const isGroup = dto.is_group ?? account.is_group;
     if (isGroup) {
       dto.allow_posting = false;
-      dto.currency = null;
     }
 
-    // ── Deactivation guard: if this update turns the account inactive,
-    // it must not have active children or postings. ──
+    // Clearing the currency falls back to company default instead of NULL.
+    if (dto.currency !== undefined && !dto.currency?.trim()) {
+      dto.currency = await this.companyService.getDefaultCurrency();
+    }
+
+    // Deactivation guard: if this update turns the account inactive,
+    // it must not have active children or postings.
     if (dto.is_active === false && account.is_active) {
       await this.assertSafeToDeactivate(id);
     }
@@ -198,11 +207,6 @@ export class CoaService {
     };
   }
 
-  // ── NEW ────────────────────────────────────────────────────────────────
-  // Shared guard used by update(), toggleActive(), and deleteAccount() so
-  // the "can't break accounting integrity" rule can't be bypassed by going
-  // through a different endpoint.
-  // ───────────────────────────────────────────────────────────────────────
   private async assertSafeToDeactivate(id: number): Promise<void> {
     const activeChildren = await this.coaRepo.findActiveChildren(id);
     if (activeChildren.length > 0) {

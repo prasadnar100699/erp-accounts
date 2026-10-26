@@ -1,5 +1,5 @@
+// src/modules/accounting/bank/entities/bank-details.entity.ts
 import { Entity, PrimaryGeneratedColumn, Column } from 'typeorm';
-
 
 @Entity('bank_details')
 export class BankDetails {
@@ -23,6 +23,14 @@ export class BankDetails {
 
   @Column({ length: 255, nullable: true })
   account_holder_name?: string;
+
+  /** NEW */
+  @Column({ length: 255, nullable: true })
+  email?: string;
+
+  /** NEW */
+  @Column({ length: 50, nullable: true })
+  contact?: string;
 
   @Column({ length: 255, nullable: true })
   account_number?: string;

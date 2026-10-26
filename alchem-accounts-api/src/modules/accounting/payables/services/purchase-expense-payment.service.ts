@@ -925,6 +925,14 @@ export class PurchaseExpensePaymentService {
           localCurrency,
           exchangeRate: fxRate,
           payeeName: pay?.payee_name || e.supporting_account_name || null,
+
+          // ── Display columns for Cash Allocation table ──
+          accountName: e.supporting_account_name ?? null,
+          parameterNames: e.parameter_names ?? null,
+          containerNo: e.container_no ?? null,
+          paymentMethod: e.payment_method ?? 'CASH',
+          approvedBy: null,
+
           narration: pay?.narration ?? e.remarks ?? null,
           cashLedgerId:
             pay?.ledger_account_id != null ? Number(pay.ledger_account_id) : null,
@@ -937,7 +945,7 @@ export class PurchaseExpensePaymentService {
           cashPaid: status !== 'NOT_PAID',
           cashAllocated: status === 'PAID',
           expenseBooked,
-          expenseJournalPosted: expenseBooked, // bookExpense posts immediately
+          expenseJournalPosted: expenseBooked,
           expenseVoucherNumber: acc?.expense_voucher_number ?? null,
           isPosted,
           paymentPosted: isPosted,

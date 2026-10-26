@@ -31,6 +31,10 @@ import { IntegrationModule } from '../integration/integration.module';
 import { CompanyFiscalSettings } from '../fiscal-period/entities/company-fiscal-settings.entity';
 import { ARModule } from '../ar/ar.module';
 import { ARBankRepository } from '../ar/repositories/ar-bank.repository';
+import { CompanyModule } from '../company/company.module';
+import { CurrenciesModule } from '../currency/currency.module';
+
+
 @Module({
   imports: [
 
@@ -55,6 +59,8 @@ import { ARBankRepository } from '../ar/repositories/ar-bank.repository';
 
     VoucherModule,
     IntegrationModule,
+    CompanyModule,
+    CurrenciesModule,
     forwardRef(() => ARModule),
   ],
   providers: [

@@ -82,4 +82,12 @@ export class CreateCompanyBankDto {
   @IsOptional()
   @IsArray()
   slip_template_ids?: number[];
+
+  @IsOptional()
+  @IsString()
+  email?: string;
+
+  @IsOptional()
+  @IsString()
+  contact?: string;
 }

@@ -1,3 +1,4 @@
+// src/modules/accounting/bank/services/company-bank.service.ts
 import {
   Injectable,
   NotFoundException,
@@ -24,6 +25,8 @@ interface CompanyBankListItem {
   ifsc: string;
   iban_code: string;
   address: string;
+  email: string;
+  contact: string;
   bank_currency: string;
   currency_code: string;
   currency_key: number | null;
@@ -96,6 +99,8 @@ export class CompanyBankService {
           bd.ifsc_code AS ifsc,
           bd.iban_code,
           bd.bank_address AS address,
+          bd.email,
+          bd.contact,
           bd.bank_currency,
           bd.is_primary,
           bd.company_key,
@@ -215,6 +220,8 @@ export class CompanyBankService {
           ifsc: row.ifsc || '',
           iban_code: row.iban_code || '',
           address: row.address || '',
+          email: row.email || '',
+          contact: row.contact || '',
 
           bank_currency: currency_code,
           currency_code,
@@ -349,10 +356,10 @@ export class CompanyBankService {
       const insertSql = `
         INSERT INTO ${this.inventoryDbName}.bank_details
         (module_key, module_name, bank_key, bank_branch_name, bank_address,
-         account_holder_name, account_number, ifsc_code, swift_code, iban_code,
+         account_holder_name, email, contact, account_number, ifsc_code, swift_code, iban_code,
          bank_currency, is_primary, company_key, active_status,
          is_verified_and_approved, include_in_invoice)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `;
 
       const insertParams = [
@@ -362,6 +369,8 @@ export class CompanyBankService {
         dto.bank_branch_name || null,
         dto.bank_address || null,
         dto.account_holder_name || null,
+        dto.email || null,
+        dto.contact || null,
         dto.account_number || null,
         dto.ifsc_code || null,
         dto.swift_code || null,
@@ -423,6 +432,8 @@ export class CompanyBankService {
         swift_code: dto.swift_code || null,
         iban_code: dto.iban_code || null,
         account_holder_name: dto.account_holder_name,
+        email: dto.email || null,
+        contact: dto.contact || null,
         bank_currency: bankCurrency,
         company_key: dto.company_key,
         module_key: dto.module_key,
@@ -500,6 +511,8 @@ export class CompanyBankService {
              swift_code = COALESCE(?, swift_code),
              iban_code = COALESCE(?, iban_code),
              account_holder_name = COALESCE(?, account_holder_name),
+             email = COALESCE(?, email),
+             contact = COALESCE(?, contact),
              bank_currency = COALESCE(?, bank_currency),
              is_primary = COALESCE(?, is_primary),
              active_status = COALESCE(?, active_status),
@@ -514,6 +527,8 @@ export class CompanyBankService {
           dto.swift_code ?? null,
           dto.iban_code ?? null,
           dto.account_holder_name ?? null,
+          dto.email ?? null,
+          dto.contact ?? null,
           bankCurrency ?? null,
           dto.is_primary != null ? (dto.is_primary ? 1 : 0) : null,
           dto.active_status != null ? (dto.active_status ? 1 : 0) : null,
@@ -554,6 +569,8 @@ export class CompanyBankService {
         swift_code: dto.swift_code || null,
         iban_code: dto.iban_code || null,
         account_holder_name: dto.account_holder_name,
+        email: dto.email ?? null,
+        contact: dto.contact ?? null,
         bank_currency: bankCurrency || null,
         ledger_account_id: ledger_account_id || null,
       };

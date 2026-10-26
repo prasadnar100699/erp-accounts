@@ -11,12 +11,25 @@ import { ProfitLossRawRow } from '../interfaces/profit-loss.interface';
 import { CashAccountBalanceRow, CashFlowCounterRow } from '../interfaces/cash-flow.interface';
 import { BalanceSheetRawRow } from '../interfaces/balance-sheet.interface';
 
+/**
+ * Journals with these reference_type values are opening-balance entries.
+ * They are ALWAYS treated as opening, whatever date they were posted on.
+ * (Trial Balance, Cash Flow and any other report share this definition.)
+ */
+const OPENING_REFERENCE_TYPES = ['OPENING_BALANCE', 'OPENING', 'PARTY_OPENING_IMPORT'];
 
-const OPENING_REFERENCE_TYPES = ['OPENING_BALANCE', 'OPENING'];
+/**
+ * Checks the reference_type stored on the GL row itself (gle.reference_type),
+ * so no join to journal_entries is needed for the trial balance queries.
+ */
+const IS_OPENING_GLE_SQL = `COALESCE(gle.reference_type, '') IN (${OPENING_REFERENCE_TYPES.map(
+  (t) => `'${t}'`,
+).join(',')})`;
+
+/** Same check, but via the joined journal header (used by cash flow queries). */
 const IS_OPENING_SQL = OPENING_REFERENCE_TYPES.length
   ? `COALESCE(je.reference_type, '') IN (${OPENING_REFERENCE_TYPES.map((t) => `'${t}'`).join(',')})`
   : '0=1';
-
 
 @Injectable()
 export class ReportsRepository {
@@ -34,21 +47,32 @@ export class ReportsRepository {
     );
   }
 
-  /** Net debit/credit per account for everything posted before fromDate. */
-  async getOpeningBalances(fromDate: string) {
+  /**
+   * Net debit/credit per account that counts as OPENING for the period:
+   *  - everything posted before fromDate, PLUS
+   *  - any opening-balance journal (OPENING_REFERENCE_TYPES) posted up to toDate,
+   *    even if its posting_date falls inside the period.
+   */
+  async getOpeningBalances(fromDate: string, toDate?: string) {
+    const upTo = toDate ?? fromDate;
     const rows: OpeningBalanceRawRow[] = await this.dataSource.query(
       `SELECT gle.account_id AS account_id,
               SUM(gle.debit)  AS opening_debit,
               SUM(gle.credit) AS opening_credit
       FROM general_ledger_entries gle
       WHERE gle.posting_date < ?
+         OR (${IS_OPENING_GLE_SQL}
+             AND gle.posting_date < DATE_ADD(?, INTERVAL 1 DAY))
       GROUP BY gle.account_id`,
-      [fromDate],
+      [fromDate, upTo],
     );
     return new Map(rows.map((r) => [Number(r.account_id), r]));
   }
 
-  /** Net debit/credit per account posted within [fromDate, toDate]. */
+  /**
+   * Net debit/credit per account posted within [fromDate, toDate],
+   * EXCLUDING opening-balance journals (those are in getOpeningBalances).
+   */
   async getPeriodBalances(fromDate: string, toDate: string) {
     const rows: PeriodBalanceRawRow[] = await this.dataSource.query(
       `SELECT gle.account_id AS account_id,
@@ -57,6 +81,7 @@ export class ReportsRepository {
       FROM general_ledger_entries gle
       WHERE gle.posting_date >= ?
         AND gle.posting_date <  DATE_ADD(?, INTERVAL 1 DAY)
+        AND NOT (${IS_OPENING_GLE_SQL})
       GROUP BY gle.account_id`,
       [fromDate, toDate],
     );
