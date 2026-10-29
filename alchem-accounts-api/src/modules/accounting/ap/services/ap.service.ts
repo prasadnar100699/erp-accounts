@@ -23,6 +23,15 @@ import { CompanyService } from '../../company/company.service';
 import { ApFxRateService } from './ap-fx-rate.service';
 
 
+/** payment_status values that accounts itself writes once a voucher exists. */
+const NON_PAYABLE_STATUSES = [
+  'PAYMENT_CREATED',
+  'BANK_SLIP_CREATED',
+  'BANK_SLIP_GENERATED',
+  'IN_PROCESS',
+  'PAID',
+];
+
 export interface SupplierPaymentResponse {
   id: number;
   ref: string;
@@ -577,6 +586,12 @@ export class ApService {
 
       const bankName = config?.bankName || 'N/A';
 
+      const rawPaymentStatus = (row.payment_status ?? '').toString().trim().toUpperCase();
+      const normalizedPaymentStatus =
+        !rawPaymentStatus || rawPaymentStatus === 'PENDING'
+          ? 'READY_FOR_PAYMENT'
+          : rawPaymentStatus;
+
       invoices.push({
         id: String(row.payment_waiting_id),
         invoice_number: row.invoice_number,
@@ -593,7 +608,7 @@ export class ApService {
         payment_approval_status: null,
         rejection_timestamp: null,
         rejection_reason: null,
-        payment_status: row.payment_status || 'READY_FOR_PAYMENT',
+        payment_status: normalizedPaymentStatus,
 
         bank_name: bankName,
         bank_key: bankKey,
@@ -791,7 +806,19 @@ export class ApService {
 
       const invoice = rows[0];
 
-      if (invoice.payment_status && invoice.payment_status !== 'READY_FOR_PAYMENT') {
+      // Approval comes from inventory (`status`); accounts has no approval flow.
+      if ((invoice.status ?? '').toString().trim().toUpperCase() !== 'APPROVED') {
+        throw new BadRequestException('Invoice is not approved for payment.');
+      }
+
+      // Block only statuses that accounts itself sets after a voucher exists.
+      // PENDING / NULL / READY_FOR_PAYMENT all mean "no voucher yet".
+      const currentPaymentStatus = (invoice.payment_status ?? '')
+        .toString()
+        .trim()
+        .toUpperCase();
+
+      if (NON_PAYABLE_STATUSES.includes(currentPaymentStatus)) {
         throw new BadRequestException(`Invoice is already ${invoice.payment_status}`);
       }
 
