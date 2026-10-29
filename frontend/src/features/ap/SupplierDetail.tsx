@@ -107,6 +107,20 @@ const getStatusTag = (status: string | undefined) => {
   return <Tag color="default">{s || "—"}</Tag>;
 };
 
+/** payment_status values that accounts itself writes once a voucher exists. */
+const NON_PAYABLE_STATUSES = [
+  "PAYMENT_CREATED",
+  "BANK_SLIP_CREATED",
+  "BANK_SLIP_GENERATED",
+  "IN_PROCESS",
+  "PAID",
+];
+
+/** A voucher can be created only for approved invoices with no voucher yet. */
+const canCreateVoucher = (inv: { status?: string; payment_status?: string }) =>
+  (inv.status || "").toUpperCase() === "APPROVED" &&
+  !NON_PAYABLE_STATUSES.includes((inv.payment_status || "").toUpperCase());
+
 // ─── Component ──────────────────────────────────────────────────────────────────
 
 export default function SupplierDetailPage() {
@@ -283,8 +297,8 @@ export default function SupplierDetailPage() {
   };
 
   const handleAddPaymentClick = (inv: CommercialInvoice) => {
-    if ((inv.status || "").toUpperCase() !== "APPROVED") {
-      alert("This invoice is not approved for payment.");
+    if (!canCreateVoucher(inv)) {
+      alert("A payment voucher cannot be created for this invoice.");
       return;
     }
     setAddPaymentInvoice(inv);
@@ -409,6 +423,24 @@ export default function SupplierDetailPage() {
       render: getStatusTag,
     },
     {
+      title: "PAYMENT",
+      dataIndex: "payment_status",
+      key: "payment_status",
+      align: "center" as const,
+      render: (v: string) => {
+        const s = (v || "").toUpperCase();
+        const label = !s || s === "PENDING" ? "READY_FOR_PAYMENT" : s;
+        return (
+          <Tag
+            color={label === "PAID" ? "success" : label === "READY_FOR_PAYMENT" ? "default" : "blue"}
+            className="text-xs"
+          >
+            {label.replace(/_/g, " ")}
+          </Tag>
+        );
+      },
+    },
+    {
       title: "ACTIONS",
       key: "actions",
       align: "center" as const,
@@ -421,7 +453,7 @@ export default function SupplierDetailPage() {
           >
             <Eye className="w-3.5 h-3.5" />
           </button>
-          {(inv.status || "").toUpperCase() === "APPROVED" && (
+          {canCreateVoucher(inv) && (
             <button
               className="p-1.5 rounded-md hover:bg-green-50 dark:hover:bg-green-900/30 transition-colors text-green-600 dark:text-green-400"
               title="Create Payment Voucher"
