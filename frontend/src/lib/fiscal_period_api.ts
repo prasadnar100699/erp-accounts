@@ -12,17 +12,19 @@ const getAuthHeaders = () => {
   };
 };
 
-const baseURL = '/api/v1/fiscal-periods';
+// Prefer VITE_API_URL from .env, fallback to relative path (for Vite proxy)
+const API_BASE =
+  (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ||
+  '/api/v1';
+
+const baseURL = `${API_BASE}/fiscal-periods`;
 
 export const fiscalPeriodAPI = {
   /**
    * GET /api/v1/fiscal-periods
    */
   listFiscalPeriods: async (): Promise<FiscalPeriod[]> => {
-    console.log(
-      '[FiscalPeriodAPI] Calling:',
-      baseURL,
-    );
+    console.log('[FiscalPeriodAPI] Calling:', baseURL);
 
     const response = await fetch(baseURL, {
       method: 'GET',
@@ -37,24 +39,18 @@ export const fiscalPeriodAPI = {
 
     if (!response.ok) {
       const errorText = await response.text();
-
       console.error(
         '[FiscalPeriodAPI] List failed:',
         response.status,
         errorText,
       );
-
       throw new Error(
         `Failed to fetch fiscal periods: HTTP ${response.status}`,
       );
     }
 
     const data = await response.json();
-
-    console.log(
-      '[FiscalPeriodAPI] List data:',
-      data,
-    );
+    console.log('[FiscalPeriodAPI] List data:', data);
 
     if (Array.isArray(data)) {
       return data;
@@ -73,10 +69,7 @@ export const fiscalPeriodAPI = {
   getCurrentFiscalPeriod: async (): Promise<FiscalPeriod | null> => {
     const url = `${baseURL}/current`;
 
-    console.log(
-      '[FiscalPeriodAPI] Calling:',
-      url,
-    );
+    console.log('[FiscalPeriodAPI] Calling:', url);
 
     const response = await fetch(url, {
       method: 'GET',
@@ -91,24 +84,18 @@ export const fiscalPeriodAPI = {
 
     if (!response.ok) {
       const errorText = await response.text();
-
       console.error(
         '[FiscalPeriodAPI] Current failed:',
         response.status,
         errorText,
       );
-
       throw new Error(
         `Failed to fetch current fiscal period: HTTP ${response.status}`,
       );
     }
 
     const data = await response.json();
-
-    console.log(
-      '[FiscalPeriodAPI] Current data:',
-      data,
-    );
+    console.log('[FiscalPeriodAPI] Current data:', data);
 
     return data ?? null;
   },
@@ -131,18 +118,13 @@ export const fiscalPeriodAPI = {
         year,
         start_date: startDate,
         end_date: endDate,
-        period_name:
-          periodName || `FY ${year}`,
+        period_name: periodName || `FY ${year}`,
       }),
     });
 
     if (!response.ok) {
       const errorText = await response.text();
-
-      throw new Error(
-        errorText ||
-          'Failed to create fiscal period',
-      );
+      throw new Error(errorText || 'Failed to create fiscal period');
     }
 
     return response.json();
@@ -151,15 +133,10 @@ export const fiscalPeriodAPI = {
   /**
    * POST /api/v1/fiscal-periods/current
    */
-  switchFiscalPeriod: async (
-    fiscalPeriodId: number,
-  ): Promise<void> => {
+  switchFiscalPeriod: async (fiscalPeriodId: number): Promise<void> => {
     const url = `${baseURL}/current`;
 
-    console.log(
-      '[FiscalPeriodAPI] Switching:',
-      fiscalPeriodId,
-    );
+    console.log('[FiscalPeriodAPI] Switching:', fiscalPeriodId);
 
     const response = await fetch(url, {
       method: 'POST',
@@ -171,59 +148,37 @@ export const fiscalPeriodAPI = {
 
     if (!response.ok) {
       const errorText = await response.text();
-
-      throw new Error(
-        errorText ||
-          'Failed to switch fiscal period',
-      );
+      throw new Error(errorText || 'Failed to switch fiscal period');
     }
   },
 
   /**
    * POST /api/v1/fiscal-periods/:id/close
    */
-  closeFiscalPeriod: async (
-    fiscalPeriodId: number,
-  ): Promise<void> => {
-    const response = await fetch(
-      `${baseURL}/${fiscalPeriodId}/close`,
-      {
-        method: 'POST',
-        headers: getAuthHeaders(),
-      },
-    );
+  closeFiscalPeriod: async (fiscalPeriodId: number): Promise<void> => {
+    const response = await fetch(`${baseURL}/${fiscalPeriodId}/close`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+    });
 
     if (!response.ok) {
       const errorText = await response.text();
-
-      throw new Error(
-        errorText ||
-          'Failed to close fiscal period',
-      );
+      throw new Error(errorText || 'Failed to close fiscal period');
     }
   },
 
   /**
    * POST /api/v1/fiscal-periods/:id/reopen
    */
-  reopenFiscalPeriod: async (
-    fiscalPeriodId: number,
-  ): Promise<void> => {
-    const response = await fetch(
-      `${baseURL}/${fiscalPeriodId}/reopen`,
-      {
-        method: 'POST',
-        headers: getAuthHeaders(),
-      },
-    );
+  reopenFiscalPeriod: async (fiscalPeriodId: number): Promise<void> => {
+    const response = await fetch(`${baseURL}/${fiscalPeriodId}/reopen`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+    });
 
     if (!response.ok) {
       const errorText = await response.text();
-
-      throw new Error(
-        errorText ||
-          'Failed to reopen fiscal period',
-      );
+      throw new Error(errorText || 'Failed to reopen fiscal period');
     }
   },
 };

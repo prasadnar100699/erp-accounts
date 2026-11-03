@@ -10,6 +10,7 @@ import { BankLedgerMapping } from '../../entities/bank-ledger-mapping.entity';
 
 export interface BankConfigurationResult {
   bankId: number;
+  bankDetailsKey: number | null;
   bankName: string | null;
   ledgerAccountId: number | null;
   ledgerCode: string | null;
@@ -161,6 +162,7 @@ export class BankConfigurationService {
 
     return {
       bankId, // still bank_master.bank_key
+      bankDetailsKey: detailsKey != null ? Number(detailsKey) : null,
       bankName,
       ledgerAccountId: ledgerMapping?.ledgerAccountId ?? null,
       ledgerCode: ledgerMapping?.ledgerAccount?.code ?? null,

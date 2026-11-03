@@ -28,11 +28,13 @@ interface MappedBank {
   bank_id: number;
   bank_name: string;
   swift_code: string | null;
+  account_number?: string | null;
   ledger_account_id: number;
   ledger_code: string;
   ledger_name: string;
   currency: string;
-  balance: number;
+  slip_template_exists?: boolean;
+  ap_ready?: boolean;
 }
 
 interface SupplierPaymentData {
@@ -81,8 +83,12 @@ const AddPaymentModal: React.FC<Props> = ({
   const isInternational = paymentData?.supplier_category === 'INTERNATIONAL';
 
   const hasNoBankAssigned =
-    !paymentData?.bank_key &&
-    (!paymentData?.bank_name || paymentData.bank_name === 'N/A');
+    !paymentData?.bank_key ||
+    !paymentData?.bank_name ||
+    paymentData.bank_name === 'N/A' ||
+    !paymentData?.ledger_account_id ||
+    paymentData?.bank_mapping_exists === false ||
+    paymentData?.slip_template_exists === false;
 
   const [selectedAccountId, setSelectedAccountId] = useState<number | null>(null);
 
@@ -103,18 +109,10 @@ const AddPaymentModal: React.FC<Props> = ({
   const rateDate = selectedDate?.format('YYYY-MM-DD') ?? dayjs().format('YYYY-MM-DD');
 
   // ── Mapped banks (when invoice has no bank) ──
-  const {
-    data: mappedBanksData,
-    isLoading: banksLoading,
-    isError: banksError,
-  } = useQuery<MappedBank[]>({
-    queryKey: ['ar-banks-mapped', fiscalPeriodId],
-    queryFn: async () => {
-      const res = await api.get('/ar/banks/mapped', {
-        params: { fiscal_period_id: fiscalPeriodId },
-      });
-      return res.data || [];
-    },
+  const { data: mappedBanksData, isLoading: banksLoading, isError: banksError } =
+  useQuery<MappedBank[]>({
+    queryKey: ['ap-banks-mapped'],
+    queryFn: async () => (await api.get('/ap/banks/mapped')).data || [],
     enabled: open && hasNoBankAssigned,
   });
 
@@ -221,11 +219,8 @@ const AddPaymentModal: React.FC<Props> = ({
 
   const selectedAccountObj: MappedBank | null = useMemo(() => {
     if (hasNoBankAssigned) {
-      if (!selectedAccountId) return null;
-      return (
-        banks.find((b) => Number(b.ledger_account_id) === selectedAccountId) ||
-        null
-      );
+    if (!selectedAccountId) return null;
+      return banks.find((b) => Number(b.bank_id) === selectedAccountId) || null;
     }
     if (!paymentData?.ledger_account_id || !paymentData?.ledger_name) {
       return null;
@@ -241,12 +236,6 @@ const AddPaymentModal: React.FC<Props> = ({
       balance: 0,
     };
   }, [hasNoBankAssigned, selectedAccountId, banks, paymentData, invoiceCurrency]);
-
-  useEffect(() => {
-    if (open && paymentData?.ledger_account_id) {
-      form.setFieldValue('accountId', paymentData.ledger_account_id);
-    }
-  }, [open, paymentData, form]);
 
   useEffect(() => {
     if (!open || !paymentData) return;
@@ -469,18 +458,17 @@ const AddPaymentModal: React.FC<Props> = ({
                   extra="No bank is assigned to this invoice — select the account to pay from."
                 >
                   <Select
-                    placeholder="Select account"
+                    placeholder="Select bank"
                     loading={banksLoading}
                     onChange={(value) => setSelectedAccountId(value)}
                     options={banks.map((bank) => ({
-                      value: bank.ledger_account_id,
-                      label: `${bank.bank_name} (${bank.ledger_code} - ${bank.ledger_name}) · ${bank.currency} ${bank.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+                      value: bank.bank_id,
+                      disabled: bank.slip_template_exists === false,
+                      label: `${bank.bank_name} (${bank.ledger_code} - ${bank.ledger_name}) · ${bank.currency}${
+                        bank.slip_template_exists === false ? ' · no slip template' : ''
+                      }`,
                     }))}
-                    notFoundContent={
-                      banksLoading
-                        ? 'Loading...'
-                        : 'No mapped banks found for this fiscal period'
-                    }
+                    notFoundContent={banksLoading ? 'Loading...' : 'No banks with ledger mapping found'}
                   />
                 </Form.Item>
               ) : (

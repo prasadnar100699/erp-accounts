@@ -34,6 +34,10 @@ const buildDate = (y: number, m: number, d: number): dayjs.Dayjs | null => {
 
 const FiscalPeriodsSettings: React.FC = () => {
   const { currentFiscalPeriod, allFiscalPeriods, companyKey, loading, refreshFiscalPeriod } = useFiscalPeriod();
+  console.log('companyKey →', companyKey);
+  console.log('allFiscalPeriods →', allFiscalPeriods);
+  console.log('currentFiscalPeriod →', currentFiscalPeriod);
+  console.log('loading →', loading);
   const [form] = Form.useForm<FormValues>();
   const [showModal, setShowModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);

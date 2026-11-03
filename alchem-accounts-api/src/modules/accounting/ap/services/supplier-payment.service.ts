@@ -118,7 +118,9 @@ export class SupplierPaymentService {
         await this.fiscalPeriodService.getFiscalPeriodForDate(paymentDate);
       const fiscalPeriodId = fiscalPeriod?.id ?? null;
 
-      const finalBankId = dto.bankId ?? bankConfig.bankId;
+      // Store bank_details_key: slip template assignments, ledger mapping and the
+      // slip generator's company-bank lookup are all keyed by it.
+      const finalBankId = bankConfig.bankDetailsKey ?? bankConfig.bankId;
       const finalBankName = dto.bankName ?? bankConfig.bankName;
 
       // ── Currency + FX ──

@@ -881,6 +881,9 @@ export default function SupplierDetailPage() {
             supplier_name: data.supplier.name,
             supplier_category: data.supplier.supplier_category,
 
+            bank_mapping_exists: addPaymentInvoice.bank_mapping_exists,
+            slip_template_exists: addPaymentInvoice.slip_template_exists,
+
             invoice_number: addPaymentInvoice.invoice_number,
 
             total_amount: addPaymentInvoice.total_amount,

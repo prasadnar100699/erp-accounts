@@ -85,6 +85,7 @@ const ProfitAndLoss             = lazy(() => import('../features/reports/ProfitA
 const BalanceSheet              = lazy(() => import('../features/reports/BalanceSheet'));
 const CashFlowStatement         = lazy(() => import('../features/reports/CashFlowStatement'));
 const BankPayroll               = lazy(() => import('../features/payroll/BankPayroll'));
+const EmployeeExpenses          = lazy(() => import('../features/expenses/employee-expense/EmployeeExpenses'));
 // ─── App ──────────────────────────────────────────────────────────────────────
 
 const App: React.FC = () => {
@@ -154,6 +155,7 @@ const App: React.FC = () => {
 
               {/* ── NEW: Payroll ── */}
               <Route path="payroll"          element={<BankPayroll />} />
+              <Route path="employee-expenses" element={<EmployeeExpenses />} />
               {/* ── NEW: Cashier ── */}
               <Route path="cashier/si-expenses"      element={<SIExpenses />} />
               <Route path="cashier/bank-payroll"    element={<BankPayroll />} />

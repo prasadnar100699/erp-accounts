@@ -431,12 +431,8 @@ export class ApService {
             : 'unknown',
           payment_status: payment.payment_status,
           created_at: dateValue ? new Date(dateValue).toISOString() : null,
-          hasSlip:
-            payment.payment_status === 'BANK_SLIP_CREATED' &&
-            Boolean(payment.slip_path),
-          slipUrl: payment.slip_path
-            ? `/api/v1/ap/payments/${payment.id}/slip`
-            : null,
+          hasSlip: true,
+          slipUrl: `/api/v1/ap/payments/${payment.id}/slip`,
           slip_path: Boolean(payment.slip_path),
           supplier_category: supplierCategory,
           ledger_account_id: payment.ledger_account_id ?? null,
@@ -797,7 +793,7 @@ export class ApService {
 
       const rows = await this.purchaseDataSource.manager.query(
         `SELECT * FROM payment_waiting_list WHERE payment_waiting_id = ? LIMIT 1`,
-        [waitingId]
+        [waitingId],
       );
 
       if (!rows.length) {
@@ -822,29 +818,29 @@ export class ApService {
         throw new BadRequestException(`Invoice is already ${invoice.payment_status}`);
       }
 
-      // === Support on-the-fly bank assignment ===
-      let effectiveBankKey = invoice.bank_key;
-      if (!effectiveBankKey) {
-        effectiveBankKey = dto.bankId ?? dto.bank_id;
-      }
+      // === Bank selection ===
+      // The bank chosen in the UI wins; fall back to the invoice's own bank.
+      const dtoBank = dto.bankId ?? dto.bank_id;
+      const effectiveBankKey = dtoBank ?? invoice.bank_key;
 
       if (!effectiveBankKey) {
-        throw new BadRequestException('Bank is not assigned to this invoice. Please assign a bank.');
-      }
-
-      // Update invoice with bank if it was missing
-      if (!invoice.bank_key && effectiveBankKey) {
-        await this.purchaseDataSource.manager.query(
-          `UPDATE payment_waiting_list SET bank_key = ? WHERE payment_waiting_id = ?`,
-          [effectiveBankKey, waitingId]
+        throw new BadRequestException(
+          'Bank is not assigned to this invoice. Please assign a bank.',
         );
-        this.logger.log(`Assigned bank ${effectiveBankKey} to invoice ${waitingId}`);
       }
 
-      const config = await this.bankConfigurationService.getBankConfiguration(effectiveBankKey);
+      // Validate the bank configuration BEFORE touching the invoice, so a bad
+      // selection does not overwrite the invoice's existing bank.
+      const config = await this.bankConfigurationService.getBankConfiguration(
+        Number(effectiveBankKey),
+      );
 
       if (!config) {
         throw new BadRequestException('Bank configuration not found.');
+      }
+
+      if (!config.hasCompanyBank) {
+        throw new BadRequestException('Company bank is not configured for the selected bank.');
       }
 
       if (!config.hasLedgerMapping) {
@@ -856,6 +852,16 @@ export class ApService {
       }
 
       this.logger.log(`Bank Configuration Loaded :: ${config.bankName}`);
+
+      // Persist the bank on the invoice if it was missing or the user changed it
+      if (Number(invoice.bank_key) !== Number(effectiveBankKey)) {
+        await this.purchaseDataSource.manager.query(
+          `UPDATE payment_waiting_list SET bank_key = ? WHERE payment_waiting_id = ?`,
+          [effectiveBankKey, waitingId],
+        );
+        invoice.bank_key = effectiveBankKey; // keep the in-memory row consistent
+        this.logger.log(`Assigned bank ${effectiveBankKey} to invoice ${waitingId}`);
+      }
 
       const result = dto.isInternational
         ? await this.supplierPaymentService.createInternationalPayment(
@@ -1029,12 +1035,8 @@ export class ApService {
       },
 
       documents: {
-        hasSlip:
-          payment.payment_status === 'BANK_SLIP_CREATED' &&
-          Boolean(payment.slip_path),
-        slipUrl: payment.slip_path
-          ? `/api/v1/ap/payments/${payment.id}/slip`
-          : null,
+        hasSlip: true,
+        slipUrl: `/api/v1/ap/payments/${payment.id}/slip`,
       },
 
       createdAt: dateValue,
@@ -1045,13 +1047,13 @@ export class ApService {
 
   async generateBankSlip(paymentId: number, currentUser: any) {
     const result = await this.bankSlipService.generateSlip(paymentId, currentUser);
-    await this.syncDownstreamTablesAfterSlip(paymentId, currentUser);
+    await this.syncDownstreamTablesAfterSlip(paymentId);
     return result;
   }
 
   async regenerateBankSlip(paymentId: number, currentUser: any) {
     const result = await this.bankSlipService.regenerateSlip(paymentId, currentUser);
-    await this.syncDownstreamTablesAfterSlip(paymentId, currentUser); // was missing currentUser
+    await this.syncDownstreamTablesAfterSlip(paymentId);
     return result;
   }
 
@@ -1083,7 +1085,6 @@ export class ApService {
    */
   private async syncDownstreamTablesAfterSlip(
     paymentId: number,
-    currentUser?: any,
   ): Promise<void> {
     const payment = await this.apPaymentRepository.findById(paymentId);
     if (!payment?.source_payment_waiting_id) {
@@ -1093,35 +1094,15 @@ export class ApService {
       return;
     }
 
-    // 1. payment_waiting_list
-    await this.paymentWaitingRepository.markBankSlipGenerated(
-      payment.source_payment_waiting_id,
-    );
-
-    // 2. commercial_invoice (best-effort)
+    // Keep the downstream invoice status in sync; payment and waiting-list state
+    // are updated by the generator only on the first successful render.
     await this.purchaseRepository.markBankSlipGeneratedOnCommercialInvoice(
       payment.invoice_number,
       payment.supplier_key,
     );
 
-    // 3. audit trail — FX snapshot as of slip generation
-    await this.apAuditRepository.logAction(
-      payment.id,
-      'BANK_SLIP_GENERATED',
-      currentUser?.id ?? 0,
-      payment.payment_status ?? undefined,
-      'BANK_SLIP_CREATED',
-      {
-        invoice_currency: (payment as any).currency ?? null,
-        foreign_amount: payment.amount_need_to_pay ?? null,
-        fx_rate: (payment as any).payment_fx_rate ?? null,
-        local_currency: (payment as any).local_currency ?? null,
-        local_amount: (payment as any).local_amount ?? null,
-      },
-    );
-
     this.logger.log(
-      `[SLIP SYNC] payment=${paymentId} → waiting=${payment.source_payment_waiting_id} + commercial_invoice updated`,
+      `[SLIP SYNC] payment=${paymentId} → commercial_invoice updated`,
     );
   }
 
@@ -1189,5 +1170,50 @@ export class ApService {
     }
 
     return Array.from(bucketMap.values());
+  }
+
+  /**
+   * Banks that can be used for an AP payment voucher:
+   * company bank exists + ledger mapping exists (same rule createVoucher enforces).
+   * `bank_id` is the bank_master.bank_key, which is what createVoucher / 
+   * getBankConfiguration expect and what gets written to payment_waiting_list.bank_key.
+   */
+  async getMappedBanks() {
+    const invDb = String((this.purchaseDataSource.options as any).database || '');
+
+    const rows: any[] = await this.purchaseDataSource.manager.query(
+      `SELECT bd.bank_key, bd.account_number, bd.swift_code, bd.bank_currency
+      FROM ${invDb}.bank_details bd
+      WHERE bd.module_name = 'BENEFICIARY'
+        AND (bd.active_status = 1 OR bd.active_status IS NULL)
+      ORDER BY bd.is_primary DESC, bd.bank_details_key ASC`,
+    );
+
+    const seen = new Set<number>();
+    const result: any[] = [];
+
+    for (const row of rows) {
+      const bankKey = Number(row.bank_key);
+      if (!bankKey || seen.has(bankKey)) continue; // one entry per bank, primary first
+      seen.add(bankKey);
+
+      const config = await this.bankConfigurationService.getBankConfiguration(bankKey);
+      if (!config.hasLedgerMapping) continue; // only mapped banks
+
+      result.push({
+        bank_id: bankKey,
+        bank_name: config.bankName ?? `Bank ${bankKey}`,
+        swift_code: row.swift_code ?? null,
+        account_number: row.account_number ?? null,
+        currency: row.bank_currency ?? '',
+        ledger_account_id: config.ledgerAccountId,
+        ledger_code: config.ledgerCode ?? '',
+        ledger_name: config.ledgerName ?? '',
+        slip_template_exists: config.hasSlipTemplate,
+        ap_ready: config.apReady,
+      });
+    }
+
+    return result;
   }
 }
