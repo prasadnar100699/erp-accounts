@@ -35,6 +35,8 @@ import { StiModule } from './sti/sti.module';
 import { OpeningBalanceModule } from './opening-balance/opening-balance.module';
 import { CoaImportModule } from './coa-import/coa-import.module';
 import { PayrollModule } from './payroll/payroll.module';
+import { EmployeeExpenseModule } from './employee-expense/employee-expense.module';
+
 
 @Module({
   imports: [
@@ -65,6 +67,7 @@ import { PayrollModule } from './payroll/payroll.module';
     OpeningBalanceModule,
     CoaImportModule,
     PayrollModule,
+    EmployeeExpenseModule,
 
     // Multi-database feature modules
     TypeOrmModule.forFeature([SalesHead, ClientMaster], 'sales'),

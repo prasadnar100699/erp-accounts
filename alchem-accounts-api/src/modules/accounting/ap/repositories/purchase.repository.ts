@@ -123,6 +123,22 @@ export class PurchaseRepository {
     return this.enrichWithBankName(byBankKey[0]);
   }
 
+  /** Legacy payments may store bank_master.bank_key in ap_payments.bank_id. */
+  async getBeneficiaryDetailsKeysByBankKey(bankKey: number): Promise<number[]> {
+    const rows: Array<{ bank_details_key: number | string }> =
+      await this.inventoryDataSource.manager.query(
+        `SELECT bank_details_key
+         FROM ${this.inventoryDbName}.bank_details
+         WHERE bank_key = ?
+           AND module_name = 'BENEFICIARY'
+           AND (active_status = 1 OR active_status IS NULL)
+         ORDER BY is_primary DESC, bank_details_key ASC`,
+        [bankKey],
+      );
+
+    return rows.map((row) => Number(row.bank_details_key));
+  }
+
   /**
    * Attach bank_name from users.bank_master (not stored on bank_details).
    * Also normalise column aliases used by bank-slip builder.

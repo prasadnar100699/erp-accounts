@@ -220,4 +220,9 @@ export class ApController {
   async getAging(@Query('date') date?: string): Promise<SupplierAgingResponse[]> {
     return this.apService.getAging(date);
   }
+
+  @Get('banks/mapped')
+  async getMappedBanks() {
+    return this.apService.getMappedBanks();
+  }
 }

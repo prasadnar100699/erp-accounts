@@ -43,13 +43,15 @@ const PaymentModeSettings: React.FC = () => {
     setLoading(true);
     try {
       const [modesRes, accountsRes] = await Promise.all([
-        api.get('/accounting/payment-modes').catch((err) => {
+        api.get('/payment-modes').catch((err) => {
           throw new Error(`Failed to load payment modes: ${apiError(err, err.message)}`);
         }),
-        api.get('/accounting/chart-of-accounts?is_active=true').catch((err) => {
-          throw new Error(`Failed to load chart of accounts: ${apiError(err, err.message)}`);
+        api.get('/chart-of-accounts?is_active=true').catch((err) => {
+          // try the other common path if this fails
+          return api.get('/accounting/chart-of-accounts?is_active=true');
         }),
       ]);
+
       setModes(modesRes.data?.data || modesRes.data || []);
       setAccounts(accountsRes.data?.data || accountsRes.data || []);
     } catch (err: any) {
@@ -125,26 +127,26 @@ const PaymentModeSettings: React.FC = () => {
         </div>
       ),
     },
-    {
-      title: 'Ledger Account',
-      key: 'ledger',
-      width: 300,
-      render: (_, r) => (
-        <Tooltip title="Select a ledger account for this payment mode">
-          <Select
-            placeholder="Select ledger account"
-            value={r.ledger_account_id || undefined}
-            style={{ width: '100%', minWidth: 220 }}
-            onChange={(val) => updateLedger(r, val)}
-            allowClear
-            showSearch
-            optionFilterProp="children"
-          >
-            {accountOptions}
-          </Select>
-        </Tooltip>
-      ),
-    },
+    // {
+    //   title: 'Ledger Account',
+    //   key: 'ledger',
+    //   width: 300,
+    //   render: (_, r) => (
+    //     <Tooltip title="Select a ledger account for this payment mode">
+    //       <Select
+    //         placeholder="Select ledger account"
+    //         value={r.ledger_account_id || undefined}
+    //         style={{ width: '100%', minWidth: 220 }}
+    //         onChange={(val) => updateLedger(r, val)}
+    //         allowClear
+    //         showSearch
+    //         optionFilterProp="children"
+    //       >
+    //         {accountOptions}
+    //       </Select>
+    //     </Tooltip>
+    //   ),
+    // },
     {
       title: 'Status',
       dataIndex: 'is_active',
