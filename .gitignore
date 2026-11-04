@@ -35,7 +35,7 @@ __pycache__/
 
 # Virtual environment
 venv/
-# env/
+.env/
 .venv/
 
 # Python logs
@@ -62,3 +62,5 @@ temp/
 *.swp
 *.swo
 *~
+
+

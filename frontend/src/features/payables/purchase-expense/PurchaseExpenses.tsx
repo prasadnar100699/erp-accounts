@@ -233,10 +233,7 @@ export default function PurchaseExpenses() {
       return;
     }
 
-    actions.downloadVoucherByPaymentId(
-      row.paymentId,
-      row.invoiceNumber || row.expenseId,
-    );
+    actions.downloadVoucherByPaymentId(row.paymentId);
   };
 
   /**

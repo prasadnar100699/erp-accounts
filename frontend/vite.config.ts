@@ -23,10 +23,9 @@ export default defineConfig({
     proxy: {
       // Single clean proxy point - everything under /api goes to backend
       '/api': {
-        target: 'https://10.10.50.130:8282/api/v1/',
+        target: 'http://10.10.50.130:8282',
         changeOrigin: true,
-        secure: false,
-        // Do NOT rewrite — we want to keep /api/v1/... as-is
+        // Keep /api/v1/... intact when forwarding to the API.
       },
     },
   },

@@ -1,19 +1,14 @@
 import { useCallback } from 'react';
 import { message } from 'antd';
-import type { EmployeeExpenseKind } from '../types/employeeExpense.types';
-import {
-  fetchEmployeePaymentPdf,
-  getPaymentIdForEmployeeExpense,
-} from '../api/employeeExpenseApi';
-import { downloadBlob } from '@/features/payables/purchase-expense/utils/download';
+import type { EmployeeExpenseKind, EmployeePaymentVoucher } from '../types/employeeExpense.types';
+import { getEmployeePaymentVoucher, getPaymentIdForEmployeeExpense } from '../api/employeeExpenseApi';
 
 export function useEmployeePaymentActions() {
-  const downloadVoucher = useCallback(
+  const loadVoucher = useCallback(
     async (
       kind: EmployeeExpenseKind,
       rec: { id: number; paymentId?: number | null },
-      label: string,
-    ) => {
+    ): Promise<EmployeePaymentVoucher | null> => {
       try {
         const paymentId =
           rec.paymentId != null && rec.paymentId > 0
@@ -21,16 +16,16 @@ export function useEmployeePaymentActions() {
             : await getPaymentIdForEmployeeExpense(kind, rec.id);
         if (!paymentId) {
           message.error('Payment not found');
-          return;
+          return null;
         }
-        downloadBlob(await fetchEmployeePaymentPdf(paymentId), `EMP_Payment_${label}.pdf`);
-        message.success('Voucher downloaded');
+        return await getEmployeePaymentVoucher(paymentId);
       } catch (err: any) {
-        const msg = err?.response?.data?.message || 'Failed to download voucher';
+        const msg = err?.response?.data?.message || 'Failed to load payment voucher';
         message.error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+        return null;
       }
     },
     [],
   );
-  return { downloadVoucher };
+  return { loadVoucher };
 }

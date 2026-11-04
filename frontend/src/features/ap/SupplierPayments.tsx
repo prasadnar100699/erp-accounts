@@ -20,8 +20,10 @@ import {
   CheckSquareOutlined,
   InboxOutlined,
   LoadingOutlined,
+  FilePdfOutlined,
 } from '@ant-design/icons';
 import api from '../../lib/api';
+import { openPdfPrintPreview } from '../../lib/pdfPrintPreview';
 import { CompletePaymentModal } from '../../components/ap/CompletePaymentModal';
 import InvoiceDetailsPopup from './InvoiceDetailsPopup';
 import { useFiscalPeriod } from '../../context/FiscalPeriodContext';
@@ -118,7 +120,7 @@ export const SupplierPayments: React.FC = () => {
 
   const [slipLoadingId, setSlipLoadingId] = useState<number | null>(null);
   const [slipError, setSlipError] = useState<string | null>(null);
-  const [downloadedSlipInfo, setDownloadedSlipInfo] = useState<Record<number, string>>({});
+  const [previewedSlipInfo, setPreviewedSlipInfo] = useState<Record<number, string>>({});
 
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -281,23 +283,23 @@ export const SupplierPayments: React.FC = () => {
     setSlipError(null);
     setSlipLoadingId(payment.id);
     try {
-      if (payment.status === 'PAYMENT_CREATED') {
-        await api.post(`/ap/payments/${payment.id}/generate-slip`);
-        await new Promise((r) => setTimeout(r, 800));
-      }
-      const res = await api.get(`/ap/payments/${payment.id}/slip`, {
-        responseType: 'blob',
+      await openPdfPrintPreview(async () => {
+        if (payment.status === 'PAYMENT_CREATED') {
+          await api.post(`/ap/payments/${payment.id}/generate-slip`);
+          await new Promise((r) => setTimeout(r, 800));
+        }
+        const res = await api.get(`/ap/payments/${payment.id}/slip`, {
+          responseType: 'blob',
+        });
+        return res.data;
       });
-      const url = URL.createObjectURL(res.data);
-      window.open(url, '_blank', 'noopener');
-      if (!downloadedSlipInfo[payment.id]) {
-        setDownloadedSlipInfo((prev) => ({
+      if (!previewedSlipInfo[payment.id]) {
+        setPreviewedSlipInfo((prev) => ({
           ...prev,
           [payment.id]: new Date().toISOString(),
         }));
       }
       fetchPayments();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
     } catch (err: any) {
       let msg = 'Failed to process bank slip';
       if (err.response?.status === 404) msg = 'Bank slip not found.';
@@ -552,23 +554,23 @@ export const SupplierPayments: React.FC = () => {
             {!isDomestic && slipStatuses.includes(s) && (
               <Tooltip
                 title={
-                  downloadedSlipInfo[record.id]
-                    ? 'Re-download Slip'
+                  previewedSlipInfo[record.id]
+                    ? 'Reopen Slip Print Preview'
                     : s === 'PAYMENT_CREATED'
-                      ? 'Generate & Download Slip'
-                      : 'Download Slip'
+                      ? 'Generate & Preview Slip'
+                      : 'Open Slip Print Preview'
                 }
               >
                 <Button
                   type="text"
                   size="small"
                   icon={
-                    isSlipLoading ? <LoadingOutlined /> : <DownloadOutlined />
+                    isSlipLoading ? <LoadingOutlined /> : <FilePdfOutlined />
                   }
                   onClick={() => handleSlipAction(record)}
                   disabled={isSlipLoading}
                   style={{
-                    color: downloadedSlipInfo[record.id] ? '#16a34a' : '#2563eb',
+                    color: previewedSlipInfo[record.id] ? '#16a34a' : '#2563eb',
                   }}
                 />
               </Tooltip>
@@ -845,8 +847,8 @@ export const SupplierPayments: React.FC = () => {
         popupData={detailData}
         slipDownloadDateTime={
           detailData?.invoice &&
-          downloadedSlipInfo[detailData.invoice.invoice_number]
-            ? downloadedSlipInfo[detailData.invoice.invoice_number]
+          previewedSlipInfo[detailData.invoice.invoice_number]
+            ? previewedSlipInfo[detailData.invoice.invoice_number]
             : null
         }
       />

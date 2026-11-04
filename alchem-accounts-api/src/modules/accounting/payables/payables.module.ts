@@ -36,6 +36,8 @@ import { PurchaseExpensePaymentController } from './controllers/purchase-expense
 import { PurchaseExpensePaymentService } from './services/purchase-expense-payment.service';
 import { PurchaseExpensePaymentRepository } from './repositories/purchase-expense-payment.repository';
 import { PurchaseExpensePayment } from '../entities/purchase-expense-payment.entity';
+import { ExonerationAccounting } from '../entities/exoneration-accounting.entity';
+import { ExonerationPayment } from '../entities/exoneration-payment.entity';
 
 @Module({
   imports: [
@@ -45,6 +47,8 @@ import { PurchaseExpensePayment } from '../entities/purchase-expense-payment.ent
       ApInvoiceState,
       AgentPayment,
       PurchaseExpensePayment,
+      ExonerationAccounting,
+      ExonerationPayment,
     ]),
     PostingModule,
     FiscalPeriodModule,

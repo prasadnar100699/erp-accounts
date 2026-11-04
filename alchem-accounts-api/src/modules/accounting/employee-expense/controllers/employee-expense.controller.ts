@@ -66,7 +66,7 @@ export class EmployeeExpenseController {
 
   @Post('payments')
   async createPayment(@Body() dto: CreateEmployeeExpensePaymentDto, @Req() req: any) {
-    return this.service.createPayment(dto, req.user.id, this.resolveCompanyKey(req));
+    return this.service.createPayment(dto, req.user?.id ?? 1, this.resolveCompanyKey(req));
   }
 
   @Get('payments/check/:kind/:recordId')
@@ -82,5 +82,10 @@ export class EmployeeExpenseController {
   @Header('Content-Type', 'application/pdf')
   async pdf(@Param('paymentId', ParseIntPipe) id: number) {
     return this.service.generatePaymentVoucherPdf(id);
+  }
+
+  @Get('payments/:paymentId/voucher')
+  async getPaymentVoucher(@Param('paymentId', ParseIntPipe) id: number) {
+    return this.service.getPaymentVoucher(id);
   }
 }

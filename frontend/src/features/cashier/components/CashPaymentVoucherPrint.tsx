@@ -5,7 +5,7 @@
 
 import React from 'react';
 import { Modal, Button, Typography } from 'antd';
-import { PrinterOutlined, DownloadOutlined } from '@ant-design/icons';
+import { PrinterOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { CashPaymentVoucher } from '../types/cashPayroll.types';
 
@@ -92,8 +92,8 @@ const CashPaymentVoucherPrint: React.FC<CashPaymentVoucherPrintProps> = ({
         <Button key="close" onClick={onClose}>
           Close
         </Button>,
-        <Button key="download" icon={<DownloadOutlined />} onClick={handlePrint}>
-          Download PDF
+        <Button key="preview" icon={<PrinterOutlined />} onClick={handlePrint}>
+          Print Preview
         </Button>,
         <Button key="print" type="primary" icon={<PrinterOutlined />} onClick={handlePrint}>
           Print

@@ -17,6 +17,7 @@ import dayjs from 'dayjs';
 import { ArrowRightOutlined } from '@ant-design/icons';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { openPdfPrintPreview } from '@/lib/pdfPrintPreview';
 
 const { TextArea } = Input;
 
@@ -204,41 +205,33 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
       onClose(); // always close the payment modal after a successful create
 
       if (isInternational) {
-        // Do NOT generate / download bank slip here.
-        // User generates it later from the list via "Generate Bank Slip".
+        // Do NOT generate the bank slip here. The user generates and previews
+        // it later from the list via "Generate Bank Slip".
         message.success(
           data.message ||
             'International Agent Payment created successfully. Generate bank slip from the list when ready.'
         );
       } else {
         // Domestic: payment is fully done at PAYMENT_CREATED.
-        // Offer PDF download as a separate, non-blocking prompt.
+        // Offer the voucher print preview as a separate, non-blocking prompt.
         message.success('Agent Payment Voucher created successfully!');
         Modal.confirm({
-          title: 'Download Payment Voucher?',
-          content: 'Would you like to download the payment voucher PDF now?',
-          okText: 'Download PDF',
+          title: 'Open Payment Voucher Print Preview?',
+          content: 'Would you like to open the payment voucher print preview now?',
+          okText: 'Open Preview',
           cancelText: 'Later',
           onOk: async () => {
             try {
-              const res = await api.get(
-                `/agent-payments/${data.payment_id}/pdf`,
-                { responseType: 'blob' }
-              );
-              const url = window.URL.createObjectURL(new Blob([res.data]));
-              const link = document.createElement('a');
-              link.href = url;
-              link.setAttribute(
-                'download',
-                `Agent_Payment_${data.voucher_number || data.payment_id}.pdf`
-              );
-              document.body.appendChild(link);
-              link.click();
-              document.body.removeChild(link);
-              window.URL.revokeObjectURL(url);
-              message.success('PDF downloaded successfully!');
+              await openPdfPrintPreview(async () => {
+                const res = await api.get(
+                  `/agent-payments/${data.payment_id}/pdf`,
+                  { responseType: 'blob' },
+                );
+                return res.data;
+              });
+              message.success('Payment voucher print preview opened');
             } catch {
-              message.error('Failed to download PDF');
+              message.error('Failed to open payment voucher print preview');
             }
           },
         });

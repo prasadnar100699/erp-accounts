@@ -26,6 +26,7 @@ import { FxAccountMappingRepository } from './repositories/fx-account-mapping.re
 import { FxValidator } from './validators/fx.validator';
 
 import { PostingModule } from '../posting/posting.module';
+import { FiscalPeriodModule } from '../fiscal-period/fiscal-period.module';
 
 @Module({
   imports: [
@@ -39,6 +40,8 @@ import { PostingModule } from '../posting/posting.module';
     ]),
     // Provides SupplierLedgerService, reused for ensure_supplier_ledger().
     PostingModule,
+    // Provides FiscalPeriodService, used to stamp fiscal_period_id on FX journals.
+    FiscalPeriodModule,
   ],
   controllers: [FxController, FxMappingController],
   providers: [

@@ -15,6 +15,7 @@ import dayjs from 'dayjs';
 import { ArrowRightOutlined } from '@ant-design/icons';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { openPdfPrintPreview } from '@/lib/pdfPrintPreview';
 
 const { TextArea } = Input;
 
@@ -170,30 +171,22 @@ const PurchaseExpensePaymentModal: React.FC<Props> = ({
       } else {
         message.success('Purchase Expense Payment created successfully!');
         Modal.confirm({
-          title: 'Download Payment Voucher?',
-          content: 'Would you like to download the payment voucher PDF now?',
-          okText: 'Download PDF',
+          title: 'Open Payment Voucher Print Preview?',
+          content: 'Would you like to open the payment voucher print preview now?',
+          okText: 'Open Preview',
           cancelText: 'Later',
           onOk: async () => {
             try {
-              const res = await api.get(
-                `/purchase-expense-payments/${data.payment_id}/pdf`,
-                { responseType: 'blob' },
-              );
-              const url = window.URL.createObjectURL(new Blob([res.data]));
-              const link = document.createElement('a');
-              link.href = url;
-              link.setAttribute(
-                'download',
-                `PE_Payment_${data.voucher_number || data.payment_id}.pdf`,
-              );
-              document.body.appendChild(link);
-              link.click();
-              document.body.removeChild(link);
-              window.URL.revokeObjectURL(url);
-              message.success('PDF downloaded');
+              await openPdfPrintPreview(async () => {
+                const res = await api.get(
+                  `/purchase-expense-payments/${data.payment_id}/pdf`,
+                  { responseType: 'blob' },
+                );
+                return res.data;
+              });
+              message.success('Payment voucher print preview opened');
             } catch {
-              message.error('Failed to download PDF');
+              message.error('Failed to open payment voucher print preview');
             }
           },
         });

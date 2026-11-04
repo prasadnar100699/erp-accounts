@@ -1,7 +1,14 @@
 // src/modules/accounting/voucher/services/voucher.service.ts
 // top of file
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { DataSource, EntityManager  } from 'typeorm';
+import {
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { DataSource, EntityManager } from 'typeorm';
 
 import { JournalRepository } from '../repositories/journal.repository';
 import { VoucherNumberService } from './voucher-number.service';
@@ -30,6 +37,18 @@ export class VoucherService {
     private readonly dataSource: DataSource,
   ) {}
 
+  /**
+   * Safe string conversion for values that may come back from the DB as
+   * Date, string, number or null depending on the column type / driver.
+   */
+  private toSafeString(value: unknown): string {
+    if (value === null || value === undefined) return '';
+    if (value instanceof Date) {
+      return isNaN(value.getTime()) ? '' : value.toISOString();
+    }
+    return String(value);
+  }
+
   async getJournals(query: VoucherQueryDto) {
     const { journals, total } = await this.journalRepository.getJournals(query);
 
@@ -46,7 +65,7 @@ export class VoucherService {
 
       const amount = Math.max(debitTotal, creditTotal);
 
-      const isReversal = !!j.reference_number?.startsWith('REV-');
+      const isReversal = this.toSafeString(j.reference_number).startsWith('REV-');
       const isPosted = j.is_posted ?? false;
 
       const status = isReversal
@@ -150,7 +169,12 @@ export class VoucherService {
     try {
       journal.date = payload.date;
       journal.description = payload.narration;
-      (journal as any).reference_id = payload.reference || null;
+
+      // FIX: `reference` is free text (e.g. "INV-123"), so it belongs in
+      // reference_number. reference_id is numeric and must not be overwritten
+      // with free text (it was previously set to payload.reference).
+      (journal as any).reference_number =
+        payload.reference || journal.voucher_number;
       (journal as any).fiscal_period_id = payload.fiscal_period_id;
 
       if (payload.company_key) {
@@ -190,79 +214,94 @@ export class VoucherService {
   }
 
   async getJournalDetail(id: number) {
-    const journal = await this.journalRepository.findOne({
-      where: { id },
-      relations: {
-        lines: {
-          account: true,
-        },
-      },
-    });
+    try {
+      // Same query-builder join the list endpoint uses (known to work),
+      // instead of findOne + relations.
+      const journal = await this.journalRepository
+        .createQueryBuilder('journal')
+        .leftJoinAndSelect('journal.lines', 'lines')
+        .leftJoinAndSelect('lines.account', 'account')
+        .where('journal.id = :id', { id })
+        .orderBy('lines.id', 'ASC')
+        .getOne();
 
-    if (!journal) {
-      throw new NotFoundException(`Journal ${id} not found`);
+      if (!journal) {
+        throw new NotFoundException(`Journal ${id} not found`);
+      }
+
+      const isReversal =
+        this.toSafeString(journal.reference_number).startsWith('REV-') ||
+        journal.voucher_type === 'REVERSAL' ||
+        (journal as any).source === 'MANUAL_REVERSE';
+
+      const isPosted = journal.is_posted ?? false;
+
+      const status = isReversal
+        ? 'reversed'
+        : isPosted
+          ? 'posted'
+          : 'draft';
+
+      // Calculate totals (same logic as list)
+      const lines = journal.lines || [];
+      const debitTotal = lines.reduce(
+        (sum, line) => sum + Number(line.debit || 0),
+        0,
+      );
+      const creditTotal = lines.reduce(
+        (sum, line) => sum + Number(line.credit || 0),
+        0,
+      );
+      const amount = Math.max(debitTotal, creditTotal);
+
+      const fx = await this.resolveFxDetails(journal);
+
+      const postedAt = (journal as any).posted_at;
+
+      return {
+        id: journal.id,
+        date: journal.date,
+        voucher_number: journal.voucher_number,
+        voucher_type: journal.voucher_type || 'JOURNAL',
+        description: journal.description,
+        narration: journal.description,
+        reference_type: journal.reference_type,
+        reference_id: journal.reference_id,
+        reference_number: journal.reference_number,
+        source: journal.reference_type,
+        is_posted: isPosted,
+        is_system_generated: journal.is_system_generated ?? false,
+        is_reversal: isReversal,
+        status,
+        posted_at: postedAt ? this.toSafeString(postedAt) : null,
+        posted_by: (journal as any).posted_by ?? null,
+        amount,
+        fiscal_period_id: journal.fiscal_period_id,
+        company_id: (journal as any).company_id ?? null,
+        branch_id: (journal as any).branch_id ?? null,
+        currency: (journal as any).currency ?? null,
+        fx, // ← null when not applicable, otherwise conversion breakdown below
+        lines: lines.map((line) => ({
+          id: line.id,
+          account_id: line.account_id,
+          account_code: line.account?.code || null,
+          account_name: line.account?.name || null,
+          debit: Number(line.debit || 0),
+          credit: Number(line.credit || 0),
+          description: line.line_description || '',
+          line_narration: line.line_description || '',
+        })),
+      };
+    } catch (err: any) {
+      // Log the real cause so the 500 is diagnosable from the API console.
+      this.logger.error(
+        `getJournalDetail(${id}) failed: ${err?.message}`,
+        err?.stack,
+      );
+      // Keep intended 404/400 responses as they are; rethrow anything else.
+      if (err instanceof HttpException) throw err;
+      throw err;
     }
-
-    const isReversal =
-      !!journal.reference_number?.startsWith('REV-') ||
-      journal.voucher_type === 'REVERSAL' ||
-      (journal as any).source === 'MANUAL_REVERSE';
-
-    const isPosted = journal.is_posted ?? false;
-
-    const status = isReversal
-      ? 'reversed'
-      : isPosted
-        ? 'posted'
-        : 'draft';
-
-    // Calculate totals (same logic as list)
-    const debitTotal = (journal.lines || []).reduce(
-      (sum, line) => sum + Number(line.debit || 0),
-      0,
-    );
-    const creditTotal = (journal.lines || []).reduce(
-      (sum, line) => sum + Number(line.credit || 0),
-      0,
-    );
-    const amount = Math.max(debitTotal, creditTotal);
-
-    const fx = await this.resolveFxDetails(journal);
-
-    return {
-      id: journal.id,
-      date: journal.date,
-      voucher_number: journal.voucher_number,
-      voucher_type: journal.voucher_type || 'JOURNAL',
-      description: journal.description,
-      narration: journal.description,
-      reference_type: journal.reference_type,
-      reference_id: journal.reference_id,
-      reference_number: journal.reference_number,
-      source: journal.reference_type,
-      is_posted: isPosted,
-      is_system_generated: journal.is_system_generated ?? false,
-      is_reversal: isReversal,
-      status,
-      posted_at: journal.posted_at ? journal.posted_at.toString() : null,
-      posted_by: journal.posted_by,
-      amount,
-      fiscal_period_id: journal.fiscal_period_id,
-      company_id: (journal as any).company_id ?? null,
-      branch_id: (journal as any).branch_id ?? null,
-      currency: (journal as any).currency ?? null,
-      fx, // ← null when not applicable, otherwise conversion breakdown below
-      lines: (journal.lines || []).map((line) => ({
-        id: line.id,
-        account_id: line.account_id,
-        account_code: line.account?.code || null,
-        account_name: line.account?.name || null,
-        debit: Number(line.debit || 0),
-        credit: Number(line.credit || 0),
-        description: line.line_description || '',
-        line_narration: line.line_description || '',
-      })),
-    };
   }
 
   async createReceipt(
@@ -1238,7 +1277,7 @@ export class VoucherService {
     }
   }
 
-    async createManualJournal(
+  async createManualJournal(
     dto: CreateJournalVoucherDto,
   ) {
     const queryRunner =
@@ -1698,7 +1737,7 @@ export class VoucherService {
       throw new BadRequestException('Cannot reverse system-generated journals');
     }
 
-    if (original.reference_number?.startsWith('REV-')) {
+    if (this.toSafeString(original.reference_number).startsWith('REV-')) {
       throw new BadRequestException('Cannot reverse an already reversed entry');
     }
 
@@ -1864,9 +1903,11 @@ export class VoucherService {
       }
 
       return null;
-    } catch (err) {
+    } catch (err: any) {
       // FX detail is enrichment, not core data — never fail the voucher view over it
-      this.logger?.warn?.(`FX detail lookup failed for journal ${journal.id}: ${err.message}`);
+      this.logger.warn(
+        `FX detail lookup failed for journal ${journal.id}: ${err?.message}`,
+      );
       return null;
     }
   }

@@ -290,7 +290,7 @@ export function PurchaseExpenseCashAllocationTable({
               />
             </Tooltip>
 
-            <Tooltip title="Download Voucher">
+            <Tooltip title="Voucher Print Preview">
               <Button
                 type="text"
                 shape="circle"

@@ -34,27 +34,10 @@ const dateStr = (v: unknown): string | null => {
 };
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
-function resolveNature(
-  headerType: unknown,
-  fixedAmount: number,
-  variableAmount: number,
-  expenseMasterId?: number | null,
-): ExpenseNature {
-  // 1. If line amounts explicitly categorize fixed vs variable
-  if (fixedAmount > 0 && variableAmount > 0) return 'MIXED';
-  if (fixedAmount > 0) return 'FIXED';
-  if (variableAmount > 0) return 'VARIABLE';
-
-  // 2. Check header expense_type
-  const h = up(headerType);
-  if (h === 'FIXED' || h.includes('FIX')) return 'FIXED';
-  if (h === 'VARIABLE' || h.includes('VAR')) return 'VARIABLE';
-
-  // 3. Fallback: If it is tied to an Expense Master record, it's FIXED; otherwise user custom text = VARIABLE
-  if (expenseMasterId && Number(expenseMasterId) > 0) {
-    return 'FIXED';
-  }
-
+/** Nature comes from line counts (master-linked = FIXED, free text = VARIABLE). */
+function resolveNature(fixedCount: number, variableCount: number): ExpenseNature {
+  if (fixedCount > 0 && variableCount > 0) return 'MIXED';
+  if (fixedCount > 0) return 'FIXED';
   return 'VARIABLE';
 }
 
@@ -155,12 +138,7 @@ export class EmployeeExpenseService {
       lineCount: Number(r.line_count ?? 0),
       fixedAmount,
       variableAmount,
-      expenseNature: resolveNature(
-        r.expense_type,
-        fixedAmount,
-        variableAmount,
-        r.expense_master_id,
-      ),
+      expenseNature: resolveNature(num0(r.fixed_count), num0(r.variable_count)),
       ...mapBooking(acc),
     };
   }
@@ -215,6 +193,7 @@ export class EmployeeExpenseService {
       claimDate: dateStr(r.claim_date),
       status: r.status ?? null,
       purpose: r.purpose ?? null,
+      expenseName: r.expense_name ?? null,
       companyKey: num(r.company_key),
       departmentId: num(r.department_id),
       employeeId: num(r.employee_id),
@@ -226,12 +205,7 @@ export class EmployeeExpenseService {
       lineCount: Number(r.line_count ?? 0),
       fixedAmount,
       variableAmount,
-      expenseNature: resolveNature(
-        null,
-        fixedAmount,
-        variableAmount,
-        null,
-      ),
+      expenseNature: resolveNature(num0(r.fixed_count), num0(r.variable_count)),
       ...mapBooking(acc),
     };
   }
@@ -642,5 +616,43 @@ export class EmployeeExpenseService {
         `Employee ledger [${l.code}] ${l.name} must be a ${side === 'debit' ? 'Dr' : 'Cr'} line`,
       );
     }
+  }
+
+    /** Everything the printed voucher needs, in one call. */
+  async getPaymentVoucher(id: number) {
+    const p = await this.repo.findPaymentById(id);
+    if (!p) throw new NotFoundException(`Payment ${id} not found`);
+
+    const kind = p.expense_kind as EmployeeExpenseKindDb;
+    const recordId = Number(p.record_id);
+    const [src] =
+      kind === 'ADVANCE'
+        ? await this.repo.findAdvances(undefined, recordId)
+        : await this.repo.findClaims(undefined, recordId);
+    const lines = p.journal_entry_id ? await this.repo.findJournalLines(p.journal_entry_id) : [];
+
+    return {
+      paymentId: Number(p.id),
+      voucherNumber: p.voucher_number ?? null,
+      kind: kind === 'ADVANCE' ? 'advance' : 'claim',
+      recordId,
+      refNo: src?.advance_id ?? src?.claim_no ?? null,
+      employeeId: num(p.employee_id),
+      employeeName: src?.employee_name ?? null,
+      expenseName: src?.expense_name ?? null,
+      purpose: src?.purpose ?? null,
+      paymentMode: p.payment_mode ?? null,
+      referenceNo: p.reference_no ?? null,
+      amount: num0(p.amount),
+      currency: p.currency_code ?? 'BIF',
+      narration: p.narration ?? null,
+      paymentDate: dateStr(p.created_at),
+      lines: lines.map((l: any) => ({
+        code: l.code ?? null,
+        name: l.name ?? null,
+        debit: num0(l.debit),
+        credit: num0(l.credit),
+      })),
+    };
   }
 }

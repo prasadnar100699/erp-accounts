@@ -17,6 +17,8 @@ import {
   RollbackOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { isAxiosError } from 'axios';
+import api from '@/lib/api';
 
 const { Text, Title } = Typography;
 
@@ -42,19 +44,20 @@ const VoucherViewDialog: React.FC<VoucherViewDialogProps> = ({
       setError(null);
       setData(null);
 
-      // Backend: GET /journals/:journal_id  (numeric id)
-      fetch(`/api/v1/journals/${voucherId}`)
-        .then(async (res) => {
-          if (!res.ok) {
-            const errData = await res.json().catch(() => ({}));
-            throw new Error(errData.detail || errData.message || `HTTP ${res.status}`);
-          }
-          return res.json();
-        })
-        .then(setData)
-        .catch((err) => {
+      api.get(`/journals/${voucherId}`)
+        .then((res) => setData(res.data))
+        .catch((err: unknown) => {
           console.error('Voucher fetch error:', err);
-          setError(err.message || 'Failed to load voucher details');
+          const responseMessage = isAxiosError(err)
+            ? err.response?.data?.detail || err.response?.data?.message
+            : null;
+          setError(
+            typeof responseMessage === 'string'
+              ? responseMessage
+              : err instanceof Error
+                ? err.message
+                : 'Failed to load voucher details',
+          );
         })
         .finally(() => setLoading(false));
     }

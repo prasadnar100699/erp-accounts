@@ -1,6 +1,6 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, BadRequestException } from '@nestjs/common';
 import { FxAccountMappingRepository } from '../repositories/fx-account-mapping.repository';
-import { SaveFxMappingDto, GetFxMappingQueryDto } from '../dto/fx-mapping.dto';
+import { SaveFxMappingDto } from '../dto/fx-mapping.dto';
 import { FxAccountMapping } from '../entities/fx-account-mapping.entity';
 
 @Injectable()
@@ -19,7 +19,15 @@ export class FxMappingService {
     return mapping;
   }
 
+  async getLedgers() {
+    return this.fxAccountMappingRepository.findPostingLedgers();
+  }
+
   async saveMapping(dto: SaveFxMappingDto): Promise<FxAccountMapping> {
+    if (dto.gain_account_id === dto.loss_account_id) {
+      throw new BadRequestException('Gain and Loss accounts must be different');
+    }
+
     const data = {
       company_key: dto.company_key,
       module: dto.module,

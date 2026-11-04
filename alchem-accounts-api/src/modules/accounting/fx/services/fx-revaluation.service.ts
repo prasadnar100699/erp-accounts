@@ -4,6 +4,7 @@ import { QueryRunner } from 'typeorm';
 import { FxRevaluationRepository } from '../repositories/fx-revaluation.repository';
 import { FxInvoiceRepository } from '../repositories/fx-invoice.repository';
 import { SupplierLedgerService } from '../../posting/services/supplier-ledger.service';
+import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
 import {
   RevaluableItem,
   RevaluationAccountingLine,
@@ -20,7 +21,31 @@ export class FxRevaluationService {
     private readonly fxRevaluationRepository: FxRevaluationRepository,
     private readonly fxInvoiceRepository: FxInvoiceRepository,
     private readonly supplierLedgerService: SupplierLedgerService,
+    private readonly fiscalPeriodService: FiscalPeriodService,
   ) {}
+
+  /**
+   * Resolves the fiscal period for the revaluation date (falls back to the
+   * current fiscal period if no period covers that date) and rejects locked
+   * periods. Handled in the backend so it doesn't depend on the browser's
+   * current_fiscal_period_id.
+   */
+  private async resolveFiscalPeriodId(revaluationDate: string): Promise<number> {
+    // Local-time midnight so the DB driver doesn't shift the calendar day.
+    const target = new Date(`${revaluationDate}T00:00:00`);
+    const period = await this.fiscalPeriodService.getFiscalPeriodForDate(target);
+
+    if (!period) {
+      throw new BadRequestException(
+        `No fiscal period is configured for ${revaluationDate}`,
+      );
+    }
+
+    // Throws if the period is locked / closed.
+    await this.fiscalPeriodService.validateFiscalPeriod(period.id);
+
+    return period.id;
+  }
 
   async getRevaluationPreview(revaluationDate: string, module = 'AP'): Promise<RevaluationPreviewResult> {
     const existingRun = await this.fxRevaluationRepository.findPostedRun('AP', revaluationDate);
@@ -178,11 +203,14 @@ export class FxRevaluationService {
    * fixed mapping-line lookup), which doesn't map cleanly onto the existing
    * accounting_event_mapping_line engine without further design work.
    */
- async postRevaluation(revaluationDate: string) {
+  async postRevaluation(revaluationDate: string) {
     const existingRun = await this.fxRevaluationRepository.findPostedRun(MODULE, revaluationDate);
     if (existingRun) {
       throw new BadRequestException(`FX already posted for ${revaluationDate}`);
     }
+
+    // Resolve (and validate) the fiscal period before doing any work.
+    const fiscalPeriodId = await this.resolveFiscalPeriodId(revaluationDate);
 
     const preview = await this.getRevaluationPreview(revaluationDate);
     const accounting = await this.getRevaluationAccountingPreview(revaluationDate);
@@ -215,6 +243,7 @@ export class FxRevaluationService {
         date: revaluationDate,
         description: `FX Revaluation ${revaluationDate}`,
         company_id: COMPANY_ID,
+        fiscal_period_id: fiscalPeriodId,
         voucher_number: voucherNo,
         reference_number: voucherNo,
       });
@@ -222,6 +251,7 @@ export class FxRevaluationService {
       for (const line of accounting.accounting_lines) {
         await this.fxRevaluationRepository.insertJournalLine(queryRunner, {
           journal_id: journalId,
+          fiscal_period_id: fiscalPeriodId,
           account_id: line.account_id,
           debit: line.debit,
           credit: line.credit,
@@ -230,6 +260,7 @@ export class FxRevaluationService {
 
         await this.fxRevaluationRepository.insertGeneralLedgerEntry(queryRunner, {
           account_id: line.account_id,
+          fiscal_period_id: fiscalPeriodId,
           debit: line.debit,
           credit: line.credit,
           company_id: COMPANY_ID,
@@ -260,6 +291,7 @@ export class FxRevaluationService {
         run_id: runId,
         journal_id: journalId,
         voucher_number: voucherNo,
+        fiscal_period_id: fiscalPeriodId,
         message: 'FX Revaluation posted successfully',
       };
 
@@ -299,6 +331,8 @@ export class FxRevaluationService {
           description: `FX Revaluation Reversal Run #${runId}`,
           reference_id: runId,
           voucher_number: reversalVoucher,
+          // Same period as the original journal (its lines/GL rows are copied below).
+          fiscal_period_id: journal.fiscal_period_id ?? null,
         },
       );
 
