@@ -8,12 +8,9 @@ import {
   Card,
   Col,
   DatePicker,
-  Descriptions,
   Divider,
-  Drawer,
   Empty,
   Input,
-  InputNumber,
   Modal,
   Row,
   Select,
@@ -23,20 +20,14 @@ import {
   Table,
   Tabs,
   Tag,
-  Timeline,
   Tooltip,
   Typography,
-  Upload,
   message,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
-  ArrowDownOutlined,
-  ArrowUpOutlined,
   BulbOutlined,
   CheckCircleOutlined,
-  CloseCircleOutlined,
-  CloudUploadOutlined,
   DeleteOutlined,
   DownloadOutlined,
   EditOutlined,
@@ -48,22 +39,25 @@ import {
   ReloadOutlined,
   RollbackOutlined,
   SearchOutlined,
+  SettingOutlined,
   UnorderedListOutlined,
-  WarningOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { useCompany } from '@/context/CompanyContext';
 import DailyRatesBulkModal from './components/DailyRatesBulkModal';
+
 const { Text, Title } = Typography;
 const { RangePicker } = DatePicker;
 const { Option } = Select;
-const { Dragger } = Upload;
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+// Only Payables (AP) is supported now.
+const MODULE = 'AP';
+const COMPANY_KEY = 1;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-type Module = 'AP' | 'AR';
 type InvoiceStatus = 'OPEN' | 'PARTIAL' | 'PAID';
-type RateType = 'INVOICE' | 'PAYMENT' | 'DAILY' | 'REVALUATION';
 type RateCompleteness =
   | 'COMPLETE'
   | 'LOCAL_CURRENCY'
@@ -87,87 +81,32 @@ interface FXInvoice {
   rate_completeness: RateCompleteness;
 }
 
-interface CurrencyRateRow {
-  currency: string;
-  currency_name?: string;
-  rate: number | null;
-  previous_rate?: number | null;
-}
-
-interface DailyRateSetupResponse {
-  rate_date: string;
-  currencies: CurrencyRateRow[];
-}
-
 interface DailyRate {
   rate_id: number;
   rate_date: string;
   currency: string;
   rate: number | null;
-  rate_byr: number | null;   // AP / supplier
-  rate_slr: number | null;   // AR / client
+  rate_byr: number | null; // AP / supplier
+  rate_slr: number | null; // AR / client
   source: string;
   created_by: string;
   created_at: string;
 }
 
-interface ValidationItem {
-  invoice_id: number | null;
-  invoice_no: string | null;
-
-  currency: string;
-
-  invoice_date?: string | null;
-  payment_date?: string | null;
-
-  status?: string | null;
-
-  outstanding_amount?: number | null;
-
-  invoice_fx_rate?: number | null;
-  payment_fx_rate?: number | null;
-
-  required_rate_type?: string;
-
-  type: 'INVOICE_RATE' | 'PAYMENT_RATE' | 'REVALUATION_RATE';
-
-  date: string;
-  message: string;
-}
-
-interface RevalItem {
-  account_id: number;
-  account_name: string;
-  currency: string;
-  total_foreign: number;
-  realized: number;
-  unrealized: number;
-  invoices: RevalInvoice[];
-}
-
 interface RevalInvoice {
   invoice_id: number;
   invoice_no: string;
-
   invoice_date?: string;
   payment_date?: string;
-
   supplier_key?: number;
-
   currency: string;
-
   invoice_amount: number;
   paid_amount: number;
-  outstanding_amount: number;
-
+  outstanding_amount?: number;
   invoice_fx_rate: number;
   payment_fx_rate?: number | null;
   revaluation_rate?: number | null;
-
   realized_fx: number;
-  unrealized_fx: number;
-  total_fx: number;
-
   impact: string;
 }
 
@@ -187,20 +126,6 @@ interface PreviewResponse {
   summary: Summary;
   revaluable_items: RevalInvoice[];
   incomplete_items: any[];
-  accounting_preview?: any;
-}
-
-interface AccountingLine {
-  account_name: string;
-  account_code?: string;
-  debit: number;
-  credit: number;
-}
-
-interface AccountingPreview {
-  entries: AccountingLine[];
-  total_debit: number;
-  total_credit: number;
 }
 
 interface PostResult {
@@ -210,37 +135,24 @@ interface PostResult {
   message: string;
 }
 
-interface HistoryRun {
-  run_id: number;
-  module: string;
-  revaluation_date: string;
-  total_gain: number;
-  total_loss: number;
-  net_effect: number;
-  journal_number: string;
-  created_by: string;
-  created_at: string;
-}
-
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 const fmt = (n: number | undefined | null, decimals = 2) => {
-  const num = n ?? 0;
+  const num = Number(n ?? 0);
   return num.toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
 };
 
-const isLossFromNet = (net: number) => net < 0;
-
-const fxLabel = (fx: number, mod: Module): { label: string; color: string; tag: 'error' | 'success' | 'default' } => {
-  if (fx === 0) return { label: 'No Impact', color: '#8c8c8c', tag: 'default' };
-  const loss = (mod === 'AP' && fx > 0) || (mod === 'AR' && fx < 0);
-  return loss
-    ? { label: 'Loss', color: '#cf1322', tag: 'error' }
-    : { label: 'Gain', color: '#389e0d', tag: 'success' };
+/** NestJS returns { message } (string or string[]); older code used { detail }. */
+const getErrorMessage = (err: any, fallback: string): string => {
+  const m = err?.response?.data?.message ?? err?.response?.data?.detail;
+  if (Array.isArray(m)) return m.join(', ');
+  return m || fallback;
 };
+
+const isMappingMissing = (msg: string) => /mapping not configured/i.test(msg);
 
 const statusConfig: Record<InvoiceStatus, { color: string; label: string }> = {
   OPEN: { color: 'blue', label: 'OPEN' },
@@ -248,610 +160,278 @@ const statusConfig: Record<InvoiceStatus, { color: string; label: string }> = {
   PAID: { color: 'green', label: 'PAID' },
 };
 
-const completenessConfig: Record<RateCompleteness, { color: string; label: string; dot: string }> = {
-  COMPLETE: { color: '#52c41a', label: 'Complete', dot: '#52c41a' },
-  LOCAL_CURRENCY: { color: '#1677ff', label: 'Local Currency (BIF)', dot: '#1677ff' },
-  MISSING_INVOICE: { color: '#fa8c16', label: 'Missing Invoice Rate', dot: '#fa8c16' },
-  MISSING_PAYMENT: { color: '#fa8c16', label: 'Missing Payment Rate', dot: '#fa8c16' },
-  MISSING_BOTH: { color: '#f5222d', label: 'Missing Both Rates', dot: '#f5222d' },
+const completenessConfig: Record<RateCompleteness, { color: string; label: string }> = {
+  COMPLETE: { color: '#52c41a', label: 'Complete' },
+  LOCAL_CURRENCY: { color: '#1677ff', label: 'Local (BIF)' },
+  MISSING_INVOICE: { color: '#fa8c16', label: 'Missing Invoice Rate' },
+  MISSING_PAYMENT: { color: '#fa8c16', label: 'Missing Payment Rate' },
+  MISSING_BOTH: { color: '#f5222d', label: 'Missing Both Rates' },
 };
 
 // ─── Shared Sub-Components ───────────────────────────────────────────────────
 
-const SectionHeader: React.FC<{ title: string; subtitle?: string; extra?: React.ReactNode }> = ({ title, subtitle, extra }) => (
-  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+const SectionHeader: React.FC<{ title: string; subtitle?: string; extra?: React.ReactNode }> = ({
+  title,
+  subtitle,
+  extra,
+}) => (
+  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
     <div>
-      <div style={{ fontSize: 14, fontWeight: 700, color: '#1f1f1f' }}>{title}</div>
-      {subtitle && <Text type="secondary" style={{ fontSize: 12 }}>{subtitle}</Text>}
+      <span style={{ fontSize: 13, fontWeight: 700, color: '#1f1f1f' }}>{title}</span>
+      {subtitle && (
+        <Text type="secondary" style={{ fontSize: 11, marginLeft: 8 }}>
+          {subtitle}
+        </Text>
+      )}
     </div>
     {extra}
   </div>
 );
 
-const KpiCard: React.FC<{
+const Stat: React.FC<{
   label: string;
   value: React.ReactNode;
-  valueColor?: string;
-  icon?: React.ReactNode;
+  color?: string;
+  highlight?: 'gain' | 'loss' | 'warn';
   badge?: React.ReactNode;
-  highlight?: boolean;
-  highlightVariant?: 'gain' | 'loss' | 'warn' | 'neutral';
-  size?: 'small' | 'default';
-}> = ({ label, value, valueColor, icon, badge, highlight, highlightVariant = 'neutral', size = 'default' }) => {
-  const bgMap = { gain: '#f6ffed', loss: '#fff1f0', warn: '#fffbe6', neutral: '#fafafa' };
-  const borderMap = { gain: '#b7eb8f', loss: '#ffa39e', warn: '#ffe58f', neutral: '#f0f0f0' };
+}> = ({ label, value, color, highlight, badge }) => {
+  const bg = { gain: '#f6ffed', loss: '#fff1f0', warn: '#fffbe6' };
+  const border = { gain: '#b7eb8f', loss: '#ffa39e', warn: '#ffe58f' };
   return (
     <Card
       size="small"
-      bordered
       style={{
         height: '100%',
-        background: highlight ? bgMap[highlightVariant] : '#fafafa',
-        borderColor: highlight ? borderMap[highlightVariant] : undefined,
+        background: highlight ? bg[highlight] : '#fafafa',
+        borderColor: highlight ? border[highlight] : undefined,
       }}
-      bodyStyle={{ padding: size === 'small' ? '8px 12px' : '12px 16px' }}
+      bodyStyle={{ padding: '6px 10px' }}
     >
-      <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4 }}>
-        {icon && <span style={{ marginRight: 6 }}>{icon}</span>}
+      <Text type="secondary" style={{ fontSize: 11, display: 'block', lineHeight: 1.3 }}>
         {label}
       </Text>
-      <div style={{ fontSize: size === 'small' ? 18 : 22, fontWeight: 800, fontFamily: 'monospace', color: valueColor || '#1f1f1f', lineHeight: 1.2 }}>
-        {value}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <span style={{ fontSize: 16, fontWeight: 700, fontFamily: 'monospace', color: color || '#1f1f1f' }}>
+          {value}
+        </span>
+        {badge}
       </div>
-      {badge && <div style={{ marginTop: 4 }}>{badge}</div>}
     </Card>
   );
 };
 
-// ─── Add Rate Modal ────────────────────────────────────────────────────────────
+// ─── Tab 1: Invoice FX Tracking (read-only) ───────────────────────────────────
 
-interface AddRateModalProps {
-  open: boolean;
-  onClose: () => void;
-  onSuccess: () => void;
-  rateType: RateType;
-  invoiceId?: number;
-  prefilledCurrency?: string;
-  prefilledDate?: string;
-  title?: string;
-}
-
-const AddRateModal: React.FC<AddRateModalProps> = ({
-  open,
-  onClose,
-  onSuccess,
-  rateType,
-  invoiceId,
-  prefilledCurrency,
-  prefilledDate,
-  title,
-}) => {
-  const [currency, setCurrency] = useState(prefilledCurrency || '');
-  const [rateDate, setRateDate] = useState<dayjs.Dayjs | null>(
-    prefilledDate ? dayjs(prefilledDate) : dayjs()
-  );
-  const [rate, setRate] = useState<number | null>(null);
-  const [notes, setNotes] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [suggestedRate, setSuggestedRate] = useState<number | null>(null);
-  const [suggestedSource, setSuggestedSource] = useState<string | null>(null);
-
-  const loadSuggestedRate = async (currencyCode: string, dateValue: dayjs.Dayjs) => {
-    try {
-      const { data } = await axios.get('/api/v1/fx/suggested-rate', {
-        params: {
-          currency: currencyCode,
-          rate_date: dateValue.format('YYYY-MM-DD'),
-        },
-      });
-      setSuggestedRate(data.suggested_rate);
-      setSuggestedSource(data.source || null);
-    } catch {
-      setSuggestedRate(null);
-      setSuggestedSource(null);
-    }
-  };
-
-  useEffect(() => {
-    if (open) {
-      const dt = prefilledDate ? dayjs(prefilledDate) : dayjs();
-      setCurrency(prefilledCurrency || '');
-      setRateDate(dt);
-      setRate(null);
-      setNotes('');
-      setSuggestedRate(null);
-      setSuggestedSource(null);
-      if (prefilledCurrency) {
-        loadSuggestedRate(prefilledCurrency, dt);
-      }
-    }
-  }, [open, prefilledCurrency, prefilledDate]);
-
-  const handleSave = async () => {
-    if (!currency || !rateDate || !rate) {
-      message.warning('Please fill all required fields');
-      return;
-    }
-    setSaving(true);
-    try {
-      await axios.post('/api/v1/fx/add-rate', {
-        invoice_id: invoiceId,
-        rate,
-        rate_type: rateType,
-        payment_date: rateType === 'PAYMENT' ? rateDate?.format('YYYY-MM-DD') : null,
-        notes,
-      });
-      message.success('Exchange rate saved successfully');
-      onSuccess();
-      onClose();
-    } catch (err: any) {
-      message.error(err?.response?.data?.detail || 'Failed to save rate');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const labelMap: Record<RateType, string> = {
-    INVOICE: 'Invoice Date',
-    PAYMENT: 'Payment Date',
-    DAILY: 'Rate Date',
-    REVALUATION: 'Revaluation Date',
-  };
-
-  return (
-    <Modal
-      open={open}
-      onCancel={onClose}
-      title={title || `Add ${rateType.charAt(0) + rateType.slice(1).toLowerCase()} Rate`}
-      width={440}
-      footer={[
-        <Button key="cancel" onClick={onClose}>Cancel</Button>,
-        <Button key="save" type="primary" loading={saving} onClick={handleSave}>Save Rate</Button>,
-      ]}
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, paddingTop: 8 }}>
-        <div>
-          <Text style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>Currency *</Text>
-          <Input
-            value={currency}
-            onChange={(e) => {
-              const value = e.target.value.toUpperCase();
-              setCurrency(value);
-              if (value && rateDate) {
-                loadSuggestedRate(value, rateDate);
-              }
-            }}
-            placeholder="e.g. USD"
-            maxLength={3}
-            style={{ fontFamily: 'monospace', fontWeight: 700 }}
-            disabled={!!prefilledCurrency}
-          />
-        </div>
-        <div>
-          <Text style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>{labelMap[rateType]} *</Text>
-          <DatePicker
-            value={rateDate}
-            onChange={(d) => {
-              setRateDate(d);
-              if (d && currency) {
-                loadSuggestedRate(currency, d);
-              }
-            }}
-            format="DD-MMM-YYYY"
-            style={{ width: '100%' }}
-            disabled={!!prefilledDate}
-          />
-        </div>
-        <div>
-          <Text style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>Exchange Rate * (1 {currency || 'CCY'} = ? base)</Text>
-          {suggestedRate !== null && (
-            <Alert
-              type={suggestedSource === 'DATABASE' ? 'success' : 'info'}
-              showIcon
-              message={
-                <>
-                  <div>
-                    <strong>
-                      {suggestedSource === 'DATABASE'
-                        ? 'Saved Exchange Rate on Selected Date'
-                        : suggestedSource === 'LIVE_API'
-                        ? 'Live Market Rate (No Saved Rate Found)'
-                        : 'Suggested Exchange Rate'}
-                    </strong>
-                  </div>
-                  <div style={{ marginTop: 4 }}>
-                    Rate:
-                    <strong style={{ marginLeft: 6, fontFamily: 'monospace' }}>
-                      {Number(suggestedRate).toLocaleString('en-US', {
-                        minimumFractionDigits: 4,
-                        maximumFractionDigits: 6,
-                      })}
-                    </strong>
-                  </div>
-                  <div style={{ marginTop: 4, fontSize: 12, color: '#666' }}>
-                    Source: {suggestedSource === 'DATABASE' ? 'fx_daily_rates' : 'open.er-api.com'}
-                  </div>
-                </>
-              }
-              style={{ marginBottom: 8 }}
-            />
-          )}
-          <InputNumber
-            value={rate}
-            onChange={(v) => setRate(v)}
-            placeholder="e.g. 2950.00"
-            style={{ width: '100%', fontFamily: 'monospace' }}
-            precision={4}
-            min={0}
-          />
-        </div>
-        <div>
-          <Text style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>Notes</Text>
-          <Input.TextArea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            rows={2}
-            placeholder="Optional notes"
-          />
-        </div>
-      </div>
-    </Modal>
-  );
-};
-
-// ─── FX Details Drawer ────────────────────────────────────────────────────────
-
-const FXDetailsDrawer: React.FC<{
-  invoice: FXInvoice | null;
-  open: boolean;
-  onClose: () => void;
-  baseCurrency: string;
-}> = ({ invoice, open, onClose, baseCurrency }) => {
-  if (!invoice) return null;
-
-  const realizedGL = invoice.invoice_fx_rate && invoice.payment_fx_rate && invoice.paid_amount
-    ? (invoice.payment_fx_rate - invoice.invoice_fx_rate) * invoice.paid_amount
-    : null;
-
-  return (
-    <Drawer
-      open={open}
-      onClose={onClose}
-      title={
-        <Space>
-          <EyeOutlined />
-          <span>FX Details — {invoice.invoice_no}</span>
-        </Space>
-      }
-      width={520}
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-        <Card size="small" title="Invoice Information" style={{ background: '#fafafa' }}>
-          <Descriptions column={2} size="small">
-            <Descriptions.Item label="Supplier">{invoice.supplier_name}</Descriptions.Item>
-            <Descriptions.Item label="Currency"><Tag color="blue">{invoice.currency}</Tag></Descriptions.Item>
-            <Descriptions.Item label="Invoice Date">{dayjs(invoice.invoice_date).format('DD-MMM-YYYY')}</Descriptions.Item>
-            <Descriptions.Item label="Status"><Tag color={statusConfig[invoice.status].color}>{invoice.status}</Tag></Descriptions.Item>
-            <Descriptions.Item label="Invoice Amount">
-              <Text strong style={{ fontFamily: 'monospace' }}>{invoice.currency} {fmt(invoice.invoice_amount)}</Text>
-            </Descriptions.Item>
-            <Descriptions.Item label="Outstanding">
-              <Text strong style={{ fontFamily: 'monospace', color: invoice.outstanding_amount > 0 ? '#cf1322' : '#8c8c8c' }}>
-                {invoice.currency} {fmt(invoice.outstanding_amount)}
-              </Text>
-            </Descriptions.Item>
-          </Descriptions>
-        </Card>
-
-        <Card size="small" title="Exchange Rates">
-          <Descriptions column={2} size="small">
-            <Descriptions.Item label="Invoice Rate">
-              {invoice.invoice_fx_rate
-                ? <Text strong style={{ fontFamily: 'monospace', color: '#1677ff' }}>{fmt(invoice.invoice_fx_rate, 4)}</Text>
-                : <Tag color="orange">Not Set</Tag>}
-            </Descriptions.Item>
-            <Descriptions.Item label="Payment Rate">
-              {invoice.payment_fx_rate
-                ? <Text strong style={{ fontFamily: 'monospace', color: '#1677ff' }}>{fmt(invoice.payment_fx_rate, 4)}</Text>
-                : invoice.status !== 'OPEN'
-                  ? <Tag color="orange">Not Set</Tag>
-                  : <Text type="secondary">N/A</Text>}
-            </Descriptions.Item>
-          </Descriptions>
-        </Card>
-
-        <Card size="small" title="FX Summary">
-          {realizedGL !== null ? (
-            <Descriptions column={1} size="small">
-              <Descriptions.Item label="Realized Gain/Loss">
-                <Space>
-                  <Text strong style={{ fontFamily: 'monospace', color: realizedGL >= 0 ? '#389e0d' : '#cf1322' }}>
-                    {baseCurrency} {fmt(Math.abs(realizedGL))}
-                  </Text>
-                  <Tag color={realizedGL >= 0 ? 'success' : 'error'}>{realizedGL >= 0 ? 'Gain' : 'Loss'}</Tag>
-                </Space>
-              </Descriptions.Item>
-            </Descriptions>
-          ) : (
-            <Text type="secondary" style={{ fontSize: 12 }}>Realized P&L will be available once both invoice and payment rates are set.</Text>
-          )}
-        </Card>
-
-        <Card size="small" title="Rate Timeline">
-          <Timeline
-            items={[
-              {
-                color: invoice.invoice_fx_rate ? 'green' : 'gray',
-                children: (
-                  <div>
-                    <div style={{ fontSize: 12, fontWeight: 600 }}>Invoice Date Rate</div>
-                    <Text type="secondary" style={{ fontSize: 11 }}>{dayjs(invoice.invoice_date).format('DD-MMM-YYYY')}</Text>
-                    {invoice.invoice_fx_rate
-                      ? <div style={{ fontFamily: 'monospace', fontSize: 13, color: '#1677ff' }}>Rate: {fmt(invoice.invoice_fx_rate, 4)}</div>
-                      : <Tag color="orange" style={{ marginTop: 4 }}>Pending</Tag>}
-                  </div>
-                ),
-              },
-              ...(invoice.payment_date ? [{
-                color: invoice.payment_fx_rate ? 'green' : 'orange',
-                children: (
-                  <div>
-                    <div style={{ fontSize: 12, fontWeight: 600 }}>Payment Date Rate</div>
-                    <Text type="secondary" style={{ fontSize: 11 }}>{dayjs(invoice.payment_date).format('DD-MMM-YYYY')}</Text>
-                    {invoice.payment_fx_rate
-                      ? <div style={{ fontFamily: 'monospace', fontSize: 13, color: '#1677ff' }}>Rate: {fmt(invoice.payment_fx_rate, 4)}</div>
-                      : <Tag color="orange" style={{ marginTop: 4 }}>Pending</Tag>}
-                  </div>
-                ),
-              }] : []),
-            ]}
-          />
-        </Card>
-      </div>
-    </Drawer>
-  );
-};
-
-// ─── Tab 1: Invoice FX Tracking ───────────────────────────────────────────────
-
-const InvoiceFXTab: React.FC<{ module: Module; companyKey: number }> = ({ module, companyKey }) => {
+const InvoiceFXTab: React.FC = () => {
   const [invoices, setInvoices] = useState<FXInvoice[]>([]);
   const [loading, setLoading] = useState(false);
   const [total, setTotal] = useState(0);
-
   const [pagination, setPagination] = useState({ current: 1, pageSize: 20 });
+
   const [searchInvoice, setSearchInvoice] = useState('');
   const [searchSupplier, setSearchSupplier] = useState('');
   const [currencyFilter, setCurrencyFilter] = useState<string | undefined>();
   const [statusFilter, setStatusFilter] = useState<InvoiceStatus | undefined>();
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
 
-  const [addRateModal, setAddRateModal] = useState<{
-    open: boolean; type: RateType; currency?: string; date?: string; invoiceId?: number;
-  }>({ open: false, type: 'INVOICE' });
-
-  const [detailsDrawer, setDetailsDrawer] = useState<{ open: boolean; invoice: FXInvoice | null }>({ open: false, invoice: null });
-
-  const fetchInvoices = useCallback(async (page = pagination.current, pageSize = pagination.pageSize) => {
-    setLoading(true);
-    try {
-      const { data } = await axios.get('/api/v1/fx/invoices', {
-        params: {
-          module,
-          skip: (page - 1) * pageSize,
-          limit: pageSize,
-          // Add more filters for backend later if needed
-        }
-      });
-      setInvoices(data.data || []);
-      setTotal(data.total || 0);
-    } catch (err) {
-      console.error(err);
-      message.error('Failed to load invoices');
-    } finally {
-      setLoading(false);
-    }
-  }, [module, pagination.current, pagination.pageSize]);
+  const fetchInvoices = useCallback(
+    async (page = pagination.current, pageSize = pagination.pageSize) => {
+      setLoading(true);
+      try {
+        const { data } = await axios.get('/api/v1/fx/invoices', {
+          params: { module: MODULE, skip: (page - 1) * pageSize, limit: pageSize },
+        });
+        setInvoices(data.data || []);
+        setTotal(data.total || 0);
+      } catch (err) {
+        console.error(err);
+        message.error(getErrorMessage(err, 'Failed to load invoices'));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [pagination.current, pagination.pageSize],
+  );
 
   useEffect(() => {
     fetchInvoices(pagination.current, pagination.pageSize);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [module, pagination.current, pagination.pageSize]);
+  }, [pagination.current, pagination.pageSize]);
 
-  // Reset to page 1 whenever the module changes
-  useEffect(() => {
-    setPagination((p) => (p.current === 1 ? p : { ...p, current: 1 }));
-  }, [module]);
+  const currencies = useMemo(() => [...new Set(invoices.map((i) => i.currency))], [invoices]);
 
-  // Reset to page 1 when filters change (filters are currently UI-only, but kept consistent for future backend wiring)
-  useEffect(() => {
-    setPagination((p) => (p.current === 1 ? p : { ...p, current: 1 }));
-  }, [searchInvoice, searchSupplier, currencyFilter, statusFilter, dateRange]);
+  // Filters apply to the rows on the current page.
+  const filtered = useMemo(() => {
+    return invoices.filter((i) => {
+      if (searchInvoice && !i.invoice_no?.toLowerCase().includes(searchInvoice.toLowerCase())) return false;
+      if (searchSupplier && !i.supplier_name?.toLowerCase().includes(searchSupplier.toLowerCase())) return false;
+      if (currencyFilter && i.currency !== currencyFilter) return false;
+      if (statusFilter && i.status !== statusFilter) return false;
+      if (dateRange) {
+        const d = dayjs(i.invoice_date);
+        if (d.isBefore(dateRange[0], 'day') || d.isAfter(dateRange[1], 'day')) return false;
+      }
+      return true;
+    });
+  }, [invoices, searchInvoice, searchSupplier, currencyFilter, statusFilter, dateRange]);
 
-  const kpis = useMemo(() => ({
-    total,
-    open: invoices.filter(i => i.status === 'OPEN').length,
-    partial: invoices.filter(i => i.status === 'PARTIAL').length,
-    paid: invoices.filter(i => i.status === 'PAID').length,
-    missingRates: invoices.filter(i => i.rate_completeness !== 'COMPLETE').length,
-  }), [invoices, total]);
-
-  const currencies = useMemo(() => [...new Set(invoices.map(i => i.currency))], [invoices]);
+  const kpis = useMemo(
+    () => ({
+      total,
+      open: invoices.filter((i) => i.status === 'OPEN').length,
+      partial: invoices.filter((i) => i.status === 'PARTIAL').length,
+      paid: invoices.filter((i) => i.status === 'PAID').length,
+      missingRates: invoices.filter(
+        (i) => i.rate_completeness !== 'COMPLETE' && i.rate_completeness !== 'LOCAL_CURRENCY',
+      ).length,
+    }),
+    [invoices, total],
+  );
 
   const columns: ColumnsType<FXInvoice> = [
     {
-      title: 'Supplier / Customer',
+      title: 'Supplier',
       dataIndex: 'supplier_name',
       key: 'supplier',
-      width: 200,
-      render: (v: string) => <Text strong style={{ fontSize: 13 }}>{v}</Text>,
+      width: 180,
+      ellipsis: true,
+      render: (v: string) => <Text strong style={{ fontSize: 12 }}>{v}</Text>,
     },
     {
       title: 'Invoice No',
       dataIndex: 'invoice_no',
       key: 'invoice_no',
-      render: (v: string) => <Text code style={{ fontSize: 12 }}>{v}</Text>,
+      render: (v: string) => <Text code style={{ fontSize: 11 }}>{v}</Text>,
     },
     {
       title: 'CCY',
       dataIndex: 'currency',
       key: 'currency',
-      width: 70,
-      render: (v: string) => <Tag color="blue" style={{ fontFamily: 'monospace', fontWeight: 700 }}>{v}</Tag>,
+      width: 64,
+      render: (v: string) => <Tag color="blue" style={{ fontFamily: 'monospace', fontWeight: 700, margin: 0 }}>{v}</Tag>,
     },
     {
-      title: 'Invoice Date',
+      title: 'Inv Date',
       dataIndex: 'invoice_date',
       key: 'invoice_date',
-      render: (v: string) => dayjs(v).format('DD-MMM-YYYY'),
+      render: (v: string) => dayjs(v).format('DD-MMM-YY'),
     },
     {
-      title: 'Invoice Amount',
+      title: 'Amount',
       dataIndex: 'invoice_amount',
       key: 'invoice_amount',
       align: 'right',
-      render: (v: number, row: FXInvoice) => <Text style={{ fontFamily: 'monospace' }}>{row.currency} {fmt(v)}</Text>,
+      render: (v: number, row) => <Text style={{ fontFamily: 'monospace' }}>{row.currency} {fmt(v)}</Text>,
     },
     {
       title: 'Paid',
       dataIndex: 'paid_amount',
       key: 'paid_amount',
       align: 'right',
-      render: (v: number, row: FXInvoice) => v > 0
-        ? <Text style={{ fontFamily: 'monospace', color: '#389e0d' }}>{row.currency} {fmt(v)}</Text>
-        : <Text type="secondary">—</Text>,
+      render: (v: number, row) =>
+        v > 0 ? (
+          <Text style={{ fontFamily: 'monospace', color: '#389e0d' }}>{row.currency} {fmt(v)}</Text>
+        ) : (
+          <Text type="secondary">—</Text>
+        ),
     },
     {
       title: 'Outstanding',
       dataIndex: 'outstanding_amount',
       key: 'outstanding',
       align: 'right',
-      render: (v: number, row: FXInvoice) => v > 0
-        ? <Text strong style={{ fontFamily: 'monospace', color: '#cf1322' }}>{row.currency} {fmt(v)}</Text>
-        : <Text type="secondary">—</Text>,
+      render: (v: number, row) =>
+        v > 0 ? (
+          <Text strong style={{ fontFamily: 'monospace', color: '#cf1322' }}>{row.currency} {fmt(v)}</Text>
+        ) : (
+          <Text type="secondary">—</Text>
+        ),
     },
     {
-      title: 'Payment Date',
+      title: 'Pay Date',
       dataIndex: 'payment_date',
       key: 'payment_date',
-      render: (v?: string) => v ? dayjs(v).format('DD-MMM-YYYY') : <Text type="secondary">—</Text>,
+      render: (v?: string) => (v ? dayjs(v).format('DD-MMM-YY') : <Text type="secondary">—</Text>),
     },
     {
-      title: 'Invoice Rate',
+      title: 'Inv Rate',
       dataIndex: 'invoice_fx_rate',
       key: 'invoice_rate',
       align: 'right',
-      render: (v?: number) => v
-        ? <Text style={{ fontFamily: 'monospace' }}>{fmt(v, 4)}</Text>
-        : <Tag color="orange" style={{ fontSize: 11 }}>Missing</Tag>,
+      render: (v?: number) =>
+        v ? (
+          <Text style={{ fontFamily: 'monospace' }}>{fmt(v, 4)}</Text>
+        ) : (
+          <Tag color="orange" style={{ margin: 0 }}>Missing</Tag>
+        ),
     },
     {
-      title: 'Payment Rate',
+      title: 'Pay Rate',
       dataIndex: 'payment_fx_rate',
       key: 'payment_rate',
       align: 'right',
-      render: (v?: number, row?: FXInvoice) => {
-        if (row?.rate_completeness === 'LOCAL_CURRENCY') {
-          return <Tag color="blue">No FX Required</Tag>;
-        }
-        if (row?.status === 'OPEN') {
-          return <Text type="secondary">N/A</Text>;
-        }
-        return v
-          ? <Text style={{ fontFamily: 'monospace' }}>{fmt(v, 4)}</Text>
-          : <Tag color="orange">Missing</Tag>;
+      render: (v: number | undefined, row) => {
+        if (row.rate_completeness === 'LOCAL_CURRENCY') return <Tag color="blue" style={{ margin: 0 }}>No FX</Tag>;
+        if (row.status === 'OPEN') return <Text type="secondary">N/A</Text>;
+        return v ? (
+          <Text style={{ fontFamily: 'monospace' }}>{fmt(v, 4)}</Text>
+        ) : (
+          <Tag color="orange" style={{ margin: 0 }}>Missing</Tag>
+        );
       },
     },
     {
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
-      render: (v: InvoiceStatus) => <Tag color={statusConfig[v].color}>{statusConfig[v].label}</Tag>,
+      width: 90,
+      render: (v: InvoiceStatus) => <Tag color={statusConfig[v]?.color} style={{ margin: 0 }}>{statusConfig[v]?.label ?? v}</Tag>,
     },
     {
-      title: 'Rate Completeness',
+      title: 'Rates',
       dataIndex: 'rate_completeness',
       key: 'completeness',
       render: (v: RateCompleteness) => {
         const cfg = completenessConfig[v];
-        if (!cfg) return <Tag color="default">{v || '—'}</Tag>;
-        return (
-          <Badge color={cfg.dot} text={
-            <Text style={{ fontSize: 12, color: cfg.color }}>{cfg.label}</Text>
-          } />
-        );
+        if (!cfg) return <Tag style={{ margin: 0 }}>{v || '—'}</Tag>;
+        return <Badge color={cfg.color} text={<Text style={{ fontSize: 11, color: cfg.color }}>{cfg.label}</Text>} />;
       },
-    },
-    {
-      title: 'Actions',
-      key: 'actions',
-      fixed: 'right',
-      width: 220,
-      render: (_: any, row: FXInvoice) => (
-        <Space size={4}>
-          <Button
-            size="small"
-            type="link"
-            disabled={!!row.invoice_fx_rate}
-            onClick={() => setAddRateModal({ open: true, type: 'INVOICE', invoiceId: row.invoice_id, currency: row.currency, date: row.invoice_date })}
-            style={{ padding: '0 4px', fontSize: 12 }}
-          >
-            + Invoice Rate
-          </Button>
-          <Divider type="vertical" />
-          <Button
-            size="small"
-            type="link"
-            disabled={!!row.payment_fx_rate || row.status === 'OPEN'}
-            onClick={() => setAddRateModal({ open: true, type: 'PAYMENT', invoiceId: row.invoice_id, currency: row.currency, date: row.payment_date })}
-            style={{ padding: '0 4px', fontSize: 12 }}
-          >
-            + Payment Rate
-          </Button>
-          <Divider type="vertical" />
-          <Tooltip title="View FX Details">
-            <Button
-              size="small"
-              icon={<EyeOutlined />}
-              onClick={() => setDetailsDrawer({ open: true, invoice: row })}
-            />
-          </Tooltip>
-        </Space>
-      ),
     },
   ];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <Card size="small" bodyStyle={{ padding: '10px 14px' }}>
-        <Row gutter={10} align="middle" wrap>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <Card size="small" bodyStyle={{ padding: '6px 10px' }}>
+        <Row gutter={[8, 6]} align="middle" wrap>
           <Col>
             <Input
-              placeholder="Search Invoice"
+              placeholder="Invoice"
               prefix={<SearchOutlined style={{ color: '#bfbfbf' }} />}
               value={searchInvoice}
               onChange={(e) => setSearchInvoice(e.target.value)}
-              style={{ width: 160 }}
+              style={{ width: 140 }}
               size="small"
+              allowClear
             />
           </Col>
           <Col>
             <Input
-              placeholder="Search Supplier"
+              placeholder="Supplier"
               prefix={<SearchOutlined style={{ color: '#bfbfbf' }} />}
               value={searchSupplier}
               onChange={(e) => setSearchSupplier(e.target.value)}
-              style={{ width: 160 }}
+              style={{ width: 140 }}
               size="small"
+              allowClear
             />
           </Col>
           <Col>
-            <Select placeholder="Currency" value={currencyFilter} onChange={setCurrencyFilter} allowClear style={{ width: 110 }} size="small">
-              {currencies.map(c => <Option key={c} value={c}>{c}</Option>)}
+            <Select placeholder="Currency" value={currencyFilter} onChange={setCurrencyFilter} allowClear style={{ width: 100 }} size="small">
+              {currencies.map((c) => <Option key={c} value={c}>{c}</Option>)}
             </Select>
           </Col>
           <Col>
-            <Select placeholder="Status" value={statusFilter} onChange={setStatusFilter} allowClear style={{ width: 110 }} size="small">
+            <Select placeholder="Status" value={statusFilter} onChange={setStatusFilter} allowClear style={{ width: 100 }} size="small">
               <Option value="OPEN">Open</Option>
               <Option value="PARTIAL">Partial</Option>
               <Option value="PAID">Paid</Option>
@@ -860,44 +440,41 @@ const InvoiceFXTab: React.FC<{ module: Module; companyKey: number }> = ({ module
           <Col>
             <RangePicker
               size="small"
-              format="DD-MMM-YYYY"
+              format="DD-MMM-YY"
               onChange={(dates) => setDateRange(dates as [dayjs.Dayjs, dayjs.Dayjs] | null)}
-              style={{ width: 240 }}
+              style={{ width: 220 }}
             />
           </Col>
           <Col style={{ marginLeft: 'auto' }}>
-            <Space>
-              <Button size="small" icon={<ReloadOutlined />} onClick={() => fetchInvoices(pagination.current, pagination.pageSize)}>Refresh</Button>
+            <Space size={6}>
+              <Button size="small" icon={<ReloadOutlined />} onClick={() => fetchInvoices(pagination.current, pagination.pageSize)}>
+                Refresh
+              </Button>
               <Button size="small" icon={<DownloadOutlined />}>Export</Button>
             </Space>
           </Col>
         </Row>
       </Card>
 
-      <Row gutter={12}>
-        {[
-          { label: 'Total Foreign Invoices', value: kpis.total, color: '#1677ff' },
-          { label: 'Open Invoices (page)', value: kpis.open, color: '#1677ff' },
-          { label: 'Partially Paid (page)', value: kpis.partial, color: '#fa8c16' },
-          { label: 'Fully Paid (page)', value: kpis.paid, color: '#52c41a' },
-          { label: 'Missing FX Rates (page)', value: kpis.missingRates, color: '#cf1322', highlight: kpis.missingRates > 0, highlightVariant: 'loss' as const },
-        ].map((k) => (
-          <Col flex="1" key={k.label}>
-            <KpiCard
-              label={k.label}
-              value={<span style={{ color: k.color }}>{k.value}</span>}
-              highlight={k.highlight}
-              highlightVariant={k.highlightVariant}
-              size="small"
-            />
-          </Col>
-        ))}
+      <Row gutter={8}>
+        <Col flex="1"><Stat label="Total Foreign Invoices" value={kpis.total} color="#1677ff" /></Col>
+        <Col flex="1"><Stat label="Open (page)" value={kpis.open} color="#1677ff" /></Col>
+        <Col flex="1"><Stat label="Partial (page)" value={kpis.partial} color="#fa8c16" /></Col>
+        <Col flex="1"><Stat label="Paid (page)" value={kpis.paid} color="#52c41a" /></Col>
+        <Col flex="1">
+          <Stat
+            label="Missing Rates (page)"
+            value={kpis.missingRates}
+            color="#cf1322"
+            highlight={kpis.missingRates > 0 ? 'loss' : undefined}
+          />
+        </Col>
       </Row>
 
       <Card size="small" bodyStyle={{ padding: 0 }}>
         <Table<FXInvoice>
           columns={columns}
-          dataSource={invoices}
+          dataSource={filtered}
           rowKey="invoice_id"
           loading={loading}
           size="small"
@@ -906,32 +483,14 @@ const InvoiceFXTab: React.FC<{ module: Module; companyKey: number }> = ({ module
             current: pagination.current,
             pageSize: pagination.pageSize,
             total,
+            size: 'small',
             showSizeChanger: true,
             pageSizeOptions: ['10', '20', '50', '100'],
-            onChange: (page, pageSize) => {
-              setPagination({ current: page, pageSize: pageSize || 20 });
-            },
+            onChange: (page, pageSize) => setPagination({ current: page, pageSize: pageSize || 20 }),
             showTotal: (t) => `${t} invoices`,
           }}
         />
       </Card>
-
-      <AddRateModal
-        open={addRateModal.open}
-        onClose={() => setAddRateModal({ open: false, type: 'INVOICE' })}
-        onSuccess={() => fetchInvoices(pagination.current, pagination.pageSize)}
-        rateType={addRateModal.type}
-        invoiceId={addRateModal.invoiceId}
-        prefilledCurrency={addRateModal.currency}
-        prefilledDate={addRateModal.date}
-      />
-
-      <FXDetailsDrawer
-        invoice={detailsDrawer.invoice}
-        open={detailsDrawer.open}
-        onClose={() => setDetailsDrawer({ open: false, invoice: null })}
-        baseCurrency="BIF"
-      />
     </div>
   );
 };
@@ -947,42 +506,42 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
   const [dateFilter, setDateFilter] = useState<dayjs.Dayjs | null>(null);
   const [dailyRatesModalOpen, setDailyRatesModalOpen] = useState(false);
 
-  const fetchRates = useCallback(async (page = pagination.current, pageSize = pagination.pageSize) => {
-    setLoading(true);
-    try {
-      const { data } = await axios.get('/api/v1/fx/daily-rates', {
-        params: {
-          company_key: companyKey,
-          skip: (page - 1) * pageSize,
-          limit: pageSize,
-        },
-      });
-      setRates(data.data || []);
-      setTotal(data.total || 0);
-    } catch {
-      message.error('Failed to load daily rates');
-    } finally {
-      setLoading(false);
-    }
-  }, [companyKey, pagination.current, pagination.pageSize]);
+  const fetchRates = useCallback(
+    async (page = pagination.current, pageSize = pagination.pageSize) => {
+      setLoading(true);
+      try {
+        const { data } = await axios.get('/api/v1/fx/daily-rates', {
+          params: { company_key: companyKey, skip: (page - 1) * pageSize, limit: pageSize },
+        });
+        setRates(data.data || []);
+        setTotal(data.total || 0);
+      } catch (err) {
+        message.error(getErrorMessage(err, 'Failed to load daily rates'));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [companyKey, pagination.current, pagination.pageSize],
+  );
 
   useEffect(() => {
     fetchRates(pagination.current, pagination.pageSize);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyKey, pagination.current, pagination.pageSize]);
 
-  const currencies = useMemo(
-    () => [...new Set(rates.map((r) => r.currency))].sort(),
-    [rates]
+  const currencies = useMemo(() => [...new Set(rates.map((r) => r.currency))].sort(), [rates]);
+
+  const filtered = useMemo(
+    () =>
+      rates.filter((r) => {
+        if (currencyFilter && r.currency !== currencyFilter) return false;
+        if (dateFilter && !dayjs(r.rate_date).isSame(dateFilter, 'day')) return false;
+        return true;
+      }),
+    [rates, currencyFilter, dateFilter],
   );
 
-  // Filters remain UI-only for now (server-side pagination drives the table data).
-  // Changing a filter resets to page 1 to keep behavior predictable once filters are wired to the backend.
-  useEffect(() => {
-    setPagination((p) => (p.current === 1 ? p : { ...p, current: 1 }));
-  }, [currencyFilter, dateFilter]);
-
-  const handleDelete = async (rateId: number) => {
+  const handleDelete = (rateId: number) => {
     Modal.confirm({
       title: 'Delete Rate',
       content: 'Are you sure you want to delete this exchange rate?',
@@ -993,8 +552,8 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
           await axios.delete(`/api/v1/fx/daily-rates/${rateId}`, { params: { company_key: companyKey } });
           message.success('Rate deleted');
           fetchRates(pagination.current, pagination.pageSize);
-        } catch {
-          message.error('Failed to delete rate');
+        } catch (err) {
+          message.error(getErrorMessage(err, 'Failed to delete rate'));
         }
       },
     });
@@ -1012,64 +571,54 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
       title: 'Currency',
       dataIndex: 'currency',
       key: 'currency',
-      render: (v: string) => <Tag color="blue" style={{ fontFamily: 'monospace', fontWeight: 700 }}>{v}</Tag>,
+      render: (v: string) => <Tag color="blue" style={{ fontFamily: 'monospace', fontWeight: 700, margin: 0 }}>{v}</Tag>,
     },
     {
-      title: (
-        <Tooltip title="AP / Supplier rate (forex_rate_byr)">
-          BYR (AP)
-        </Tooltip>
-      ),
+      title: <Tooltip title="AP / Supplier rate (forex_rate_byr)">BYR (AP)</Tooltip>,
       dataIndex: 'rate_byr',
       key: 'rate_byr',
       align: 'right',
-      render: (v: number | null, row: DailyRate) => {
+      render: (v: number | null, row) => {
         const val = v ?? row.rate;
-        return val != null
-          ? <Text strong style={{ fontFamily: 'monospace', color: '#1677ff' }}>{fmt(val, 4)}</Text>
-          : <Text type="secondary">—</Text>;
+        return val != null ? (
+          <Text strong style={{ fontFamily: 'monospace', color: '#1677ff' }}>{fmt(val, 4)}</Text>
+        ) : (
+          <Text type="secondary">—</Text>
+        );
       },
     },
     {
-      title: (
-        <Tooltip title="AR / Client rate (forex_rate_slr)">
-          SLR (AR)
-        </Tooltip>
-      ),
+      title: <Tooltip title="AR / Client rate (forex_rate_slr)">SLR (AR)</Tooltip>,
       dataIndex: 'rate_slr',
       key: 'rate_slr',
       align: 'right',
-      render: (v: number | null, row: DailyRate) => {
+      render: (v: number | null, row) => {
         const val = v ?? row.rate;
-        return val != null
-          ? <Text strong style={{ fontFamily: 'monospace', color: '#722ed1' }}>{fmt(val, 4)}</Text>
-          : <Text type="secondary">—</Text>;
+        return val != null ? (
+          <Text strong style={{ fontFamily: 'monospace', color: '#722ed1' }}>{fmt(val, 4)}</Text>
+        ) : (
+          <Text type="secondary">—</Text>
+        );
       },
     },
     {
       title: 'Source',
       dataIndex: 'source',
       key: 'source',
-      render: (v: string) => <Tag>{v || 'Manual'}</Tag>,
-    },
-    {
-      title: 'Created By',
-      dataIndex: 'created_by',
-      key: 'created_by',
-      render: (v: string) => <Text type="secondary">{v}</Text>,
+      render: (v: string) => <Tag style={{ margin: 0 }}>{v || 'Manual'}</Tag>,
     },
     {
       title: 'Created At',
       dataIndex: 'created_at',
       key: 'created_at',
-      render: (v: string) => <Text type="secondary">{dayjs(v).format('DD-MMM-YYYY HH:mm')}</Text>,
+      render: (v: string) => <Text type="secondary">{v ? dayjs(v).format('DD-MMM-YY HH:mm') : '—'}</Text>,
     },
     {
       title: '',
       key: 'actions',
-      width: 80,
-      render: (_: any, row: DailyRate) => (
-        <Space>
+      width: 72,
+      render: (_: any, row) => (
+        <Space size={4}>
           <Tooltip title="Maintain Daily Rates">
             <Button size="small" icon={<EditOutlined />} onClick={() => setDailyRatesModalOpen(true)} />
           </Tooltip>
@@ -1082,53 +631,44 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
   ];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <SectionHeader
-        title="Daily Exchange Rate Management"
-        subtitle="Maintain historical exchange rates for all foreign currencies"
+        title="Daily Exchange Rates"
+        subtitle="Historical rates for all foreign currencies"
         extra={
-          <Space wrap>
-            {/* Filters */}
+          <Space wrap size={6}>
             <Select
               placeholder="Currency"
               allowClear
-              style={{ width: 140 }}
+              size="small"
+              style={{ width: 110 }}
               value={currencyFilter}
               onChange={setCurrencyFilter}
             >
               {currencies.map((c) => <Option key={c} value={c}>{c}</Option>)}
             </Select>
-
             <DatePicker
+              size="small"
               placeholder="Rate Date"
               value={dateFilter}
               onChange={setDateFilter}
               format="DD-MMM-YYYY"
             />
-
-            <Button icon={<ReloadOutlined />} onClick={() => { setCurrencyFilter(undefined); setDateFilter(null); }}>
+            <Button size="small" icon={<ReloadOutlined />} onClick={() => { setCurrencyFilter(undefined); setDateFilter(null); }}>
               Clear
             </Button>
-
-            {/* Actions */}
-            <Button icon={<FileExcelOutlined />} size="small">Export Rates</Button>
-
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              size="small"
-              onClick={() => setDailyRatesModalOpen(true)}
-            >
+            <Button size="small" icon={<FileExcelOutlined />}>Export</Button>
+            <Button type="primary" size="small" icon={<PlusOutlined />} onClick={() => setDailyRatesModalOpen(true)}>
               Maintain Daily Rates
             </Button>
           </Space>
         }
       />
 
-      <Card size="small">
+      <Card size="small" bodyStyle={{ padding: 0 }}>
         <Table
           columns={columns}
-          dataSource={rates}
+          dataSource={filtered}
           rowKey="rate_id"
           loading={loading}
           size="small"
@@ -1136,11 +676,10 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
             current: pagination.current,
             pageSize: pagination.pageSize,
             total,
+            size: 'small',
             showSizeChanger: true,
             pageSizeOptions: ['10', '20', '50', '100'],
-            onChange: (page, pageSize) => {
-              setPagination({ current: page, pageSize: pageSize || 20 });
-            },
+            onChange: (page, pageSize) => setPagination({ current: page, pageSize: pageSize || 20 }),
             showTotal: (t) => `${t} rates`,
           }}
         />
@@ -1156,66 +695,7 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
   );
 };
 
-const AccountingPreviewSection: React.FC<{ accountingPreview: AccountingPreview; baseCurrency: string }> = ({
-  accountingPreview, baseCurrency,
-}) => {
-  const balanced = Math.abs(accountingPreview.total_debit - accountingPreview.total_credit) < 0.01;
-  const cols: ColumnsType<AccountingLine> = [
-    {
-      title: 'Account',
-      dataIndex: 'account_name',
-      key: 'account_name',
-      render: (name: string, row: AccountingLine) => (
-        <div>
-          <Text strong>{name}</Text>
-          {row.account_code && <Text type="secondary" style={{ marginLeft: 8 }}>[{row.account_code}]</Text>}
-        </div>
-      ),
-    },
-    {
-      title: 'Debit',
-      dataIndex: 'debit',
-      key: 'debit',
-      align: 'right',
-      render: (v: number) => v > 0
-        ? <Text strong style={{ color: '#cf1322', fontFamily: 'monospace' }}>{baseCurrency} {fmt(v)}</Text>
-        : '—',
-    },
-    {
-      title: 'Credit',
-      dataIndex: 'credit',
-      key: 'credit',
-      align: 'right',
-      render: (v: number) => v > 0
-        ? <Text strong style={{ color: '#389e0d', fontFamily: 'monospace' }}>{baseCurrency} {fmt(v)}</Text>
-        : '—',
-    },
-  ];
-
-  return (
-    <Card size="small" title="Accounting Impact" style={{ marginBottom: 16 }}>
-      <Table<AccountingLine>
-        columns={cols}
-        dataSource={accountingPreview.entries}
-        rowKey={(r, i) => `${r.account_name}-${i}`}
-        pagination={false}
-        size="small"
-        summary={() => (
-          <Table.Summary.Row style={{ fontWeight: 700, background: '#fafafa' }}>
-            <Table.Summary.Cell index={0}><Text strong>TOTAL</Text></Table.Summary.Cell>
-            <Table.Summary.Cell index={1} align="right">
-              <Text strong style={{ color: '#cf1322' }}>{baseCurrency} {fmt(accountingPreview.total_debit)}</Text>
-            </Table.Summary.Cell>
-            <Table.Summary.Cell index={2} align="right">
-              <Text strong style={{ color: '#389e0d' }}>{baseCurrency} {fmt(accountingPreview.total_credit)}</Text>
-            </Table.Summary.Cell>
-          </Table.Summary.Row>
-        )}
-      />
-      {balanced && <Tag color="success" style={{ marginTop: 8 }}>✓ Journal is Balanced</Tag>}
-    </Card>
-  );
-};
+// ─── Tab 3: FX Revaluation ───────────────────────────────────────────────────
 
 const SuccessPanel: React.FC<{
   result: PostResult;
@@ -1223,95 +703,90 @@ const SuccessPanel: React.FC<{
   reversing: boolean;
   reversed: boolean;
 }> = ({ result, onReverse, reversing, reversed }) => (
-  <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 60 }}>
-    <Card style={{ width: 460, textAlign: 'center' }} bodyStyle={{ padding: 32 }}>
-      <CheckCircleOutlined style={{ fontSize: 48, color: '#52c41a', marginBottom: 12 }} />
-      <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 4 }}>Revaluation Posted</div>
-      <Text type="secondary" style={{ fontSize: 13 }}>FX entries have been created in the ledger</Text>
-      <Row gutter={12} style={{ margin: '20px 0' }} justify="center">
+  <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 24 }}>
+    <Card style={{ width: 420, textAlign: 'center' }} bodyStyle={{ padding: 20 }}>
+      <CheckCircleOutlined style={{ fontSize: 36, color: '#52c41a', marginBottom: 6 }} />
+      <div style={{ fontSize: 16, fontWeight: 700 }}>Revaluation Posted</div>
+      <Text type="secondary" style={{ fontSize: 12 }}>FX entries have been created in the ledger</Text>
+      <Row gutter={8} style={{ margin: '12px 0' }} justify="center">
         {[
           { label: 'Run ID', value: `#${result.run_id}` },
           { label: 'Voucher', value: result.voucher_number },
         ].map((m) => (
           <Col key={m.label}>
-            <Card size="small" bordered bodyStyle={{ textAlign: 'center', padding: '10px 20px' }}>
+            <Card size="small" bodyStyle={{ textAlign: 'center', padding: '6px 14px' }}>
               <Text type="secondary" style={{ fontSize: 11 }}>{m.label}</Text>
-              <div style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: 15 }}>{m.value}</div>
+              <div style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: 14 }}>{m.value}</div>
             </Card>
           </Col>
         ))}
       </Row>
-      <Space>
-        <Button icon={<EyeOutlined />}>View Journal</Button>
-        <Button icon={<UnorderedListOutlined />}>Journal List</Button>
-        {!reversed
-          ? <Button danger icon={<RollbackOutlined />} loading={reversing} onClick={onReverse}>Reverse</Button>
-          : <Tag color="success" style={{ padding: '4px 12px' }}>✓ Reversed</Tag>}
+      <Space size={6}>
+        <Button size="small" icon={<EyeOutlined />}>View Journal</Button>
+        <Button size="small" icon={<UnorderedListOutlined />}>Journal List</Button>
+        {!reversed ? (
+          <Button size="small" danger icon={<RollbackOutlined />} loading={reversing} onClick={onReverse}>
+            Reverse
+          </Button>
+        ) : (
+          <Tag color="success" style={{ margin: 0 }}>✓ Reversed</Tag>
+        )}
       </Space>
     </Card>
   </div>
 );
 
-const FXRevaluationTab: React.FC<{ module: Module; companyKey: number }> = ({ module, companyKey }) => {
+const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMapping }) => {
   const [revalDate, setRevalDate] = useState<dayjs.Dayjs>(dayjs());
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [posting, setPosting] = useState(false);
-  const [accountingPreview, setAccountingPreview] =
-    useState<any>(null);
-
-  const [accountingLoading, setAccountingLoading] =
-    useState(false);
+  const [accountingPreview, setAccountingPreview] = useState<any>(null);
+  const [accountingLoading, setAccountingLoading] = useState(false);
   const [result, setResult] = useState<PostResult | null>(null);
   const [reversing, setReversing] = useState(false);
   const [reversed, setReversed] = useState(false);
 
   const baseCurrency = preview?.base_currency || 'BIF';
 
-  // Clear stale preview when the global module changes
-  useEffect(() => {
-    setPreview(null);
-  }, [module]);
-
   const handlePreview = useCallback(async () => {
     setPreviewLoading(true);
     try {
       const { data } = await axios.get('/api/v1/fx/revaluation/preview', {
-        params: { 
-          revaluation_date: revalDate.format('YYYY-MM-DD'),
-          module   // ← Send to backend
-        }
+        params: { revaluation_date: revalDate.format('YYYY-MM-DD'), module: MODULE },
       });
       setPreview(data);
     } catch (err: any) {
-      Modal.error({ title: 'Preview Failed', content: err?.response?.data?.detail });
+      Modal.error({ title: 'Preview Failed', content: getErrorMessage(err, 'Unable to load preview') });
     } finally {
       setPreviewLoading(false);
     }
-  }, [revalDate, module]);
+  }, [revalDate]);
 
   const loadAccountingPreview = async () => {
     try {
       setAccountingLoading(true);
-      const { data } = await axios.get(
-        '/api/v1/fx/revaluation/accounting-preview',
-        {
-          params: {
-            revaluation_date:
-              revalDate.format('YYYY-MM-DD'),
-          },
-        }
-      );
+      const { data } = await axios.get('/api/v1/fx/revaluation/accounting-preview', {
+        params: { revaluation_date: revalDate.format('YYYY-MM-DD') },
+      });
       setAccountingPreview(data);
       setShowModal(true);
     } catch (err: any) {
-      Modal.error({
-        title: 'Accounting Preview Failed',
-        content:
-          err?.response?.data?.detail ||
-          'Unable to load accounting preview',
-      });
+      const msg = getErrorMessage(err, 'Unable to load accounting preview');
+      if (isMappingMissing(msg)) {
+        Modal.confirm({
+          title: 'FX Account Mapping Missing',
+          icon: <ExclamationCircleOutlined style={{ color: '#ff4d4f' }} />,
+          content:
+            'FX account mapping is missing for Payables (AP). Set the FX Gain and Loss ledgers, then try again.',
+          okText: 'Open FX Mapping',
+          cancelText: 'Close',
+          onOk: onOpenMapping,
+        });
+      } else {
+        Modal.error({ title: 'Accounting Preview Failed', content: msg });
+      }
     } finally {
       setAccountingLoading(false);
     }
@@ -1320,24 +795,13 @@ const FXRevaluationTab: React.FC<{ module: Module; companyKey: number }> = ({ mo
   const handlePost = async () => {
     setPosting(true);
     try {
-      const { data } =
-        await axios.post<PostResult>(
-          '/api/v1/fx/revaluation/post',
-          null,
-          {
-            params: {
-              revaluation_date:
-                revalDate.format('YYYY-MM-DD'),
-            },
-          }
-        );
+      const { data } = await axios.post<PostResult>('/api/v1/fx/revaluation/post', null, {
+        params: { revaluation_date: revalDate.format('YYYY-MM-DD') },
+      });
       setResult(data);
       setShowModal(false);
     } catch (err: any) {
-      Modal.error({
-        title: 'Revaluation Failed',
-        content: err?.response?.data?.message || 'Unable to post revaluation.',
-      });
+      Modal.error({ title: 'Revaluation Failed', content: getErrorMessage(err, 'Unable to post revaluation.') });
     } finally {
       setPosting(false);
     }
@@ -1345,274 +809,120 @@ const FXRevaluationTab: React.FC<{ module: Module; companyKey: number }> = ({ mo
 
   const handleReverse = async () => {
     if (!result) return;
-
     setReversing(true);
-
     try {
-      await axios.post(
-        `/api/v1/fx/revaluation/reverse/${result.run_id}`
-      );
-
+      await axios.post(`/api/v1/fx/revaluation/reverse/${result.run_id}`);
       setReversed(true);
-
-      message.success(
-        'Revaluation reversed successfully'
-      );
+      message.success('Revaluation reversed successfully');
     } catch (err: any) {
-      Modal.error({
-        title: 'Reversal Failed',
-        content:
-          err?.response?.data?.detail ||
-          'Unable to reverse revaluation.',
-      });
+      Modal.error({ title: 'Reversal Failed', content: getErrorMessage(err, 'Unable to reverse revaluation.') });
     } finally {
       setReversing(false);
     }
   };
 
-  const isNetLoss = preview ? isLossFromNet(preview.summary.net_effect) : false;
+  const isNetLoss = preview ? preview.summary.net_effect < 0 : false;
 
-  const flatInvoices = useMemo(() => {
-    if (!preview?.revaluable_items) {
-      return [];
-    }
+  const flatInvoices = useMemo(
+    () => (preview?.revaluable_items || []).map((item) => ({ key: item.invoice_id, ...item })),
+    [preview],
+  );
 
-    return preview.revaluable_items.map((item: any) => ({
-      key: item.invoice_id,
-      ...item,
-    }));
-  }, [preview]);
+  // Totals computed from the actual lines (the API only returns gain/loss/net summary).
+  const accountingTotals = useMemo(() => {
+    const lines: any[] = accountingPreview?.accounting_lines || [];
+    return {
+      debit: lines.reduce((s, l) => s + Number(l.debit || 0), 0),
+      credit: lines.reduce((s, l) => s + Number(l.credit || 0), 0),
+    };
+  }, [accountingPreview]);
 
   const columns: ColumnsType<any> = [
-    // {
-    //   title: 'Supplier',
-    //   dataIndex: 'supplier_name',
-    //   key: 'supplier',
-    //   width: 140,
-    //   render: (v: string) => (
-    //     <Text strong>{v}</Text>
-    //   ),
-    // },
-
     {
       title: 'Invoice',
       dataIndex: 'invoice_no',
       key: 'invoice_no',
-      width: 150,
-      render: (v: string) => (
-        <Text code>{v}</Text>
-      ),
+      width: 140,
+      render: (v: string) => <Text code style={{ fontSize: 11 }}>{v}</Text>,
     },
-
     {
       title: 'CCY',
       dataIndex: 'currency',
       key: 'currency',
-      width: 80,
-      render: (v: string) => (
-        <Tag color="blue">{v}</Tag>
-      ),
+      width: 64,
+      render: (v: string) => <Tag color="blue" style={{ margin: 0 }}>{v}</Tag>,
     },
-
     {
-      title: 'Invoice Date',
+      title: 'Inv Date',
       dataIndex: 'invoice_date',
       key: 'invoice_date',
-      width: 130,
-      render: (v?: string) =>
-        v
-          ? dayjs(v).format('DD-MMM-YYYY')
-          : '-',
+      width: 100,
+      render: (v?: string) => (v ? dayjs(v).format('DD-MMM-YY') : '-'),
     },
-
     {
-      title: 'Payment Date',
+      title: 'Pay Date',
       dataIndex: 'payment_date',
       key: 'payment_date',
-      width: 130,
-      render: (v?: string) =>
-        v
-          ? dayjs(v).format('DD-MMM-YYYY')
-          : (
-            <Text type="secondary">
-              -
-            </Text>
-          ),
+      width: 100,
+      render: (v?: string) => (v ? dayjs(v).format('DD-MMM-YY') : <Text type="secondary">-</Text>),
     },
-
     {
-      title: 'Invoice Amount',
+      title: 'Amount',
       dataIndex: 'invoice_amount',
       key: 'invoice_amount',
-      width: 150,
+      width: 130,
       align: 'right',
-      render: (v: number, row: any) => (
-        <Text style={{ fontFamily: 'monospace' }}>
-          {row.currency} {fmt(v)}
-        </Text>
-      ),
+      render: (v: number, row) => <Text style={{ fontFamily: 'monospace' }}>{row.currency} {fmt(v)}</Text>,
     },
-
     {
-      title: 'Paid Amount',
+      title: 'Paid',
       dataIndex: 'paid_amount',
       key: 'paid_amount',
-      width: 150,
+      width: 130,
       align: 'right',
-      render: (v: number, row: any) => (
-        <Text
-          style={{
-            fontFamily: 'monospace',
-            color: '#389e0d',
-          }}
-        >
-          {row.currency} {fmt(v)}
-        </Text>
+      render: (v: number, row) => (
+        <Text style={{ fontFamily: 'monospace', color: '#389e0d' }}>{row.currency} {fmt(v)}</Text>
       ),
     },
-
     {
-      title: 'Outstanding',
-      dataIndex: 'outstanding_amount',
-      key: 'outstanding_amount',
-      width: 150,
-      align: 'right',
-      render: (v: number, row: any) => (
-        <Text
-          strong
-          style={{
-            fontFamily: 'monospace',
-            color: '#cf1322',
-          }}
-        >
-          {row.currency} {fmt(v)}
-        </Text>
-      ),
-    },
-
-    {
-      title: 'Invoice Rate',
+      title: 'Inv Rate',
       dataIndex: 'invoice_fx_rate',
       key: 'invoice_fx_rate',
-      width: 130,
+      width: 100,
       align: 'right',
-      render: (v: number) => (
-        <Text style={{ fontFamily: 'monospace' }}>
-          {fmt(v, 4)}
-        </Text>
-      ),
+      render: (v: number) => <Text style={{ fontFamily: 'monospace' }}>{fmt(v, 4)}</Text>,
     },
-
     {
-      title: 'Payment Rate',
+      title: 'Pay Rate',
       dataIndex: 'payment_fx_rate',
       key: 'payment_fx_rate',
-      width: 130,
+      width: 100,
       align: 'right',
       render: (v?: number) =>
-        v ? (
-          <Text style={{ fontFamily: 'monospace' }}>
-            {fmt(v, 4)}
-          </Text>
-        ) : (
-          <Text type="secondary">
-            -
-          </Text>
-        ),
+        v ? <Text style={{ fontFamily: 'monospace' }}>{fmt(v, 4)}</Text> : <Text type="secondary">-</Text>,
     },
-
-    {
-      title: 'Revaluation Rate',
-      dataIndex: 'revaluation_rate',
-      key: 'revaluation_rate',
-      width: 140,
-      align: 'right',
-      render: (v?: number) =>
-        v ? (
-          <Text style={{ fontFamily: 'monospace' }}>
-            {fmt(v, 4)}
-          </Text>
-        ) : (
-          <Text type="secondary">
-            -
-          </Text>
-        ),
-    },
-
     {
       title: 'Realized FX',
       dataIndex: 'realized_fx',
       key: 'realized_fx',
-      width: 150,
+      width: 130,
       align: 'right',
       render: (v: number) =>
         v !== 0 ? (
-          <Text
-            style={{
-              fontFamily: 'monospace',
-              color:
-                v > 0
-                  ? '#cf1322'
-                  : '#389e0d',
-            }}
-          >
+          <Text style={{ fontFamily: 'monospace', color: v > 0 ? '#cf1322' : '#389e0d' }}>
             {baseCurrency} {fmt(Math.abs(v))}
           </Text>
         ) : (
-          <Text type="secondary">
-            -
-          </Text>
+          <Text type="secondary">-</Text>
         ),
     },
-
     {
-      title: 'Unrealized FX',
-      key: 'unrealized_fx',
-      width: 150,
-      align: 'right',
-      render: () => (
-        <Text
-          style={{
-            fontFamily: 'monospace',
-            color: '#8c8c8c',
-          }}
-        >
-          {baseCurrency} 0.00
-        </Text>
-      ),
-    },
-
-    {
-      title: 'Total FX',
-      dataIndex: 'realized_fx',
-      key: 'total_fx',
-      width: 180,
-      align: 'right',
-      render: (v: number, row: any) => (
-        <Space>
-          <Text
-            strong
-            style={{
-              fontFamily: 'monospace',
-              color:
-                row.impact === 'LOSS'
-                  ? '#cf1322'
-                  : '#389e0d',
-            }}
-          >
-            {baseCurrency} {fmt(Math.abs(v))}
-          </Text>
-
-          <Tag
-            color={
-              row.impact === 'LOSS'
-                ? 'error'
-                : 'success'
-            }
-          >
-            {row.impact}
-          </Tag>
-        </Space>
+      title: 'Impact',
+      dataIndex: 'impact',
+      key: 'impact',
+      width: 80,
+      render: (v: string) => (
+        <Tag color={v === 'LOSS' ? 'error' : 'success'} style={{ margin: 0 }}>{v}</Tag>
       ),
     },
   ];
@@ -1621,64 +931,44 @@ const FXRevaluationTab: React.FC<{ module: Module; companyKey: number }> = ({ mo
     {
       title: 'Invoice',
       dataIndex: 'invoice_no',
-      width: 150,
-      render: (v) => (
-        <Text code>{v}</Text>
-      ),
+      width: 130,
+      render: (v) => <Text code style={{ fontSize: 11 }}>{v}</Text>,
     },
-
     {
       title: 'Ledger',
       dataIndex: 'account_name',
-      width: 300,
-      render: (v) => (
-        <Text strong>{v}</Text>
-      ),
+      render: (v) => <Text strong>{v}</Text>,
     },
-
     {
       title: 'Debit',
       dataIndex: 'debit',
-      width: 150,
+      width: 130,
       align: 'right',
       render: (v) =>
         v > 0 ? (
-          <Text
-            style={{
-              color: '#cf1322',
-              fontFamily: 'monospace',
-            }}
-          >
-            {baseCurrency} {fmt(v)}
-          </Text>
+          <Text style={{ color: '#cf1322', fontFamily: 'monospace' }}>{baseCurrency} {fmt(v)}</Text>
         ) : (
           '-'
         ),
     },
-
     {
       title: 'Credit',
       dataIndex: 'credit',
-      width: 150,
+      width: 130,
       align: 'right',
       render: (v) =>
         v > 0 ? (
-          <Text
-            style={{
-              color: '#389e0d',
-              fontFamily: 'monospace',
-            }}
-          >
-            {baseCurrency} {fmt(v)}
-          </Text>
+          <Text style={{ color: '#389e0d', fontFamily: 'monospace' }}>{baseCurrency} {fmt(v)}</Text>
         ) : (
           '-'
         ),
     },
   ];
 
+  const balanced = Math.abs(accountingTotals.debit - accountingTotals.credit) < 0.01;
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       {result ? (
         <SuccessPanel result={result} onReverse={handleReverse} reversing={reversing} reversed={reversed} />
       ) : (
@@ -1687,16 +977,14 @@ const FXRevaluationTab: React.FC<{ module: Module; companyKey: number }> = ({ mo
             type="info"
             showIcon
             icon={<InfoCircleOutlined />}
-            message="Rates sourced from saved exchange rates only. Use the FX Validation tab to confirm all required rates are present before running revaluation."
-            style={{ marginBottom: 2 }}
+            style={{ padding: '4px 10px', fontSize: 12 }}
+            message="Rates come from saved exchange rates only. Make sure all required rates are entered before running revaluation."
           />
 
-          <Card size="small" bodyStyle={{ padding: '10px 16px' }}>
-            <Row gutter={12} align="middle">
+          <Card size="small" bodyStyle={{ padding: '6px 10px' }}>
+            <Row gutter={8} align="middle">
               <Col flex="none">
-                <Tag color={module === 'AP' ? 'blue' : 'purple'} style={{ fontSize: 13, padding: '4px 10px' }}>
-                  {module === 'AP' ? 'Payables (AP)' : 'Receivables (AR)'}
-                </Tag>
+                <Tag color="blue" style={{ margin: 0 }}>Payables (AP)</Tag>
               </Col>
               <Col flex="none">
                 <DatePicker
@@ -1704,11 +992,11 @@ const FXRevaluationTab: React.FC<{ module: Module; companyKey: number }> = ({ mo
                   onChange={(d) => d && setRevalDate(d)}
                   format="DD-MMM-YYYY"
                   allowClear={false}
-                  size="middle"
+                  size="small"
                 />
               </Col>
               <Col flex="none" style={{ marginLeft: 'auto' }}>
-                <Button type="primary" icon={<SearchOutlined />} loading={previewLoading} onClick={handlePreview}>
+                <Button type="primary" size="small" icon={<SearchOutlined />} loading={previewLoading} onClick={handlePreview}>
                   Preview Revaluation
                 </Button>
               </Col>
@@ -1717,22 +1005,31 @@ const FXRevaluationTab: React.FC<{ module: Module; companyKey: number }> = ({ mo
 
           <Spin spinning={previewLoading}>
             {preview ? (
-              <>
-                <Row gutter={12}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <Row gutter={8}>
                   <Col span={8}>
-                    <KpiCard label="Total Gain" value={<>{baseCurrency} {fmt(preview.summary.total_gain)}</>} valueColor="#389e0d" badge={<Tag color="success">Gain</Tag>} highlight={preview.summary.total_gain > 0} highlightVariant="gain" />
+                    <Stat
+                      label="Total Gain"
+                      value={<>{baseCurrency} {fmt(preview.summary.total_gain)}</>}
+                      color="#389e0d"
+                      highlight={preview.summary.total_gain > 0 ? 'gain' : undefined}
+                    />
                   </Col>
                   <Col span={8}>
-                    <KpiCard label="Total Loss" value={<>{baseCurrency} {fmt(preview.summary.total_loss)}</>} valueColor="#cf1322" badge={<Tag color="error">Loss</Tag>} highlight={preview.summary.total_loss > 0} highlightVariant="loss" />
+                    <Stat
+                      label="Total Loss"
+                      value={<>{baseCurrency} {fmt(preview.summary.total_loss)}</>}
+                      color="#cf1322"
+                      highlight={preview.summary.total_loss > 0 ? 'loss' : undefined}
+                    />
                   </Col>
                   <Col span={8}>
-                    <KpiCard
+                    <Stat
                       label="Net Effect"
                       value={<>{baseCurrency} {fmt(Math.abs(preview.summary.net_effect))}</>}
-                      valueColor={isNetLoss ? '#cf1322' : '#389e0d'}
-                      badge={<Tag color={isNetLoss ? 'error' : 'success'}>{isNetLoss ? 'Net Loss' : 'Net Gain'}</Tag>}
-                      highlight
-                      highlightVariant={isNetLoss ? 'loss' : 'gain'}
+                      color={isNetLoss ? '#cf1322' : '#389e0d'}
+                      highlight={isNetLoss ? 'loss' : 'gain'}
+                      badge={<Tag color={isNetLoss ? 'error' : 'success'} style={{ margin: 0 }}>{isNetLoss ? 'Net Loss' : 'Net Gain'}</Tag>}
                     />
                   </Col>
                 </Row>
@@ -1741,37 +1038,36 @@ const FXRevaluationTab: React.FC<{ module: Module; companyKey: number }> = ({ mo
                   icon={<BulbOutlined />}
                   showIcon
                   type="warning"
+                  style={{ padding: '4px 10px' }}
                   message={
                     <span style={{ fontSize: 12 }}>
-                      <Text strong>How FX Impact is Calculated: </Text>
-                      <Text code>Unrealized FX = Unpaid Amount × (Current Rate − Booking Rate)</Text>
-                      <Text type="secondary" style={{ marginLeft: 10 }}>
-                        {module === 'AP'
-                          ? 'For Payables: rate increase = Loss, rate decrease = Gain'
-                          : 'For Receivables: rate increase = Gain, rate decrease = Loss'}
+                      <Text strong>FX impact: </Text>
+                      <Text code>Invoice Amount × (Payment Rate − Invoice Rate)</Text>
+                      <Text type="secondary" style={{ marginLeft: 8 }}>
+                        For Payables: rate increase = Loss, rate decrease = Gain
                       </Text>
                     </span>
                   }
                 />
 
-                {preview.accounting_preview && (
-                  <div style={{ position: 'sticky', top: 0, zIndex: 10 }}>
-                    <AccountingPreviewSection accountingPreview={preview.accounting_preview} baseCurrency={baseCurrency} />
-                  </div>
-                )}
-
                 <Card
                   size="small"
-                  title={<Space><Text strong>INVOICES FOR REVALUATION</Text><Tag color="blue">{flatInvoices.length} Invoices</Tag></Space>}
-                  extra={<Space><Button size="small" icon={<DownloadOutlined />}>Export</Button>
-                  <Button
-                    type="primary"
-                    loading={accountingLoading}
-                    onClick={loadAccountingPreview}
-                  >
-                    Post Revaluation
-                  </Button></Space>}
+                  title={
+                    <Space size={6}>
+                      <Text strong style={{ fontSize: 12 }}>INVOICES FOR REVALUATION</Text>
+                      <Tag color="blue" style={{ margin: 0 }}>{flatInvoices.length}</Tag>
+                    </Space>
+                  }
+                  extra={
+                    <Space size={6}>
+                      <Button size="small" icon={<DownloadOutlined />}>Export</Button>
+                      <Button type="primary" size="small" loading={accountingLoading} onClick={loadAccountingPreview}>
+                        Post Revaluation
+                      </Button>
+                    </Space>
+                  }
                   bodyStyle={{ padding: 0 }}
+                  headStyle={{ minHeight: 36, padding: '0 10px' }}
                 >
                   <Table
                     columns={columns}
@@ -1780,16 +1076,15 @@ const FXRevaluationTab: React.FC<{ module: Module; companyKey: number }> = ({ mo
                     size="small"
                     pagination={false}
                     scroll={{ x: 'max-content' }}
-                    rowClassName={(row) => Math.abs(row.total_fx || 0) > 0 ? 'fx-highlighted-row' : ''}
                   />
                 </Card>
-              </>
+              </div>
             ) : (
               !previewLoading && (
                 <Empty
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="Set your filters and click Preview Revaluation. Rates must be entered in Daily Exchange Rates first."
-                  style={{ padding: '60px 0' }}
+                  description="Pick a date and click Preview Revaluation. Rates must be entered in Daily Exchange Rates first."
+                  style={{ padding: '32px 0' }}
                 />
               )
             )}
@@ -1800,301 +1095,257 @@ const FXRevaluationTab: React.FC<{ module: Module; companyKey: number }> = ({ mo
       <Modal
         open={showModal}
         onCancel={() => setShowModal(false)}
-        width={750}
-        title={<Space><ExclamationCircleOutlined style={{ color: '#faad14' }} />Confirm Revaluation</Space>}
+        width={700}
+        title={
+          <Space size={6}>
+            <ExclamationCircleOutlined style={{ color: '#faad14' }} />
+            Confirm Revaluation
+          </Space>
+        }
         footer={[
-          <Button key="cancel" onClick={() => setShowModal(false)}>Cancel</Button>,
-          <Button key="confirm" type="primary" loading={posting} onClick={handlePost}>Confirm & Post</Button>,
+          <Button key="cancel" size="small" onClick={() => setShowModal(false)}>Cancel</Button>,
+          <Button key="confirm" size="small" type="primary" loading={posting} onClick={handlePost}>
+            Confirm & Post
+          </Button>,
         ]}
       >
-        <Alert type="warning" showIcon message="FX Gain/Loss will be posted to ledger. A reversal entry will be created automatically." style={{ marginBottom: 20 }} />
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 10, padding: '4px 10px' }}
+          message="FX Gain/Loss will be posted to the ledger."
+        />
         {preview && (
-          <div style={{
-            textAlign: 'center', padding: '20px',
-            background: isNetLoss ? '#fff1f0' : '#f6ffed',
-            border: `1px solid ${isNetLoss ? '#ffa39e' : '#b7eb8f'}`,
-            borderRadius: 8, marginBottom: 24,
-          }}>
-            <Text type="secondary" style={{ fontSize: 13 }}>Net Effect</Text>
-            <div style={{ fontSize: 32, fontWeight: 800, fontFamily: 'monospace', color: isNetLoss ? '#cf1322' : '#389e0d', margin: '8px 0' }}>
+          <div
+            style={{
+              textAlign: 'center',
+              padding: 10,
+              background: isNetLoss ? '#fff1f0' : '#f6ffed',
+              border: `1px solid ${isNetLoss ? '#ffa39e' : '#b7eb8f'}`,
+              borderRadius: 6,
+              marginBottom: 10,
+            }}
+          >
+            <Text type="secondary" style={{ fontSize: 12 }}>Net Effect</Text>
+            <div
+              style={{
+                fontSize: 24,
+                fontWeight: 800,
+                fontFamily: 'monospace',
+                color: isNetLoss ? '#cf1322' : '#389e0d',
+              }}
+            >
               {baseCurrency} {fmt(Math.abs(preview.summary.net_effect))}
             </div>
-            <Tag color={isNetLoss ? 'error' : 'success'} style={{ fontSize: 14, padding: '6px 20px' }}>
+            <Tag color={isNetLoss ? 'error' : 'success'} style={{ margin: 0 }}>
               {isNetLoss ? 'Net Loss' : 'Net Gain'}
             </Tag>
           </div>
         )}
         {accountingPreview && (
           <>
-            <Divider>
-              Accounting Impact
-            </Divider>
-
+            <Divider style={{ margin: '8px 0' }}>Accounting Impact</Divider>
             <Table
               columns={accountingColumns}
-              dataSource={
-                accountingPreview.accounting_lines || []
-              }
-              rowKey={(_, index) => index}
+              dataSource={accountingPreview.accounting_lines || []}
+              rowKey={(_, index) => String(index)}
               pagination={false}
               size="small"
-              scroll={{ y: 300 }}
+              scroll={{ y: 260 }}
             />
-
-            <Row
-              gutter={16}
-              style={{ marginTop: 16 }}
-            >
+            <Row gutter={12} style={{ marginTop: 10 }}>
               <Col span={12}>
-                <Statistic
-                  title="Total Debit"
-                  value={
-                    accountingPreview
-                      ?.accounting_summary
-                      ?.total_debit || 0
-                  }
-                  precision={2}
-                  prefix={baseCurrency}
-                />
+                <Statistic title="Total Debit" value={accountingTotals.debit} precision={2} prefix={baseCurrency} valueStyle={{ fontSize: 16 }} />
               </Col>
-
               <Col span={12}>
-                <Statistic
-                  title="Total Credit"
-                  value={
-                    accountingPreview
-                      ?.accounting_summary
-                      ?.total_credit || 0
-                  }
-                  precision={2}
-                  prefix={baseCurrency}
-                />
+                <Statistic title="Total Credit" value={accountingTotals.credit} precision={2} prefix={baseCurrency} valueStyle={{ fontSize: 16 }} />
               </Col>
             </Row>
-
             <Alert
-              type="success"
+              type={balanced ? 'success' : 'warning'}
               showIcon
-              style={{ marginTop: 16 }}
-              message="Journal is balanced"
+              style={{ marginTop: 10, padding: '4px 10px' }}
+              message={balanced ? 'Journal is balanced' : 'Debit and credit totals do not match'}
             />
           </>
         )}
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          ✓ GL entries will be updated &nbsp;·&nbsp; ✓ Reversal entry will be auto-created in next period
-        </Text>
       </Modal>
     </div>
   );
 };
 
-// ─── Tab 5: FX History ────────────────────────────────────────────────────────
+// ─── Main: Forex Management ───────────────────────────────────────────────────
 
-const FXHistoryTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
-  const [runs, setRuns] = useState<HistoryRun[]>([]);
+// ─── FX Account Mapping (Gain / Loss ledgers) ────────────────────────────────
+
+interface Ledger {
+  id: number;
+  code: string;
+  name: string;
+  account_type?: string;
+}
+
+const FxMappingModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
+  const [ledgers, setLedgers] = useState<Ledger[]>([]);
+  const [gainId, setGainId] = useState<number | undefined>();
+  const [lossId, setLossId] = useState<number | undefined>();
+  const [configured, setConfigured] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [total, setTotal] = useState(0);
-  const [pagination, setPagination] = useState({ current: 1, pageSize: 20 });
-  const [drawerRun, setDrawerRun] = useState<HistoryRun | null>(null);
-  const [reversing, setReversing] = useState<number | null>(null);
-
-  const fetchHistory = useCallback(async (page = pagination.current, pageSize = pagination.pageSize) => {
-    setLoading(true);
-    try {
-      const { data } = await axios.get('/api/v1/fx/history', {
-        params: {
-          company_key: companyKey,
-          skip: (page - 1) * pageSize,
-          limit: pageSize,
-        },
-      });
-      setRuns(data.data || []);
-      setTotal(data.total || 0);
-    } catch {
-      message.error('Failed to load FX history');
-    } finally {
-      setLoading(false);
-    }
-  }, [companyKey, pagination.current, pagination.pageSize]);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    fetchHistory(pagination.current, pagination.pageSize);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyKey, pagination.current, pagination.pageSize]);
+    if (!open) return;
+    (async () => {
+      setLoading(true);
+      try {
+        const [ledgerRes, mappingRes] = await Promise.all([
+          axios.get('/api/v1/fx/mapping/ledgers'),
+          axios.get('/api/v1/fx/mapping', { params: { company_key: COMPANY_KEY, module: MODULE } }),
+        ]);
+        setLedgers(ledgerRes.data || []);
+        const m = mappingRes.data || null; // empty body when no mapping exists
+        setGainId(m?.gain_account_id);
+        setLossId(m?.loss_account_id);
+        setConfigured(!!m);
+      } catch (err) {
+        message.error(getErrorMessage(err, 'Failed to load FX mapping'));
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [open]);
 
-  const handleReverse = async (run: HistoryRun) => {
-    Modal.confirm({
-      title: 'Reverse Revaluation',
-      content: `Reverse revaluation run #${run.run_id}? This will create a reversing journal entry.`,
-      okText: 'Reverse',
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        setReversing(run.run_id);
-        try {
-          await axios.post(
-            `/api/v1/fx/revaluation/reverse/${run.run_id}`
-          );
-          message.success('Revaluation reversed successfully');
-          fetchHistory(pagination.current, pagination.pageSize);
-        } catch (err: any) {
-          message.error(err?.response?.data?.message || 'Reversal failed');
-        } finally {
-          setReversing(null);
-        }
-      },
-    });
+  const handleSave = async () => {
+    if (!gainId || !lossId) {
+      message.warning('Select both the Gain and Loss ledgers');
+      return;
+    }
+    if (gainId === lossId) {
+      message.warning('Gain and Loss ledgers must be different');
+      return;
+    }
+    setSaving(true);
+    try {
+      await axios.post('/api/v1/fx/mapping', {
+        company_key: COMPANY_KEY,
+        module: MODULE,
+        gain_account_id: gainId,
+        loss_account_id: lossId,
+      });
+      message.success('FX account mapping saved');
+      setConfigured(true);
+      onClose();
+    } catch (err) {
+      message.error(getErrorMessage(err, 'Failed to save FX mapping'));
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const columns: ColumnsType<HistoryRun> = [
-    { title: 'Run ID', dataIndex: 'run_id', key: 'run_id', render: (v: number) => <Text code>#{v}</Text> },
-    { title: 'Module', dataIndex: 'module', key: 'module', render: (v: string) => <Tag color={v === 'AP' ? 'blue' : 'purple'}>{v}</Tag> },
-    { title: 'Revaluation Date', dataIndex: 'revaluation_date', key: 'revaluation_date', render: (v: string) => <Text strong>{dayjs(v).format('DD-MMM-YYYY')}</Text> },
-    { title: 'Gain', dataIndex: 'total_gain', key: 'total_gain', align: 'right', render: (v: number) => v > 0 ? <Text style={{ fontFamily: 'monospace', color: '#389e0d' }}>{fmt(v)}</Text> : <Text type="secondary">—</Text> },
-    { title: 'Loss', dataIndex: 'total_loss', key: 'total_loss', align: 'right', render: (v: number) => v > 0 ? <Text style={{ fontFamily: 'monospace', color: '#cf1322' }}>{fmt(v)}</Text> : <Text type="secondary">—</Text> },
-    {
-      title: 'Net Effect', dataIndex: 'net_effect', key: 'net_effect', align: 'right',
-      render: (v: number) => <Text strong style={{ fontFamily: 'monospace', color: v < 0 ? '#cf1322' : '#389e0d' }}>{fmt(Math.abs(v))}</Text>,
-    },
-    { title: 'Journal', dataIndex: 'journal_number', key: 'journal', render: (v: string) => <Text code>{v}</Text> },
-    { title: 'Created By', dataIndex: 'created_by', key: 'created_by', render: (v: string) => <Text type="secondary">{v}</Text> },
-    { title: 'Date', dataIndex: 'created_at', key: 'created_at', render: (v: string) => <Text type="secondary">{dayjs(v).format('DD-MMM-YYYY HH:mm')}</Text> },
-    {
-      title: 'Actions', key: 'actions', fixed: 'right', width: 130,
-      render: (_: any, row: HistoryRun) => (
-        <Space>
-          <Button size="small" icon={<EyeOutlined />} onClick={() => setDrawerRun(row)}>View</Button>
-          <Button size="small" danger icon={<RollbackOutlined />} loading={reversing === row.run_id} onClick={() => handleReverse(row)}>Reverse</Button>
-        </Space>
-      ),
-    },
-  ];
+  const options = (disabledId?: number) =>
+    ledgers.map((l) => ({
+      value: l.id,
+      label: `${l.code} — ${l.name}`,
+      disabled: l.id === disabledId,
+    }));
+
+  const fieldLabel = (text: string, hint: string) => (
+    <div style={{ marginBottom: 2 }}>
+      <Text strong style={{ fontSize: 12 }}>{text}</Text>
+      <Text type="secondary" style={{ fontSize: 11, marginLeft: 6 }}>{hint}</Text>
+    </div>
+  );
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <SectionHeader
-        title="FX Revaluation History"
-        subtitle="Complete audit trail of all revaluation runs"
-        extra={<Button size="small" icon={<ReloadOutlined />} onClick={() => fetchHistory(pagination.current, pagination.pageSize)}>Refresh</Button>}
-      />
-
-      <Card size="small" bodyStyle={{ padding: 0 }}>
-        <Table<HistoryRun>
-          columns={columns}
-          dataSource={runs}
-          rowKey="run_id"
-          loading={loading}
-          size="small"
-          scroll={{ x: 'max-content' }}
-          pagination={{
-            current: pagination.current,
-            pageSize: pagination.pageSize,
-            total,
-            showSizeChanger: true,
-            pageSizeOptions: ['10', '20', '50', '100'],
-            onChange: (page, pageSize) => {
-              setPagination({ current: page, pageSize: pageSize || 20 });
-            },
-            showTotal: (t) => `${t} runs`,
-          }}
-        />
-      </Card>
-
-      <Drawer
-        open={!!drawerRun}
-        onClose={() => setDrawerRun(null)}
-        title={drawerRun ? `Revaluation Run #${drawerRun.run_id}` : ''}
-        width={520}
-      >
-        {drawerRun && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-            <Card size="small" title="Revaluation Summary">
-              <Descriptions column={2} size="small">
-                <Descriptions.Item label="Module"><Tag color={drawerRun.module === 'AP' ? 'blue' : 'purple'}>{drawerRun.module}</Tag></Descriptions.Item>
-                <Descriptions.Item label="Date">{dayjs(drawerRun.revaluation_date).format('DD-MMM-YYYY')}</Descriptions.Item>
-                <Descriptions.Item label="Journal"><Text code>{drawerRun.journal_number}</Text></Descriptions.Item>
-                <Descriptions.Item label="Created By">{drawerRun.created_by}</Descriptions.Item>
-              </Descriptions>
-            </Card>
-            <Card size="small" title="FX Summary">
-              <Row gutter={12}>
-                <Col span={8}><Statistic title="Gain" value={drawerRun.total_gain} precision={2} valueStyle={{ color: '#389e0d', fontSize: 18 }} /></Col>
-                <Col span={8}><Statistic title="Loss" value={drawerRun.total_loss} precision={2} valueStyle={{ color: '#cf1322', fontSize: 18 }} /></Col>
-                <Col span={8}><Statistic title="Net" value={Math.abs(drawerRun.net_effect)} precision={2} valueStyle={{ color: drawerRun.net_effect < 0 ? '#cf1322' : '#389e0d', fontSize: 18 }} /></Col>
-              </Row>
-            </Card>
-            <Alert type="info" showIcon message="This run has been posted to the general ledger. Use the Reverse button to create a reversing entry if required." />
+    <Modal
+      open={open}
+      onCancel={onClose}
+      width={460}
+      title={<Space size={6}><SettingOutlined />FX Account Mapping — Payables (AP)</Space>}
+      footer={[
+        <Button key="cancel" size="small" onClick={onClose}>Cancel</Button>,
+        <Button key="save" size="small" type="primary" loading={saving} onClick={handleSave}>
+          Save Mapping
+        </Button>,
+      ]}
+      destroyOnClose
+    >
+      <Spin spinning={loading}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <Alert
+            type={configured ? 'success' : 'warning'}
+            showIcon
+            style={{ padding: '4px 10px' }}
+            message={configured ? 'Mapping configured' : 'No mapping configured yet'}
+          />
+          <div>
+            {fieldLabel('FX Gain Ledger *', 'credited when there is a gain')}
+            <Select
+              showSearch
+              allowClear
+              placeholder="Select ledger"
+              style={{ width: '100%' }}
+              value={gainId}
+              onChange={setGainId}
+              options={options(lossId)}
+              optionFilterProp="label"
+            />
           </div>
-        )}
-      </Drawer>
-    </div>
+          <div>
+            {fieldLabel('FX Loss Ledger *', 'debited when there is a loss')}
+            <Select
+              showSearch
+              allowClear
+              placeholder="Select ledger"
+              style={{ width: '100%' }}
+              value={lossId}
+              onChange={setLossId}
+              options={options(gainId)}
+              optionFilterProp="label"
+            />
+          </div>
+        </div>
+      </Spin>
+    </Modal>
   );
 };
 
-// ─── Main: Forex Management ───────────────────────────────────────────────────
-
-// ─── Main: Forex Management ───────────────────────────────────────────────────
+// ─── Main: Forex Management (page) ───────────────────────────────────────────
 
 const FXRevaluation: React.FC = () => {
   const [activeTab, setActiveTab] = useState('1');
-  const [module, setModule] = useState<Module>('AP');
-
-  // company_key is no longer validated or sourced from context — passed as a
-  // static placeholder since the backend endpoints don't require it anyway.
-  const companyKeyNum = 1;
+  const [mappingOpen, setMappingOpen] = useState(false);
 
   const tabItems = [
-    {
-      key: '1',
-      label: 'Invoice FX Tracking',
-      children: <InvoiceFXTab module={module} companyKey={companyKeyNum} />,
-    },
-    {
-      key: '2',
-      label: 'Daily Exchange Rates',
-      children: <DailyRatesTab companyKey={companyKeyNum} />,
-    },
-    {
-      key: '4',
-      label: 'FX Revaluation',
-      children: <FXRevaluationTab module={module} companyKey={companyKeyNum} />,
-    },
-    {
-      key: '5',
-      label: 'FX History',
-      children: <FXHistoryTab companyKey={companyKeyNum} />,
-    },
+    { key: '1', label: 'Invoice FX Tracking', children: <InvoiceFXTab /> },
+    { key: '2', label: 'Daily Exchange Rates', children: <DailyRatesTab companyKey={COMPANY_KEY} /> },
+    { key: '3', label: 'FX Revaluation', children: <FXRevaluationTab onOpenMapping={() => setMappingOpen(true)} /> },
   ];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: '#f5f5f5' }}>
-      {/* Global Header with AP/AR Toggle */}
-      <div style={{ background: '#fff', borderBottom: '1px solid #f0f0f0', padding: '12px 24px', flexShrink: 0 }}>
-        <Row align="middle" justify="space-between">
-          <Col>
-            <Title level={4} style={{ margin: 0 }}>Forex Management</Title>
-            <Text type="secondary">Manage exchange rates, FX exposure and revaluation</Text>
-          </Col>
-          <Col>
-            <div style={{ display: 'inline-flex', border: '1px solid #d9d9d9', borderRadius: 6, overflow: 'hidden' }}>
-              {(['AP', 'AR'] as Module[]).map((m) => (
-                <button
-                  key={m}
-                  onClick={() => setModule(m)}
-                  style={{
-                    padding: '6px 16px',
-                    border: 'none',
-                    background: module === m ? '#1677ff' : '#fff',
-                    color: module === m ? '#fff' : '#595959',
-                    fontWeight: module === m ? 600 : 400,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {m === 'AP' ? 'Payables (AP)' : 'Receivables (AR)'}
-                </button>
-              ))}
-            </div>
-          </Col>
-        </Row>
+      <div
+        style={{
+          background: '#fff',
+          borderBottom: '1px solid #f0f0f0',
+          padding: '8px 16px',
+          flexShrink: 0,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+        }}
+      >
+        <Space align="baseline" size={10}>
+          <Title level={5} style={{ margin: 0 }}>Forex Management</Title>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            Exchange rates, FX exposure and revaluation
+          </Text>
+          <Tag color="blue" style={{ margin: 0 }}>Payables (AP)</Tag>
+        </Space>
+        <Button size="small" icon={<SettingOutlined />} onClick={() => setMappingOpen(true)}>
+          FX Account Mapping
+        </Button>
       </div>
 
       <Tabs
@@ -2103,7 +1354,10 @@ const FXRevaluation: React.FC = () => {
         className="forex-tabs"
         size="small"
         items={tabItems}
+        style={{ padding: '0 12px' }}
       />
+
+      <FxMappingModal open={mappingOpen} onClose={() => setMappingOpen(false)} />
     </div>
   );
 };

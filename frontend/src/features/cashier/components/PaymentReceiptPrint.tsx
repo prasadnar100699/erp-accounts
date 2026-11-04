@@ -3,13 +3,13 @@
 // Printable A4 payment confirmation. Rendered inside an Ant Design Modal;
 // the "Print" button calls window.print() scoped to #receipt-print-area via
 // the injected @media print rule, so surrounding chrome (modal footer etc.)
-// disappears from the printed / "Save as PDF" output. "Download PDF" reuses
+// disappears from the printed / "Save as PDF" output. "Print Preview" reuses
 // the same print flow -- the browser's print dialog offers "Save as PDF" as
 // a destination, so no extra client-side PDF library is required.
 
 import React from 'react';
 import { Modal, Button, Space, Typography, Divider, Row, Col } from 'antd';
-import { PrinterOutlined, DownloadOutlined } from '@ant-design/icons';
+import { PrinterOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { SIExpense } from '../types/cashier.types';
 
@@ -38,8 +38,8 @@ const PaymentReceiptPrint: React.FC<PaymentReceiptPrintProps> = ({ open, expense
         <Button key="close" onClick={onClose}>
           Close
         </Button>,
-        <Button key="download" icon={<DownloadOutlined />} onClick={handlePrint}>
-          Download PDF
+        <Button key="preview" icon={<PrinterOutlined />} onClick={handlePrint}>
+          Print Preview
         </Button>,
         <Button key="print" type="primary" icon={<PrinterOutlined />} onClick={handlePrint}>
           Print

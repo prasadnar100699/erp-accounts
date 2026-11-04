@@ -11,14 +11,11 @@ export function useAdvanceExpenses(companyKey: number | null, enabled: boolean) 
   const [search, setSearch] = useState('');
 
   const refresh = useCallback(async () => {
-    if (companyKey === null) {
-      setItems([]);
-      return;
-    }
     setLoading(true);
     try {
-      setItems(await getAdvanceExpenses(companyKey));
-    } catch {
+      setItems(await getAdvanceExpenses(companyKey)); // null -> param omitted, backend uses JWT company
+    } catch (err) {
+      console.error('advance load failed', err);
       message.error('Failed to load advance expense entries');
       setItems([]);
     } finally {

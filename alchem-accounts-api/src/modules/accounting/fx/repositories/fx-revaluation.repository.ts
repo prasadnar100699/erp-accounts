@@ -66,6 +66,7 @@ export class FxRevaluationRepository {
       date: string;
       description: string;
       company_id: number;
+      fiscal_period_id: number;
       voucher_number: string;
       reference_number: string;
     },
@@ -73,25 +74,46 @@ export class FxRevaluationRepository {
     const result = await queryRunner.manager.query(
       `
       INSERT INTO journal_entries
-      (date, description, company_id, currency, voucher_type, voucher_number,
+      (date, description, company_id, fiscal_period_id, currency, voucher_type, voucher_number,
        reference_type, reference_number, is_posted, is_system_generated)
-      VALUES (?, ?, ?, 'BIF', 'FX_REVAL', ?, 'FX_REVALUATION', ?, 1, 1)
+      VALUES (?, ?, ?, ?, 'BIF', 'FX_REVAL', ?, 'FX_REVALUATION', ?, 1, 1)
       `,
-      [data.date, data.description, data.company_id, data.voucher_number, data.reference_number],
+      [
+        data.date,
+        data.description,
+        data.company_id,
+        data.fiscal_period_id,
+        data.voucher_number,
+        data.reference_number,
+      ],
     );
     return result.insertId;
   }
 
   async insertJournalLine(
     queryRunner: QueryRunner,
-    data: { journal_id: number; account_id: number; debit: number; credit: number; description: string },
+    data: {
+      journal_id: number;
+      fiscal_period_id: number;
+      account_id: number;
+      debit: number;
+      credit: number;
+      description: string;
+    },
   ): Promise<void> {
     await queryRunner.manager.query(
       `
-      INSERT INTO journal_lines (journal_id, account_id, debit, credit, line_description)
-      VALUES (?, ?, ?, ?, ?)
+      INSERT INTO journal_lines (journal_id, fiscal_period_id, account_id, debit, credit, line_description)
+      VALUES (?, ?, ?, ?, ?, ?)
       `,
-      [data.journal_id, data.account_id, data.debit, data.credit, data.description],
+      [
+        data.journal_id,
+        data.fiscal_period_id,
+        data.account_id,
+        data.debit,
+        data.credit,
+        data.description,
+      ],
     );
   }
 
@@ -99,6 +121,7 @@ export class FxRevaluationRepository {
     queryRunner: QueryRunner,
     data: {
       account_id: number;
+      fiscal_period_id: number;
       debit: number;
       credit: number;
       company_id: number;
@@ -111,12 +134,13 @@ export class FxRevaluationRepository {
     await queryRunner.manager.query(
       `
       INSERT INTO general_ledger_entries
-      (posting_date, account_id, debit, credit, company_id, currency,
+      (posting_date, account_id, fiscal_period_id, debit, credit, company_id, currency,
        reference_type, reference_id, reference_number, description, journal_entry_id)
-      VALUES (NOW(), ?, ?, ?, ?, 'BIF', 'FX_REVALUATION', ?, ?, ?, ?)
+      VALUES (NOW(), ?, ?, ?, ?, ?, 'BIF', 'FX_REVALUATION', ?, ?, ?, ?)
       `,
       [
         data.account_id,
+        data.fiscal_period_id,
         data.debit,
         data.credit,
         data.company_id,
@@ -187,16 +211,21 @@ export class FxRevaluationRepository {
 
   async createReversalJournalEntry(
     queryRunner: QueryRunner,
-    data: { description: string; reference_id: number; voucher_number: string },
+    data: {
+      description: string;
+      reference_id: number;
+      voucher_number: string;
+      fiscal_period_id: number | null;
+    },
   ): Promise<number> {
     const result = await queryRunner.manager.query(
       `
       INSERT INTO journal_entries
-      (date, description, currency, exchange_rate, reference_type, reference_id,
+      (date, description, currency, exchange_rate, fiscal_period_id, reference_type, reference_id,
        voucher_type, voucher_number, is_posted, is_system_generated, posted_at)
-      VALUES (CURDATE(), ?, 'BIF', 1, 'FX_REVALUATION_REVERSAL', ?, 'JV', ?, 1, 1, NOW())
+      VALUES (CURDATE(), ?, 'BIF', 1, ?, 'FX_REVALUATION_REVERSAL', ?, 'JV', ?, 1, 1, NOW())
       `,
-      [data.description, data.reference_id, data.voucher_number],
+      [data.description, data.fiscal_period_id, data.reference_id, data.voucher_number],
     );
     return result.insertId;
   }
@@ -305,9 +334,9 @@ export class FxRevaluationRepository {
 
   async findRevaluationLinesByRunId(runId: number): Promise<FxRevaluationLine[]> {
     // If sorting by the relation ID or internal row ID
-    return this.lineRepo.find({ 
-      where: { run_id: runId }, 
-      order: { source_invoice_id: 'ASC' } 
+    return this.lineRepo.find({
+      where: { run_id: runId },
+      order: { source_invoice_id: 'ASC' }
     });
   }
 

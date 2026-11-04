@@ -1,3 +1,4 @@
+import dayjs from 'dayjs';
 import type {
   AdvanceExpense,
   ExpenseClaim,
@@ -29,19 +30,14 @@ export function paymentBlockedReason(
   return null;
 }
 
-/**
- * Fixed tab    = FIXED
- * Variable tab = VARIABLE, plus MIXED / UNKNOWN so no entry is ever hidden.
- */
+/** Fixed tab = FIXED. Variable tab = VARIABLE plus MIXED / UNKNOWN so nothing is hidden. */
 export const belongsToTab = (
   nature: ExpenseNature,
   tab: NatureTab,
-  record?: { expenseMasterId?: number | null }
+  record?: { expenseMasterId?: number | null },
 ): boolean => {
   let resolved = nature;
-  if (resolved === 'UNKNOWN' && record?.expenseMasterId) {
-    resolved = 'FIXED';
-  }
+  if (resolved === 'UNKNOWN' && record?.expenseMasterId) resolved = 'FIXED';
   return tab === 'FIXED' ? resolved === 'FIXED' : resolved !== 'FIXED';
 };
 
@@ -92,3 +88,57 @@ export function filterClaims(rows: ExpenseClaim[], search: string): ExpenseClaim
 
 export const sum = (rows: any[], pick: (r: any) => number | null | undefined) =>
   rows.reduce((s, r) => s + Number(pick(r) ?? 0), 0);
+
+// ───────────────────────────── Filters ─────────────────────────────
+
+export type ExpenseFilters = {
+  nature: 'ALL' | NatureTab;
+  accounting: 'ALL' | 'BOOKED' | 'NOT_BOOKED';
+  payment: 'ALL' | 'PAID' | 'UNPAID';
+  status: 'ALL' | 'OPEN' | 'OVERDUE' | 'CLOSED'; // advances only
+  employeeId: number | null;
+  from: string | null; // YYYY-MM-DD
+  to: string | null;
+};
+
+export const defaultFilters: ExpenseFilters = {
+  nature: 'ALL',
+  accounting: 'ALL',
+  payment: 'ALL',
+  status: 'ALL',
+  employeeId: null,
+  from: null,
+  to: null,
+};
+
+export const isDefaultFilters = (f: ExpenseFilters) =>
+  (Object.keys(defaultFilters) as (keyof ExpenseFilters)[]).every(
+    (k) => f[k] === defaultFilters[k],
+  );
+
+/** Every filter except nature (used for the nature counts). */
+export function applyBaseFilters(
+  kind: 'advance' | 'claim',
+  rows: any[],
+  f: ExpenseFilters,
+): any[] {
+  return rows.filter((r) => {
+    if (f.accounting === 'BOOKED' && !r.expenseBooked) return false;
+    if (f.accounting === 'NOT_BOOKED' && r.expenseBooked) return false;
+    if (f.payment === 'PAID' && !r.paymentPosted) return false;
+    if (f.payment === 'UNPAID' && r.paymentPosted) return false;
+    if (f.employeeId != null && Number(r.employeeId) !== f.employeeId) return false;
+    if (kind === 'advance' && f.status !== 'ALL') {
+      const s = r.closed ? 'CLOSED' : r.overdue ? 'OVERDUE' : 'OPEN';
+      if (s !== f.status) return false;
+    }
+    if (f.from || f.to) {
+      const raw = kind === 'advance' ? r.createdOn : r.claimDate;
+      if (!raw) return false;
+      const d = dayjs(raw).format('YYYY-MM-DD');
+      if (f.from && d < f.from) return false;
+      if (f.to && d > f.to) return false;
+    }
+    return true;
+  });
+}

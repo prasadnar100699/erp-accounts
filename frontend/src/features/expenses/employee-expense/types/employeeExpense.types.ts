@@ -2,6 +2,7 @@ export type ExpenseNature = 'FIXED' | 'VARIABLE' | 'MIXED' | 'UNKNOWN';
 
 export interface AdvanceExpenseLine {
   id: number;
+  expenseMasterId?: number | null;
   expenseName: string | null;
   expenseType: string | null;
   expenseDate: string | null;
@@ -38,6 +39,7 @@ export interface AdvanceExpense {
   fixedAmount: number;
   variableAmount: number;
   expenseNature: 'FIXED' | 'VARIABLE' | 'MIXED' | 'UNKNOWN';
+  lines?: AdvanceExpenseLine[];
   expenseBooked?: boolean;
   expenseVoucherNumber?: string | null;
   expenseJournalEntryId?: number | null;
@@ -51,6 +53,7 @@ export interface AdvanceExpense {
 
 export interface ExpenseClaimLine {
   id: number;
+  expenseMasterId?: number | null;
   expenseName: string | null;
   expenseType: string | null;
   expenseCategory: string | null;
@@ -76,10 +79,10 @@ export interface ExpenseClaim {
   departmentId: number | null;
   employeeId: number | null;
   employeeName?: string | null;
-  approvedBy: number | null;
-  approverId: number | null;
+  approvedBy?: number | null;
+  approverId?: number | null;
   approvedDate: string | null;
-  rejectionReason: string | null;
+  rejectionReason?: string | null;
   totalClaimAmount: number;
   totalApprovedAmount: number | null;
   createdOn: string | null;
@@ -97,6 +100,25 @@ export interface ExpenseClaim {
   paymentPosted?: boolean;
   paymentVoucherNumber?: string | null;
   paymentJournalEntryId?: number | null;
+}
+
+export interface EmployeePaymentVoucher {
+  paymentId: number;
+  voucherNumber: string | null;
+  kind: 'advance' | 'claim';
+  recordId: number;
+  refNo: string | null;
+  employeeId: number | null;
+  employeeName: string | null;
+  expenseName: string | null;
+  purpose: string | null;
+  paymentMode: string | null; // CASH | BANK_TRANSFER | CHEQUE
+  referenceNo: string | null;
+  amount: number;
+  currency: string;
+  narration: string | null;
+  paymentDate: string | null;
+  lines: Array<{ code: string | null; name: string | null; debit: number; credit: number }>;
 }
 
 export type EmployeeExpenseKind = 'advance' | 'claim';

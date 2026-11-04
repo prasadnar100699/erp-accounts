@@ -5,7 +5,7 @@ import {
   fetchVoucherPdf,
   getPaymentIdForExpense,
 } from '../api/purchaseExpensePaymentApi';
-import { downloadBlob } from '../utils/download';
+import { openPdfPrintPreview } from '@/lib/pdfPrintPreview';
 
 export interface ConfirmPaymentTarget {
   paymentId: number;
@@ -23,22 +23,17 @@ async function resolvePaymentId(record: PurchaseExpense): Promise<number | null>
 export function usePurchaseExpenseActions(onChanged: () => void) {
   const downloadVoucher = useCallback(async (record: PurchaseExpense) => {
     try {
-      const paymentId = await resolvePaymentId(record);
-      if (!paymentId) {
-        message.error('Payment not found');
-        return;
-      }
-      const blob = await fetchVoucherPdf(paymentId);
-      downloadBlob(
-        blob,
-        `PE_Payment_${record.invoiceNumber || record.expenseId}.pdf`,
-      );
-      message.success('Voucher downloaded');
+      await openPdfPrintPreview(async () => {
+        const paymentId = await resolvePaymentId(record);
+        if (!paymentId) throw new Error('Payment not found');
+        return fetchVoucherPdf(paymentId);
+      });
+      message.success('Voucher print preview opened');
     } catch (err: any) {
       const msg =
         err?.response?.data?.message ||
         err?.response?.data?.detail ||
-        'Failed to download voucher';
+        'Failed to open voucher print preview';
       message.error(typeof msg === 'string' ? msg : JSON.stringify(msg));
     }
   }, []);
@@ -46,16 +41,15 @@ export function usePurchaseExpenseActions(onChanged: () => void) {
   /** Same as downloadVoucher, but for callers that already know the paymentId
    *  (e.g. Cash Allocation rows) and don't have a full PurchaseExpense object. */
   const downloadVoucherByPaymentId = useCallback(
-    async (paymentId: number, label: string | number) => {
+    async (paymentId: number) => {
       try {
-        const blob = await fetchVoucherPdf(paymentId);
-        downloadBlob(blob, `PE_Payment_${label}.pdf`);
-        message.success('Voucher downloaded');
+        await openPdfPrintPreview(() => fetchVoucherPdf(paymentId));
+        message.success('Voucher print preview opened');
       } catch (err: any) {
         const msg =
           err?.response?.data?.message ||
           err?.response?.data?.detail ||
-          'Failed to download voucher';
+          'Failed to open voucher print preview';
         message.error(typeof msg === 'string' ? msg : JSON.stringify(msg));
       }
     },

@@ -1,6 +1,7 @@
 // ──────────────────────────────────────────────────────────────
 // Manual Receipts API functions
 import dayjs from 'dayjs';
+import { openPdfPrintPreview } from './pdfPrintPreview';
 
 export const fetchManualReceipts = async (filters: any) => {
   try {
@@ -62,19 +63,15 @@ export const printVoucher = (receiptId: string) => {
 
 export const downloadPDF = async (receiptId: string) => {
   try {
-    const response = await api.get(`/accounting/manual-receipts/${receiptId}/pdf`, {
-      responseType: 'blob',
+    await openPdfPrintPreview(async () => {
+      const response = await api.get(`/accounting/manual-receipts/${receiptId}/pdf`, {
+        responseType: 'blob',
+      });
+      return response.data;
     });
-    const url = window.URL.createObjectURL(new Blob([response.data]));
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `manual-receipt-${receiptId}.pdf`);
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
   } catch (error) {
-    console.error('PDF download failed:', error);
-    alert('Failed to download PDF');
+    console.error('PDF preview failed:', error);
+    alert(error instanceof Error ? error.message : 'Failed to open PDF preview');
   }
 };
 // AR Aging (dynamic)

@@ -19,6 +19,8 @@ export class EmployeeExpenseRepository {
 
   // ───────────────────────── Advances ─────────────────────────
 
+    // ───────────────────────── Advances ─────────────────────────
+
   async findAdvances(companyKey?: number, id?: number): Promise<any[]> {
     const db = `\`${this.hrmsDb}\``;
     let sql = `
@@ -34,28 +36,39 @@ export class EmployeeExpenseRepository {
         r.currency,
         r.company_key,
         r.date_of_creation,
-        r.department                                    AS department_id,
+        r.department                                     AS department_id,
         r.employee_id,
         CONCAT_WS(' ', u.first_name, NULLIF(u.middle_name, ''), u.last_name) AS employee_name,
         r.purpose,
         r.description,
         r.expense_category,
         r.expense_master_id,
-        COALESCE(
-          l.line_expense_names,
-          CASE
-            WHEN UPPER(TRIM(r.expense_type)) = 'VARIABLE'
-              THEN COALESCE(NULLIF(TRIM(r.description), ''), NULLIF(TRIM(r.expense_category), ''), em.expense_name)
-            ELSE
-              COALESCE(em.expense_name, NULLIF(TRIM(r.expense_category), ''))
-          END
-        )                                               AS expense_name,
         r.expense_type,
-        (r.closed_flag + 0)                             AS closed_flag,
-        (r.overdue_flag + 0)                            AS overdue_flag,
-        COALESCE(l.line_count, 0)                       AS line_count,
-        COALESCE(l.fixed_amount, 0)                     AS fixed_amount,
-        COALESCE(l.variable_amount, 0)                  AS variable_amount
+        (r.closed_flag + 0)                              AS closed_flag,
+        (r.overdue_flag + 0)                             AS overdue_flag,
+        COALESCE(l.line_count, 0)                        AS line_count,
+
+        /* Name: fixed -> master name, variable -> free text */
+        CASE
+          WHEN COALESCE(l.line_count, 0) > 0 THEN l.line_expense_names
+          WHEN em.expense_id IS NOT NULL THEN em.expense_name
+          ELSE COALESCE(NULLIF(TRIM(r.description), ''),
+                        NULLIF(TRIM(r.expense_category), ''),
+                        NULLIF(TRIM(r.purpose), ''))
+        END                                              AS expense_name,
+
+        /* Counts drive the nature; header is used only when there are no lines */
+        CASE WHEN COALESCE(l.line_count, 0) > 0 THEN l.fixed_count
+             WHEN em.expense_id IS NOT NULL THEN 1 ELSE 0 END    AS fixed_count,
+        CASE WHEN COALESCE(l.line_count, 0) > 0 THEN l.variable_count
+             WHEN em.expense_id IS NULL THEN 1 ELSE 0 END        AS variable_count,
+
+        CASE WHEN COALESCE(l.line_count, 0) > 0 THEN l.fixed_amount
+             WHEN em.expense_id IS NOT NULL
+               THEN COALESCE(r.approved_amount, r.advance_amount, 0) ELSE 0 END AS fixed_amount,
+        CASE WHEN COALESCE(l.line_count, 0) > 0 THEN l.variable_amount
+             WHEN em.expense_id IS NULL
+               THEN COALESCE(r.approved_amount, r.advance_amount, 0) ELSE 0 END AS variable_amount
       FROM ${db}.expense_advance_request r
       LEFT JOIN \`alchem_user_service\`.users u ON u.user_key = r.employee_id
       LEFT JOIN ${db}.expense_master em ON em.expense_id = r.expense_master_id
@@ -63,32 +76,18 @@ export class EmployeeExpenseRepository {
         SELECT
           li.expense_advance_id,
           COUNT(*) AS line_count,
+          SUM(CASE WHEN m.expense_id IS NOT NULL THEN 1 ELSE 0 END) AS fixed_count,
+          SUM(CASE WHEN m.expense_id IS NULL     THEN 1 ELSE 0 END) AS variable_count,
+          SUM(CASE WHEN m.expense_id IS NOT NULL THEN COALESCE(li.amount, 0) ELSE 0 END) AS fixed_amount,
+          SUM(CASE WHEN m.expense_id IS NULL     THEN COALESCE(li.amount, 0) ELSE 0 END) AS variable_amount,
           GROUP_CONCAT(
             DISTINCT CASE
-              WHEN UPPER(TRIM(COALESCE(li.expense_type, m.expense_type, ''))) = 'VARIABLE' 
-                   OR (li.expense_master_id IS NULL AND m.expense_id IS NULL)
-                THEN COALESCE(NULLIF(TRIM(li.expense_name), ''), m.expense_name)
-              ELSE
-                COALESCE(m.expense_name, NULLIF(TRIM(li.expense_name), ''))
+              WHEN m.expense_id IS NOT NULL THEN m.expense_name
+              ELSE COALESCE(NULLIF(TRIM(li.expense_name), ''), NULLIF(TRIM(li.remark), ''))
             END
+            ORDER BY li.id
             SEPARATOR ', '
-          ) AS line_expense_names,
-          SUM(
-            CASE 
-              WHEN UPPER(TRIM(COALESCE(li.expense_type, m.expense_type, ''))) = 'FIXED' 
-                   OR (li.expense_master_id IS NOT NULL AND UPPER(TRIM(COALESCE(li.expense_type, ''))) != 'VARIABLE')
-                THEN li.amount 
-              ELSE 0 
-            END
-          ) AS fixed_amount,
-          SUM(
-            CASE 
-              WHEN UPPER(TRIM(COALESCE(li.expense_type, m.expense_type, ''))) = 'VARIABLE'
-                   OR (li.expense_master_id IS NULL AND m.expense_id IS NULL)
-                THEN li.amount 
-              ELSE 0 
-            END
-          ) AS variable_amount
+          ) AS line_expense_names
         FROM ${db}.expense_advance_line_item li
         LEFT JOIN ${db}.expense_master m ON m.expense_id = li.expense_master_id
         GROUP BY li.expense_advance_id
@@ -118,12 +117,10 @@ export class EmployeeExpenseRepository {
         l.expense_advance_id,
         l.expense_master_id,
         CASE
-          WHEN UPPER(TRIM(COALESCE(l.expense_type, m.expense_type, ''))) = 'VARIABLE'
-            THEN COALESCE(NULLIF(TRIM(l.expense_name), ''), m.expense_name)
-          ELSE
-            COALESCE(m.expense_name, NULLIF(TRIM(l.expense_name), ''))
+          WHEN m.expense_id IS NOT NULL THEN m.expense_name
+          ELSE COALESCE(NULLIF(TRIM(l.expense_name), ''), NULLIF(TRIM(l.remark), ''))
         END AS expense_name,
-        COALESCE(UPPER(TRIM(l.expense_type)), UPPER(TRIM(m.expense_type))) AS expense_type,
+        CASE WHEN m.expense_id IS NOT NULL THEN 'FIXED' ELSE 'VARIABLE' END AS expense_type,
         l.expense_date,
         l.amount,
         l.currency,
@@ -131,9 +128,7 @@ export class EmployeeExpenseRepository {
         l.attachment_name,
         l.attachment_path
       FROM ${db}.expense_advance_line_item l
-      LEFT JOIN ${db}.expense_master m
-        ON m.expense_id = l.expense_master_id
-       AND (m.is_delete IS NULL OR (m.is_delete + 0) = 0)
+      LEFT JOIN ${db}.expense_master m ON m.expense_id = l.expense_master_id
       WHERE l.expense_advance_id = ?
       ORDER BY l.expense_date, l.id
       `,
@@ -162,6 +157,8 @@ export class EmployeeExpenseRepository {
         c.date_of_creation,
         COALESCE(l.line_count, 0)                       AS line_count,
         COALESCE(l.line_expense_names, c.purpose)       AS expense_name,
+        COALESCE(l.fixed_count, 0)                      AS fixed_count,
+        COALESCE(l.variable_count, 0)                   AS variable_count,
         COALESCE(l.fixed_amount, 0)                     AS fixed_amount,
         COALESCE(l.variable_amount, 0)                  AS variable_amount
       FROM ${db}.expense_claim c
@@ -170,32 +167,22 @@ export class EmployeeExpenseRepository {
         SELECT
           li.expense_claim_id,
           COUNT(*) AS line_count,
+          SUM(CASE WHEN m.expense_id IS NOT NULL THEN 1 ELSE 0 END) AS fixed_count,
+          SUM(CASE WHEN m.expense_id IS NULL     THEN 1 ELSE 0 END) AS variable_count,
+          SUM(CASE WHEN m.expense_id IS NOT NULL
+                   THEN COALESCE(li.approved_amount_bif, li.amount_bif, 0) ELSE 0 END) AS fixed_amount,
+          SUM(CASE WHEN m.expense_id IS NULL
+                   THEN COALESCE(li.approved_amount_bif, li.amount_bif, 0) ELSE 0 END) AS variable_amount,
           GROUP_CONCAT(
             DISTINCT CASE
-              WHEN UPPER(TRIM(COALESCE(li.expense_type, m.expense_type, ''))) = 'VARIABLE' 
-                   OR (li.expense_master_id IS NULL AND m.expense_id IS NULL)
-                THEN COALESCE(NULLIF(TRIM(li.expense_name), ''), NULLIF(TRIM(li.expense_category), ''), NULLIF(TRIM(li.description), ''), m.expense_name)
-              ELSE
-                COALESCE(m.expense_name, NULLIF(TRIM(li.expense_name), ''), NULLIF(TRIM(li.expense_category), ''))
+              WHEN m.expense_id IS NOT NULL THEN m.expense_name
+              ELSE COALESCE(NULLIF(TRIM(li.expense_name), ''),
+                            NULLIF(TRIM(li.expense_category), ''),
+                            NULLIF(TRIM(li.description), ''))
             END
+            ORDER BY li.id
             SEPARATOR ', '
-          ) AS line_expense_names,
-          SUM(
-            CASE 
-              WHEN UPPER(TRIM(COALESCE(li.expense_type, m.expense_type, ''))) = 'FIXED'
-                   OR (li.expense_master_id IS NOT NULL AND UPPER(TRIM(COALESCE(li.expense_type, ''))) != 'VARIABLE')
-                THEN li.amount_bif 
-              ELSE 0 
-            END
-          ) AS fixed_amount,
-          SUM(
-            CASE 
-              WHEN UPPER(TRIM(COALESCE(li.expense_type, m.expense_type, ''))) = 'VARIABLE'
-                   OR (li.expense_master_id IS NULL AND m.expense_id IS NULL)
-                THEN li.amount_bif 
-              ELSE 0 
-            END
-          ) AS variable_amount
+          ) AS line_expense_names
         FROM ${db}.expense_line_item li
         LEFT JOIN ${db}.expense_master m ON m.expense_id = li.expense_master_id
         GROUP BY li.expense_claim_id
@@ -224,12 +211,12 @@ export class EmployeeExpenseRepository {
         l.id,
         l.expense_master_id,
         CASE
-          WHEN UPPER(TRIM(COALESCE(l.expense_type, m.expense_type, ''))) = 'VARIABLE'
-            THEN COALESCE(NULLIF(TRIM(l.expense_name), ''), NULLIF(TRIM(l.expense_category), ''), NULLIF(TRIM(l.description), ''), m.expense_name)
-          ELSE
-            COALESCE(m.expense_name, NULLIF(TRIM(l.expense_name), ''), NULLIF(TRIM(l.expense_category), ''))
+          WHEN m.expense_id IS NOT NULL THEN m.expense_name
+          ELSE COALESCE(NULLIF(TRIM(l.expense_name), ''),
+                        NULLIF(TRIM(l.expense_category), ''),
+                        NULLIF(TRIM(l.description), ''))
         END AS expense_name,
-        COALESCE(UPPER(TRIM(l.expense_type)), UPPER(TRIM(m.expense_type))) AS expense_type,
+        CASE WHEN m.expense_id IS NOT NULL THEN 'FIXED' ELSE 'VARIABLE' END AS expense_type,
         l.expense_category,
         l.expense_date,
         l.description,
@@ -241,9 +228,7 @@ export class EmployeeExpenseRepository {
         l.attachment_file_name,
         l.attachment_path
       FROM ${db}.expense_line_item l
-      LEFT JOIN ${db}.expense_master m
-        ON m.expense_id = l.expense_master_id
-       AND (m.is_delete IS NULL OR (m.is_delete + 0) = 0)
+      LEFT JOIN ${db}.expense_master m ON m.expense_id = l.expense_master_id
       WHERE l.expense_claim_id = ?
       ORDER BY l.expense_date, l.id
       `,

@@ -1,7 +1,12 @@
-// One main tab (Advance entries or Expense entries) with Fixed / Variable sub-tabs.
 import { useMemo, useState } from 'react';
-import { Input, Button, Typography, Tabs } from 'antd';
-import { SearchOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Button, DatePicker, Input, Popover, Segmented, Select, Typography } from 'antd';
+import {
+  ClearOutlined,
+  InfoCircleOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
+import dayjs from 'dayjs';
 import { EmployeeExpenseActionLegend } from './EmployeeExpenseActionLegend';
 import type {
   AdvanceExpense,
@@ -10,10 +15,18 @@ import type {
 } from '../types/employeeExpense.types';
 import { AdvanceExpenseTable } from './AdvanceExpenseTable';
 import { ExpenseClaimTable } from './ExpenseClaimTable';
-import { belongsToTab, sum, type NatureTab } from '../utils/employeeExpense.utils';
+import {
+  applyBaseFilters,
+  belongsToTab,
+  defaultFilters,
+  isDefaultFilters,
+  sum,
+  type ExpenseFilters,
+} from '../utils/employeeExpense.utils';
 import { formatAmount } from '@/features/payables/purchase-expense/utils/formatters';
 
 const { Text } = Typography;
+const { RangePicker } = DatePicker;
 
 type Row = AdvanceExpense | ExpenseClaim;
 
@@ -44,37 +57,55 @@ export function EmployeeExpenseTab({
   onCreatePayment,
   onDownloadVoucher,
 }: Props) {
-  const [subTab, setSubTab] = useState<NatureTab>('FIXED');
+  const [filters, setFilters] = useState<ExpenseFilters>(defaultFilters);
+  const set = (patch: Partial<ExpenseFilters>) => setFilters((f) => ({ ...f, ...patch }));
 
-  const fixedRows = useMemo(
-    () => data.filter((d) => belongsToTab(d.expenseNature, 'FIXED', d as any)),
-    [data]
+  const baseRows = useMemo(() => applyBaseFilters(kind, data, filters) as Row[], [kind, data, filters]);
+  const fixedCount = useMemo(
+    () => baseRows.filter((d) => belongsToTab(d.expenseNature, 'FIXED', d as any)).length,
+    [baseRows],
   );
-  const variableRows = useMemo(
-    () => data.filter((d) => belongsToTab(d.expenseNature, 'VARIABLE', d as any)),
-    [data]
+  const variableCount = baseRows.length - fixedCount;
+
+  const rows = useMemo(
+    () =>
+      filters.nature === 'ALL'
+        ? baseRows
+        : baseRows.filter((d) => belongsToTab(d.expenseNature, filters.nature as any, d as any)),
+    [baseRows, filters.nature],
   );
-  const activeRows = subTab === 'FIXED' ? fixedRows : variableRows;
+
+  const employeeOptions = useMemo(() => {
+    const m = new Map<number, string>();
+    data.forEach((r) => {
+      if (r.employeeId != null) m.set(Number(r.employeeId), r.employeeName || `#${r.employeeId}`);
+    });
+    return [...m.entries()]
+      .sort((a, b) => a[1].localeCompare(b[1]))
+      .map(([value, label]) => ({ value, label }));
+  }, [data]);
 
   const totals = useMemo(() => {
     if (kind === 'advance') {
-      const rows = activeRows as AdvanceExpense[];
+      const r = rows as AdvanceExpense[];
       return [
-        ['Total Approved', sum(rows, (r) => r.approvedAmount)],
-        ['Utilised', sum(rows, (r) => r.amountUtilised)],
-        ['Outstanding', sum(rows, (r) => r.outstandingBalance)],
-        ['Paid', sum(rows.filter((r) => r.paymentPosted), (r) => r.approvedAmount)],
+        ['Approved', sum(r, (x) => x.approvedAmount)],
+        ['Utilised', sum(r, (x) => x.amountUtilised)],
+        ['Outstanding', sum(r, (x) => x.outstandingBalance)],
+        ['Paid', sum(r.filter((x) => x.paymentPosted), (x) => x.approvedAmount)],
       ] as const;
     }
-    const rows = activeRows as ExpenseClaim[];
+    const r = rows as ExpenseClaim[];
     return [
-      ['Claimed', sum(rows, (r) => r.totalClaimAmount)],
-      ['Approved', sum(rows, (r) => r.totalApprovedAmount)],
-      ['Paid', sum(rows.filter((r) => r.paymentPosted), (r) => r.totalApprovedAmount)],
+      ['Claimed', sum(r, (x) => x.totalClaimAmount)],
+      ['Approved', sum(r, (x) => x.totalApprovedAmount)],
+      ['Paid', sum(r.filter((x) => x.paymentPosted), (x) => x.totalApprovedAmount)],
     ] as const;
-  }, [activeRows, kind]);
+  }, [rows, kind]);
 
-  const renderTable = (rows: Row[]) =>
+  const dirty = !isDefaultFilters(filters) || !!search;
+
+  const table =
     kind === 'advance' ? (
       <AdvanceExpenseTable
         data={rows as AdvanceExpense[]}
@@ -97,47 +128,127 @@ export function EmployeeExpenseTab({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div className="border-b border-slate-200 bg-slate-50/70 px-5 py-2.5 flex items-center gap-3">
+      {/* Filters */}
+      <div className="border-b border-slate-200 bg-slate-50/70 px-3 py-1.5 flex items-center flex-wrap gap-x-2 gap-y-1.5">
         <Input
-          placeholder={
-            kind === 'advance'
-              ? 'Advance ID, purpose, employee, status…'
-              : 'Claim no, purpose, employee, status…'
-          }
+          size="small"
+          placeholder={kind === 'advance' ? 'Advance ID, employee, expense…' : 'Claim no, employee, expense…'}
           prefix={<SearchOutlined className="text-slate-400" />}
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}
           allowClear
-          style={{ maxWidth: 360 }}
+          style={{ width: 230 }}
         />
-        <Button icon={<ReloadOutlined />} onClick={onRefresh} loading={loading}>
-          Refresh
-        </Button>
-        <Text type="secondary" style={{ marginLeft: 'auto', fontSize: 12 }}>
-          Showing {activeRows.length} of {totalCount}
-        </Text>
+        <Segmented
+          size="small"
+          value={filters.nature}
+          onChange={(v) => set({ nature: v as ExpenseFilters['nature'] })}
+          options={[
+            { value: 'ALL', label: `All (${baseRows.length})` },
+            { value: 'FIXED', label: `Fixed (${fixedCount})` },
+            { value: 'VARIABLE', label: `Variable (${variableCount})` },
+          ]}
+        />
+        <Select
+          size="small"
+          showSearch
+          allowClear
+          placeholder="Employee"
+          optionFilterProp="label"
+          style={{ width: 170 }}
+          value={filters.employeeId ?? undefined}
+          options={employeeOptions}
+          onChange={(v) => set({ employeeId: v ?? null })}
+        />
+        <Select
+          size="small"
+          style={{ width: 125 }}
+          value={filters.accounting}
+          onChange={(v) => set({ accounting: v })}
+          options={[
+            { value: 'ALL', label: 'Accounting: All' },
+            { value: 'NOT_BOOKED', label: 'Not booked' },
+            { value: 'BOOKED', label: 'Booked' },
+          ]}
+        />
+        <Select
+          size="small"
+          style={{ width: 120 }}
+          value={filters.payment}
+          onChange={(v) => set({ payment: v })}
+          options={[
+            { value: 'ALL', label: 'Payment: All' },
+            { value: 'UNPAID', label: 'Not paid' },
+            { value: 'PAID', label: 'Paid' },
+          ]}
+        />
+        {kind === 'advance' && (
+          <Select
+            size="small"
+            style={{ width: 115 }}
+            value={filters.status}
+            onChange={(v) => set({ status: v })}
+            options={[
+              { value: 'ALL', label: 'Status: All' },
+              { value: 'OPEN', label: 'Open' },
+              { value: 'OVERDUE', label: 'Overdue' },
+              { value: 'CLOSED', label: 'Closed' },
+            ]}
+          />
+        )}
+        <RangePicker
+          size="small"
+          style={{ width: 230 }}
+          placeholder={[kind === 'advance' ? 'Created from' : 'Claim from', 'to']}
+          value={filters.from && filters.to ? [dayjs(filters.from), dayjs(filters.to)] : null}
+          onChange={(d) =>
+            set({
+              from: d?.[0]?.format('YYYY-MM-DD') ?? null,
+              to: d?.[1]?.format('YYYY-MM-DD') ?? null,
+            })
+          }
+        />
+        {dirty && (
+          <Button
+            size="small"
+            type="link"
+            icon={<ClearOutlined />}
+            onClick={() => {
+              setFilters(defaultFilters);
+              onSearchChange('');
+            }}
+          >
+            Clear
+          </Button>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            {rows.length} of {totalCount}
+          </Text>
+          <Popover
+            placement="bottomRight"
+            title="Actions"
+            content={<EmployeeExpenseActionLegend />}
+          >
+            <Button size="small" type="text" icon={<InfoCircleOutlined />} />
+          </Popover>
+          <Button size="small" icon={<ReloadOutlined />} onClick={onRefresh} loading={loading}>
+            Refresh
+          </Button>
+        </div>
       </div>
 
-      <div className="bg-slate-50 border-b border-slate-200 px-5 py-2 flex items-center gap-8 text-sm">
+      {/* Totals */}
+      <div className="bg-white border-b border-slate-200 px-3 py-1 flex items-center gap-6" style={{ fontSize: 12 }}>
         {totals.map(([label, value]) => (
           <span key={label}>
-            <Text type="secondary">{label}: </Text>
-            <Text strong>{formatAmount(value)}</Text>
+            <Text type="secondary" style={{ fontSize: 12 }}>{label}: </Text>
+            <Text strong style={{ fontSize: 12 }}>{formatAmount(value)}</Text>
           </span>
         ))}
       </div>
 
-      <EmployeeExpenseActionLegend />
-
-      <Tabs
-        activeKey={subTab}
-        onChange={(k) => setSubTab(k as NatureTab)}
-        style={{ padding: '0 12px' }}
-        items={[
-          { key: 'FIXED', label: `Fixed (${fixedRows.length})`, children: renderTable(fixedRows) },
-          { key: 'VARIABLE', label: `Variable (${variableRows.length})`, children: renderTable(variableRows) },
-        ]}
-      />
+      {table}
     </div>
   );
 }

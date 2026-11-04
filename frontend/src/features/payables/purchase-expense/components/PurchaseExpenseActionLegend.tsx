@@ -13,7 +13,7 @@ const ACTION_ITEMS = [
   { icon: <EyeOutlined />, label: 'View Details', color: '#64748B' },
   { icon: <FileTextOutlined />, label: 'Book Expense', color: '#722ED1' },
   { icon: <PlusOutlined />, label: 'Book Payment', color: '#1677FF' },
-  { icon: <FileDoneOutlined />, label: 'Download Voucher', color: '#13C2C2' },
+  { icon: <FileDoneOutlined />, label: 'Voucher Print Preview', color: '#13C2C2' },
 ];
 
 const STATUS_ITEMS = [

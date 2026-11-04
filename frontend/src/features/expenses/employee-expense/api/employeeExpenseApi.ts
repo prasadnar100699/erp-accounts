@@ -103,3 +103,8 @@ export async function mapEmployeeLedger(employeeKey: number, coaAccountId: numbe
   });
   return res.data;
 }
+
+export async function getEmployeePaymentVoucher(paymentId: number): Promise<EmployeePaymentVoucher> {
+  const res = await api.get(`/employee-expenses/payments/${paymentId}/voucher`);
+  return res.data;
+}

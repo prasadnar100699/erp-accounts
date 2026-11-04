@@ -1,6 +1,6 @@
 // src/features/ar/ReceiptPreviewModal.tsx
 import React, { useState, useEffect } from 'react';
-import { X, Download, RefreshCw, Loader2 } from 'lucide-react';
+import { X, Printer, RefreshCw, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getApiBaseUrl } from '@/lib/apiConfig';
 
@@ -29,12 +29,6 @@ export default function ReceiptPreviewModal({ receipt, onClose }: Props) {
   });
   const previewUrl = `${baseUrl}?${previewParams.toString()}`;
 
-  // Download URL (attachment, no cache buster needed)
-  const downloadParams = new URLSearchParams({
-    disposition: 'attachment',
-  });
-  const downloadUrl = `${baseUrl}?${downloadParams.toString()}`;
-
   // Auto-reload when receipt changes
   useEffect(() => {
     setReloadKey((prev) => prev + 1);
@@ -49,14 +43,11 @@ export default function ReceiptPreviewModal({ receipt, onClose }: Props) {
     toast.success('Preview refreshed');
   };
 
-  const handleDownload = () => {
-    const link = document.createElement('a');
-    link.href = downloadUrl;
-    link.download = `Receipt_${receipt.receipt_no.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    toast.success('Receipt downloaded successfully');
+  const handlePrintPreview = () => {
+    const previewWindow = window.open(previewUrl, '_blank', 'noopener,noreferrer');
+    if (!previewWindow) {
+      toast.error('Allow pop-ups to open the receipt print preview');
+    }
   };
 
   const handleIframeLoad = () => {
@@ -99,11 +90,11 @@ export default function ReceiptPreviewModal({ receipt, onClose }: Props) {
             </button>
 
             <button
-              onClick={handleDownload}
+              onClick={handlePrintPreview}
               className="flex items-center gap-2 px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition font-medium shadow-sm"
             >
-              <Download size={18} />
-              Download PDF
+              <Printer size={18} />
+              Print Preview
             </button>
 
             <button

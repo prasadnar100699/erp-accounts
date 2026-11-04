@@ -118,17 +118,17 @@ export function ExpenseClaimTable({
       width: 70,
     },
     {
-      title: 'Fixed (BIF)',
+      title: 'Fixed (Approved)',
       dataIndex: 'fixedAmount',
       align: 'right',
-      width: 130,
+      width: 150,
       render: (v) => money(v),
     },
     {
-      title: 'Variable (BIF)',
+      title: 'Variable (Approved)',
       dataIndex: 'variableAmount',
       align: 'right',
-      width: 140,
+      width: 160,
       render: (v) => money(v),
     },
     {
@@ -231,7 +231,7 @@ export function ExpenseClaimTable({
               </Tooltip>
             );
           })()}
-          <Tooltip title={r.paymentPosted ? 'Download Voucher' : 'No payment voucher yet'}>
+          {/* <Tooltip title={r.paymentPosted ? 'Payment Voucher Print Preview' : 'No payment voucher yet'}>
             <Button
               type="text"
               shape="circle"
@@ -241,7 +241,7 @@ export function ExpenseClaimTable({
               style={{ color: r.paymentPosted ? '#13C2C2' : undefined }}
               onClick={() => onDownloadVoucher(r)}
             />
-          </Tooltip>
+          </Tooltip> */}
         </div>
       ),
     },

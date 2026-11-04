@@ -26,6 +26,7 @@ import type { TablePaginationConfig } from 'antd/es/table';
 import dayjs from 'dayjs';
 import jsPDF from 'jspdf';
 import api from '@/lib/api';
+import { openPdfPrintPreview } from '@/lib/pdfPrintPreview';
 import { formatCurrency } from '@/lib/ar-utils';
 import toast from 'react-hot-toast';
 import { useFiscalPeriod } from '@/context/FiscalPeriodContext';
@@ -224,8 +225,11 @@ const generateReceiptPDF = (record: Receipt): void => {
     doc.text(label, x + colW / 2, footerY + 18, { align: 'center' });
   });
 
-  doc.save(`Receipt_${record.receipt_no}.pdf`);
-  toast.success(`Receipt_${record.receipt_no}.pdf downloaded`);
+  void openPdfPrintPreview(() => Promise.resolve(doc.output('blob')))
+    .then(() => toast.success('Receipt print preview opened'))
+    .catch((error: unknown) =>
+      toast.error(error instanceof Error ? error.message : 'Failed to open receipt preview'),
+    );
 };
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -503,7 +507,7 @@ export default function Receipts() {
               size="small"
               icon={<FileTextOutlined />}
               // FIX (PDF gating): disabled until the receipt is approved/confirmed
-              title={approved ? 'Download PDF' : 'Available after approval'}
+              title={approved ? 'Open Print Preview' : 'Available after approval'}
               disabled={!approved}
               onClick={() => generateReceiptPDF(record)}
             />
@@ -648,7 +652,7 @@ export default function Receipts() {
             disabled={!viewReceipt || !isApproved(viewReceipt)}
             onClick={() => viewReceipt && generateReceiptPDF(viewReceipt)}
           >
-            Download PDF
+            Print Preview
           </Button>,
         ]}
       >

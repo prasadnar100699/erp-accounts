@@ -305,7 +305,7 @@ export function PurchaseExpenseTable({
       align: 'center',
       fixed: 'right',
       // Bank / Cheque: always show all actions — no booking/payment/cash gates.
-      // User may book expense, create payment, or download voucher in any order.
+      // User may book expense, create payment, or preview the voucher in any order.
       render: (_, record) => {
         const isExo = record.type === 'Exoneration';
 
@@ -344,7 +344,7 @@ export function PurchaseExpenseTable({
               />
             </Tooltip>
 
-            <Tooltip title="Download Voucher">
+            <Tooltip title="Voucher Print Preview">
               <Button
                 type="text"
                 shape="circle"

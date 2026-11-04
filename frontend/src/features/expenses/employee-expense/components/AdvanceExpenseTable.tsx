@@ -213,7 +213,7 @@ export function AdvanceExpenseTable({
               </Tooltip>
             );
           })()}
-          <Tooltip title={r.paymentPosted ? 'Download Voucher' : 'No payment voucher yet'}>
+          <Tooltip title={r.paymentPosted ? 'Payment Voucher Print Preview' : 'No payment voucher yet'}>
             <Button
               type="text"
               shape="circle"
