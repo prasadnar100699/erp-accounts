@@ -141,4 +141,9 @@ export class ARController {
   ) {
     return this.arService.getAgingInvoices(clientId, asOfDate);
   }
+
+  @Get('cash-ledgers')
+  getCashLedgers() {
+    return this.arService.getCashLedgers();
+  }
 }

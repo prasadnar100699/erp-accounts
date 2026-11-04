@@ -247,7 +247,11 @@ export class ARService {
     allocationResult: AllocationResult,
     qr: QueryRunner,
   ) {
-    const debitAccountId = await this.resolveDebitAccountId(dto.receipt_mode, dto.bank_id);
+    const debitAccountId = await this.resolveDebitAccountId(
+      dto.receipt_mode,
+      dto.bank_id,
+      dto.ledger_account_id,
+    );
 
     const context: PostingContext = {
       reference_id: receipt.receipt_id,
@@ -283,6 +287,10 @@ export class ARService {
         context,
         qr,
     );
+  }
+
+  async getCashLedgers() {
+    return this.bankRepository.getCashLedgers();
   }
 
   async markReceiptPosted(
@@ -742,23 +750,15 @@ export class ARService {
     }
   }
 
-  private async resolveDebitAccountId(modeName: string, bankId?: number): Promise<number> {
+  private async resolveDebitAccountId(
+    modeName: string,
+    bankId?: number,
+    ledgerAccountId?: number,
+  ): Promise<number> {
     const mode = modeName.toUpperCase().trim();
 
     if (mode === 'CASH') {
-      const rows = await this.dataSource.query(
-        `SELECT ledger_account_id
-        FROM payment_mode
-        WHERE name = 'CASH' AND is_active = 1
-        LIMIT 1`,
-      );
-
-      if (!rows || rows.length === 0 || !rows[0].ledger_account_id) {
-        throw new BadRequestException(
-          'CASH payment mode is not mapped to a ledger account. Configure it in Payment Modes.',
-        );
-      }
-      return Number(rows[0].ledger_account_id);
+      return this.bankRepository.resolveCashLedgerId(ledgerAccountId);
     }
 
     if (!bankId) {
@@ -769,7 +769,6 @@ export class ARService {
     if (!mapping?.ledger_account_id) {
       throw new BadRequestException(`No ledger mapping found for bank_id ${bankId}`);
     }
-
     return mapping.ledger_account_id;
   }
 
