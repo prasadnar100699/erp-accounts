@@ -43,6 +43,15 @@ interface MappedBank {
   balance?: number;
 }
 
+interface CashLedger {
+  ledger_account_id: number;
+  ledger_code: string;
+  ledger_name: string;
+  currency?: string;
+  balance?: number;
+  is_default?: boolean;
+}
+
 interface Props {
   customer: ARCustomer | null;
   isOpen: boolean;
@@ -59,6 +68,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
   const queryClient = useQueryClient();
   const [paymentType, setPaymentType] = useState<PaymentType>('AGAINST_INVOICE');
   const [amountReceived, setAmountReceived] = useState('');
+  const [amountTouched, setAmountTouched] = useState(false);
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split('T')[0]);
   const [paymentMode, setPaymentMode] = useState<string>('');
   const [bankName, setBankName] = useState('');
@@ -78,6 +88,10 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
   const [mappedBanks, setMappedBanks] = useState<MappedBank[]>([]);
   const [banksLoading, setBanksLoading] = useState(false);
 
+  const [cashLedgers, setCashLedgers] = useState<CashLedger[]>([]);
+  const [cashLedgerId, setCashLedgerId] = useState<number | null>(null);
+  const [cashLedgersLoading, setCashLedgersLoading] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [modesLoading, setModesLoading] = useState(false);
   const [paymentModes, setPaymentModes] = useState<PaymentMode[]>([]);
@@ -93,7 +107,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
   const [invoiceDropdownStyle, setInvoiceDropdownStyle] = useState<React.CSSProperties | null>(null);
 
   // ────────────────────────────────────────────────────────────────
-  // Fetch payment modes + mapped banks once when modal opens
+  // Fetch payment modes + mapped banks + cash ledgers when modal opens
   // ────────────────────────────────────────────────────────────────
   useEffect(() => {
     if (!isOpen) return;
@@ -138,8 +152,25 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
       }
     };
 
+    const fetchCashLedgers = async () => {
+      setCashLedgersLoading(true);
+      try {
+        const res = await api.get('/ar/cash-ledgers');
+        const list: CashLedger[] = res.data || [];
+        setCashLedgers(list);
+        const def = list.find((l) => l.is_default) ?? list[0];
+        setCashLedgerId(def ? def.ledger_account_id : null);
+      } catch (err) {
+        console.error('Failed to load cash ledgers:', err);
+        toast.error('Could not load cash ledgers.');
+      } finally {
+        setCashLedgersLoading(false);
+      }
+    };
+
     fetchPaymentModes();
     fetchMappedBanks();
+    fetchCashLedgers();
   }, [isOpen]);
 
   // ────────────────────────────────────────────────────────────────
@@ -225,6 +256,11 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
 
         if (mounted) {
           setInvoices(invs);
+          setSelectedIds([]);
+          setApplied({});
+          setAmountReceived('');
+          setAmountTouched(false);
+          setErrors({});
           setPaymentType(invs.length > 0 ? 'AGAINST_INVOICE' : 'ON_ACCOUNT');
         }
       } catch (err: any) {
@@ -340,26 +376,12 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
     return { allocations, remaining };
   };
 
-  const addSelectedInvoices = (idsToAdd: string[]) => {
-    setSelectedIds((prev) => [...new Set([...prev, ...idsToAdd])]);
-
-    if (Number(amountReceived) > 0) {
-      const { allocations } = allocateSequential(selectedIds, Number(amountReceived));
-      setApplied((prev) => ({ ...prev, ...allocations }));
-    }
-
-    setDropdownSearch('');
-    setErrors((prev) => {
-      const next = { ...prev };
-      delete next.invoices;
-      return next;
-    });
-  };
-
   const toggleInvoiceSelection = (id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    setErrors((p) => {
+      const { invoices, amount, ...rest } = p;
+      return rest;
+    });
   };
 
   const updateAppliedAmount = (id: string, value: string) => {
@@ -381,23 +403,33 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
     setApplied((prev) => ({ ...prev, [id]: finalAmt }));
   };
 
+  // Until the user types their own amount, received = sum of selected invoices
+  useEffect(() => {
+    if (paymentType !== 'AGAINST_INVOICE' || amountTouched) return;
+    const sum = selectedIds.reduce(
+      (s, id) => s + (invoices.find((i) => i.id === id)?.outstanding || 0),
+      0,
+    );
+    setAmountReceived(sum > 0 ? String(Number(sum.toFixed(2))) : '');
+  }, [selectedIds, invoices, amountTouched, paymentType]);
+
+  // Sequentially distribute received amount across selected invoices
   useEffect(() => {
     const received = Number(amountReceived) || 0;
     if (received <= 0 || selectedIds.length === 0) {
       setApplied({});
       return;
     }
-
     const { allocations } = allocateSequential(selectedIds, received);
-    setApplied((prev) => {
-      if (JSON.stringify(prev) === JSON.stringify(allocations)) return prev;
-      return allocations;
-    });
-  }, [amountReceived, selectedIds]);
+    setApplied((prev) =>
+      JSON.stringify(prev) === JSON.stringify(allocations) ? prev : allocations,
+    );
+  }, [amountReceived, selectedIds, invoices]);
 
   const clearInvoiceSelection = () => {
     setSelectedIds([]);
     setApplied({});
+    setAmountTouched(false);
   };
 
   // ────────────────────────────────────────────────────────────────
@@ -429,6 +461,13 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
     if (!paymentDate) errs.date = 'Date is required';
     if (amt <= 0) errs.amount = 'Amount must be greater than 0';
     if (!paymentMode) errs.mode = 'Payment mode is required';
+
+    if (isCashLike && cashLedgers.length > 0 && !cashLedgerId) {
+      errs.cashLedger = 'Select a cash ledger';
+    }
+    if (isCashLike && cashLedgers.length === 0 && !cashLedgersLoading) {
+      errs.cashLedger = 'No cash ledger found in Chart of Accounts';
+    }
 
     if (!isCashLike && (isUPILike || isChequeLike || isDDLike || isBankTransferLike)) {
       if (!referenceNo.trim()) {
@@ -476,18 +515,20 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
   // ────────────────────────────────────────────────────────────────
   // Submit handler
   // ────────────────────────────────────────────────────────────────
-  const handleSubmit = async (e: React.FormEvent) => {e.preventDefault();
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
 
     if (!validateForm() || !customer) return;
 
     const modeLower = paymentMode.toLowerCase().trim();
+    const isCashLike = modeLower === 'cash' || modeLower === 'by cash';
     const isChequeLike =
-      modeLower.includes('cheque') || 
-      modeLower.includes('check') || 
+      modeLower.includes('cheque') ||
+      modeLower.includes('check') ||
       modeLower.includes('chq');
     const isDDLike =
-      modeLower.includes('demand draft') || 
-      modeLower === 'dd' || 
+      modeLower.includes('demand draft') ||
+      modeLower === 'dd' ||
       modeLower.includes('dd');
     const isUPILike = modeLower === 'upi' || modeLower.includes('upi');
 
@@ -496,10 +537,12 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
     // ─── Normalize receipt_mode to match backend enum ─────────────────────
     let normalizedMode = paymentMode.trim().toUpperCase();
 
-    if (normalizedMode.includes('BANK TRANSFER') || 
-        normalizedMode === 'NEFT' || 
-        normalizedMode === 'RTGS' || 
-        normalizedMode === 'IMPS') {
+    if (
+      normalizedMode.includes('BANK TRANSFER') ||
+      normalizedMode === 'NEFT' ||
+      normalizedMode === 'RTGS' ||
+      normalizedMode === 'IMPS'
+    ) {
       normalizedMode = 'BANK_TRANSFER';
     } else if (normalizedMode === 'CASH' || normalizedMode === 'BY CASH') {
       normalizedMode = 'CASH';
@@ -516,14 +559,25 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
       company_key: user.company?.company_key,
       receipt_date: paymentDate,
       receipt_amount: Number(amountReceived),
-      receipt_mode: normalizedMode,                    // ← Fixed
+      receipt_mode: normalizedMode,
       bank_reference: referenceNo.trim() || undefined,
       bank_id: bankId !== null ? Number(bankId) : undefined,
       bank_name: bankName.trim() || undefined,
       payment_type: paymentType,
-      invoice_ids: paymentType === 'AGAINST_INVOICE' 
-        ? selectedIds.map(id => Number(id))           // ← Convert to numbers
-        : undefined,
+      invoice_ids:
+        paymentType === 'AGAINST_INVOICE'
+          ? selectedIds.map((id) => Number(id))
+          : undefined,
+      allocations:
+        paymentType === 'AGAINST_INVOICE'
+          ? selectedIds
+              .map((id) => ({
+                invoice_id: Number(id),
+                allocated_amount: Number(applied[id] || 0),
+              }))
+              .filter((a) => a.allocated_amount > 0)
+          : undefined,
+      ledger_account_id: isCashLike && cashLedgerId ? cashLedgerId : undefined,
       created_by: user.email || user.username || 'system',
       created_by_id: user.id,
       remarks: remarks.trim() || undefined,
@@ -565,9 +619,11 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
         onClose();
       }, 800);
     } catch (err: any) {
-      const msg = err.response?.data?.detail || 
-                  err.response?.data?.message?.[0] || 
-                  'Failed to record payment';
+      const msg =
+        err.response?.data?.detail ||
+        err.response?.data?.message?.[0] ||
+        err.response?.data?.message ||
+        'Failed to record payment';
       toast.error(msg, { position: 'top-right', duration: 5000 });
       setErrors({ submit: msg });
       console.error('Receipt submission error:', err.response?.data);
@@ -606,6 +662,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
   }
 
   const modeLowerRender = paymentMode.toLowerCase().trim();
+  const isCashLikeRender = modeLowerRender === 'cash' || modeLowerRender === 'by cash';
   const isChequeLikeRender =
     modeLowerRender.includes('cheque') ||
     modeLowerRender.includes('check') ||
@@ -651,6 +708,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                     if (t !== 'AGAINST_INVOICE') {
                       setSelectedIds([]);
                       setApplied({});
+                      setAmountTouched(false);
                     }
                   }}
                   className={`flex-1 py-2 text-sm font-medium rounded transition ${
@@ -692,6 +750,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                   value={amountReceived}
                   onChange={(e) => {
                     setAmountReceived(e.target.value);
+                    setAmountTouched(e.target.value !== '');
                     setErrors((p) => {
                       const { amount, ...rest } = p;
                       return rest;
@@ -714,7 +773,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                   onChange={(e) => {
                     setPaymentMode(e.target.value);
                     setErrors((p) => {
-                      const { mode, reference, chequeDate, upi, bank, ddDate, ...rest } = p;
+                      const { mode, reference, chequeDate, upi, bank, ddDate, cashLedger, ...rest } = p;
                       return rest;
                     });
                   }}
@@ -807,7 +866,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                   </p>
                 )}
 
-                {/* ✅ NEW: Current Balance display below bank dropdown */}
+                {/* Current Balance display below bank dropdown */}
                 {selectedBank && selectedBank.currency && (
                   <div
                     className="mt-1 text-xs font-medium"
@@ -817,6 +876,42 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                   >
                     Current Balance: {formatBankBalance(selectedBank)}
                   </div>
+                )}
+              </div>
+            )}
+
+            {/* Cash Ledger selection */}
+            {isCashLikeRender && (
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Cash Ledger *</label>
+                <div className="relative">
+                  <select
+                    value={cashLedgerId ?? ''}
+                    onChange={(e) => {
+                      setCashLedgerId(e.target.value ? Number(e.target.value) : null);
+                      setErrors((p) => {
+                        const { cashLedger, ...rest } = p;
+                        return rest;
+                      });
+                    }}
+                    disabled={cashLedgersLoading || cashLedgers.length === 0}
+                    className={`w-full px-3 py-2 border rounded-md text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 ${
+                      errors.cashLedger ? 'border-red-400' : 'border-gray-300'
+                    } ${cashLedgersLoading ? 'bg-gray-100 cursor-wait' : ''}`}
+                  >
+                    <option value="">Select cash ledger</option>
+                    {cashLedgers.map((l) => (
+                      <option key={l.ledger_account_id} value={l.ledger_account_id}>
+                        {l.ledger_code} — {l.ledger_name}
+                      </option>
+                    ))}
+                  </select>
+                  {cashLedgersLoading && (
+                    <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-gray-500" />
+                  )}
+                </div>
+                {errors.cashLedger && (
+                  <p className="text-red-600 text-xs mt-1">{errors.cashLedger}</p>
                 )}
               </div>
             )}
@@ -1117,7 +1212,13 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                   let displayCode = selectedLedgerCode;
                   let displayName = selectedLedgerName;
 
-                  if (bankId && mappedBanks.length > 0) {
+                  const isCashMode = ['cash', 'by cash'].includes(paymentMode.toLowerCase().trim());
+                  const cashLedger = cashLedgers.find((l) => l.ledger_account_id === cashLedgerId);
+
+                  if (isCashMode && cashLedger) {
+                    displayCode = cashLedger.ledger_code;
+                    displayName = cashLedger.ledger_name;
+                  } else if (bankId && mappedBanks.length > 0) {
                     const bank = mappedBanks.find((b) => b.bank_id === bankId);
                     if (bank && bank.ledger_code) {
                       displayCode = bank.ledger_code;
@@ -1135,13 +1236,12 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                     ? `${displayCode} – ${displayName}`.slice(0, 36)
                     : 'Bank / Cash';
 
-                  // ✅ NEW: balance line for accounting preview
+                  // Balance line for accounting preview (bank modes only)
                   const balanceDisplay =
-                    selectedBank?.currency ? formatBankBalance(selectedBank) : '';
+                    !isCashMode && selectedBank?.currency ? formatBankBalance(selectedBank) : '';
 
                   const amt = Number(amountReceived) || 0;
 
-                  // ✅ NEW: insert balance line after Dr
                   const lines: string[] = [
                     `Dr  ${accDisplay.padEnd(36)}  FBu ${formatCurrency(amt, false)}`,
                   ];
@@ -1165,7 +1265,6 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                     );
                   }
 
-                  // ✅ NEW: color balance line red/green
                   return (
                     <>
                       {lines.map((l, i) => (
@@ -1212,17 +1311,9 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
               </button>
               <button
                 type="submit"
-                disabled={
-                  submitting ||
-                  loading ||
-                  !amountReceived ||
-                  Number(amountReceived) <= 0 ||
-                  Object.keys(errors).length > 0
-                }
+                disabled={submitting || loading || !amountReceived || Number(amountReceived) <= 0}
                 className={`px-8 py-2 rounded-md text-sm font-medium text-white transition min-w-[160px] ${
-                  submitting || Object.keys(errors).length > 0
-                    ? 'bg-gray-400 cursor-not-allowed'
-                    : 'bg-blue-600 hover:bg-blue-700'
+                  submitting ? 'bg-gray-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'
                 }`}
               >
                 {submitting ? (

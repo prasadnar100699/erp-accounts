@@ -35,10 +35,10 @@ export class ReceiptAllocationService {
     private readonly unallocatedRepo: ARUnallocatedBalanceRepository,
     private readonly invoiceRepo: ARInvoiceStateRepository,
     private readonly debtorRepo: ARDebtorAccountRepository,
-    private readonly ledgerRepo: ARLedgerRepository,          // NEW
-    private readonly salesRepository: SalesRepository,         // NEW
+    private readonly ledgerRepo: ARLedgerRepository,
+    private readonly salesRepository: SalesRepository,
     @InjectDataSource('sales')
-    private readonly salesDataSource: DataSource,               // NEW — lazy invoice lookup
+    private readonly salesDataSource: DataSource, // lazy invoice lookup
   ) {}
 
   async performAllocation(
@@ -50,60 +50,66 @@ export class ReceiptAllocationService {
     let totalAllocated = 0;
     const lines: AllocationLineResult[] = [];
 
-    // Allocate to specific invoices
-    if (dto.invoice_ids?.length) {
-      for (const invoiceId of dto.invoice_ids) {
-        if (remaining <= 0) break;
+    // Prefer explicit allocations[] (per-invoice amounts from the UI);
+    // fall back to invoice_ids[] (sequential, legacy).
+    const requested: { id: number; amount?: number }[] = dto.allocations?.length
+      ? dto.allocations.map((a) => ({
+          id: Number(a.invoice_id),
+          amount: Number(a.allocated_amount),
+        }))
+      : (dto.invoice_ids ?? []).map((id) => ({ id: Number(id) }));
 
-        // ── Lazily create the invoice state if it hasn't been synced yet,
-        // matching Python's _get_or_create_invoice_states(). Previously this
-        // silently `continue`d, dropping the allocation on the floor.
-        let invoice = await this.invoiceRepo.findByIdOrSourceId(invoiceId, qr);
+    for (const req of requested) {
+      if (remaining <= 0) break;
+
+      // Lazily create the invoice state if it hasn't been synced yet,
+      // matching Python's _get_or_create_invoice_states().
+      let invoice = await this.invoiceRepo.findByIdOrSourceId(req.id, qr);
+      if (!invoice) {
+        invoice = await this.lazyCreateInvoiceState(req.id, receipt.client_id, receipt.company_key, qr);
         if (!invoice) {
-          invoice = await this.lazyCreateInvoiceState(invoiceId, receipt.client_id, receipt.company_key, qr);
-          if (!invoice) {
-            this.logger.warn(`[ALLOCATION] Could not find or create invoice ${invoiceId} for receipt ${receipt.receipt_id}; skipping.`);
-            continue;
-          }
-        }
-
-        const allocAmount = Math.min(remaining, Number(invoice.outstanding_amount));
-
-        await this.allocationRepo.createAllocation({
-          receipt_id: receipt.receipt_id,
-          invoice_state_id: invoice.invoice_state_id,
-          allocated_amount: allocAmount,
-          fiscal_period_id: receipt.fiscal_period_id,
-        } as any, qr);
-
-        await this.invoiceRepo.applyPayment(invoice.invoice_state_id, allocAmount, qr);
-
-        lines.push({
-          invoiceStateId: invoice.invoice_state_id,
-          sourceInvoiceId: (invoice as any).source_invoice_id ?? null,
-          allocatedAmount: allocAmount,
-        });
-
-        remaining -= allocAmount;
-        totalAllocated += allocAmount;
-
-        // ── Sync sales_head (external Sales DB) NOW, at creation time,
-        // regardless of payment mode. Best-effort: never blocks/rolls back
-        // the accounting transaction, matching Python's
-        // _update_sales_invoice_payment_status().
-        if ((invoice as any).source_invoice_id) {
-          await this.syncSalesHeadBestEffort(
-            Number((invoice as any).source_invoice_id),
-            allocAmount,
-            qr,
+          this.logger.warn(
+            `[ALLOCATION] Could not find or create invoice ${req.id} for receipt ${receipt.receipt_id}; skipping.`,
           );
+          continue;
         }
+      }
+
+      const cap = Math.min(remaining, Number(invoice.outstanding_amount));
+      const allocAmount = req.amount !== undefined ? Math.min(req.amount, cap) : cap;
+      if (allocAmount <= 0) continue;
+
+      await this.allocationRepo.createAllocation({
+        receipt_id: receipt.receipt_id,
+        invoice_state_id: invoice.invoice_state_id,
+        allocated_amount: allocAmount,
+        fiscal_period_id: receipt.fiscal_period_id,
+      } as any, qr);
+
+      await this.invoiceRepo.applyPayment(invoice.invoice_state_id, allocAmount, qr);
+
+      lines.push({
+        invoiceStateId: invoice.invoice_state_id,
+        sourceInvoiceId: (invoice as any).source_invoice_id ?? null,
+        allocatedAmount: allocAmount,
+      });
+
+      remaining -= allocAmount;
+      totalAllocated += allocAmount;
+
+      // Sync sales_head (external Sales DB) at creation time, best-effort.
+      if ((invoice as any).source_invoice_id) {
+        await this.syncSalesHeadBestEffort(
+          Number((invoice as any).source_invoice_id),
+          allocAmount,
+          qr,
+        );
       }
     }
 
     // Remaining amount goes to unallocated / on-account / advance.
     let balanceType: BalanceType | null = null;
-    if (remaining > 0 || !dto.invoice_ids?.length) {
+    if (remaining > 0 || requested.length === 0) {
       balanceType = dto.payment_type === BalanceType.ADVANCE
         ? BalanceType.ADVANCE
         : BalanceType.ON_ACCOUNT;
@@ -117,9 +123,7 @@ export class ReceiptAllocationService {
       } as any, qr);
     }
 
-    // ── AR Ledger — always write one row per receipt at creation time,
-    // matching Python's _perform_allocation_and_posting[_no_post], which
-    // both write this unconditionally.
+    // AR Ledger — always write one row per receipt at creation time.
     await this.ledgerRepo.createEntry(
       {
         client_id: receipt.client_id,
@@ -135,7 +139,7 @@ export class ReceiptAllocationService {
       qr,
     );
 
-    // ── Full debtor summary recompute — always, regardless of mode.
+    // Full debtor summary recompute — always, regardless of mode.
     await this.debtorRepo.recomputeSummary(receipt.client_id, receipt.company_key, qr);
 
     return { allocated: totalAllocated, unallocated: remaining, balanceType, lines };
