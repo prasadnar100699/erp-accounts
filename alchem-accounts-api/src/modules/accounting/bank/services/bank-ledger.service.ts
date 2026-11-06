@@ -46,6 +46,8 @@ export class BankLedgerService {
            bd.bank_key
          FROM ${this.inventoryDbName}.bank_details bd
          WHERE bd.bank_key = ?
+           AND bd.module_key = 0
+           AND bd.module_name = 'BENEFICIARY'
            AND (bd.active_status = 1 OR bd.active_status IS NULL)
          LIMIT 1`,
         [mapping.bankId],
@@ -141,7 +143,9 @@ export class BankLedgerService {
         bd.bank_currency,
         bd.active_status
       FROM ${this.inventoryDbName}.bank_details bd
-      WHERE (bd.active_status = 1 OR bd.active_status IS NULL)
+      WHERE bd.module_key = 0
+        AND bd.module_name = 'BENEFICIARY'
+        AND (bd.active_status = 1 OR bd.active_status IS NULL)
       ORDER BY bd.bank_key`,
     );
 
@@ -169,9 +173,9 @@ export class BankLedgerService {
           currency_key = Number(raw);
           const cur: any[] = await this.usersDataSource.manager.query(
             `SELECT currency_code FROM ${this.userDbName}.currency_master
-            WHERE currency_key = ?
-              AND (delete_flag = 0 OR delete_flag IS NULL)
-            LIMIT 1`,
+             WHERE currency_key = ?
+               AND (delete_flag = 0 OR delete_flag IS NULL)
+             LIMIT 1`,
             [currency_key],
           );
           currency_code = cur[0]?.currency_code ?? '';

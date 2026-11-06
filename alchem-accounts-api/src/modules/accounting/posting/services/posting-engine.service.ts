@@ -272,9 +272,8 @@ export class PostingEngineService {
   }
 
   /**
-   * Read-only preview of what postBatch would post. Runs inside a
-   * transaction that is ALWAYS rolled back — never commits — so it is
-   * safe to call every time the UI opens the accounting preview.
+   * Preview what postBatch would post. Missing employee ledgers may be
+   * provisioned during resolution, so keep this out of a long-lived transaction.
    */
   public async previewBatch(
     eventCode: string,
@@ -283,7 +282,6 @@ export class PostingEngineService {
   ) {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
-    await queryRunner.startTransaction();
     try {
       return await this.journalBuilderService.buildBatchPreviewLines(
         eventCode,
@@ -292,7 +290,6 @@ export class PostingEngineService {
         queryRunner,
       );
     } finally {
-      await queryRunner.rollbackTransaction();
       await queryRunner.release();
     }
   }

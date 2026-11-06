@@ -363,59 +363,72 @@ export function DmcTable({
       width: 230,
       align: 'center',
       fixed: 'right',
-      render: (_, record) => (
-        <Space size={2}>
-          <Tooltip title="View Details">
-            <Button
-              type="text"
-              shape="circle"
-              size="small"
-              icon={<EyeOutlined />}
-              style={actionBtnStyle('#64748B')}
-              onClick={() => onView(record)}
-            />
-          </Tooltip>
+      render: (_, record) => {
+        const booked = !!record.dmcBooked;
+        const paymentDone = isDmcAllocated(record);
+        const paymentLabel =
+          mode === 'cash'
+            ? 'Create Cash Payment Voucher'
+            : 'Create Bank Payment Voucher';
 
-          <Tooltip title="Book Expense">
-            <Button
-              type="text"
-              shape="circle"
-              size="small"
-              icon={<FileTextOutlined />}
-              style={actionBtnStyle('#722ED1')}
-              onClick={() => onBookExpense(record)}
-            />
-          </Tooltip>
+        return (
+          <Space size={2}>
+            <Tooltip title="View Details">
+              <Button
+                type="text"
+                shape="circle"
+                size="small"
+                icon={<EyeOutlined />}
+                style={actionBtnStyle('#64748B')}
+                onClick={() => onView(record)}
+              />
+            </Tooltip>
 
-          <Tooltip
-            title={
-              mode === 'cash'
-                ? 'Create Cash Payment Voucher'
-                : 'Create Bank Payment Voucher'
-            }
-          >
-            <Button
-              type="text"
-              shape="circle"
-              size="small"
-              icon={<PlusOutlined />}
-              style={actionBtnStyle('#1677FF')}
-              onClick={() => onAddEntries(record)}
-            />
-          </Tooltip>
+            <Tooltip title={booked ? 'Expense already booked' : 'Book Expense'}>
+              <Button
+                type="text"
+                shape="circle"
+                size="small"
+                icon={<FileTextOutlined />}
+                disabled={booked}
+                style={actionBtnStyle(booked ? '#bfbfbf' : '#722ED1')}
+                onClick={() => onBookExpense(record)}
+              />
+            </Tooltip>
 
-          <Tooltip title="Create Reimbursable Journal Voucher">
-            <Button
-              type="text"
-              shape="circle"
-              size="small"
-              icon={<FileDoneOutlined />}
-              style={actionBtnStyle('#13C2C2')}
-              onClick={() => onCreateReimbursementJV(record)}
-            />
-          </Tooltip>
-        </Space>
-      ),
+            <Tooltip
+              title={
+                paymentDone
+                  ? mode === 'cash'
+                    ? 'Cash payment voucher already created'
+                    : 'Bank payment voucher already created'
+                  : paymentLabel
+              }
+            >
+              <Button
+                type="text"
+                shape="circle"
+                size="small"
+                icon={<PlusOutlined />}
+                disabled={paymentDone}
+                style={actionBtnStyle(paymentDone ? '#bfbfbf' : '#1677FF')}
+                onClick={() => onAddEntries(record)}
+              />
+            </Tooltip>
+
+            <Tooltip title="Create Reimbursable Journal Voucher">
+              <Button
+                type="text"
+                shape="circle"
+                size="small"
+                icon={<FileDoneOutlined />}
+                style={actionBtnStyle('#13C2C2')}
+                onClick={() => onCreateReimbursementJV(record)}
+              />
+            </Tooltip>
+          </Space>
+        );
+      },
     },
   ];
 

@@ -62,6 +62,8 @@ export class BankConfigurationService {
           bd.active_status
         FROM ${this.inventoryDbName}.bank_details bd
         WHERE bd.bank_details_key = ?
+          AND bd.module_key = 0
+          AND bd.module_name = 'BENEFICIARY'
           AND (bd.active_status = 1 OR bd.active_status IS NULL)
         LIMIT 1
       `;
@@ -200,6 +202,7 @@ export class BankConfigurationService {
               bd.bank_currency, bd.company_key
       FROM ${this.inventoryDbName}.bank_details bd
       WHERE bd.bank_key = ?
+        AND bd.module_key = 0
         AND bd.module_name = 'BENEFICIARY'
         AND (bd.active_status = 1 OR bd.active_status IS NULL)
       ORDER BY bd.is_primary DESC, bd.bank_details_key ASC

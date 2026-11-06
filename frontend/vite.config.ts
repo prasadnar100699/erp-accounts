@@ -25,7 +25,6 @@ export default defineConfig({
       '/api': {
         target: 'http://10.10.50.130:8282',
         changeOrigin: true,
-        // Keep /api/v1/... intact when forwarding to the API.
       },
     },
   },

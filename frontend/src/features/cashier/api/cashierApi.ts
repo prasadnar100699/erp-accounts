@@ -22,11 +22,17 @@ interface SiExpenseApiItem {
   contactPerson: string | null;
   expenseAmount: number;
   expenseType: string | null;
-  status: string | null;          // 'UNPAID' | null | ...
+  status: string | null;
   createdDate: string | null;
   invoiceDate: string | null;
   r1: string | null;
   r2: string | null;
+  // present on /paid rows
+  paymentDate?: string | null;
+  paidByName?: string | null;
+  receiptNo?: string | null;
+  remarks?: string | null;
+  createdAt?: string | null;
 }
 
 interface SiExpenseListApiResponse {
@@ -121,28 +127,36 @@ function extractErrorMessage(error: unknown, fallback: string): string {
 // ── API calls ───────────────────────────────────────────────────────────
 
 async function fetchSIExpenses(filters: Partial<SIExpenseFilters>): Promise<SIExpense[]> {
-  const params: Record<string, string | number> = {
-    page: 1,
-    limit: 100, // backend max; raise if you need more
-  };
-
+  const params: Record<string, string | number> = { page: 1, limit: 100 };
   if (filters.search) params.search = filters.search;
   if (filters.dateRange?.[0]) params.fromDate = filters.dateRange[0];
   if (filters.dateRange?.[1]) params.toDate = filters.dateRange[1];
-  // Backend filters by clientId (number). Client name filter is handled
-  // client-side below until a name-based endpoint exists.
 
-  const { data } = await api.get<SiExpenseListApiResponse>('/cashier/si-expenses', { params });
+  const wantPending = !filters.status || filters.status === 'All' || filters.status === 'Pending';
+  const wantPaid = !filters.status || filters.status === 'All' || filters.status === 'Paid';
 
-  let rows = (data.data ?? []).map(mapSiExpense);
+  const [pendingRes, paidRes] = await Promise.all([
+    wantPending
+      ? api.get<SiExpenseListApiResponse>('/cashier/si-expenses', { params })
+      : null,
+    wantPaid
+      ? api.get<SiExpenseListApiResponse>('/cashier/si-expenses/paid', { params })
+      : null,
+  ]);
 
-  // Client-side filters that the backend does not support yet
-  if (filters.status && filters.status !== 'All') {
-    rows = rows.filter((r) => r.status === filters.status);
-  }
-  if (filters.client) {
-    rows = rows.filter((r) => r.client === filters.client);
-  }
+  let rows: SIExpense[] = [
+    ...(pendingRes?.data.data ?? []).map(mapSiExpense),
+    ...(paidRes?.data.data ?? []).map(mapPaidSiExpense),
+  ];
+
+  if (filters.status === 'Cancelled') rows = [];
+  if (filters.client) rows = rows.filter((r) => r.client === filters.client);
+
+  // newest first across both lists
+  rows.sort(
+    (a, b) =>
+      new Date(b.createdDate || 0).getTime() - new Date(a.createdDate || 0).getTime(),
+  );
 
   return rows;
 }
@@ -272,4 +286,24 @@ async function fetchPaymentHistory(
     cashier: item.cashier,
     remarks: item.remarks ?? null,
   }));
+}
+
+function mapPaidSiExpense(item: SiExpenseApiItem): SIExpense {
+  return {
+    id: Number(item.id),
+    expenseNo: item.expenseNo ?? '',
+    salesInvoice: item.salesInvoiceNo ?? '',
+    client: item.clientName ?? '',
+    contactPerson: item.contactPerson ?? '',
+    expenseAmount: Number(item.expenseAmount ?? 0),
+    expenseType: item.expenseType ?? '',
+    status: 'Paid',
+    createdDate: item.createdAt ?? item.createdDate ?? '',
+    paymentDate: item.paymentDate ?? null,
+    remarks: item.remarks ?? null,
+    cashierName: item.paidByName ?? null,
+    receiptNo: item.receiptNo ?? null,
+    r1: item.r1 ?? null,
+    r2: item.r2 ?? null,
+  };
 }

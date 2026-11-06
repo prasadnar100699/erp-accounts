@@ -1,8 +1,8 @@
 import {
-  Entity,
-  PrimaryGeneratedColumn,
   Column,
   CreateDateColumn,
+  Entity,
+  PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
 
@@ -77,49 +77,47 @@ export class DmcAccounting {
 
   @CreateDateColumn({
     name: 'created_at',
-    type: 'datetime',
-    nullable: true,
-    default: () => 'CURRENT_TIMESTAMP',
+    type: 'timestamp',
+    default: () => 'CURRENT_TIMESTAMP(6)',
   })
   createdAt: Date;
 
   @UpdateDateColumn({
     name: 'updated_at',
-    type: 'datetime',
-    nullable: true,
-    default: () => 'CURRENT_TIMESTAMP',
-    onUpdate: 'CURRENT_TIMESTAMP',
+    type: 'timestamp',
+    default: () => 'CURRENT_TIMESTAMP(6)',
+    onUpdate: 'CURRENT_TIMESTAMP(6)',
   })
   updatedAt: Date;
 
-    @Column({
+  @Column({
     name: 'reimbursement_journal_entry_id',
     type: 'bigint',
     nullable: true,
-    })
-    reimbursementJournalEntryId: number | null;
+  })
+  reimbursementJournalEntryId: number | null;
 
-    @Column({
+  @Column({
     name: 'reimbursement_voucher_number',
     type: 'varchar',
     length: 64,
     nullable: true,
-    })
-    reimbursementVoucherNumber: string | null;
+  })
+  reimbursementVoucherNumber: string | null;
 
-    @Column({
+  @Column({
     name: 'reimbursement_booked_at',
     type: 'datetime',
     nullable: true,
-    })
-    reimbursementBookedAt: Date | null;
+  })
+  reimbursementBookedAt: Date | null;
 
-    @Column({
+  @Column({
     name: 'reimbursement_amount',
     type: 'decimal',
     precision: 19,
     scale: 2,
     nullable: true,
-    })
-    reimbursementAmount: number | null;
+  })
+  reimbursementAmount: number | null;
 }

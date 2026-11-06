@@ -11,6 +11,21 @@ import { EmployeeCoaMapping } from '../../entities/employee-coa-mapping.entity';
 import { PostingContext } from '../interfaces/posting-context.interface';
 import { CompanyService } from '../../company/company.service';
 
+function isDuplicateEntry(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const value = error as {
+    code?: unknown;
+    errno?: unknown;
+    driverError?: { code?: unknown; errno?: unknown };
+  };
+  return (
+    value.code === 'ER_DUP_ENTRY' ||
+    Number(value.errno) === 1062 ||
+    value.driverError?.code === 'ER_DUP_ENTRY' ||
+    Number(value.driverError?.errno) === 1062
+  );
+}
+
 @Injectable()
 export class EmployeeLedgerService {
   private readonly logger = new Logger(EmployeeLedgerService.name);
@@ -98,21 +113,88 @@ export class EmployeeLedgerService {
         is_default_control: false,
       } as Partial<ChartOfAccount>);
 
-      account = await coaRepo.save(newAccount);
+      try {
+        account = await coaRepo.save(newAccount);
+      } catch (error) {
+        if (!isDuplicateEntry(error)) throw error;
+        const concurrentAccount = await coaRepo.findOne({ where: { code } });
+        if (!concurrentAccount) throw error;
+        account = concurrentAccount;
+      }
       this.logger.log(
         `Created employee ledger ${code} (${account.id}) under parent ${parent.code}`,
       );
     }
 
     // 5. Persist mapping
-    await mappingRepo.save(
-      mappingRepo.create({
-        employeeKey,
-        coaAccountId: account.id,
-      }),
-    );
+    try {
+      await mappingRepo.save(
+        mappingRepo.create({
+          employeeKey,
+          coaAccountId: account.id,
+        }),
+      );
+    } catch (error) {
+      if (!isDuplicateEntry(error)) throw error;
+      const concurrentMapping = await mappingRepo.findOne({
+        where: { employeeKey },
+      });
+      if (!concurrentMapping) throw error;
+      const concurrentAccount = await coaRepo.findOne({
+        where: { id: concurrentMapping.coaAccountId },
+      });
+      if (
+        !concurrentAccount ||
+        concurrentAccount.is_group ||
+        !concurrentAccount.allow_posting
+      ) {
+        throw error;
+      }
+      return concurrentAccount;
+    }
 
     return account;
+  }
+
+  public async resolveEmployeeLedgerForPreview(
+    context: PostingContext,
+    queryRunner: QueryRunner,
+  ): Promise<ChartOfAccount> {
+    const employeeKey = Number(context.employee_key ?? context.supplier_key);
+    if (!employeeKey) {
+      throw new InternalServerErrorException(
+        'employee_key required for EMPLOYEE_LEDGER',
+      );
+    }
+
+    const mappingRepo = queryRunner.manager.getRepository(EmployeeCoaMapping);
+    const coaRepo = queryRunner.manager.getRepository(ChartOfAccount);
+    const mapping = await mappingRepo.findOne({ where: { employeeKey } });
+
+    if (mapping) {
+      const mappedAccount = await coaRepo.findOne({
+        where: { id: mapping.coaAccountId },
+      });
+      if (
+        mappedAccount &&
+        !mappedAccount.is_group &&
+        mappedAccount.allow_posting
+      ) {
+        return mappedAccount;
+      }
+    }
+
+    const parent = await this.findSalaryPayableParent(queryRunner);
+    const code = this.buildLedgerCode(parent.code, employeeKey);
+    const account = await coaRepo.findOne({ where: { code } });
+
+    if (account && !account.is_group && account.allow_posting) {
+      return account;
+    }
+
+    throw new NotFoundException(
+      `Salary payable ledger for employee ${employeeKey} is not provisioned.`,
+    );
   }
 
   /**

@@ -103,8 +103,8 @@ export default function PurchaseExpenses() {
   const [activeTab, setActiveTab] = useState<'bank' | 'cash'>('bank');
 
   const pe = usePurchaseExpenses(companyKey);
-  const cash = useCashPending(companyKey, activeTab === 'cash');
-  const dmc = useDmcs(companyKey, mainTab === 'dmc');
+  const cash = useCashPending(companyKey, true);
+  const dmc = useDmcs(companyKey, true);
 
   const [dmcDetails, setDmcDetails] = useState<Dmc | null>(null);
   const [dmcBookExpenseRow, setDmcBookExpenseRow] = useState<Dmc | null>(null);
@@ -321,7 +321,7 @@ export default function PurchaseExpenses() {
                   items={[
                     {
                       key: 'bank',
-                      label: 'Bank / Cheque',
+                      label: `Bank / Cheque${pe.expenses.length ? ` (${pe.expenses.length})` : ''}`,
                       children: (
                         // Non-cash only: pe.filtered comes from /purchase-expenses,
                         // which excludes payment_method = CASH.

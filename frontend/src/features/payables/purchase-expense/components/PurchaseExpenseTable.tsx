@@ -308,6 +308,9 @@ export function PurchaseExpenseTable({
       // User may book expense, create payment, or preview the voucher in any order.
       render: (_, record) => {
         const isExo = record.type === 'Exoneration';
+        const booked = record.expenseBooked === true;
+        const paymentDone =
+          record.paymentId != null || record.paymentPosted === true;
 
         return (
           <Space size={2}>
@@ -322,24 +325,38 @@ export function PurchaseExpenseTable({
               />
             </Tooltip>
 
-            <Tooltip title={isExo ? 'Book Exoneration' : 'Book Expense'}>
+            <Tooltip
+              title={
+                booked
+                  ? isExo
+                    ? 'Exoneration already booked'
+                    : 'Expense already booked'
+                  : isExo
+                    ? 'Book Exoneration'
+                    : 'Book Expense'
+              }
+            >
               <Button
                 type="text"
                 shape="circle"
                 size="small"
                 icon={<FileTextOutlined />}
-                style={actionBtnStyle('#722ED1')}
+                disabled={booked}
+                style={actionBtnStyle(booked ? '#bfbfbf' : '#722ED1')}
                 onClick={() => onBookExpense(record)}
               />
             </Tooltip>
 
-            <Tooltip title="Create Payment">
+            <Tooltip
+              title={paymentDone ? 'Payment already created' : 'Create Payment'}
+            >
               <Button
                 type="text"
                 shape="circle"
                 size="small"
                 icon={<PlusOutlined />}
-                style={actionBtnStyle('#1677FF')}
+                disabled={paymentDone}
+                style={actionBtnStyle(paymentDone ? '#bfbfbf' : '#1677FF')}
                 onClick={() => onCreatePayment(record)}
               />
             </Tooltip>
