@@ -67,6 +67,7 @@ export class AccountResolverService {
     mappingLine: AccountingEventMappingLine,
     context: PostingContext,
     queryRunner: QueryRunner,   // ← add this param
+    options: { readOnly?: boolean } = {},
   ): Promise<ChartOfAccount> {
     let account: ChartOfAccount | null = null;
 
@@ -116,7 +117,15 @@ export class AccountResolverService {
           break;
 
         case 'EMPLOYEE_LEDGER':
-          account = await this.employeeLedgerService.resolveEmployeeLedger(context, queryRunner);
+          account = options.readOnly
+            ? await this.employeeLedgerService.resolveEmployeeLedgerForPreview(
+                context,
+                queryRunner,
+              )
+            : await this.employeeLedgerService.resolveEmployeeLedger(
+                context,
+                queryRunner,
+              );
           break;
 
         case 'CASH_OR_BANK_LEDGER':

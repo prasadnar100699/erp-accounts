@@ -8,14 +8,14 @@ export class CreateCompanyBankDto {
   @IsNumber()
   bank_key?: number;
 
-  /** Required by bank_details schema */
-  @IsNotEmpty()
+  /** Set by the service for beneficiary bank accounts. */
+  @IsOptional()
   @IsNumber()
-  module_key: number;
+  module_key?: number;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  module_name: string;
+  module_name?: string;
 
   @IsNotEmpty()
   @IsNumber()

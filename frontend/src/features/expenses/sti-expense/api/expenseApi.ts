@@ -248,7 +248,7 @@ export async function bookExpense(
   payload: BookExpenseRequest,
 ) {
   const { data } = await api.post<BookExpenseResponse>(
-    `/accounting/expenses/${expenseId}/book`,
+    `/accounting/sti/${expenseId}/book`,
     payload,
   );
 

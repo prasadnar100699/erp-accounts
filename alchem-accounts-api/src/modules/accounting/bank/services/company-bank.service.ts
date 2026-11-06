@@ -86,12 +86,14 @@ export class CompanyBankService {
     return code;
   }
 
-  async list(companyKey?: number) {
+  async list(companyKey?: number): Promise<CompanyBankListItem[]> {
     try {
+      // 1. Fetch bank details joined directly with bank_master in one query
       const sql = `
         SELECT
           bd.bank_details_key AS id,
           bd.bank_key,
+          bm.bank_name,
           bd.swift_code,
           bd.account_number,
           bd.account_holder_name AS account_holder,
@@ -108,58 +110,77 @@ export class CompanyBankService {
           bd.module_key,
           bd.module_name
         FROM ${this.inventoryDbName}.bank_details bd
-        WHERE 1 = 1
-        ${companyKey != null ? 'AND bd.company_key = ?' : ''}
-        ORDER BY bd.bank_key
+        INNER JOIN ${this.userDbName}.bank_master bm 
+              ON bm.bank_key = bd.bank_key
+              AND (bm.active_status = 1 OR bm.active_status IS NULL)
+              AND (bm.delete_flag = 0 OR bm.delete_flag IS NULL)
+        WHERE bd.module_key = 0
+          AND bd.module_name = 'BENEFICIARY'
+          ${companyKey != null ? 'AND bd.company_key = ?' : ''}
+        ORDER BY bd.bank_key ASC
       `;
 
       const params = companyKey != null ? [companyKey] : [];
       const rows: any[] = await this.inventoryDataSource.manager.query(sql, params);
 
+      if (!rows.length) {
+        return [];
+      }
+
+      const accountIds = rows.map((r) => Number(r.id));
+
+      // 2. Pre-fetch currencies in bulk (avoids N queries)
+      const currencies: any[] = await this.usersDataSource.manager.query(
+        `SELECT currency_key, currency_code 
+        FROM ${this.userDbName}.currency_master 
+        WHERE (delete_flag = 0 OR delete_flag IS NULL)`
+      );
+      const currencyByKey = new Map<number, string>(currencies.map((c) => [Number(c.currency_key), c.currency_code]));
+      const currencyByCode = new Map<string, number>(currencies.map((c) => [c.currency_code.toUpperCase(), Number(c.currency_key)]));
+
+      // 3. Pre-fetch template assignments in bulk (avoids N queries)
+      const placeholders = accountIds.map(() => '?').join(',');
+      const slipRows: any[] = await this.accountsDataSource.manager.query(
+        `SELECT a.bank_id, t.id AS template_id, t.slip_module, t.template_uid
+        FROM bank_slip_template_assignments a
+        INNER JOIN bank_slip_templates t ON a.template_id = t.id
+        WHERE a.bank_id IN (${placeholders})
+        ORDER BY a.created_at ASC`,
+        accountIds
+      );
+
+      const templateMap = new Map<number, { id: number; name: string }>();
+      for (const tpl of slipRows) {
+        if (!templateMap.has(tpl.bank_id)) {
+          templateMap.set(tpl.bank_id, {
+            id: tpl.template_id,
+            name: tpl.slip_module ? String(tpl.slip_module).split('.').pop()! : tpl.template_uid,
+          });
+        }
+      }
+
+      // 4. Transform and assemble rows
       const results: CompanyBankListItem[] = [];
 
       for (const row of rows) {
+        const accountId = Number(row.id);
         const bank_key = Number(row.bank_key);
+        const bank_name = row.bank_name || 'Unknown Bank';
 
-        const nameRows: any[] = await this.usersDataSource.manager.query(
-          `SELECT bank_name
-           FROM ${this.userDbName}.bank_master
-           WHERE bank_key = ?
-             AND (active_status = 1 OR active_status IS NULL)
-             AND (delete_flag = 0 OR delete_flag IS NULL)
-           LIMIT 1`,
-          [bank_key],
-        );
-        const bank_name = nameRows.length > 0 ? nameRows[0].bank_name : 'Unknown Bank';
-
+        // Currency resolution
         const rawCurrency = String(row.bank_currency ?? '').trim();
-        let currency_key: number | null = /^\d+$/.test(rawCurrency) ? Number(rawCurrency) : null;
-        let currency_code = /^\d+$/.test(rawCurrency) ? '' : rawCurrency;
-        if (currency_key != null) {
-          const currencyRows: any[] = await this.usersDataSource.manager.query(
-            `SELECT currency_code
-             FROM ${this.userDbName}.currency_master
-             WHERE currency_key = ?
-               AND (delete_flag = 0 OR delete_flag IS NULL)
-             LIMIT 1`,
-            [currency_key],
-          );
-          currency_code = currencyRows[0]?.currency_code || '';
-        } else if (currency_code) {
-          const currencyRows: any[] = await this.usersDataSource.manager.query(
-            `SELECT currency_key
-             FROM ${this.userDbName}.currency_master
-             WHERE currency_code = ?
-               AND (delete_flag = 0 OR delete_flag IS NULL)
-             LIMIT 1`,
-            [currency_code],
-          );
-          currency_key = currencyRows[0]?.currency_key != null
-            ? Number(currencyRows[0].currency_key)
-            : null;
+        let currency_key: number | null = null;
+        let currency_code = '';
+
+        if (/^\d+$/.test(rawCurrency)) {
+          currency_key = Number(rawCurrency);
+          currency_code = currencyByKey.get(currency_key) || '';
+        } else if (rawCurrency) {
+          currency_code = rawCurrency;
+          currency_key = currencyByCode.get(currency_code.toUpperCase()) ?? null;
         }
 
-        const accountId = Number(row.id);
+        // Ledger mapping lookup
         const ledgerMapping: any = await this.bankLedgerRepo.findByBankId(accountId);
 
         let ledger_account_id: number | null = null;
@@ -168,39 +189,24 @@ export class CompanyBankService {
 
         if (ledgerMapping) {
           ledger_account_id =
-            (ledgerMapping as any).ledgerAccountId ??
-            (ledgerMapping as any).ledger_account_id ??
-            (ledgerMapping as any).ledger_account?.id ??
+            ledgerMapping.ledgerAccountId ??
+            ledgerMapping.ledger_account_id ??
+            ledgerMapping.ledger_account?.id ??
             null;
           ledger_name =
-            (ledgerMapping as any).ledgerAccount?.name ??
-            (ledgerMapping as any).ledger_account?.name ??
+            ledgerMapping.ledgerAccount?.name ??
+            ledgerMapping.ledger_account?.name ??
             null;
           ledger_code =
-            (ledgerMapping as any).ledgerAccount?.code ??
-            (ledgerMapping as any).ledger_account?.code ??
+            ledgerMapping.ledgerAccount?.code ??
+            ledgerMapping.ledger_account?.code ??
             null;
         }
 
-        const slipRows: any[] = await this.accountsDataSource.manager.query(
-          `SELECT t.id, t.slip_module, t.template_uid
-           FROM bank_slip_templates t
-           INNER JOIN bank_slip_template_assignments a ON a.template_id = t.id
-           WHERE a.bank_id = ?
-           ORDER BY a.created_at ASC
-           LIMIT 1`,
-          [accountId],
-        );
-
-        let slip_template_id: number | null = null;
-        let slip_template_name: string | null = null;
-        if (Array.isArray(slipRows) && slipRows.length > 0) {
-          const tpl = slipRows[0];
-          slip_template_id = tpl.id;
-          slip_template_name = tpl.slip_module
-            ? String(tpl.slip_module).split('.').pop()
-            : tpl.template_uid;
-        }
+        // Slip template lookup
+        const tpl = templateMap.get(accountId);
+        const slip_template_id = tpl?.id ?? null;
+        const slip_template_name = tpl?.name ?? null;
 
         const missing_ledger = ledgerMapping == null;
         const missing_template = slip_template_id == null;
@@ -336,9 +342,11 @@ export class CompanyBankService {
   async create(dto: any) {
     const logger = this.logger;
 
-    if (!dto.module_key || !dto.module_name || !dto.company_key) {
-      throw new BadRequestException('module_key, module_name, and company_key are required');
+    if (!dto.company_key) {
+      throw new BadRequestException('company_key is required');
     }
+    const moduleKey = 0;
+    const moduleName = 'BENEFICIARY';
     const bankCurrency = await this.resolveBankCurrency(dto.bank_currency);
     if (!dto.account_number || !dto.account_holder_name || !dto.bank_branch_name) {
       throw new BadRequestException('Account number, holder name, and branch name are required');
@@ -363,8 +371,8 @@ export class CompanyBankService {
       `;
 
       const insertParams = [
-        dto.module_key,
-        dto.module_name,
+        moduleKey,
+        moduleName,
         dto.bank_key ?? null,
         dto.bank_branch_name || null,
         dto.bank_address || null,
@@ -436,8 +444,8 @@ export class CompanyBankService {
         contact: dto.contact || null,
         bank_currency: bankCurrency,
         company_key: dto.company_key,
-        module_key: dto.module_key,
-        module_name: dto.module_name,
+        module_key: moduleKey,
+        module_name: moduleName,
         ledger_account_id: ledger_account_id || null,
       };
 

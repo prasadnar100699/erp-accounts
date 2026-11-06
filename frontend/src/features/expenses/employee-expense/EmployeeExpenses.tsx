@@ -44,13 +44,23 @@ export default function EmployeeExpenses() {
   >(null);
 
   const handleBooked = () => {
-    if (bookRow?.kind === 'claim') claims.refresh();
-    else advances.refresh();
+    if (bookRow?.kind === 'claim') {
+      claims.markBooked(bookRow.record.id);
+      void claims.refresh();
+    } else if (bookRow?.kind === 'advance') {
+      advances.markBooked(bookRow.record.id);
+      void advances.refresh();
+    }
   };
 
   const handlePaid = () => {
-    if (payRow?.kind === 'claim') claims.refresh();
-    else advances.refresh();
+    if (payRow?.kind === 'claim') {
+      claims.markPaid(payRow.record.id);
+      void claims.refresh();
+    } else if (payRow?.kind === 'advance') {
+      advances.markPaid(payRow.record.id);
+      void advances.refresh();
+    }
   };
 
   return (

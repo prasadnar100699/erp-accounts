@@ -8,32 +8,15 @@ export class ARBankRepository {
   constructor(private readonly dataSource: DataSource) {}
 
   async getMappedBanks(): Promise<BankMappingResponseDto[]> {
-    // bank_details lives in INVENTORY DB; bank_master lives in USERS DB
-    const inventoryDb =
-      process.env.INVENTORY_DB_NAME || process.env.USER_INVENTORY_DB_NAME;
-    const userDb = process.env.USER_DB_NAME || process.env.MAIN_USER_DB_NAME;
-
     const rows = await this.dataSource.query(
       `
-      SELECT DISTINCT
+      SELECT
           blm.bank_id,
-
-          COALESCE(
-              bm.bank_name,
-              coa.name,
-              CONCAT('Bank #', blm.bank_id)
-          ) AS bank_name,
-
-          cbd.swift_code,
-
+          coa.name AS bank_name,
           blm.ledger_account_id,
-
           coa.code AS ledger_code,
-
           coa.name AS ledger_name,
-
           coa.currency,
-
           COALESCE(
               (
                   SELECT SUM(gle.debit - gle.credit)
@@ -45,36 +28,26 @@ export class ARBankRepository {
 
       FROM bank_ledger_mapping blm
 
-      LEFT JOIN chart_of_accounts coa
-             ON coa.id = blm.ledger_account_id
-
-      LEFT JOIN ${inventoryDb}.bank_details cbd
-             ON cbd.bank_key = blm.bank_id
-            AND (cbd.active_status = 1 OR cbd.active_status IS NULL)
-
-      LEFT JOIN ${userDb}.bank_master bm
-             ON bm.bank_key = blm.bank_id
-            AND (bm.delete_flag = 0 OR bm.delete_flag IS NULL)
+      -- INNER JOIN ensures only mapped accounts that actively exist in Chart of Accounts are returned
+      INNER JOIN chart_of_accounts coa
+              ON coa.id = blm.ledger_account_id
+            AND coa.is_active = 1
 
       WHERE blm.is_default = 1
+        AND blm.bank_id IS NOT NULL
 
-      ORDER BY bank_name
+      ORDER BY coa.name ASC
       `,
     );
 
     return rows.map((row: any) => ({
       bank_id: Number(row.bank_id),
       bank_name: row.bank_name,
-      swift_code: row.swift_code,
-
+      swift_code: null,
       ledger_account_id: Number(row.ledger_account_id),
-
       ledger_code: row.ledger_code,
-
       ledger_name: row.ledger_name,
-
       currency: row.currency,
-
       balance: Number(row.balance || 0),
     }));
   }

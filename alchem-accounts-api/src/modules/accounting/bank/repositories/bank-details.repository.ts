@@ -14,14 +14,15 @@ export class BankDetailsRepository {
   ) {}
 
   async findAll(companyKey?: number) {
-    const where: any = { active_status: true as any };
+    const where: any = {
+      active_status: true as any,
+      module_key: 0,
+      module_name: 'BENEFICIARY',
+    };
     if (companyKey != null) {
       where.company_key = companyKey;
     }
-    return this.repo.find({
-      where,
-      order: { bank_details_key: 'ASC' },
-    });
+    return this.repo.find({ where, order: { bank_details_key: 'ASC' } });
   }
 
   async findOne(id: number) {

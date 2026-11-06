@@ -3,11 +3,40 @@ import {
   Logger,
   NotFoundException,
   BadRequestException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { SalarySyncRepository } from '../repositories/salary-sync.repository';
 import { EventPostingService } from '../../posting/services/event-posting.service';
 import { PostingContext } from '../../posting/interfaces/posting-context.interface';
 import { PostingResult } from '../../posting/interfaces/posting-result.interface';
+
+function isMysqlDeadlock(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const value = error as {
+    code?: unknown;
+    errno?: unknown;
+    driverError?: { code?: unknown; errno?: unknown };
+  };
+  return (
+    value.code === 'ER_LOCK_DEADLOCK' ||
+    Number(value.errno) === 1213 ||
+    value.driverError?.code === 'ER_LOCK_DEADLOCK' ||
+    Number(value.driverError?.errno) === 1213
+  );
+}
+
+async function previewWithDeadlockRetry<T>(operation: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (!isMysqlDeadlock(error) || attempt >= 3) throw error;
+      await new Promise((resolve) =>
+        setTimeout(resolve, 50 * attempt + Math.random() * 50),
+      );
+    }
+  }
+}
 
 /**
  * Period accrual posts ONE journal voucher:
@@ -302,8 +331,8 @@ export class SalarySyncService {
    * Accounting preview for a period — resolved through the SAME
    * mapping-driven engine that syncPendingAccrualsForPeriod uses to post,
    * so the account names/codes shown here are real (never hardcoded) and
-   * guaranteed to match what will actually post. Runs inside a transaction
-   * that is always rolled back (see PostingEngineService.previewBatch).
+   * guaranteed to match what will actually post. Resolving missing employee
+   * payable ledgers may create their COA and employee mapping records.
    */
   async getPeriodPreview(
     month: number,
@@ -429,10 +458,12 @@ export class SalarySyncService {
     }>;
 
     try {
-      const previewLines = await this.eventPostingService.previewBatchAccrual(
-        'SALARY_ACCRUAL',
-        aggregateContext,
-        employeeLinesForPreview,
+      const previewLines = await previewWithDeadlockRetry(() =>
+        this.eventPostingService.previewBatchAccrual(
+          'SALARY_ACCRUAL',
+          aggregateContext,
+          employeeLinesForPreview,
+        ),
       );
 
       // Keep EVERY engine line — fixed mapping + one CREDIT per employee.
@@ -446,13 +477,19 @@ export class SalarySyncService {
         description: l.description,
         is_employee_line: !!l.is_employee_line,
       }));
-    } catch (e: any) {
+    } catch (e: unknown) {
+      const error = e instanceof Error ? e : new Error(String(e));
       this.logger.error(
-        `Failed to build accounting preview for ${month}/${year}: ${e.message}`,
-        e.stack,
+        `Failed to build accounting preview for ${month}/${year}: ${error.message}`,
+        error.stack,
       );
+      if (isMysqlDeadlock(e)) {
+        throw new ServiceUnavailableException(
+          'Accounting preview is temporarily unavailable due to database contention. Please retry.',
+        );
+      }
       throw new BadRequestException(
-        `Unable to build accounting preview: ${e.message}`,
+        `Unable to build accounting preview: ${error.message}`,
       );
     }
 

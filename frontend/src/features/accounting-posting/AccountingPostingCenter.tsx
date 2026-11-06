@@ -1,28 +1,22 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Alert,
   Badge,
   Button,
   Col,
-  Modal,
   Row,
   Space,
   Spin,
-  Statistic,
-  Table,
   Tabs,
   Tag,
   Tooltip,
   Typography,
   message,
 } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
   DownloadOutlined,
   ReloadOutlined,
-  ThunderboltOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -34,213 +28,14 @@ import PostingHistoryTable from './components/PostingHistoryTable';
 import AgentInvoicePostingTable from './components/AgentInvoicePostingTable';
 import PostingDetailsDrawer from './components/PostingDetailsDrawer';
 
-import {
-  fetchPostingStatus,
-  syncEverything,
-  syncPendingPurchases,
-  syncPendingSales,
-  syncPendingAgentInvoices,
-} from './api/accountingPostingApi';
+import { fetchPostingStatus } from './api/accountingPostingApi';
 import { exportToCsv } from './utils/postingUtils';
 import type {
-  BatchSyncResult,
-  BatchSyncResultItem,
-  FullSyncResult,
   PostingStatusSummary,
   ReferenceType,
 } from './types/posting.types';
 
 const { Text } = Typography;
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-const isFullSync = (r: BatchSyncResult | FullSyncResult): r is FullSyncResult =>
-  'purchase' in r && 'sales' in r;
-
-// ─── Failed Items Table (shown inside modal) ─────────────────────────────────
-
-const failedItemColumns: ColumnsType<BatchSyncResultItem> = [
-  {
-    title: 'Invoice ID',
-    dataIndex: 'invoiceId',
-    key: 'invoiceId',
-    width: 100,
-    render: (v: string | number) => <Text code>#{v}</Text>,
-  },
-  {
-    title: 'Invoice No',
-    dataIndex: 'invoiceNo',
-    key: 'invoiceNo',
-    width: 130,
-    render: (v: string | null) =>
-      v ? <Text code>{v}</Text> : <Text type="secondary">—</Text>,
-  },
-  {
-    title: 'Error',
-    dataIndex: 'error',
-    key: 'error',
-    render: (v: string) => (
-      <Text type="danger" style={{ fontSize: 12 }}>
-        {v ?? '—'}
-      </Text>
-    ),
-  },
-];
-
-// ─── Batch Result Modal ───────────────────────────────────────────────────────
-
-const BatchResultModal: React.FC<{
-  open: boolean;
-  title: string;
-  result: BatchSyncResult | FullSyncResult | null;
-  onClose: () => void;
-}> = ({ open, title, result, onClose }) => {
-  if (!result) return null;
-
-  const full = isFullSync(result);
-
-  // Collect all failed items across both modules for display
-  const failedItems: BatchSyncResultItem[] = full
-    ? [
-        ...(result.purchase.results ?? []).filter((r) => r.status === 'FAILED'),
-        ...(result.sales.results ?? []).filter((r) => r.status === 'FAILED'),
-      ]
-    : (result.results ?? []).filter((r) => r.status === 'FAILED');
-
-  return (
-    <Modal
-      open={open}
-      onCancel={onClose}
-      onOk={onClose}
-      title={
-        <Space>
-          <ThunderboltOutlined style={{ color: '#1677ff' }} />
-          {title}
-        </Space>
-      }
-      width={560}
-      okText="Close"
-      cancelButtonProps={{ style: { display: 'none' } }}
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-
-        {/* ── Summary stats ── */}
-        <Row gutter={12}>
-          <Col span={8}>
-            <Statistic title="Total Processed" value={result.total} />
-          </Col>
-          <Col span={8}>
-            <Statistic
-              title="Succeeded"
-              value={result.success}
-              valueStyle={{ color: '#52c41a' }}
-              prefix={<CheckCircleOutlined />}
-            />
-          </Col>
-          <Col span={8}>
-            <Statistic
-              title="Failed"
-              value={result.failed}
-              valueStyle={{ color: result.failed > 0 ? '#cf1322' : '#8c8c8c' }}
-              prefix={<CloseCircleOutlined />}
-            />
-          </Col>
-        </Row>
-
-        {/* ── Full sync: per-module breakdown ── */}
-        {full && (
-          <Row gutter={12}>
-            <Col span={12}>
-              <div
-                style={{
-                  padding: '8px 12px',
-                  background: '#e6f4ff',
-                  borderRadius: 6,
-                  border: '1px solid #91caff',
-                }}
-              >
-                <Text type="secondary" style={{ fontSize: 11 }}>Purchase Invoices</Text>
-                <div style={{ fontWeight: 700, marginTop: 2 }}>
-                  {result.purchase.success} posted&nbsp;/&nbsp;
-                  <span style={{ color: result.purchase.failed > 0 ? '#cf1322' : 'inherit' }}>
-                    {result.purchase.failed} failed
-                  </span>
-                  &nbsp;of {result.purchase.total}
-                </div>
-              </div>
-            </Col>
-            <Col span={12}>
-              <div
-                style={{
-                  padding: '8px 12px',
-                  background: '#f9f0ff',
-                  borderRadius: 6,
-                  border: '1px solid #d3adf7',
-                }}
-              >
-                <Text type="secondary" style={{ fontSize: 11 }}>Sales Invoices</Text>
-                <div style={{ fontWeight: 700, marginTop: 2 }}>
-                  {result.sales.success} posted&nbsp;/&nbsp;
-                  <span style={{ color: result.sales.failed > 0 ? '#cf1322' : 'inherit' }}>
-                    {result.sales.failed} failed
-                  </span>
-                  &nbsp;of {result.sales.total}
-                </div>
-              </div>
-            </Col>
-          </Row>
-        )}
-
-        {/* ── Duration (full sync only) ── */}
-        {full && result.duration && (
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            Duration: <Text code>{result.duration}</Text>
-          </Text>
-        )}
-
-        {/* ── Failed items detail ── */}
-        {failedItems.length > 0 && (
-          <>
-            <Alert
-              type="error"
-              showIcon
-              message={`${failedItems.length} invoice${failedItems.length > 1 ? 's' : ''} could not be posted`}
-              description="Review the errors below. Common causes: missing line items, unmapped accounts, or unset exchange rates."
-            />
-            <Table<BatchSyncResultItem>
-              columns={failedItemColumns}
-              dataSource={failedItems}
-              rowKey={(r) => String(r.invoiceId)}
-              size="small"
-              pagination={false}
-              scroll={{ y: 220 }}
-            />
-          </>
-        )}
-
-        {/* ── All succeeded ── */}
-        {result.failed === 0 && result.total > 0 && (
-          <Alert
-            type="success"
-            showIcon
-            icon={<CheckCircleOutlined />}
-            message="All invoices posted successfully"
-          />
-        )}
-
-        {/* ── Nothing to post ── */}
-        {result.total === 0 && (
-          <Alert
-            type="info"
-            showIcon
-            message="No pending invoices found — nothing to post."
-          />
-        )}
-
-      </div>
-    </Modal>
-  );
-};
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
@@ -249,19 +44,8 @@ const AccountingPostingCenter: React.FC = () => {
   const [statusSummary, setStatusSummary] = useState<PostingStatusSummary | null>(null);
   const [statusLoading, setStatusLoading] = useState(false);
 
-  // Incremented after any batch sync — triggers table re-fetches
+  // Triggers table re-fetches after a posting action.
   const [refreshTrigger, setRefreshTrigger] = useState(0);
-
-  // Sync loading flags
-  const [fullSyncLoading, setFullSyncLoading] = useState(false);
-  const [purchaseSyncLoading, setPurchaseSyncLoading] = useState(false);
-  const [salesSyncLoading, setSalesSyncLoading] = useState(false);
-  const [agentSyncLoading, setAgentSyncLoading] = useState(false);
-
-  // Batch result modal
-  const [batchModalOpen, setBatchModalOpen] = useState(false);
-  const [batchModalTitle, setBatchModalTitle] = useState('');
-  const [batchResult, setBatchResult] = useState<BatchSyncResult | FullSyncResult | null>(null);
 
   // Details drawer
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -283,72 +67,6 @@ const AccountingPostingCenter: React.FC = () => {
   }, []);
 
   useEffect(() => { loadStatus(); }, [loadStatus]);
-
-  // ─── Sync handlers ───────────────────────────────────────────────────────────
-
-  const showBatchResult = (title: string, result: BatchSyncResult | FullSyncResult) => {
-    setBatchResult(result);
-    setBatchModalTitle(title);
-    setBatchModalOpen(true);
-    setRefreshTrigger((n) => n + 1);
-    loadStatus();
-  };
-
-  const handleFullSync = async () => {
-    setFullSyncLoading(true);
-    try {
-      const result = await syncEverything();
-      showBatchResult('Full Posting Complete', result);
-    } catch (err: any) {
-      message.error(err?.response?.data?.detail ?? 'Full posting failed');
-    } finally {
-      setFullSyncLoading(false);
-    }
-  };
-
-  const handlePurchaseSync = async () => {
-    setPurchaseSyncLoading(true);
-    try {
-      const result = await syncPendingPurchases();
-      showBatchResult('Purchase Posting Complete', result);
-    } catch (err: any) {
-      message.error(err?.response?.data?.detail ?? 'Purchase posting failed');
-    } finally {
-      setPurchaseSyncLoading(false);
-    }
-  };
-
-  const handleSalesSync = async () => {
-    setSalesSyncLoading(true);
-    try {
-      const result = await syncPendingSales();
-      showBatchResult('Sales Posting Complete', result);
-    } catch (err: any) {
-      message.error(err?.response?.data?.detail ?? 'Sales posting failed');
-    } finally {
-      setSalesSyncLoading(false);
-    }
-  };
-
-  const handleAgentSync = async () => {
-    setAgentSyncLoading(true);
-
-    try {
-        const result = await syncPendingAgentInvoices();
-
-        showBatchResult(
-            'Agent Invoice Posting Complete',
-            result,
-        );
-    } catch (err: any) {
-        message.error(
-            err?.response?.data?.detail ??
-            'Agent invoice posting failed',
-        );
-    } finally {
-        setAgentSyncLoading(false);
-    }
-  };
 
   // ─── Export ──────────────────────────────────────────────────────────────────
   //
@@ -497,52 +215,6 @@ const AccountingPostingCenter: React.FC = () => {
     },
   ];
 
-  const tabBarExtra = () => {
-    if (activeTab === 'purchase') {
-      return (
-        <Button
-          size="small"
-          type="primary"
-          icon={<ThunderboltOutlined />}
-          loading={purchaseSyncLoading}
-          onClick={handlePurchaseSync}
-          style={{ marginRight: 8 }}
-        >
-          Run Purchase Posting
-        </Button>
-      );
-    }
-    if (activeTab === 'sales') {
-      return (
-        <Button
-          size="small"
-          type="primary"
-          icon={<ThunderboltOutlined />}
-          loading={salesSyncLoading}
-          onClick={handleSalesSync}
-          style={{ marginRight: 8 }}
-        >
-          Run Sales Posting
-        </Button>
-      );
-    }
-    if (activeTab === 'agent') {
-      return (
-          <Button
-              size="small"
-              type="primary"
-              icon={<ThunderboltOutlined />}
-              loading={agentSyncLoading}
-              onClick={handleAgentSync}
-              style={{ marginRight: 8 }}
-          >
-              Run Agent Posting
-          </Button>
-      );
-    }
-    return null;
-  };
-
   // ─── Render ──────────────────────────────────────────────────────────────────
 
   return (
@@ -586,15 +258,6 @@ const AccountingPostingCenter: React.FC = () => {
                   Export
                 </Button>
               </Tooltip>
-              <Button
-                type="primary"
-                icon={<ThunderboltOutlined />}
-                size="small"
-                loading={fullSyncLoading}
-                onClick={handleFullSync}
-              >
-                Run Full Posting
-              </Button>
             </Space>
           </Col>
         </Row>
@@ -631,7 +294,6 @@ const AccountingPostingCenter: React.FC = () => {
             onChange={setActiveTab}
             size="small"
             items={tabItems}
-            tabBarExtraContent={tabBarExtra()}
             style={{ minHeight: 400 }}
           />
         </div>
@@ -645,13 +307,6 @@ const AccountingPostingCenter: React.FC = () => {
         onClose={closeDrawer}
       />
 
-      {/* ── Batch Result Modal ────────────────────────────────────────────────── */}
-      <BatchResultModal
-        open={batchModalOpen}
-        title={batchModalTitle}
-        result={batchResult}
-        onClose={() => setBatchModalOpen(false)}
-      />
     </div>
   );
 };

@@ -403,10 +403,8 @@ export class JournalBuilderService {
    * Read-only equivalent of buildBatchDraftJournal — resolves the SAME
    * accounts (fixed ledgers + per-employee EMPLOYEE_LEDGER lines + the
    * rounding-adjustment plug, if any) without persisting a journal. Used
-   * purely to render an accurate accounting preview. Caller MUST wrap this
-   * in a transaction it rolls back (never commits), since
-   * EmployeeLedgerService may create a real employee ledger account/mapping
-   * as a side effect of resolving EMPLOYEE_LEDGER lines.
+   * purely to render an accurate accounting preview. Employee ledger resolution
+   * may provision missing ledgers; other preview account lookups are read-only.
    */
   public async buildBatchPreviewLines(
     eventCode: string,
@@ -434,7 +432,11 @@ export class JournalBuilderService {
             employee_key: emp.employeeKey,
           };
 
-          const account = await this.accountResolver.resolveAccount(lineConfig, empContext, queryRunner);
+          const account = await this.accountResolver.resolveAccount(
+            lineConfig,
+            empContext,
+            queryRunner,
+          );
 
           previewLines.push({
             entry_type: lineConfig.entryType,
@@ -461,6 +463,7 @@ export class JournalBuilderService {
           lineConfig,
           aggregateContext,
           queryRunner,
+          { readOnly: true },
         );
 
         previewLines.push({
@@ -479,7 +482,12 @@ export class JournalBuilderService {
       const computedAmount = await this.amountResolver.resolveAmount(lineConfig, aggregateContext);
       if (computedAmount === 0) continue;
 
-      const account = await this.accountResolver.resolveAccount(lineConfig, aggregateContext, queryRunner);
+      const account = await this.accountResolver.resolveAccount(
+        lineConfig,
+        aggregateContext,
+        queryRunner,
+        { readOnly: true },
+      );
 
       previewLines.push({
         entry_type: lineConfig.entryType,

@@ -38,6 +38,7 @@ import { PurchaseExpensePaymentRepository } from './repositories/purchase-expens
 import { PurchaseExpensePayment } from '../entities/purchase-expense-payment.entity';
 import { ExonerationAccounting } from '../entities/exoneration-accounting.entity';
 import { ExonerationPayment } from '../entities/exoneration-payment.entity';
+import { DmcAccounting } from '../entities/dmc-accounting.entity';
 
 @Module({
   imports: [
@@ -49,6 +50,7 @@ import { ExonerationPayment } from '../entities/exoneration-payment.entity';
       PurchaseExpensePayment,
       ExonerationAccounting,
       ExonerationPayment,
+      DmcAccounting,
     ]),
     PostingModule,
     FiscalPeriodModule,

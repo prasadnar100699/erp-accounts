@@ -301,12 +301,9 @@ const ExpenseJournalEntryModal: React.FC<ExpenseJournalEntryModalProps> = ({
 
         lines: lines.map((line) => ({
           account_id: Number(line.accountId),
-
           debit: line.drCr === 'Dr' ? line.amount : 0,
-
           credit: line.drCr === 'Cr' ? line.amount : 0,
-
-          narration: line.narration || '',
+          line_narration: line.narration || '',
         })),
       };
 
