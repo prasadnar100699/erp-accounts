@@ -61,6 +61,39 @@ export class PurchaseRepository {
   }
 
   /**
+   * Sums line-level amounts from commercial_invoice_details.
+   * hasLines=false when the invoice has no detail rows, so callers
+   * can fall back to header values.
+   */
+  public async getInvoiceLineTotals(invoiceId: number): Promise<{
+    hasLines: boolean;
+    linesAmount: number; // pre-tax goods value
+    linesTax: number;
+    linesNet: number; // amount + tax per line
+  }> {
+    const rows = await this.dataSource.query(
+      `
+      SELECT
+        COUNT(*)                       AS lineCount,
+        COALESCE(SUM(d.amount), 0)     AS linesAmount,
+        COALESCE(SUM(d.tax_amount), 0) AS linesTax,
+        COALESCE(SUM(d.net_amount), 0) AS linesNet
+      FROM commercial_invoice_details d
+      WHERE d.commercial_invoice_key = ?
+      `,
+      [invoiceId],
+    );
+
+    const r = rows?.[0] ?? {};
+    return {
+      hasLines: Number(r.lineCount ?? 0) > 0,
+      linesAmount: Number(r.linesAmount ?? 0),
+      linesTax: Number(r.linesTax ?? 0),
+      linesNet: Number(r.linesNet ?? 0),
+    };
+  }
+
+  /**
    * Directly extracts explicit vendor identities from corporate registries.
    */
   public async getSupplier(
