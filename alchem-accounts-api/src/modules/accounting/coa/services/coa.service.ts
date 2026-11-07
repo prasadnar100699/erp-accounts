@@ -28,6 +28,8 @@ export class CoaService {
     // Groups no longer lose their currency. Only posting is disabled.
     if (dto.is_group) {
       dto.allow_posting = false;
+    } else if (dto.allow_posting === undefined) {
+      dto.allow_posting = true;
     }
 
     // Default currency comes from company profile when not provided.

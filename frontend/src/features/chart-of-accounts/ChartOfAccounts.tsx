@@ -197,10 +197,8 @@ const AccountModal: React.FC<AccountModalProps> = ({
       const payload: Record<string, any> = {
         name: values.name.trim(),
         description: values.description?.trim() || null,
-        is_group: values.is_group,
-        // Group accounts never carry a currency — enforced again here on top
-        // of the disabled/cleared field, since CoaService is the real
-        // authority on this rule regardless of what the form sends.
+        is_group: !!values.is_group,                 // never undefined
+        allow_posting: !values.is_group,             // ledgers can post, groups cannot
         currency: values.is_group ? undefined : values.currency || undefined,
       };
 
