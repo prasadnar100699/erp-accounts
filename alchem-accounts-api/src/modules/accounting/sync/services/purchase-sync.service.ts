@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+// src/modules/accounting/sync/services/purchase-sync.service.ts
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { PurchaseRepository } from '../repositories/purchase.repository';
 import { ApSyncRepository } from '../repositories/ap-sync.repository';
 import { EventPostingService } from '../../posting/services/event-posting.service';
@@ -6,6 +12,32 @@ import { SupplierLedgerService } from '../../posting/services/supplier-ledger.se
 import { PostingContext } from '../../posting/interfaces/posting-context.interface';
 
 import { PurchaseInvoiceQueueDto } from '../dto/purchase-invoice-queue.dto';
+
+/**
+ * Local 2-decimal rounding helper.
+ * (Defined here instead of importing from reports/utils/balance.util so the
+ * posting maths does not depend on a reporting module. Use 0 decimals if your
+ * base currency has none, e.g. BIF.)
+ */
+const round2 = (n: number): number =>
+  Math.round((n + Number.EPSILON) * 100) / 100;
+
+interface ResolvedAmounts {
+  /** Invoice currency */
+  grossAmount: number;
+  taxAmount: number;
+  netAmount: number;
+  /** Local currency (null when FX rate is unavailable) */
+  grossLocal: number | null;
+  taxLocal: number | null;
+  netLocal: number | null;
+  lines: {
+    hasLines: boolean;
+    linesAmount: number;
+    linesTax: number;
+    linesNet: number;
+  };
+}
 
 @Injectable()
 export class PurchaseSyncService {
@@ -17,6 +49,8 @@ export class PurchaseSyncService {
     private readonly supplierLedgerService: SupplierLedgerService,
     private readonly eventPostingService: EventPostingService,
   ) {}
+
+  // ==================== LISTING ====================
 
   public async getPendingInvoices(): Promise<PurchaseInvoiceQueueDto[]> {
     const queue = await this.purchaseRepository.getPendingInvoiceQueue();
@@ -33,10 +67,11 @@ export class PurchaseSyncService {
           localCurrency = null;
         }
 
-        const currencyCode = (item.currencyCode || localCurrency || '')
-          .toString()
-          .trim()
-          .toUpperCase() || null;
+        const currencyCode =
+          (item.currencyCode || localCurrency || '')
+            .toString()
+            .trim()
+            .toUpperCase() || null;
 
         let invoiceFxRate: number | null = null;
         let fxRateMissing = false;
@@ -72,23 +107,43 @@ export class PurchaseSyncService {
     return enriched;
   }
 
+  public async getPendingCount(): Promise<number> {
+    const queue = await this.purchaseRepository.getPendingInvoiceQueue();
+    return queue.length;
+  }
+
+  // ==================== BATCH SYNC ====================
+
   public async syncPendingInvoices(): Promise<any> {
-    this.logger.log('Executing pending purchase invoice synchronization sweep...');
+    this.logger.log(
+      'Executing pending purchase invoice synchronization sweep...',
+    );
 
     const queue = await this.purchaseRepository.getPendingInvoiceQueue();
-    this.logger.log(`Found ${queue.length} pending purchase invoices to synchronize.`);
+    this.logger.log(
+      `Found ${queue.length} pending purchase invoices to synchronize.`,
+    );
 
     const results: any[] = [];
     let successCount = 0;
     let failedCount = 0;
+    let skippedCount = 0;
+    let duplicateCount = 0;
 
     for (const item of queue) {
       try {
         const syncResult = await this.syncInvoice(item.invoiceId);
         results.push(syncResult);
-        successCount++;
-      } catch (error) {
-        this.logger.error(`Failed to sync invoice ID ${item.invoiceId}: ${error.message}`, error.stack);
+
+        if (syncResult.status === 'SUCCESS') successCount++;
+        else if (syncResult.status === 'SKIPPED') skippedCount++;
+        else if (syncResult.status === 'DUPLICATE') duplicateCount++;
+        else failedCount++;
+      } catch (error: any) {
+        this.logger.error(
+          `Failed to sync invoice ID ${item.invoiceId}: ${error.message}`,
+          error.stack,
+        );
         results.push({
           invoiceId: item.invoiceId,
           status: 'FAILED',
@@ -101,21 +156,27 @@ export class PurchaseSyncService {
     return {
       success: successCount,
       failed: failedCount,
+      skipped: skippedCount,
+      duplicate: duplicateCount,
       total: queue.length,
       results,
     };
   }
 
+  // ==================== SINGLE SYNC ====================
+
   /**
    * @method syncInvoice
    * @description Syncs a single purchase invoice: posts accounting entries AND
    * performs the full downstream AP synchronization (sync log, AP invoice state,
-   * AP ledger, AP supplier account) — matching Python's full_sync AP block.
+   * AP ledger, AP supplier account).
    *
-   * All amounts are converted from the invoice currency to the company local
-   * currency using forex_rate_master. If the invoice is in a foreign currency
-   * and no rate exists for (or before) the invoice date, posting is refused
-   * with a clear message to add the daily rate.
+   * Amounts:
+   *  - Gross  = commercial_invoice.gross_amount (supplier liability)
+   *  - Tax    = SUM(commercial_invoice_details.tax_amount) (header fallback if no lines)
+   *  - Net    = Gross - Tax (Stock-in-Hand; keeps Dr = Cr)
+   *
+   * All amounts are converted to company local currency using forex_rate_master.
    */
   public async syncInvoice(invoiceId: number): Promise<any> {
     this.logger.log(
@@ -123,18 +184,10 @@ export class PurchaseSyncService {
     );
 
     const invoice = await this.purchaseRepository.getInvoice(invoiceId);
-    if (!invoice) {
-      throw new NotFoundException(
-        `Invoice with key ${invoiceId} could not be resolved.`,
-      );
-    }
 
     const grossAmount = Number(invoice.gross_amount ?? 0);
-    const taxAmount = Number(invoice.tax_amount ?? 0);
-    const totalAmount = grossAmount;
-    const netAmount = grossAmount - taxAmount;
 
-    if (totalAmount <= 0) {
+    if (grossAmount <= 0) {
       this.logger.warn(
         `Skipping invoice ${invoice.commercial_invoice_key} (${invoice.invoice_number}): gross_amount is 0 or negative.`,
       );
@@ -150,19 +203,15 @@ export class PurchaseSyncService {
     const companyKeyStr =
       invoice.company_key != null ? String(invoice.company_key) : '1';
     const companyId = Number(invoice.company_key) || 1;
-    const invoiceDate =
-      invoice.invoice_date instanceof Date
-        ? invoice.invoice_date
-        : invoice.invoice_date
-          ? new Date(invoice.invoice_date)
-          : new Date();
+    const invoiceDate = this.toDate(invoice.invoice_date);
     const invoiceNo =
       invoice.invoice_number ?? `INV-${invoice.commercial_invoice_key}`;
 
     await this.supplierLedgerService.ensureSupplierLedger(supplierKey);
 
-    // ── Currency + FX (company local currency from company_master — no hardcoding) ──
-    const rawCurrency = await this.purchaseRepository.getInvoiceCurrency(invoiceId);
+    // ── Currency + FX (company local currency from company_master) ──
+    const rawCurrency =
+      await this.purchaseRepository.getInvoiceCurrency(invoiceId);
     const currencyCode = (rawCurrency || '').toString().trim().toUpperCase();
 
     const localCurrency =
@@ -177,23 +226,22 @@ export class PurchaseSyncService {
     );
 
     if (invoiceFxRate == null) {
-      const dateStr =
-        invoiceDate instanceof Date
-          ? invoiceDate.toISOString().slice(0, 10)
-          : String(invoiceDate).substring(0, 10);
-
       throw new BadRequestException(
-        `Exchange rate not found for ${effectiveCurrency} on ${dateStr}. ` +
+        `Exchange rate not found for ${effectiveCurrency} on ${this.toDateStr(invoiceDate)}. ` +
           `Please add the conversion rate in Daily FX Rates (forex_rate_master) for this date before posting.`,
       );
     }
 
     const fx = Number(invoiceFxRate);
 
-    // Convert all operational amounts to local currency
-    const totalAmountLocal = totalAmount * fx;
-    const taxAmountLocal = taxAmount * fx;
-    const netAmountLocal = netAmount * fx;
+    // ── Amounts: single resolver shared with the preview ──
+    const resolved = await this.resolveInvoiceAmounts(invoice, invoiceId, fx);
+
+    const totalAmount = resolved.grossAmount;
+    const taxAmount = resolved.taxAmount;
+    const totalAmountLocal = resolved.grossLocal as number;
+    const taxAmountLocal = resolved.taxLocal as number;
+    const netAmountLocal = resolved.netLocal as number;
     const baseAmount = totalAmountLocal;
 
     // ── AccountingSyncLog: PROCESSING ──
@@ -208,6 +256,8 @@ export class PurchaseSyncService {
         total_amount_local: String(totalAmountLocal),
         tax_amount: String(taxAmount),
         tax_amount_local: String(taxAmountLocal),
+        lines_tax: String(resolved.lines.linesTax),
+        lines_net: String(resolved.lines.linesNet),
         currency_code: effectiveCurrency,
         local_currency: localCurrency,
         invoice_fx_rate: fx,
@@ -234,42 +284,47 @@ export class PurchaseSyncService {
 
       currency: localCurrency,
       exchange_rate: fx,
-      foreign_currency: effectiveCurrency !== localCurrency ? effectiveCurrency : undefined,
-      foreign_amount: effectiveCurrency !== localCurrency ? totalAmount : undefined,
+      foreign_currency:
+        effectiveCurrency !== localCurrency ? effectiveCurrency : undefined,
+      foreign_amount:
+        effectiveCurrency !== localCurrency ? totalAmount : undefined,
 
       fiscal_period_id: undefined,
       description: `Purchase Invoice - ${invoiceNo}`,
     };
 
-    let postingResult;
+    let postingResult: any;
     try {
       this.logger.log(
         `Routing transaction state to posting engine for event: 'PURCHASE_INVOICE'`,
       );
-      postingResult = await this.eventPostingService.postPurchaseInvoice(context);
-    } catch (error) {
+      postingResult =
+        await this.eventPostingService.postPurchaseInvoice(context);
+    } catch (error: any) {
       await this.apSyncRepository.markSyncLogStatus(syncLog.id, 'FAILED', {
         errorMessage: error.message,
       });
       throw error;
     }
 
-    if (!postingResult || !postingResult.journalEntryId) {
-      await this.apSyncRepository.markSyncLogStatus(syncLog.id, 'FAILED', {
-        errorMessage: 'Posting engine failed to return a valid journal entry ID.',
-      });
-      throw new Error(
-        `Posting engine failed to return a valid journal entry ID for Invoice ID: ${invoiceId}`,
-      );
-    }
-
-    if (postingResult.status === 'duplicate') {
+    // Check duplicate FIRST — a duplicate may not carry a journal entry id.
+    if (postingResult?.status === 'duplicate') {
       await this.apSyncRepository.markSyncLogStatus(syncLog.id, 'DUPLICATE');
       return {
         invoiceId,
         invoiceNo,
         status: 'DUPLICATE',
       };
+    }
+
+    if (!postingResult || !postingResult.journalEntryId) {
+      await this.apSyncRepository.markSyncLogStatus(syncLog.id, 'FAILED', {
+        errorMessage:
+          'Posting engine failed to return a valid journal entry ID.',
+      });
+      throw new Error(
+        `Posting engine failed to return a valid journal entry ID for Invoice ID: ${invoiceId}`,
+      );
     }
 
     // ── SUCCESS: mark posted + sync log ──
@@ -332,19 +387,14 @@ export class PurchaseSyncService {
     };
   }
 
+  // ==================== PREVIEW ====================
+
   public async getInvoiceDetails(invoiceId: number) {
     const invoice = await this.purchaseRepository.getInvoice(invoiceId);
-    if (!invoice) {
-      throw new NotFoundException(`Invoice ${invoiceId} not found`);
-    }
 
     const supplier = invoice.supplier_key
       ? await this.purchaseRepository.getSupplier(Number(invoice.supplier_key))
       : null;
-
-    const grossAmount = Number(invoice.gross_amount ?? 0);
-    const taxAmount = Number(invoice.tax_amount ?? 0);
-    const netAmount = grossAmount - taxAmount;
 
     const supplierName =
       (supplier as any)?.supplier_name ??
@@ -352,17 +402,54 @@ export class PurchaseSyncService {
       '—';
 
     const companyId = Number(invoice.company_key) || 1;
-    const invoiceDate =
-      invoice.invoice_date instanceof Date
-        ? invoice.invoice_date
-        : invoice.invoice_date
-          ? new Date(invoice.invoice_date)
-          : new Date();
+    const invoiceDate = this.toDate(invoice.invoice_date);
+    const dateStr = this.toDateStr(invoiceDate);
 
-    const rawCurrency = await this.purchaseRepository.getInvoiceCurrency(invoiceId);
+    const rawCurrency =
+      await this.purchaseRepository.getInvoiceCurrency(invoiceId);
     const currencyCode = (rawCurrency || '').toString().trim().toUpperCase();
-    const localCurrency =
-      await this.apSyncRepository.getCompanyLocalCurrency(companyId);
+
+    // Company currency may be unconfigured — return a message instead of a 400.
+    let localCurrency: string | null = null;
+    try {
+      localCurrency =
+        await this.apSyncRepository.getCompanyLocalCurrency(companyId);
+    } catch {
+      localCurrency = null;
+    }
+
+    if (!localCurrency) {
+      const headerGross = Number(invoice.gross_amount ?? 0);
+      return {
+        invoice: {
+          invoice_id: invoice.commercial_invoice_key,
+          invoice_no: invoice.invoice_number,
+          invoice_date: invoice.invoice_date,
+          supplier_name: supplierName,
+          supplier_key: invoice.supplier_key,
+          company_key: invoice.company_key,
+          currency_code: currencyCode || null,
+          local_currency: null,
+          invoice_fx_rate: null,
+          fx_rate_missing: true,
+          total_amount: headerGross,
+          net_amount: null,
+          tax_amount: null,
+          total_amount_local: null,
+          net_amount_local: null,
+          tax_amount_local: null,
+          discount_amount: 0,
+          cogs_amount: 0,
+          posting_status: invoice.accounting_posted ? 'POSTED' : 'PENDING',
+        },
+        accountingPreview: [],
+        totals: { totalDebit: 0, totalCredit: 0, isBalanced: false },
+        warnings: [],
+        message:
+          'Company local currency is not configured in company_master. Set default_currency before posting.',
+      };
+    }
+
     const effectiveCurrency = currencyCode || localCurrency;
 
     const invoiceFxRate = await this.apSyncRepository.getInvoiceFxRate(
@@ -372,17 +459,40 @@ export class PurchaseSyncService {
     );
 
     const fx = invoiceFxRate != null ? Number(invoiceFxRate) : null;
-    const fxRateMissing =
-      fx == null && effectiveCurrency !== localCurrency;
+    const fxRateMissing = fx == null && effectiveCurrency !== localCurrency;
 
-    const grossLocal = fx != null ? grossAmount * fx : null;
-    const taxLocal = fx != null ? taxAmount * fx : null;
-    const netLocal = fx != null ? netAmount * fx : null;
+    // ── Amounts: same resolver as syncInvoice ──
+    const {
+      grossAmount,
+      taxAmount,
+      netAmount,
+      grossLocal,
+      taxLocal,
+      netLocal,
+      lines,
+    } = await this.resolveInvoiceAmounts(invoice, invoiceId, fx);
+
     const cogsLocal = netLocal != null && netLocal > 0 ? netLocal : 0;
+
+    // ── Warnings ──
+    const warnings: string[] = [];
+    if (grossAmount <= 0) {
+      warnings.push('Gross amount is 0 — this invoice will be skipped on posting.');
+    }
+    if (!lines.hasLines) {
+      warnings.push('No invoice lines found; tax taken from invoice header.');
+    } else {
+      const lineGap = round2(grossAmount - lines.linesNet);
+      if (Math.abs(lineGap) >= 0.01) {
+        warnings.push(
+          `Header gross differs from line total by ${lineGap} (other charges / round-off). This difference is booked to Stock-in-Hand.`,
+        );
+      }
+    }
 
     // Preview in LOCAL currency when rate is available; otherwise empty + message
     const accountingPreview =
-      fx != null
+      fx != null && grossAmount > 0
         ? [
             {
               entry_type: 'DEBIT',
@@ -405,13 +515,8 @@ export class PurchaseSyncService {
           ].filter((row) => Number(row.amount) > 0)
         : [];
 
-    const totalDebit = (netLocal ?? 0) + (taxLocal ?? 0);
+    const totalDebit = round2((netLocal ?? 0) + (taxLocal ?? 0));
     const totalCredit = grossLocal ?? 0;
-
-    const dateStr =
-      invoiceDate instanceof Date
-        ? invoiceDate.toISOString().slice(0, 10)
-        : String(invoiceDate).substring(0, 10);
 
     return {
       invoice: {
@@ -431,6 +536,9 @@ export class PurchaseSyncService {
         total_amount_local: grossLocal,
         net_amount_local: netLocal,
         tax_amount_local: taxLocal,
+        lines_amount: lines.linesAmount,
+        lines_tax: lines.linesTax,
+        lines_net: lines.linesNet,
         discount_amount: 0,
         cogs_amount: cogsLocal,
         posting_status: invoice.accounting_posted ? 'POSTED' : 'PENDING',
@@ -439,17 +547,74 @@ export class PurchaseSyncService {
       totals: {
         totalDebit,
         totalCredit,
-        isBalanced:
-          fx != null && Math.abs(totalDebit - totalCredit) < 0.01,
+        isBalanced: fx != null && Math.abs(totalDebit - totalCredit) < 0.01,
       },
+      warnings,
       message: fxRateMissing
         ? `Exchange rate not found for ${effectiveCurrency} on ${dateStr}. Please add the conversion rate in Daily FX Rates before posting.`
         : undefined,
     };
   }
 
-  public async getPendingCount(): Promise<number> {
-    const queue = await this.purchaseRepository.getPendingInvoiceQueue();
-    return queue.length;
+  // ==================== PRIVATE HELPERS ====================
+
+  /**
+   * Single source of truth for invoice amounts, used by BOTH the preview
+   * and the posting so they can never drift apart.
+   *
+   *  - Tax   : SUM(commercial_invoice_details.tax_amount); header fallback if no lines
+   *  - Gross : commercial_invoice.gross_amount (supplier liability)
+   *  - Net   : Gross - Tax (Stock-in-Hand; guarantees Dr = Cr)
+   *
+   * Local amounts are rounded once, and net is derived by subtraction.
+   */
+  private async resolveInvoiceAmounts(
+    invoice: any,
+    invoiceId: number,
+    fx: number | null,
+  ): Promise<ResolvedAmounts> {
+    const grossAmount = Number(invoice.gross_amount ?? 0);
+    const lines = await this.purchaseRepository.getInvoiceLineTotals(invoiceId);
+
+    const taxAmount = lines.hasLines
+      ? lines.linesTax
+      : Number(invoice.tax_amount ?? 0);
+
+    const netAmount = grossAmount - taxAmount;
+
+    if (fx == null) {
+      return {
+        grossAmount,
+        taxAmount,
+        netAmount,
+        grossLocal: null,
+        taxLocal: null,
+        netLocal: null,
+        lines,
+      };
+    }
+
+    const grossLocal = round2(grossAmount * fx);
+    const taxLocal = round2(taxAmount * fx);
+    const netLocal = round2(grossLocal - taxLocal);
+
+    return {
+      grossAmount,
+      taxAmount,
+      netAmount,
+      grossLocal,
+      taxLocal,
+      netLocal,
+      lines,
+    };
+  }
+
+  private toDate(value: any): Date {
+    if (value instanceof Date) return value;
+    return value ? new Date(value) : new Date();
+  }
+
+  private toDateStr(date: Date): string {
+    return date.toISOString().slice(0, 10);
   }
 }
