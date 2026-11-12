@@ -10,11 +10,15 @@ export class DocumentsController {
   constructor(private readonly documentsService: DocumentsService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Get documents by transaction key' })
+  @ApiOperation({
+    summary: 'Get documents by invoice number or commercial invoice key',
+  })
   @ApiOkResponse({ type: [DocumentResponseDto] })
-  async getDocuments(
-    @Query() query: GetDocumentsQueryDto,
-  ): Promise<DocumentResponseDto[]> {
-    return this.documentsService.getDocuments(query.transaction_key);
+  async getDocuments(@Query() query: GetDocumentsQueryDto): Promise<DocumentResponseDto[]> {
+    return this.documentsService.getDocuments({
+      transactionKey: query.transaction_key,
+      waitingId: query.payment_waiting_id,
+      paymentId: query.payment_id,
+    });
   }
 }

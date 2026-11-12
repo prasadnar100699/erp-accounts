@@ -1,6 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DocumentsRepository, DocumentRow } from '../repositories/documents.repository';
+import {
+  DocumentsRepository,
+  DocumentRow,
+} from '../repositories/documents.repository';
 import { DocumentResponseDto } from '../dto/document-response.dto';
 
 @Injectable()
@@ -19,14 +22,26 @@ export class DocumentsService {
     ).replace(/\/+$/, '');
   }
 
-  async getDocuments(transactionKey: string): Promise<DocumentResponseDto[]> {
-    const docs = await this.documentsRepository.findByTransactionKey(transactionKey);
+  /**
+   * Fetches documents linked to a commercial invoice number, proforma invoice number,
+   * or direct sup_prof_inv_key / commercial_invoice_key.
+   */
+  async getDocuments(params: {
+    transactionKey?: string;
+    waitingId?: string;
+    paymentId?: string;
+  }): Promise<DocumentResponseDto[]> {
+    const docs = await this.documentsRepository.findDocuments({
+      transactionKey: params.transactionKey?.trim(),
+      waitingId: params.waitingId?.trim(),
+      paymentId: params.paymentId?.trim(),
+    });
+    if (!docs?.length) return [];
 
-    if (!docs?.length) {
-      return [];
-    }
-
-    return docs.map((row) => this.mapToResponse(row));
+    const uniqueDocs = Array.from(
+      new Map(docs.map((d) => [String(d.document_key), d])).values(),
+    );
+    return uniqueDocs.map((row) => this.mapToResponse(row));
   }
 
   private mapToResponse(row: DocumentRow): DocumentResponseDto {
@@ -37,7 +52,8 @@ export class DocumentsService {
       document_key: row.document_key,
       document_name: filename,
       file_path: row.file_path,
-      category_desc: row.category_desc || String(row.doc_category_key ?? '-') || '-',
+      category_desc:
+        row.category_desc || String(row.doc_category_key ?? '-') || '-',
       doc_desc: row.doc_desc || String(row.doc_type_key ?? '-') || '-',
       download_url: downloadUrl,
     };
@@ -53,7 +69,8 @@ export class DocumentsService {
 
     this.logger.debug(`Raw file_path: ${filePath}`);
 
-    const pathLower = filePath.toLowerCase().replace(/\\/g, '/');
+    const normalizedPath = filePath.replace(/\\/g, '/');
+    const pathLower = normalizedPath.toLowerCase();
     const prefixes = [
       '/uploads/alchem/',
       'uploads/alchem/',
@@ -66,50 +83,52 @@ export class DocumentsService {
     for (const prefix of prefixes) {
       const idx = pathLower.indexOf(prefix);
       if (idx !== -1) {
-        afterBase = filePath
+        afterBase = normalizedPath
           .slice(idx + prefix.length)
-          .replace(/\\/g, '/')
           .replace(/^\/+/, '');
         break;
       }
     }
 
-    let relPath: string;
+    let rawRelPath: string;
 
-    if (afterBase) {
-      afterBase = afterBase
+    if (afterBase !== null) {
+      const cleanedBase = afterBase
         .split('/')
         .filter((p) => p.length > 0)
         .join('/');
 
-      const lastSegment = afterBase.split('/').pop() || '';
+      const lastSegment = cleanedBase.split('/').pop() || '';
       const hasExtension = lastSegment.includes('.');
 
-      relPath = hasExtension
-        ? afterBase
-        : afterBase
-          ? `${afterBase.replace(/\/+$/, '')}/${filename}`
+      rawRelPath = hasExtension
+        ? cleanedBase
+        : cleanedBase
+          ? `${cleanedBase}/${filename}`
           : filename;
     } else {
-      let cleaned = filePath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-
-      if (cleaned.startsWith('uploads/alchem/')) {
-        cleaned = cleaned.slice('uploads/alchem/'.length);
-      } else if (cleaned.startsWith('/uploads/alchem/')) {
-        cleaned = cleaned.slice('/uploads/alchem/'.length);
-      }
+      const cleaned = normalizedPath
+        .split('/')
+        .filter((p) => p.length > 0)
+        .join('/');
 
       const lastSegment = cleaned.split('/').pop() || '';
       const hasExtension = lastSegment.includes('.');
 
-      relPath = hasExtension
+      rawRelPath = hasExtension
         ? cleaned
         : cleaned
-          ? `${cleaned.replace(/\/+$/, '')}/${filename}`
+          ? `${cleaned}/${filename}`
           : filename;
     }
 
-    const downloadUrl = `${this.tomcatBase}/${relPath}`;
+    const encodedRelPath = rawRelPath
+      .split('/')
+      .filter((segment) => segment.length > 0)
+      .map((segment) => encodeURIComponent(segment))
+      .join('/');
+
+    const downloadUrl = `${this.tomcatBase}/${encodedRelPath}`;
     this.logger.debug(`Generated download_url: ${downloadUrl}`);
 
     return downloadUrl;

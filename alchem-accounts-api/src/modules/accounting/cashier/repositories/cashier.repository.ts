@@ -1,7 +1,7 @@
 // src/modules/accounting/cashier/repositories/cashier.repository.ts
 import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { Brackets, DataSource, Repository, SelectQueryBuilder } from 'typeorm';
+import { Brackets, DataSource, EntityManager, Repository, SelectQueryBuilder } from 'typeorm';
 
 import { StiInvoice } from '../../integration/entities/sti-invoice.entity';
 import { SalesHead } from '../../integration/entities/sales-head.entity';
@@ -60,8 +60,6 @@ export class CashierRepository {
             .orWhere('sti.invoiceStatus IS NULL');
         }),
       );
-
-    this.applyFilters(baseQb, query);
 
     this.applyFilters(baseQb, query);
 
@@ -173,12 +171,14 @@ export class CashierRepository {
    * concurrent confirm on the same expense still surfaces as 409 instead
    * of a raw unique-constraint DB error.
    */
-  async createPayment(payload: CreateStiExpenseDetailsPayload): Promise<StiExpenseDetails> {
+  async createPayment(
+    payload: CreateStiExpenseDetailsPayload,
+    afterInsert?: (manager: EntityManager, saved: StiExpenseDetails) => Promise<void>,
+  ): Promise<StiExpenseDetails> {
     return this.dataSource.transaction<StiExpenseDetails>(async (manager) => {
       const repo = manager.getRepository(StiExpenseDetails);
 
-      const alreadyExists = await repo.count({ where: { expenseId: payload.expenseId } });
-      if (alreadyExists > 0) {
+      if ((await repo.count({ where: { expenseId: payload.expenseId } })) > 0) {
         throw new ConflictException('Expense already confirmed.');
       }
 
@@ -187,8 +187,9 @@ export class CashierRepository {
       // typed as `T | null` rather than `T | undefined`.
       const entity = Object.assign(new StiExpenseDetails(), payload);
 
+      let saved: StiExpenseDetails;
       try {
-        return await repo.save(entity);
+        saved = await repo.save(entity);
       } catch (error) {
         this.logger.error(
           `Failed to insert sti_expense_details for expense ${payload.expenseId}: ${(error as Error).message}`,
@@ -196,6 +197,9 @@ export class CashierRepository {
         );
         throw error;
       }
+
+      if (afterInsert) await afterInsert(manager, saved);
+      return saved;
     });
   }
 

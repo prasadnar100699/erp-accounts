@@ -39,6 +39,7 @@ import { PurchaseExpensePayment } from '../entities/purchase-expense-payment.ent
 import { ExonerationAccounting } from '../entities/exoneration-accounting.entity';
 import { ExonerationPayment } from '../entities/exoneration-payment.entity';
 import { DmcAccounting } from '../entities/dmc-accounting.entity';
+import { JwtAuthGuard } from '../../../common/guards/jwt.guard';
 
 @Module({
   imports: [
@@ -79,7 +80,8 @@ import { DmcAccounting } from '../entities/dmc-accounting.entity';
     DmcService,
     DmcRepository,   
     ExonerationPaymentService, 
-    ExonerationPaymentRepository    
+    ExonerationPaymentRepository,
+    JwtAuthGuard
   ],
 })
 export class PayablesModule {}

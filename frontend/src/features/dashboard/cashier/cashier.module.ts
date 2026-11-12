@@ -10,6 +10,7 @@ import { StiInvoice } from '../integration/entities/sti-invoice.entity';
 import { SalesHead } from '../integration/entities/sales-head.entity';
 import { ClientMaster } from '../integration/entities/client-master.entity';
 import { ClientContactDetails } from '../integration/entities/client-contact-details.entity';
+import { JwtAuthGuard } from '../../../common/guards/jwt.guard';
 
 @Module({
   imports: [

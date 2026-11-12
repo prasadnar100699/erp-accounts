@@ -2,6 +2,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -23,6 +24,9 @@ import { CashierSummaryResponseDto } from '../dto/cashier-summary-response.dto';
 import { SiExpenseDetailResponseDto, SiExpenseDetailDataDto, } from '../dto/si-expense-detail-response.dto';
 import { VoucherPrintResponseDto } from '../dto/voucher-print-response.dto';
 import { CashTransactionRepository } from '../repositories/cash-transaction.repository';
+import { DataSource } from 'typeorm';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { fetchUserNames } from '../../../../common/utils/user-key.util';
 
 export interface CurrentUser {
   id: number;
@@ -36,7 +40,41 @@ export class CashierService {
   constructor(
     private readonly cashierRepository: CashierRepository,
     private readonly cashTxRepo: CashTransactionRepository,
+    @InjectDataSource('users') private readonly usersDs: DataSource,
   ) {}
+
+  private async resolveActor(user: any): Promise<CurrentUser> {
+    const explicitKey = [user?.user_key, user?.id, user?.userId, user?.userKey, user?.sub]
+      .map(Number)
+      .find((n) => Number.isSafeInteger(n) && n > 0);
+
+    const ident = user?.username ?? user?.email;
+    const cols = `user_key, first_name, middle_name, last_name, username`;
+
+    let rows: any[] = [];
+    if (explicitKey) {
+      rows = await this.usersDs.query(
+        `SELECT ${cols} FROM users WHERE user_key = ? LIMIT 1`,
+        [explicitKey],
+      );
+    } else if (typeof ident === 'string' && ident.trim()) {
+      rows = await this.usersDs.query(
+        `SELECT ${cols} FROM users WHERE username = ? OR email_id = ? LIMIT 1`,
+        [ident.trim(), ident.trim()],
+      );
+    }
+
+    const row = rows?.[0];
+    const userKey = Number(row?.user_key ?? explicitKey);
+    if (!Number.isSafeInteger(userKey) || userKey <= 0) {
+      throw new ForbiddenException('Authenticated user required to confirm payment.');
+    }
+
+    const fullName = [row?.first_name, row?.middle_name, row?.last_name]
+      .filter(Boolean).join(' ').trim();
+
+    return { id: userKey, name: fullName || row?.username || `User #${userKey}` };
+  }
 
   async getSiExpenses(query: CashierQueryDto): Promise<SiExpenseListResponseDto> {
     try {
@@ -66,12 +104,9 @@ export class CashierService {
    * touch Journal Entries/Lines, GL Entries, payment_waiting_list, AP, AR,
    * or the Sales DB.
    */
-  async confirmPayment(
-    expenseId: number,
-    dto: ConfirmPaymentDto,
-    currentUser: CurrentUser,
-  ): Promise<ConfirmPaymentResponseDto> {
+  async confirmPayment(expenseId: number, dto: ConfirmPaymentDto, user: any) {
     try {
+      const currentUser = await this.resolveActor(user);
       const expense = await this.cashierRepository.findExpenseById(expenseId);
 
       if (!expense) {
@@ -91,7 +126,6 @@ export class CashierService {
         throw new ConflictException('Expense already confirmed.');
       }
 
-      const now = new Date();
       const payload: CreateStiExpenseDetailsPayload = {
         expenseId: expense.id,
         expenseNo: expense.expenseNo ?? '',
@@ -113,32 +147,36 @@ export class CashierService {
         paymentStatus: 'PAID',
         sourceSystem: 'SALES',
         sourceExpenseId: expense.id,
-        createdAt: now,
-        updatedAt: now,
-        r1: expense.r1 ?? null,   // ← add
+        r1: expense.r1 ?? null,
         r2: expense.r2 ?? null,
       };
 
-      const saved = await this.cashierRepository.createPayment(payload);
-      await this.cashTxRepo.insert({
-        source_type: 'SI_EXPENSE',
-        source_id: expense.id,
-        source_ref: expense.salesInvoiceNo || expense.expenseNo,
-        company_key: expense.companyKey != null ? Number(expense.companyKey) : null,
-        payment_date: dto.paymentDate,
-        amount: Number(expense.expenseAmount ?? 0),
-        currency_code: 'BIF',
-        local_currency: 'BIF',
-        exchange_rate: 1,
-        local_amount: Number(expense.expenseAmount ?? 0),
-        payee_name: expense.clientName ?? null,
-        payee_key: expense.clientId ?? null,
-        narration: dto.remarks || `Cash paid - SI ${expense.salesInvoiceNo || expense.id}`,
-        remarks: dto.remarks ?? null,
-        paid_by: currentUser.id,
-        paid_by_name: currentUser.name,
-        sti_expense_details_id: saved.id,
-      });
+      const amount = Number(expense.expenseAmount ?? 0);
+      const saved = await this.cashierRepository.createPayment(payload, (manager, row) =>
+        this.cashTxRepo
+          .insert(
+            {
+              source_type: 'SI_EXPENSE',
+              direction: 'OUT',
+              source_id: expense.id,
+              source_ref: expense.salesInvoiceNo || expense.expenseNo,
+              company_key: expense.companyKey != null ? Number(expense.companyKey) : null,
+              payment_date: dto.paymentDate,
+              amount,
+              currency_code: 'BIF',
+              local_currency: 'BIF',
+              exchange_rate: 1,
+              local_amount: amount,
+              payee_name: expense.clientName ?? null,
+              payee_key: expense.clientId ?? null,
+              narration: dto.remarks || `Cash paid - SI ${expense.salesInvoiceNo || expense.id}`,
+              paid_by: currentUser.id,
+              sti_expense_details_id: row.id,
+            },
+            manager,
+          )
+          .then(() => undefined),
+      );
 
       return new ConfirmPaymentResponseDto(
         {
@@ -343,7 +381,8 @@ export class CashierService {
     fromDate?: string;
     toDate?: string;
     sourceType?: string;
-    cashier?: string;
+    paidBy?: number;
+    direction?: 'IN' | 'OUT';
     page?: number;
     limit?: number;
   }) {
@@ -352,11 +391,13 @@ export class CashierService {
       fromDate: query.fromDate,
       toDate: query.toDate,
       sourceType: query.sourceType,
-      paidByName: query.cashier,
+      paidBy: query.paidBy,
+      direction: query.direction,
       page: query.page ?? 1,
       limit: query.limit ?? 50,
     });
 
+    const names = await fetchUserNames(this.usersDs, rows.map((row) => row.paid_by));
     const data = rows.map((r) => ({
       id: Number(r.id),
       receiptNo: r.voucher_number || `CT-${r.id}`,
@@ -367,9 +408,14 @@ export class CashierService {
       amount: Number(r.local_amount ?? r.amount ?? 0),
       expenseType: r.source_type, // PURCHASE_EXPENSE | SI_EXPENSE | PAYROLL
       paidDate: r.payment_date,
-      cashier: r.paid_by_name ?? '',
-      remarks: r.remarks ?? r.narration ?? null,
+      paidBy: r.paid_by != null ? Number(r.paid_by) : null,
+      cashier:
+        r.paid_by != null
+          ? names.get(Number(r.paid_by)) ?? `User #${r.paid_by}`
+          : '',
+      remarks: r.narration ?? null,
       sourceType: r.source_type,
+      direction: r.direction,
       sourceId: Number(r.source_id),
       currencyCode: r.currency_code,
       status: r.status,

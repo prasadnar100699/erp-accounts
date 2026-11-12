@@ -9,11 +9,14 @@ import {
   Query,
   Req,
   Header,
+  UseGuards,
 } from '@nestjs/common';
 import { DmcService } from '../services/dmc.service';
 import { BookDmcExpenseDto } from '../dto/dmc/book-dmc-expense.dto';
 import { AllocateDmcCashDto } from '../dto/dmc/allocate-dmc-cash.dto';
 import { CreateDmcCashPaymentDto } from '../dto/dmc/create-dmc-cash-payment.dto';
+import { JwtAuthGuard } from '../../../../common/guards/jwt.guard';
+import { requireUserKey } from '../../../../common/utils/user-key.util';
 
 @Controller('dmcs')
 export class DmcController {
@@ -66,8 +69,9 @@ export class DmcController {
   }
 
   @Post('cash-paid')
+  @UseGuards(JwtAuthGuard)
   async createCashPayment(@Body() dto: CreateDmcCashPaymentDto, @Req() req: any) {
-    return this.service.createCashPayment(dto, req.user?.id ?? 1);
+    return this.service.createCashPayment(dto, requireUserKey(req.user));
   }
 
   @Get(':dmcId/reimbursement-preview')

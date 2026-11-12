@@ -13,6 +13,7 @@ import { ClientContactDetails } from '../integration/entities/client-contact-det
 import { StiExpenseDetails } from '../entities/sti_expense_details.entity';
 import { CashTransactionRepository } from './repositories/cash-transaction.repository';
 import { CashTransaction } from '../entities/cash-transaction.entity';
+import { JwtAuthGuard } from '../../../common/guards/jwt.guard';
 @Module({
   imports: [
     // Sales DB (read-only from this module's perspective) -- unchanged.
@@ -25,7 +26,7 @@ import { CashTransaction } from '../entities/cash-transaction.entity';
     TypeOrmModule.forFeature([StiExpenseDetails, CashTransaction]),
   ],
   controllers: [CashierController],
-  providers: [CashierService, CashierRepository, CashTransactionRepository],
+  providers: [CashierService, CashierRepository, CashTransactionRepository, JwtAuthGuard],
   exports: [CashierService, CashTransactionRepository],
 })
 export class CashierModule {}

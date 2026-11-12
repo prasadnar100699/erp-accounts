@@ -35,6 +35,7 @@ export interface PaymentHistoryRecord {
   client: string;
   contactPerson: string;
   amount: number;
+  direction: 'IN' | 'OUT';
   expenseType: string;
   paidDate: string; // ISO date
   cashier: string;
