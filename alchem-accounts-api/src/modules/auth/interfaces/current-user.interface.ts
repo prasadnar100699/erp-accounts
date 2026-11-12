@@ -2,8 +2,10 @@
 
 /** Shape attached to `request.user` by JwtAuthGuard. */
 export interface AuthenticatedUser {
-  /** user_key. null if the token carries no numeric id claim. */
+  /** Numeric ID normalized from the token's identity claims. */
   id: number | null;
+  /** Explicit users.user_key claim; null when identity must be resolved by username/email. */
+  user_key: number | null;
   username: string | null;
   email: string | null;
   roles: string[];

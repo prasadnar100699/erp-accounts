@@ -1,5 +1,6 @@
 // src/modules/accounting/ap/services/supplier-payment.service.ts
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
 import { CompletePaymentDto } from '../dto/complete-payment.dto';
@@ -21,6 +22,8 @@ import { ApFxRateService } from './ap-fx-rate.service';
 export class SupplierPaymentService {
   constructor(
     private readonly dataSource: DataSource,
+    @InjectDataSource('users')
+    private readonly userDataSource: DataSource,
 
     private readonly fiscalPeriodService: FiscalPeriodService,
     private readonly voucherNumberService: VoucherNumberService,
@@ -58,6 +61,14 @@ export class SupplierPaymentService {
     await queryRunner.startTransaction();
 
     try {
+      // === Resolve logged-in user (user_key) — backend only, never from the DTO ===
+      const userId = await this.resolveUserId(currentUser);
+      if (userId == null) {
+        throw new BadRequestException(
+          'Authenticated user is required to create a payment voucher.',
+        );
+      }
+
       // === Duplicate Payment Checks ===
       const existsByWaiting =
         await this.apPaymentRepository.existsForWaitingInvoice(
@@ -170,6 +181,9 @@ export class SupplierPaymentService {
       const localTotal =
         Math.round(foreignTotal * paymentFxRate * 100) / 100;
 
+      const createdAtLocal = new Date();
+      const createdAtLocalStr = this.formatLocalDateTime(createdAtLocal);
+
       // === Create Payment Record ===
       const payment = await this.apPaymentRepository.createPayment(
         {
@@ -201,7 +215,8 @@ export class SupplierPaymentService {
           bank_name: finalBankName,
           receipt_no: voucherNo!,
           fiscal_period_id: fiscalPeriodId,
-          created_by: currentUser?.id ?? null,
+          created_by: userId,
+          created_at: createdAtLocal,
           // ── FX snapshot, locked at voucher creation ──
           currency: paymentCurrency,
           payment_fx_rate: paymentFxRate,
@@ -286,13 +301,23 @@ export class SupplierPaymentService {
       }
 
       // === Audit Log ===
-      await this.apAuditRepository.logAction(
-        payment.id,
-        'PAYMENT_CREATED',
-        currentUser?.id ?? 0,
-        'READY_FOR_PAYMENT',
-        'PAYMENT_CREATED',
+      const voucherCategory = dto.isInternational ? 'INTERNATIONAL' : 'DOMESTIC';
+      await this.apAuditRepository.createAudit(
         {
+          payment_id: payment.id,
+          source_waiting_id: invoice.payment_waiting_id,
+          action: 'PAYMENT_CREATED',
+          old_status: 'READY_FOR_PAYMENT',
+          new_status: 'PAYMENT_CREATED',
+          new_value: JSON.stringify({
+            voucherNumber: voucherNo,
+            category: voucherCategory,
+            createdBy: userId,
+            createdAtLocal: createdAtLocalStr,
+          }),
+          remarks: `Voucher ${voucherNo} (${voucherCategory}) created by user #${userId} at ${createdAtLocalStr}`,
+          performed_by: userId,
+          performed_at: createdAtLocal,
           invoice_currency: paymentCurrency,
           foreign_amount: foreignAmount,
           fx_rate: paymentFxRate,
@@ -309,6 +334,8 @@ export class SupplierPaymentService {
         paymentId: payment.id,
         voucherNumber: voucherNo,
         paymentStatus: payment.payment_status,
+        created_by: userId,
+        created_at: createdAtLocalStr,
         bankId: payment.bank_id,
         bankName: payment.bank_name,
         currency: paymentCurrency,
@@ -358,6 +385,13 @@ export class SupplierPaymentService {
     await queryRunner.startTransaction();
 
     try {
+
+      const actorUserId = await this.resolveUserId(currentUser);
+      if (actorUserId == null) {
+        throw new BadRequestException(
+          'Authenticated user is required to complete a payment.',
+        );
+      }
       const payment = await this.apPaymentRepository.findById(
         paymentId,
         queryRunner.manager,
@@ -490,7 +524,7 @@ export class SupplierPaymentService {
           payment_status: 'PAID',
           bank_reference: referenceNo,
           remark: dto.remarks ?? payment.remark,
-          confirmed_by: currentUser?.id ?? null,
+          confirmed_by: actorUserId,
           confirmed_at: completedAt,
           slip_path: proofFilePath ?? payment.slip_path ?? null,
           payment_fx_rate: rateForPosting,
@@ -523,7 +557,7 @@ export class SupplierPaymentService {
       await this.apAuditRepository.logAction(
         paymentId,
         'PAYMENT_COMPLETED',
-        currentUser?.id ?? 0,
+        actorUserId,
         oldStatus,
         'PAID',
         {
@@ -623,5 +657,36 @@ export class SupplierPaymentService {
     if (fromInvoice) return String(fromInvoice).trim().toUpperCase();
 
     return localCurrency.toUpperCase();
+  }
+
+  private formatLocalDateTime(d: Date): string {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return (
+      `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
+      `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+    );
+  }
+
+  /** Resolves the logged-in user's user_key from the JWT user, with a DB fallback. */
+  async resolveUserId(currentUser: any): Promise<number | null> {
+    const rawId = [
+      currentUser?.id,
+      currentUser?.userId,
+      currentUser?.user_id,
+      currentUser?.user_key,
+      currentUser?.userKey,
+      currentUser?.sub,
+    ].find((c) => c != null && Number.isFinite(Number(c)) && Number(c) > 0);
+    if (rawId != null) return Number(rawId);
+
+    // Token has no numeric id -> look the user up by username/email
+    const ident = currentUser?.username ?? currentUser?.email ?? currentUser?.sub;
+    if (!ident) return null;
+
+    const rows = await this.userDataSource.query(
+      `SELECT user_key FROM users WHERE username = ? OR email_id = ? LIMIT 1`,
+      [String(ident), String(ident)],
+    );
+    return rows?.length ? Number(rows[0].user_key) : null;
   }
 }

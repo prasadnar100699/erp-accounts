@@ -12,6 +12,7 @@ import { BankConfigurationService } from '../../bank/services/bank-configuration
 import { PostingService } from '../../voucher/services/posting.service';
 import { SupplierPaymentService } from './supplier-payment.service';
 import { ApPaymentRepository } from '../repositories/ap-payment.repository';
+import { ApPaymentWorkflowRepository } from '../repositories/ap-payment-workflow.repository';
 import { ApAuditRepository } from '../repositories/ap-audit.repository';
 import { CoaRepository } from '../../coa/repositories/coa.repository';
 import { BankSlipGeneratorService } from '../../bank-slip/services/bank-slip-generator.service';
@@ -61,9 +62,24 @@ export interface SupplierPaymentResponse {
   status: string;
   payment_status: string | null;
   created_at: string | null;
+  created_by: number | null;
+  created_by_name: string | null;
+  slip_generated_by: number | null;
+  slip_generated_by_name: string | null;
+  slip_generated_at: string | null;
+  rejection_type: string | null;
+  rejection_reason: string | null;
+  rejected_by: number | null;
+  rejected_by_name: string | null;
+  rejected_at: string | null;
   slip_path: boolean;
   supplier_category: string;
   ledger_account_id: number | null;
+  // ── Bank / OVP workflow state ──
+  bank_status: string;
+  ovp_sent: boolean;
+  ovp_sent_date: string | null;
+  ovp_reference_no: string | null;
 }
 
 export interface SupplierAgingResponse {
@@ -156,6 +172,7 @@ export class ApService {
     private readonly supplierPaymentService: SupplierPaymentService,
 
     private readonly apPaymentRepository: ApPaymentRepository,
+    private readonly apPaymentWorkflowRepository: ApPaymentWorkflowRepository,
     private readonly coaRepository: CoaRepository,
     private readonly apAuditRepository: ApAuditRepository,
     private readonly bankSlipGeneratorService: BankSlipGeneratorService,
@@ -208,6 +225,18 @@ export class ApService {
 
       this.logger.log('Payments loaded');
 
+      const paymentIds = payments.map((payment) => payment.id);
+
+      // Resolve both voucher creators and slip generators by user_key.
+      const creatorIds = Array.from(
+        new Set(
+          payments
+            .flatMap((payment) => [payment.created_by, payment.slip_generated_by])
+            .filter((value): value is number => value != null)
+            .map(Number),
+        ),
+      );
+
       const supplierKeys = Array.from(
         new Set(
           payments
@@ -241,6 +270,15 @@ export class ApService {
             .filter((waitingId): waitingId is number => waitingId != null),
         ),
       );
+
+      const creatorPromise = creatorIds.length
+        ? this.userDataSource.manager.query(
+            `SELECT user_key, first_name, middle_name, last_name, username
+             FROM users
+             WHERE user_key IN (${creatorIds.map(() => '?').join(',')})`,
+            creatorIds,
+          )
+        : Promise.resolve([] as any[]);
 
       const supplierPromise = supplierKeys.length
         ? this.purchaseDataSource
@@ -276,18 +314,66 @@ export class ApService {
           })
         : Promise.resolve([] as ApInvoiceState[]);
 
-      const [suppliers, ledgers, banks, invoiceStates, localCurrency] = await Promise.all([
+      const workflowPromise = this.apPaymentWorkflowRepository.findByPaymentIds(paymentIds);
+
+      const [
+        creatorRows,
+        suppliers,
+        ledgers,
+        banks,
+        invoiceStates,
+        workflowMap,
+        localCurrency,
+      ] = await Promise.all([
+        creatorPromise,
         supplierPromise,
         ledgerPromise,
         bankPromise,
         invoiceStatePromise,
+        workflowPromise,
         this.resolveLocalCurrency(),
       ]);
 
-      this.logger.log('Loaded suppliers');
-      this.logger.log('Loaded ledgers');
-      this.logger.log('Loaded banks');
-      this.logger.log('Loaded invoice FX states');
+      this.logger.log('Loaded creators, suppliers, ledgers, banks, FX states, and workflows');
+
+      const creatorMap = new Map<number, string>();
+      for (const user of creatorRows) {
+        const fullName = [user.first_name, user.middle_name, user.last_name]
+          .filter(Boolean)
+          .join(' ')
+          .trim();
+        creatorMap.set(
+          Number(user.user_key),
+          fullName || user.username || `User #${user.user_key}`,
+        );
+      }
+
+      const rejectedByIds = Array.from(
+        new Set(
+          Array.from(workflowMap.values())
+            .map((workflow) => workflow.rejected_by ?? workflow.bank_rejected_by)
+            .filter((userId): userId is number => userId != null)
+            .map(Number),
+        ),
+      );
+      if (rejectedByIds.length) {
+        const rejectedByRows = await this.userDataSource.manager.query(
+          `SELECT user_key, first_name, middle_name, last_name, username
+           FROM users
+           WHERE user_key IN (${rejectedByIds.map(() => '?').join(',')})`,
+          rejectedByIds,
+        );
+        for (const user of rejectedByRows) {
+          const fullName = [user.first_name, user.middle_name, user.last_name]
+            .filter(Boolean)
+            .join(' ')
+            .trim();
+          creatorMap.set(
+            Number(user.user_key),
+            fullName || user.username || `User #${user.user_key}`,
+          );
+        }
+      }
 
       const supplierMap = new Map<number, { name: string; category: string }>();
       for (const supplier of suppliers) {
@@ -343,6 +429,8 @@ export class ApService {
           payment.source_payment_waiting_id != null
             ? invoiceStateMap.get(payment.source_payment_waiting_id)
             : undefined;
+
+        const wf = workflowMap.get(payment.id);
 
         const foreignAmount = Number(
           payment.amount_need_to_pay ?? payment.total_amount ?? 0,
@@ -410,6 +498,12 @@ export class ApService {
           payment.invoice_date ??
           null;
 
+        // Resolved from users DB by user_key (nothing stored on ap_payments)
+        const createdByName =
+          payment.created_by != null
+            ? creatorMap.get(Number(payment.created_by)) ?? null
+            : null;
+
         return {
           id: payment.id,
           ref: invoiceNumber,
@@ -431,11 +525,38 @@ export class ApService {
             : 'unknown',
           payment_status: payment.payment_status,
           created_at: dateValue ? new Date(dateValue).toISOString() : null,
+          created_by: payment.created_by ?? null,
+          created_by_name: createdByName,
+          slip_generated_by: payment.slip_generated_by ?? null,
+          slip_generated_by_name:
+            payment.slip_generated_by != null
+              ? creatorMap.get(Number(payment.slip_generated_by)) ?? null
+              : null,
+          slip_generated_at: payment.slip_generated_at
+            ? new Date(payment.slip_generated_at).toISOString()
+            : null,
+          rejection_type: wf?.rejection_type ?? null,
+          rejection_reason:
+            wf?.rejection_reason ?? wf?.bank_rejection_reason ?? null,
+          rejected_by: wf?.rejected_by ?? wf?.bank_rejected_by ?? null,
+          rejected_by_name:
+            wf?.rejected_by != null || wf?.bank_rejected_by != null
+              ? creatorMap.get(Number(wf.rejected_by ?? wf.bank_rejected_by)) ?? null
+              : null,
+          rejected_at: wf?.rejected_at
+            ? new Date(wf.rejected_at).toISOString()
+            : wf?.bank_rejected_at
+              ? new Date(wf.bank_rejected_at).toISOString()
+              : null,
           hasSlip: true,
           slipUrl: `/api/v1/ap/payments/${payment.id}/slip`,
           slip_path: Boolean(payment.slip_path),
           supplier_category: supplierCategory,
           ledger_account_id: payment.ledger_account_id ?? null,
+          bank_status: wf?.bank_status ?? 'PENDING',
+          ovp_sent: Boolean(wf?.ovp_sent),
+          ovp_sent_date: wf?.ovp_sent_date ?? null,
+          ovp_reference_no: wf?.ovp_reference_no ?? null,
         };
       });
 
@@ -901,6 +1022,11 @@ export class ApService {
       throw new NotFoundException('Supplier payment not found');
     }
 
+    const [workflow, auditHistory] = await Promise.all([
+      this.apPaymentWorkflowRepository.findByPaymentId(paymentId),
+      this.apAuditRepository.getAuditHistory(paymentId),
+    ]);
+
     const waitingRows = await this.purchaseDataSource.manager.query(
       `
       SELECT
@@ -980,6 +1106,45 @@ export class ApService {
     const dateValue =
       payment.created_at ?? paymentAny.updated_at ?? payment.invoice_date ?? null;
 
+    const userIds = Array.from(
+      new Set(
+        [
+          payment.created_by,
+          payment.slip_generated_by,
+          workflow?.rejected_by,
+          workflow?.bank_rejected_by,
+          ...auditHistory.map((event) => event.performed_by),
+        ]
+          .filter((value): value is number => value != null)
+          .map(Number),
+      ),
+    );
+
+    const nameMap = new Map<number, string>();
+    if (userIds.length) {
+      const rows = await this.userDataSource.manager.query(
+        `SELECT user_key, first_name, middle_name, last_name, username
+         FROM users WHERE user_key IN (${userIds.map(() => '?').join(',')})`,
+        userIds,
+      );
+      for (const row of rows) {
+        nameMap.set(
+          Number(row.user_key),
+          [row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ').trim() ||
+            row.username ||
+            `User #${row.user_key}`,
+        );
+      }
+    }
+    const createdByName =
+      payment.created_by != null
+        ? nameMap.get(Number(payment.created_by)) ?? null
+        : null;
+    const slipGeneratedByName =
+      payment.slip_generated_by != null
+        ? nameMap.get(Number(payment.slip_generated_by)) ?? null
+        : null;
+
     return {
       paymentId: payment.id,
       voucherNumber: payment.receipt_no,
@@ -1039,20 +1204,95 @@ export class ApService {
         slipUrl: `/api/v1/ap/payments/${payment.id}/slip`,
       },
 
+      createdBy: payment.created_by ?? null,
+      createdByName,
       createdAt: dateValue,
       confirmedAt: payment.confirmed_at,
       remark: payment.remark ?? waiting?.remark ?? null,
+      slipGeneratedBy: payment.slip_generated_by ?? null,
+      slipGeneratedByName,
+      slipGeneratedAt: payment.slip_generated_at ?? null,
+      rejectionType: workflow?.rejection_type ?? null,
+      rejectionReason:
+        workflow?.rejection_reason ?? workflow?.bank_rejection_reason ?? null,
+      rejectedBy: workflow?.rejected_by ?? workflow?.bank_rejected_by ?? null,
+      rejectedByName:
+        workflow?.rejected_by != null || workflow?.bank_rejected_by != null
+          ? nameMap.get(Number(workflow.rejected_by ?? workflow.bank_rejected_by)) ?? null
+          : null,
+      rejectedAt: workflow?.rejected_at ?? workflow?.bank_rejected_at ?? null,
+      bankStatus: workflow?.bank_status ?? 'PENDING',
+      ovpSent: Boolean(workflow?.ovp_sent),
+      ovpSentDate: workflow?.ovp_sent_date ?? null,
+      ovpReferenceNo: workflow?.ovp_reference_no ?? null,
+      auditHistory: auditHistory.map((event) => ({
+        action: event.action,
+        oldStatus: event.old_status ?? null,
+        newStatus: event.new_status ?? null,
+        oldValue: event.old_value ?? null,
+        newValue: event.new_value ?? null,
+        reason: event.reason ?? null,
+        remarks: event.remarks ?? null,
+        performedBy: event.performed_by,
+        performedByName: nameMap.get(Number(event.performed_by)) ?? null,
+        performedAt: event.performed_at?.toISOString() ?? null,
+      })),
     };
   }
 
   async generateBankSlip(paymentId: number, currentUser: any) {
-    const result = await this.bankSlipService.generateSlip(paymentId, currentUser);
-    await this.syncDownstreamTablesAfterSlip(paymentId);
-    return result;
+    return this.runSlipAction(paymentId, currentUser, 'BANK_SLIP_GENERATED', () =>
+      this.bankSlipService.generateSlip(paymentId, currentUser),
+    );
   }
 
   async regenerateBankSlip(paymentId: number, currentUser: any) {
-    const result = await this.bankSlipService.regenerateSlip(paymentId, currentUser);
+    return this.runSlipAction(paymentId, currentUser, 'BANK_SLIP_REGENERATED', () =>
+      this.bankSlipService.regenerateSlip(paymentId, currentUser),
+    );
+  }
+
+  private async runSlipAction(
+    paymentId: number,
+    currentUser: any,
+    action: 'BANK_SLIP_GENERATED' | 'BANK_SLIP_REGENERATED',
+    generate: () => Promise<any>,
+  ) {
+    const userId = await this.supplierPaymentService.resolveUserId(currentUser);
+    if (userId == null) {
+      throw new BadRequestException('Authenticated user is required to generate a bank slip.');
+    }
+
+    const before = await this.apPaymentRepository.findById(paymentId);
+    if (!before) throw new NotFoundException('Supplier payment not found');
+
+    const result = await generate();
+
+    const now = new Date();
+    await this.defaultDataSource.transaction(async (m) => {
+      // latest generator on the payment row
+      await this.apPaymentRepository.updatePayment(
+        paymentId,
+        { slip_generated_by: userId, slip_generated_at: now },
+        m,
+      );
+      // The generator records the initial status transition; record regenerations here.
+      if (before.payment_status !== 'PAYMENT_CREATED') {
+        await this.apAuditRepository.logEvent(
+          {
+            paymentId,
+            sourceWaitingId: before.source_payment_waiting_id,
+            action,
+            oldStatus: before.payment_status,
+            newStatus: 'BANK_SLIP_CREATED',
+            newValue: JSON.stringify({ slipGeneratedBy: userId, at: now.toISOString() }),
+            performedBy: userId,
+          },
+          m,
+        );
+      }
+    });
+
     await this.syncDownstreamTablesAfterSlip(paymentId);
     return result;
   }

@@ -133,8 +133,22 @@ export class JwtAuthGuard implements CanActivate, OnModuleInit {
    * Adjust the claim names here if your user-service uses different ones.
    */
   private toUser(p: jwt.JwtPayload): AuthenticatedUser {
-    const rawId = p['id'] ?? p['userId'] ?? p['user_id'] ?? p['user_key'] ?? p.sub;
-    const numericId = Number(rawId);
+    const isPositiveNumericId = (candidate: unknown) => {
+      if (candidate == null) return false;
+      const numericCandidate = Number(candidate);
+      return Number.isFinite(numericCandidate) && numericCandidate > 0;
+    };
+    const explicitUserKey = [
+      p['user_key'],
+      p['userKey'],
+    ].find(isPositiveNumericId);
+    const rawId = [
+      p['id'],
+      p['userId'],
+      p['user_id'],
+      p.sub,
+    ].find(isPositiveNumericId);
+    const normalizedId = explicitUserKey ?? rawId;
 
     const rawRoles = p['roles'] ?? p['authorities'] ?? [];
     const roles = (Array.isArray(rawRoles) ? rawRoles : [rawRoles])
@@ -142,7 +156,8 @@ export class JwtAuthGuard implements CanActivate, OnModuleInit {
       .filter((r: unknown): r is string => typeof r === 'string' && r.length > 0);
 
     return {
-      id: Number.isFinite(numericId) ? numericId : null,
+      id: normalizedId == null ? null : Number(normalizedId),
+      user_key: explicitUserKey == null ? null : Number(explicitUserKey),
       username: (p['username'] as string) ?? (typeof p.sub === 'string' ? p.sub : null),
       email: (p['email'] as string) ?? null,
       roles,

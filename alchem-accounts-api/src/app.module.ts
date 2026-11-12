@@ -10,6 +10,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/system/health.module';
 import { DatabaseBootstrapModule } from './database/database-bootstrap.module';
 import { HttpModule } from './infrastructure/http/http.module';
+import { AddApPaymentRejectionDetails20261112145000 } from './database/migrations/20261112145000-AddApPaymentRejectionDetails';
 
 @Module({
   imports: [
@@ -121,6 +122,7 @@ import { HttpModule } from './infrastructure/http/http.module';
 
         synchronize: false,
         migrationsRun: false,
+        migrations: [AddApPaymentRejectionDetails20261112145000],
         dropSchema: false,
 
         logging:

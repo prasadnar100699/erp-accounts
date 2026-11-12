@@ -59,6 +59,8 @@ export function saveSession(token: string, tokenType: string, user: unknown): vo
 
 export function clearSession(): void {
   Object.values(STORAGE_KEYS).forEach((k) => localStorage.removeItem(k));
+  localStorage.removeItem('token');
+  localStorage.removeItem('access_token');
 }
 
 export function readStoredUser<T>(): T | null {

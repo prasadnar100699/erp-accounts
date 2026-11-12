@@ -21,6 +21,7 @@ import { SalesCreditNoteModule } from './sales-credit-note/sales-credit-note.mod
 // ── NEW: Cashier ──
 import { CashierModule } from './cashier/cashier.module';
 
+import { DocumentsModule } from './documents/documents.module';
 
 // Entity Configurations for Named Connections
 import { SalesHead } from './integration/entities/sales-head.entity';
@@ -68,6 +69,7 @@ import { EmployeeExpenseModule } from './employee-expense/employee-expense.modul
     CoaImportModule,
     PayrollModule,
     EmployeeExpenseModule,
+    DocumentsModule,
 
     // Multi-database feature modules
     TypeOrmModule.forFeature([SalesHead, ClientMaster], 'sales'),

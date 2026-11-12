@@ -1,7 +1,8 @@
 // frontend/src/features/ap/InvoiceDetailsPopup.tsx
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import api from '@/lib/api';
+import { formatDateTimeUtc } from '../../lib/dateFormat';
 
 interface InvoiceDetailsPopupProps {
   showPopup: boolean;
@@ -26,6 +27,15 @@ const fmtYmd = (value: string | null | undefined): string => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return '—';
   return ymd.split('-').reverse().join('/');
 };
+
+const DetailField = ({ label, value }: { label: string; value: ReactNode }) => (
+  <div className="min-w-0">
+    <div className="text-[11px] text-slate-500">{label}</div>
+    <div className="mt-0.5 break-words text-xs font-medium text-slate-800">
+      {value == null || value === '' ? '—' : value}
+    </div>
+  </div>
+);
 
 export default function InvoiceDetailsPopup({
   showPopup,
@@ -117,10 +127,12 @@ export default function InvoiceDetailsPopup({
         : null;
 
   const paymentStatus = popupData?.invoice?.payment_status || 'N/A';
-  const statusColor =
-    paymentStatus.toLowerCase().includes('paid')
+  const statusValue = paymentStatus.toLowerCase();
+  const statusColor = statusValue.includes('rejected')
+    ? 'bg-red-100 text-red-800'
+    : statusValue.includes('paid')
       ? 'bg-emerald-100 text-emerald-800'
-      : paymentStatus.toLowerCase().includes('pending')
+      : statusValue.includes('pending')
         ? 'bg-amber-100 text-amber-800'
         : 'bg-slate-100 text-slate-700';
 
@@ -130,7 +142,7 @@ export default function InvoiceDetailsPopup({
       onClick={() => setShowPopup(false)}
     >
       <div
-        className="bg-white rounded-xl shadow-2xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden"
+        className="bg-white rounded-xl shadow-2xl w-full max-w-5xl max-h-[88vh] flex flex-col overflow-hidden"
         role="dialog"
         aria-modal="true"
         aria-label="Invoice details"
@@ -170,6 +182,22 @@ export default function InvoiceDetailsPopup({
                         </span>
                       </span>
                     )}
+                    {popupData.payment?.created_by_name && (
+                      <span>
+                        Created by:{' '}
+                        <span className="font-medium text-slate-700">
+                          {popupData.payment.created_by_name}
+                        </span>
+                      </span>
+                    )}
+                    {popupData.payment?.created_at && (
+                      <span>
+                        Created at:{' '}
+                        <span className="font-mono text-slate-700">
+                          {new Date(popupData.payment.created_at).toLocaleString('en-GB')}
+                        </span>
+                      </span>
+                    )}
                     {slipDownloadDateTime && (
                       <span className="text-emerald-600">
                         Slip: {new Date(slipDownloadDateTime).toLocaleString('en-GB')}
@@ -186,7 +214,6 @@ export default function InvoiceDetailsPopup({
                   ['Order For', popupData.invoice?.order_for],
                   ['License', popupData.invoice?.license_number],
                   ['Terms', popupData.invoice?.payment_terms],
-                  ['Remark', popupData.invoice?.remark],
                 ].map(([label, val]) => (
                   <div key={label as string} className="flex items-baseline gap-1">
                     <span className="text-slate-400">{label}:</span>
@@ -210,6 +237,28 @@ export default function InvoiceDetailsPopup({
             </div>
           ) : popupData ? (
             <div className="divide-y divide-slate-100">
+              <section className="px-5 py-3">
+                <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                  Invoice Details
+                </h3>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-x-5 gap-y-3">
+                  <DetailField label="Invoice Date" value={fmtYmd(popupData.invoice?.invoice_date)} />
+                  <DetailField label="Against" value={popupData.invoice?.against_type} />
+                  <DetailField label="Order For" value={popupData.invoice?.order_for} />
+                  <DetailField label="License Number" value={popupData.invoice?.license_number} />
+                  <DetailField label="Payment Terms" value={popupData.invoice?.payment_terms} />
+                  <DetailField label="Currency" value={currency} />
+                  <DetailField label="Currency Key" value={popupData.invoice?.currency_key} />
+                  <DetailField
+                    label="Tax Amount"
+                    value={`${currency} ${fmt(popupData.invoice?.tax_amount)}`}
+                  />
+                  <div className="col-span-2 md:col-span-4">
+                    <DetailField label="Remark" value={popupData.invoice?.remark} />
+                  </div>
+                </div>
+              </section>
+
               {/* Documents – compact list */}
               <section className="px-5 py-3">
                 <div className="flex items-center justify-between mb-1.5">
@@ -258,8 +307,87 @@ export default function InvoiceDetailsPopup({
                 )}
               </section>
 
+              {popupData.rejection?.type && (
+                <section className="px-5 py-3 bg-red-50/60">
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-red-700 mb-2">
+                    Rejection
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <span className="text-slate-500">Type</span>
+                      <div className="font-semibold text-red-800">
+                        {popupData.rejection.type === 'REJECTED_FROM_BANK'
+                          ? 'Rejected from Bank'
+                          : popupData.rejection.type}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Rejected By</span>
+                      <div className="font-medium text-slate-800">
+                        {popupData.rejection.rejected_by_name ||
+                          (popupData.rejection.rejected_by != null
+                            ? `User #${popupData.rejection.rejected_by}`
+                            : '—')}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Rejected At</span>
+                      <div className="font-mono text-slate-700">
+                        {formatDateTimeUtc(popupData.rejection.rejected_at)}
+                      </div>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <span className="text-slate-500">Reason</span>
+                      <div className="mt-0.5 whitespace-pre-wrap break-words text-slate-800">
+                        {popupData.rejection.reason}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {Array.isArray(popupData.auditHistory) && (
+                <section className="px-5 py-3">
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                    Audit History
+                  </h3>
+                  {popupData.auditHistory.length === 0 ? (
+                    <p className="text-xs text-slate-400 italic">No audit events</p>
+                  ) : (
+                    <ol className="space-y-2">
+                      {popupData.auditHistory.map((event: any, index: number) => (
+                        <li
+                          key={`${event.action}-${event.performedAt}-${index}`}
+                          className="border-l-2 border-slate-200 pl-3 text-xs"
+                        >
+                          <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
+                            <span className="font-semibold text-slate-800">{event.action}</span>
+                            <span className="font-mono text-slate-500">
+                              {formatDateTimeUtc(event.performedAt)}
+                            </span>
+                          </div>
+                          {(event.oldStatus || event.newStatus) && (
+                            <div className="mt-0.5 text-slate-600">
+                              {event.oldStatus || '—'} → {event.newStatus || '—'}
+                            </div>
+                          )}
+                          {event.reason && (
+                            <div className="mt-0.5 whitespace-pre-wrap break-words text-slate-700">
+                              {event.reason}
+                            </div>
+                          )}
+                          <div className="mt-0.5 text-slate-500">
+                            By {event.performedByName || `User #${event.performedBy}`}
+                          </div>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </section>
+              )}
+
               {/* 3-column summary */}
-              <section className="px-5 py-3.5 grid grid-cols-3 gap-3">
+              <section className="px-5 py-3.5 grid grid-cols-1 md:grid-cols-3 gap-3">
                 {/* Supplier */}
                 {popupData.supplier && (
                   <div className="rounded-lg border border-slate-200 bg-white p-3">
@@ -327,6 +455,16 @@ export default function InvoiceDetailsPopup({
                     <div className="flex justify-between">
                       <span className="text-slate-500">Tax</span>
                       <span className="font-medium">{fmt(popupData.amounts?.tax_amount)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Partial Paid</span>
+                      <span className="font-medium">
+                        {fmt(popupData.amounts?.partial_paid_amount)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Credit</span>
+                      <span className="font-medium">{fmt(popupData.amounts?.credit_amount)}</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500">Other</span>
@@ -403,6 +541,93 @@ export default function InvoiceDetailsPopup({
                       )}
                     </div>
                   )}
+                </div>
+              </section>
+
+              <section className="px-5 py-3">
+                <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                  Payment Details
+                </h3>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-x-5 gap-y-3">
+                  <DetailField label="Payment ID" value={popupData.payment?.payment_id} />
+                  <DetailField label="Voucher Number" value={popupData.payment?.voucher_number} />
+                  <DetailField label="Bank ID" value={popupData.payment?.bank_id} />
+                  <DetailField
+                    label="Ledger Account ID"
+                    value={popupData.payment?.ledger_account_id}
+                  />
+                  <DetailField
+                    label="Payment Date"
+                    value={formatDateTimeUtc(popupData.payment?.payment_date)}
+                  />
+                  <DetailField label="Payment Mode" value={popupData.payment?.payment_mode} />
+                  <DetailField
+                    label="Cheque Number"
+                    value={popupData.payment?.payment_details?.chequeNumber}
+                  />
+                  <DetailField
+                    label="Cheque Date"
+                    value={fmtYmd(popupData.payment?.payment_details?.chequeDate)}
+                  />
+                  <DetailField
+                    label="DD Number"
+                    value={popupData.payment?.payment_details?.ddNumber}
+                  />
+                  <DetailField
+                    label="DD Issue Date"
+                    value={fmtYmd(popupData.payment?.payment_details?.ddIssueDate)}
+                  />
+                  <DetailField label="UPI ID" value={popupData.payment?.payment_details?.upiId} />
+                  <DetailField
+                    label="UPI Transaction ID"
+                    value={popupData.payment?.payment_details?.upiTransactionId}
+                  />
+                  <DetailField
+                    label="Bank Reference"
+                    value={popupData.payment?.payment_details?.bankReference}
+                  />
+                  <DetailField label="Bank Status" value={popupData.payment?.bank_status} />
+                  <DetailField
+                    label="OVP Sent"
+                    value={
+                      popupData.payment?.ovp_sent == null
+                        ? null
+                        : popupData.payment.ovp_sent
+                          ? 'Yes'
+                          : 'No'
+                    }
+                  />
+                  <DetailField
+                    label="OVP Sent Date"
+                    value={fmtYmd(popupData.payment?.ovp_sent_date)}
+                  />
+                  <DetailField
+                    label="OVP Reference"
+                    value={popupData.payment?.ovp_reference_no}
+                  />
+                  <DetailField
+                    label="Bank Slip"
+                    value={popupData.payment?.documents?.hasSlip ? 'Available' : 'Not available'}
+                  />
+                  <DetailField
+                    label="Slip Generated By"
+                    value={
+                      popupData.payment?.slip_generated_by_name ||
+                      (popupData.payment?.slip_generated_by != null
+                        ? `User #${popupData.payment.slip_generated_by}`
+                        : null)
+                    }
+                  />
+                  <DetailField
+                    label="Slip Generated At"
+                    value={formatDateTimeUtc(popupData.payment?.slip_generated_at)}
+                  />
+                  <DetailField label="Created By" value={popupData.payment?.created_by_name} />
+                  <DetailField label="Created By ID" value={popupData.payment?.created_by} />
+                  <DetailField
+                    label="Created At"
+                    value={formatDateTimeUtc(popupData.payment?.created_at)}
+                  />
                 </div>
               </section>
             </div>

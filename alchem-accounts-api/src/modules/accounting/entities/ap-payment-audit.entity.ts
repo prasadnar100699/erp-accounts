@@ -34,6 +34,21 @@ export class ApPaymentAudit {
   @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
   local_amount?: number | null;
 
+    @Column({ type: 'int', nullable: true })
+  source_waiting_id?: number | null;
+
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  old_value?: string | null;
+
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  new_value?: string | null;
+
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  reason?: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  remarks?: string | null;
+
   @Column()
   performed_by!: number;
 

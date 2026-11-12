@@ -1,6 +1,5 @@
 // frontend/src/features/ap/SupplierPayments.tsx
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   Button,
   Input,
@@ -11,7 +10,14 @@ import {
   Tooltip,
   Empty,
   Skeleton,
+  Modal,
+  Form,
+  DatePicker,
+  Upload,
+  message,
+  Divider,
 } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import {
   DownloadOutlined,
   ReloadOutlined,
@@ -21,12 +27,19 @@ import {
   InboxOutlined,
   LoadingOutlined,
   FilePdfOutlined,
+  SendOutlined,
+  UploadOutlined,
+  CloseCircleOutlined,
 } from '@ant-design/icons';
+import dayjs from 'dayjs';
 import api from '../../lib/api';
 import { openPdfPrintPreview } from '../../lib/pdfPrintPreview';
 import { CompletePaymentModal } from '../../components/ap/CompletePaymentModal';
+import { PaymentProgressBadge } from '../../components/ap/PaymentStatusBadges';
 import InvoiceDetailsPopup from './InvoiceDetailsPopup';
 import { useFiscalPeriod } from '../../context/FiscalPeriodContext';
+import { useAuth } from '../../context/AuthContext';
+import { formatDateTimeUtc } from '../../lib/dateFormat';
 
 const { Text } = Typography;
 
@@ -51,16 +64,35 @@ interface PaymentRecord {
     allocated_amount: number;
   }>;
   supplier_category?: 'INTERNATIONAL' | 'DOMESTIC' | string;
-  // FX (from /ap/supplier-payments)
   foreign_amount: number;
   exchange_rate: number | null;
   payment_fx_rate: number | null;
   invoice_fx_rate: number | null;
   local_currency: string;
   local_amount: number | null;
+  bank_status?:
+    | 'PENDING'
+    | 'OVP_SENT'
+    | 'BANK_PROCESSING'
+    | 'ACCEPTED'
+    | 'REJECTED_FROM_BANK'
+    | string;
+  ovp_sent?: boolean;
+  ovp_sent_date?: string | null;
+  ovp_reference_no?: string | null;
+  rejection_type?: string | null;
+  rejection_reason?: string | null;
+  rejected_by?: number | null;
+  rejected_by_name?: string | null;
+  rejected_at?: string | null;
 }
 
-type StatusFilter = 'All' | 'payment_created' | 'bank_slip_created' | 'paid';
+type StatusFilter =
+  | 'All'
+  | 'payment_created'
+  | 'bank_slip_created'
+  | 'paid'
+  | 'rejected';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -73,7 +105,6 @@ const fmtDate = (iso: string): string =>
       })
     : '—';
 
-// Standard grouping (1,234,567.89)
 const fmtNum = (n: number | null | undefined, decimals = 2): string =>
   (n ?? 0).toLocaleString('en-US', {
     minimumFractionDigits: decimals,
@@ -96,17 +127,15 @@ const normalizeStatus = (status?: string): string => {
 
 const getStatusTag = (status: string) => {
   const s = (status || '').toUpperCase();
-  if (s === 'PAID') return <Tag color="success">Paid</Tag>;
-  if (s === 'BANK_SLIP_CREATED') return <Tag color="geekblue">Slip Ready</Tag>;
-  if (s === 'PAYMENT_CREATED') return <Tag color="blue">Created</Tag>;
-  return <Tag color="warning">Pending</Tag>;
+  const value = s === 'PENDING' ? 'READY_FOR_PAYMENT' : s || 'READY_FOR_PAYMENT';
+  return <PaymentProgressBadge value={value} />;
 };
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export const SupplierPayments: React.FC = () => {
-  const navigate = useNavigate();
   const { currentFiscalPeriod } = useFiscalPeriod();
+  const { user } = useAuth();
 
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -129,6 +158,16 @@ export const SupplierPayments: React.FC = () => {
 
   const [showCompleteModal, setShowCompleteModal] = useState(false);
   const [selectedForCompletion, setSelectedForCompletion] = useState<PaymentRecord | null>(null);
+
+  // Send to Bank (OVP) modal state
+  const [sendToBankPayment, setSendToBankPayment] = useState<PaymentRecord | null>(null);
+  const [sendingToBank, setSendingToBank] = useState(false);
+  const [ovpForm] = Form.useForm();
+  const [ovpFile, setOvpFile] = useState<File | null>(null);
+
+  const [rejectPayment, setRejectPayment] = useState<PaymentRecord | null>(null);
+  const [rejecting, setRejecting] = useState(false);
+  const [rejectionForm] = Form.useForm();
 
   // ─── Fetch ───────────────────────────────────────────────────────────────
 
@@ -187,6 +226,15 @@ export const SupplierPayments: React.FC = () => {
             p.invoice_fx_rate != null ? Number(p.invoice_fx_rate) : null,
           local_currency: p.local_currency || 'BIF',
           local_amount: localAmount,
+          bank_status: p.bank_status || 'PENDING',
+          ovp_sent: Boolean(p.ovp_sent),
+          ovp_sent_date: p.ovp_sent_date ?? null,
+          ovp_reference_no: p.ovp_reference_no ?? null,
+          rejection_type: p.rejection_type ?? null,
+          rejection_reason: p.rejection_reason ?? null,
+          rejected_by: p.rejected_by != null ? Number(p.rejected_by) : null,
+          rejected_by_name: p.rejected_by_name ?? null,
+          rejected_at: p.rejected_at ?? null,
         };
       });
       setPayments(mapped);
@@ -212,6 +260,11 @@ export const SupplierPayments: React.FC = () => {
         if (statusFilter === 'payment_created' && s !== 'PAYMENT_CREATED') return false;
         if (statusFilter === 'bank_slip_created' && s !== 'BANK_SLIP_CREATED') return false;
         if (statusFilter === 'paid' && s !== 'PAID') return false;
+        if (
+          statusFilter === 'rejected' &&
+          !['REJECTED', 'REJECTED_FROM_BANK'].includes(s)
+        )
+          return false;
       }
       if (!q) return true;
       return (
@@ -226,8 +279,6 @@ export const SupplierPayments: React.FC = () => {
     setPage(1);
   }, [search, statusFilter]);
 
-  // Foreign amounts in different currencies must not be added together:
-  // the foreign total is only shown when the filtered rows share one currency.
   const foreignCurrencies = useMemo(
     () => Array.from(new Set(filteredPayments.map((p) => p.currency))),
     [filteredPayments],
@@ -245,7 +296,9 @@ export const SupplierPayments: React.FC = () => {
       'Invoice',
       'Date',
       'Supplier',
+      'Category',
       'Bank',
+      'Mode',
       'Foreign Amount',
       'CCY',
       'FX Rate',
@@ -257,7 +310,9 @@ export const SupplierPayments: React.FC = () => {
       p.ref,
       p.requested_at ? fmtDate(p.requested_at) : '—',
       p.supplier_name,
+      p.supplier_category || 'DOMESTIC',
       p.bank_name,
+      p.payment_mode,
       fmtNum(p.foreign_amount),
       p.currency,
       p.exchange_rate != null ? fmtNum(p.exchange_rate, 4) : '—',
@@ -311,6 +366,119 @@ export const SupplierPayments: React.FC = () => {
     }
   };
 
+  // ─── Send to Bank (OVP) ───────────────────────────────────────────────────
+
+  const openSendToBankModal = (record: PaymentRecord) => {
+    setSendToBankPayment(record);
+    setOvpFile(null);
+    ovpForm.setFieldsValue({
+      sent_date: record.ovp_sent_date ? dayjs(record.ovp_sent_date) : dayjs(),
+      reference_number: record.ovp_reference_no || '',
+      remarks: '',
+    });
+  };
+
+  const handleSendToBankSubmit = async () => {
+    if (!sendToBankPayment) return;
+    try {
+      const values = await ovpForm.validateFields();
+      setSendingToBank(true);
+
+      const formData = new FormData();
+      formData.append('sent_date', values.sent_date.format('YYYY-MM-DD'));
+      if (values.reference_number?.trim()) {
+        formData.append('reference_number', values.reference_number.trim());
+      }
+      if (values.remarks?.trim()) {
+        formData.append('remarks', values.remarks.trim());
+      }
+      if (ovpFile) {
+        formData.append('document', ovpFile);
+      }
+
+      await api.patch(`/ap/payments/${sendToBankPayment.id}/ovp`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+
+      message.success(`Payment ${sendToBankPayment.ref} marked as Sent to Bank`);
+      setSendToBankPayment(null);
+      setOvpFile(null);
+      ovpForm.resetFields();
+      fetchPayments();
+    } catch (err: any) {
+      if (err?.errorFields) return;
+      const msg =
+        err?.response?.data?.message ||
+        err?.response?.data?.detail ||
+        err?.message ||
+        'Failed to send payment to bank';
+      message.error(msg);
+    } finally {
+      setSendingToBank(false);
+    }
+  };
+
+  // ─── Rejection ────────────────────────────────────────────────────────────
+
+  const openRejectModal = (record: PaymentRecord) => {
+    setRejectPayment(record);
+    rejectionForm.resetFields();
+  };
+
+  const submitRejection = async (reason: string) => {
+    if (!rejectPayment) return;
+    setRejecting(true);
+    try {
+      await api.patch(`/ap/payments/${rejectPayment.id}/reject`, {
+        rejectionReason: reason,
+      });
+      message.success(`${rejectPayment.ref} rejected by the bank`);
+      const rejectedRecord = rejectPayment;
+      setRejectPayment(null);
+      rejectionForm.resetFields();
+      await fetchPayments();
+      if (detailData?.payment?.paymentId === rejectedRecord.id) {
+        await handleViewDetails(rejectedRecord);
+      }
+    } catch (err: any) {
+      const msg =
+        err?.response?.data?.message ||
+        err?.response?.data?.detail ||
+        err?.message ||
+        'Failed to reject payment';
+      message.error(Array.isArray(msg) ? msg.join(', ') : msg);
+      throw err;
+    } finally {
+      setRejecting(false);
+    }
+  };
+
+  const handleRejectionConfirm = async () => {
+    const selectedPayment = rejectPayment;
+    if (!selectedPayment) return;
+    try {
+      const values = await rejectionForm.validateFields();
+      const reason = String(values.rejectionReason ?? '').trim();
+      if (!reason) {
+        rejectionForm.setFields([
+          { name: 'rejectionReason', errors: ['Enter a rejection reason.'] },
+        ]);
+        return;
+      }
+      Modal.confirm({
+        title: 'Confirm payment rejection',
+        content: `Confirm rejection from the bank for ${selectedPayment.ref}? This action cannot be undone.`,
+        okText: 'Confirm Rejection',
+        okType: 'danger',
+        cancelText: 'Cancel',
+        onOk: () => submitRejection(reason),
+      });
+    } catch (err: any) {
+      if (err?.errorFields) return;
+      message.error(err?.message || 'Unable to confirm payment rejection');
+    }
+  };
+
   // ─── View details ─────────────────────────────────────────────────────────
 
   const handleViewDetails = async (payment: PaymentRecord) => {
@@ -331,6 +499,8 @@ export const SupplierPayments: React.FC = () => {
           license_number: data.invoiceDetails?.licenseNumber,
           order_for: data.invoiceDetails?.orderFor,
           payment_terms: data.invoiceDetails?.paymentTerms,
+          currency_key: data.invoiceDetails?.currencyKey,
+          tax_amount: data.invoiceDetails?.taxAmount,
           payment_status: data.paymentStatus,
           remark: data.remark,
         },
@@ -341,22 +511,48 @@ export const SupplierPayments: React.FC = () => {
         amounts: {
           gross_amount: data.totalAmount,
           total_amount: data.totalAmount,
-          tax_amount: 0,
+          tax_amount: data.invoiceDetails?.taxAmount ?? 0,
           other_charges: 0,
           foreign_amount: data.foreignAmount ?? data.amount,
-          exchange_rate: data.exchangeRate,
+          exchange_rate: data.paymentFxRate ?? data.exchangeRate,
           invoice_fx_rate: data.invoiceFxRate,
           local_currency: data.localCurrency,
           local_amount: data.localAmount,
           currency: data.currency,
+          partial_paid_amount: Number(data.partialPaidAmount ?? 0),
+          credit_amount: Number(data.creditAmount ?? 0),
         },
         payment: {
+          payment_id: data.paymentId,
           voucher_number: data.voucherNumber,
           payment_mode: data.paymentMode,
+          payment_date: data.paymentDate,
           bank_name: data.bank?.bankName,
+          bank_id: data.bank?.bankId,
+          ledger_account_id: data.bank?.ledgerAccountId,
           ledger_name: data.bank?.ledgerName,
           ledger_code: data.bank?.ledgerCode,
+          created_by: data.createdBy,
+          created_by_name: data.createdByName,
+          created_at: data.createdAt,
+          payment_details: data.paymentDetails,
+          documents: data.documents,
+          slip_generated_by: data.slipGeneratedBy,
+          slip_generated_by_name: data.slipGeneratedByName,
+          slip_generated_at: data.slipGeneratedAt,
+          bank_status: data.bankStatus,
+          ovp_sent: data.ovpSent,
+          ovp_sent_date: data.ovpSentDate,
+          ovp_reference_no: data.ovpReferenceNo,
         },
+        rejection: {
+          type: data.rejectionType,
+          reason: data.rejectionReason,
+          rejected_by: data.rejectedBy,
+          rejected_by_name: data.rejectedByName,
+          rejected_at: data.rejectedAt,
+        },
+        auditHistory: data.auditHistory ?? [],
         products: [],
         fallback: false,
       });
@@ -371,32 +567,44 @@ export const SupplierPayments: React.FC = () => {
     }
   };
 
-  // ─── Columns ──────────────────────────────────────────────────────────────
+  // ─── Columns (INVOICE fixed left, ACTIONS fixed right) ────────────────────
 
-  const columns = [
+  const columns: ColumnsType<PaymentRecord> = [
     {
       title: 'INVOICE',
       dataIndex: 'ref',
       key: 'ref',
-      sorter: (a: PaymentRecord, b: PaymentRecord) => a.ref.localeCompare(b.ref),
-      render: (v: string) => (
-        <span
-          style={{
-            fontFamily: 'monospace',
-            fontWeight: 600,
-            color: '#1d4ed8',
-            fontSize: 12,
-          }}
-        >
-          {v}
-        </span>
+      fixed: 'left',
+      width: 150,
+      sorter: (a, b) => a.ref.localeCompare(b.ref),
+      render: (v: string, row: PaymentRecord) => (
+        <div>
+          <div
+            onClick={() => handleViewDetails(row)}
+            style={{
+              fontFamily: 'monospace',
+              fontWeight: 600,
+              color: '#1d4ed8',
+              fontSize: 12,
+              cursor: 'pointer',
+            }}
+          >
+            {v}
+          </div>
+          {row.ovp_reference_no && (
+            <div style={{ fontSize: 11, color: '#64748b' }}>
+              OVP: {row.ovp_reference_no}
+            </div>
+          )}
+        </div>
       ),
     },
     {
       title: 'DATE',
       dataIndex: 'requested_at',
       key: 'requested_at',
-      sorter: (a: PaymentRecord, b: PaymentRecord) =>
+      width: 115,
+      sorter: (a, b) =>
         new Date(a.requested_at).getTime() - new Date(b.requested_at).getTime(),
       render: (v: string) => (
         <span style={{ color: '#475569', fontSize: 12 }}>
@@ -408,20 +616,26 @@ export const SupplierPayments: React.FC = () => {
       title: 'SUPPLIER',
       dataIndex: 'supplier_name',
       key: 'supplier_name',
+      width: 200,
       ellipsis: true,
       render: (v: string) => (
-        <span style={{ fontWeight: 500, color: '#1e293b', fontSize: 12 }}>{v}</span>
+        <Tooltip title={v}>
+          <span style={{ fontWeight: 500, color: '#1e293b', fontSize: 12 }}>
+            {v}
+          </span>
+        </Tooltip>
       ),
     },
     {
       title: 'CATEGORY',
       dataIndex: 'supplier_category',
       key: 'supplier_category',
-      align: 'center' as const,
+      width: 125,
+      align: 'center',
       render: (v: string) => (
         <Tag
           color={v === 'INTERNATIONAL' ? 'magenta' : 'blue'}
-          style={{ fontWeight: 600, fontSize: 11 }}
+          style={{ fontWeight: 600, fontSize: 11, margin: 0 }}
         >
           {v}
         </Tag>
@@ -431,6 +645,7 @@ export const SupplierPayments: React.FC = () => {
       title: 'BANK',
       dataIndex: 'bank_name',
       key: 'bank_name',
+      width: 165,
       ellipsis: true,
       render: (v: string) => (
         <span style={{ color: '#475569', fontSize: 12 }}>{v || '—'}</span>
@@ -440,9 +655,10 @@ export const SupplierPayments: React.FC = () => {
       title: 'MODE',
       dataIndex: 'payment_mode',
       key: 'payment_mode',
-      align: 'center' as const,
+      width: 120,
+      align: 'center',
       render: (v: string) => (
-        <Tag color="purple" style={{ fontSize: 11, fontWeight: 600 }}>
+        <Tag color="purple" style={{ fontSize: 11, fontWeight: 600, margin: 0 }}>
           {v || '—'}
         </Tag>
       ),
@@ -451,9 +667,9 @@ export const SupplierPayments: React.FC = () => {
       title: 'FOREIGN AMT',
       dataIndex: 'foreign_amount',
       key: 'foreign_amount',
-      align: 'right' as const,
-      sorter: (a: PaymentRecord, b: PaymentRecord) =>
-        a.foreign_amount - b.foreign_amount,
+      width: 145,
+      align: 'right',
+      sorter: (a, b) => a.foreign_amount - b.foreign_amount,
       render: (v: number, row: PaymentRecord) => (
         <span
           style={{
@@ -470,32 +686,33 @@ export const SupplierPayments: React.FC = () => {
     {
       title: (
         <Tooltip title="Payment FX rate (foreign → local)">
-          FX RATE
+          <span>FX RATE</span>
         </Tooltip>
       ),
       dataIndex: 'exchange_rate',
       key: 'exchange_rate',
-      align: 'right' as const,
+      width: 110,
+      align: 'right',
       render: (v: number | null, row: PaymentRecord) => {
         if (row.currency === row.local_currency) {
-          return <Tag color="blue">1.00</Tag>;
+          return <Tag color="blue" style={{ margin: 0 }}>1.00</Tag>;
         }
         return v != null ? (
           <span style={{ fontFamily: 'monospace', fontSize: 12, color: '#1677ff' }}>
             {fmtNum(v, 4)}
           </span>
         ) : (
-          <Tag color="orange">Missing</Tag>
+          <Tag color="orange" style={{ margin: 0 }}>Missing</Tag>
         );
       },
     },
     {
-      title: 'Converted AMT',
+      title: 'CONVERTED AMT',
       dataIndex: 'local_amount',
       key: 'local_amount',
-      align: 'right' as const,
-      sorter: (a: PaymentRecord, b: PaymentRecord) =>
-        (a.local_amount ?? 0) - (b.local_amount ?? 0),
+      width: 155,
+      align: 'right',
+      sorter: (a, b) => (a.local_amount ?? 0) - (b.local_amount ?? 0),
       render: (v: number | null, row: PaymentRecord) =>
         v != null ? (
           <span
@@ -516,21 +733,56 @@ export const SupplierPayments: React.FC = () => {
       title: 'STATUS',
       dataIndex: 'status',
       key: 'status',
-      sorter: (a: PaymentRecord, b: PaymentRecord) =>
-        a.status.localeCompare(b.status),
+      width: 185,
+      align: 'center',
+      sorter: (a, b) => a.status.localeCompare(b.status),
       render: (v: string) => getStatusTag(v),
+    },
+    {
+      title: 'REJECTION',
+      key: 'rejection',
+      width: 240,
+      render: (_: unknown, record: PaymentRecord) =>
+        record.rejection_type ? (
+          <div style={{ whiteSpace: 'normal', fontSize: 11, lineHeight: 1.35 }}>
+            <Tag color="red" style={{ marginBottom: 2 }}>
+              {record.rejection_type === 'REJECTED_FROM_BANK'
+                ? 'Rejected from Bank'
+                : record.rejection_type}
+            </Tag>
+            <div style={{ color: '#475569', overflowWrap: 'anywhere' }}>
+              {record.rejection_reason}
+            </div>
+            <div style={{ marginTop: 2, color: '#64748b' }}>
+              {record.rejected_by_name ||
+                (record.rejected_by != null ? `User #${record.rejected_by}` : '—')}{' '}
+              · {formatDateTimeUtc(record.rejected_at)}
+            </div>
+          </div>
+        ) : (
+          <Text type="secondary">—</Text>
+        ),
     },
     {
       title: 'ACTIONS',
       key: 'actions',
-      align: 'center' as const,
-      width: 110,
+      fixed: 'right',
+      align: 'center',
+      width: 150,
       render: (_: unknown, record: PaymentRecord) => {
         const s = record.status.toUpperCase();
         const isDomestic =
           (record.supplier_category || '').toUpperCase() === 'DOMESTIC';
         const slipStatuses = ['PAYMENT_CREATED', 'BANK_SLIP_CREATED'];
         const isSlipLoading = slipLoadingId === record.id;
+        const bankStatus = (record.bank_status || 'PENDING').toUpperCase();
+        const canSendToBank =
+          !['PAID', 'REJECTED', 'REJECTED_FROM_BANK'].includes(s) &&
+          (bankStatus === 'PENDING' || bankStatus === 'OVP_SENT');
+        const canBankReject =
+          ['OVP_SENT', 'BANK_PROCESSING'].includes(bankStatus) &&
+          record.ovp_sent &&
+          !['PAID', 'REJECTED', 'REJECTED_FROM_BANK'].includes(s);
 
         return (
           <div
@@ -541,13 +793,13 @@ export const SupplierPayments: React.FC = () => {
               gap: 4,
             }}
           >
-            <Tooltip title="View Invoice Details">
+            <Tooltip title="View Details">
               <Button
                 type="text"
                 size="small"
                 icon={<EyeOutlined />}
                 onClick={() => handleViewDetails(record)}
-                style={{ color: '#64748b' }}
+                style={{ color: '#475569' }}
               />
             </Tooltip>
 
@@ -558,7 +810,7 @@ export const SupplierPayments: React.FC = () => {
                     ? 'Reopen Slip Print Preview'
                     : s === 'PAYMENT_CREATED'
                       ? 'Generate & Preview Slip'
-                      : 'Open Slip Print Preview'
+                      : 'Slip Print Preview'
                 }
               >
                 <Button
@@ -576,6 +828,26 @@ export const SupplierPayments: React.FC = () => {
               </Tooltip>
             )}
 
+            {canSendToBank && (
+              <Tooltip
+                title={
+                  record.ovp_sent
+                    ? `Sent to Bank (${record.ovp_sent_date || 'OVP Sent'})`
+                    : 'Send to Bank (OVP)'
+                }
+              >
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<SendOutlined />}
+                  onClick={() => openSendToBankModal(record)}
+                  style={{
+                    color: record.ovp_sent ? '#16a34a' : '#7c3aed',
+                  }}
+                />
+              </Tooltip>
+            )}
+
             {((isDomestic && s === 'PAYMENT_CREATED') ||
               (!isDomestic && s === 'BANK_SLIP_CREATED')) && (
               <Tooltip title="Mark as Completed">
@@ -587,7 +859,20 @@ export const SupplierPayments: React.FC = () => {
                     setSelectedForCompletion(record);
                     setShowCompleteModal(true);
                   }}
-                  style={{ color: '#2563eb' }}
+                  style={{ color: '#059669' }}
+                />
+              </Tooltip>
+            )}
+
+            {canBankReject && (
+              <Tooltip title="Reject from Bank">
+                <Button
+                  type="text"
+                  size="small"
+                  danger
+                  icon={<CloseCircleOutlined />}
+                  onClick={() => openRejectModal(record)}
+                  aria-label="Reject from bank"
                 />
               </Tooltip>
             )}
@@ -622,7 +907,7 @@ export const SupplierPayments: React.FC = () => {
           style={{
             borderBottom: '1px solid #e2e8f0',
             background: '#f8fafc',
-            padding: '8px 16px',
+            padding: '10px 16px',
           }}
         >
           <Skeleton.Input active style={{ width: 480 }} />
@@ -644,6 +929,40 @@ export const SupplierPayments: React.FC = () => {
         overflow: 'hidden',
       }}
     >
+      {/* Inline styling for crisp sticky column shadows & headers matching ERP theme */}
+      <style>{`
+        .supplier-payments-table .ant-table-thead > tr > th {
+          background: #f8fafc !important;
+          color: #475569 !important;
+          font-size: 11px !important;
+          font-weight: 700 !important;
+          letter-spacing: 0.03em;
+          border-bottom: 1px solid #e2e8f0 !important;
+          padding: 9px 12px !important;
+          white-space: nowrap;
+        }
+        .supplier-payments-table .ant-table-tbody > tr > td {
+          padding: 10px 12px !important;
+          border-bottom: 1px solid #f1f5f9 !important;
+        }
+        /* Collapse AntD's hidden column-measurement row so it doesn't create a gap */
+        .supplier-payments-table .ant-table-measure-row > td {
+          padding: 0 !important;
+          height: 0 !important;
+          border: none !important;
+          line-height: 0 !important;
+          display: none !important;
+        }
+        .supplier-payments-table .ant-table-cell-fix-left,
+        .supplier-payments-table .ant-table-cell-fix-right {
+          background: #ffffff;
+        }
+        .supplier-payments-table .ant-table-thead .ant-table-cell-fix-left,
+        .supplier-payments-table .ant-table-thead .ant-table-cell-fix-right {
+          background: #f8fafc !important;
+        }
+      `}</style>
+
       {(error || slipError) && (
         <div
           style={{
@@ -659,80 +978,191 @@ export const SupplierPayments: React.FC = () => {
         </div>
       )}
 
+      {/* ─── Filter & Action Bar ─────────────────────────────────────────── */}
       <div
         style={{
           flexShrink: 0,
           borderBottom: '1px solid #e2e8f0',
           background: '#f8fafc',
-          padding: '8px 16px',
+          padding: '10px 16px',
           display: 'flex',
           flexWrap: 'wrap',
           alignItems: 'center',
-          gap: 8,
+          gap: 10,
         }}
       >
         <Input
           prefix={<SearchOutlined style={{ color: '#94a3b8' }} />}
-          placeholder="Search invoice or supplier..."
+          placeholder="Search invoice, supplier, or bank..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           allowClear
-          size="small"
-          style={{ width: 230 }}
+          style={{ width: 270 }}
         />
 
         <Select
           value={statusFilter}
           onChange={(val) => setStatusFilter(val as StatusFilter)}
-          size="small"
-          style={{ width: 165 }}
+          style={{ width: 170 }}
           options={[
             { value: 'All', label: 'All Statuses' },
             { value: 'payment_created', label: 'Created' },
             { value: 'bank_slip_created', label: 'Slip Ready' },
             { value: 'paid', label: 'Paid' },
+            { value: 'rejected', label: 'Rejected' },
           ]}
         />
 
+        <Button
+          icon={<ReloadOutlined />}
+          loading={loading}
+          onClick={() => {
+            setSearch('');
+            setStatusFilter('All');
+            fetchPayments();
+          }}
+        >
+          Refresh
+        </Button>
+
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
           <Button
-            size="small"
-            icon={<ReloadOutlined />}
-            loading={loading}
-            onClick={() => {
-              setSearch('');
-              setStatusFilter('All');
-              fetchPayments();
+            icon={<DownloadOutlined />}
+            onClick={exportCSV}
+            style={{
+              color: '#15803d',
+              borderColor: '#86efac',
+              background: '#f0fdf4',
+              fontWeight: 500,
             }}
           >
-            Refresh
-          </Button>
-          <Button size="small" icon={<DownloadOutlined />} onClick={exportCSV}>
             Export CSV
           </Button>
         </div>
       </div>
 
+      {/* ─── Icon & Status Legend Bar (ahead of count bar) ───────────────── */}
+      <div
+        style={{
+          flexShrink: 0,
+          padding: '7px 16px',
+          borderBottom: '1px solid #f1f5f9',
+          background: '#ffffff',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: 16,
+          fontSize: 12,
+          color: '#475569',
+        }}
+      >
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          <EyeOutlined style={{ color: '#475569', fontSize: 13 }} />
+          <span>View Details</span>
+        </span>
+
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          <FilePdfOutlined style={{ color: '#2563eb', fontSize: 13 }} />
+          <span>Slip Print Preview</span>
+        </span>
+
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          <SendOutlined style={{ color: '#7c3aed', fontSize: 13 }} />
+          <span>Send to Bank (OVP)</span>
+        </span>
+
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          <CheckSquareOutlined style={{ color: '#059669', fontSize: 13 }} />
+          <span>Mark as Completed</span>
+        </span>
+
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          <CloseCircleOutlined style={{ color: '#dc2626', fontSize: 13 }} />
+          <span>Reject from Bank</span>
+        </span>
+
+        <Divider type="vertical" style={{ height: 14, borderColor: '#cbd5e1' }} />
+
+        <span style={{ color: '#64748b', fontWeight: 500 }}>Status:</span>
+
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          <span
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: '50%',
+              background: '#16a34a',
+              display: 'inline-block',
+            }}
+          />
+          <span>Paid</span>
+        </span>
+
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          <span
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: '50%',
+              background: '#2563eb',
+              display: 'inline-block',
+            }}
+          />
+          <span>Slip Ready</span>
+        </span>
+
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          <span
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: '50%',
+              background: '#94a3b8',
+              display: 'inline-block',
+            }}
+          />
+          <span>Created</span>
+        </span>
+
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          <span
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: '50%',
+              background: '#dc2626',
+              display: 'inline-block',
+            }}
+          />
+          <span>Rejected</span>
+        </span>
+      </div>
+
+      {/* ─── Showing X of Y Bar ──────────────────────────────────────────── */}
       <div
         style={{
           flexShrink: 0,
           padding: '5px 16px',
           borderBottom: '1px solid #e2e8f0',
-          background: '#fff',
+          background: '#fafafa',
           fontSize: 12,
           minHeight: 30,
+          display: 'flex',
+          alignItems: 'center',
         }}
       >
-        <Text type="secondary">
+        <Text type="secondary" style={{ fontSize: 12 }}>
           {loading
             ? 'Refreshing…'
             : `Showing ${filteredPayments.length} of ${payments.length} payments`}
         </Text>
       </div>
 
-      <div style={{ flex: 1, overflow: 'auto' }}>
+      {/* ─── Table ───────────────────────────────────────────────────────── */}
+      <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
         <Table<PaymentRecord>
-          columns={columns as any}
+          className="supplier-payments-table"
+          columns={columns}
           dataSource={filteredPayments.slice(
             (page - 1) * pageSize,
             page * pageSize,
@@ -741,15 +1171,14 @@ export const SupplierPayments: React.FC = () => {
           loading={loading}
           size="small"
           pagination={false}
-          sticky
-          scroll={{ x: 'max-content' }}
+          scroll={{ x: 1750, y: 'calc(100vh - 285px)' }}
           onRow={(record) => ({
             style: {
               background:
                 record.status === 'PAID'
-                  ? 'rgba(240,253,244,0.4)'
+                  ? 'rgba(240,253,244,0.45)'
                   : record.status === 'BANK_SLIP_CREATED'
-                    ? 'rgba(239,246,255,0.4)'
+                    ? 'rgba(239,246,255,0.45)'
                     : undefined,
             },
           })}
@@ -770,6 +1199,7 @@ export const SupplierPayments: React.FC = () => {
         />
       </div>
 
+      {/* ─── Footer Summary & Pagination ─────────────────────────────────── */}
       <div
         style={{
           flexShrink: 0,
@@ -839,6 +1269,7 @@ export const SupplierPayments: React.FC = () => {
         </div>
       </div>
 
+      {/* ─── Modals ──────────────────────────────────────────────────────── */}
       <InvoiceDetailsPopup
         showPopup={showDetailModal}
         setShowPopup={setShowDetailModal}
@@ -862,8 +1293,153 @@ export const SupplierPayments: React.FC = () => {
         }}
         onSuccess={() => fetchPayments()}
       />
+
+      <Modal
+        title={`Reject Payment — ${rejectPayment?.ref ?? ''}`}
+        open={Boolean(rejectPayment)}
+        onCancel={() => {
+          if (rejecting) return;
+          setRejectPayment(null);
+          rejectionForm.resetFields();
+        }}
+        onOk={handleRejectionConfirm}
+        okText="Confirm Rejection"
+        okButtonProps={{
+          danger: true,
+          loading: rejecting,
+          icon: <CloseCircleOutlined />,
+        }}
+        cancelButtonProps={{ disabled: rejecting }}
+        destroyOnHidden
+      >
+        {rejectPayment && (
+          <>
+            <div style={{ marginBottom: 14, fontSize: 12, color: '#475569' }}>
+              <div>
+                <strong>Rejection Type:</strong> Rejected from Bank
+              </div>
+              <div>
+                <strong>Rejected By:</strong>{' '}
+                {user?.username || 'Current authenticated user'}
+              </div>
+              <div>
+                <strong>Rejection Date/Time:</strong> Set by server when confirmed (UTC)
+              </div>
+              <div style={{ marginTop: 8, color: '#b91c1c' }}>
+                Confirming this action changes the payment status and records an audit event.
+              </div>
+            </div>
+            <Form form={rejectionForm} layout="vertical">
+              <Form.Item
+                name="rejectionReason"
+                label="Rejection Reason"
+                rules={[
+                  { required: true, message: 'Enter a rejection reason.' },
+                  {
+                    validator: async (_, value) => {
+                      if (typeof value !== 'string' || !value.trim()) {
+                        throw new Error('Enter a non-whitespace rejection reason.');
+                      }
+                    },
+                  },
+                  { max: 500, message: 'Reason cannot exceed 500 characters.' },
+                ]}
+              >
+                <Input.TextArea
+                  rows={4}
+                  maxLength={500}
+                  showCount
+                  placeholder="Explain why this payment is being rejected"
+                />
+              </Form.Item>
+            </Form>
+          </>
+        )}
+      </Modal>
+
+      <Modal
+        title={`Send Payment to Bank — ${sendToBankPayment?.ref ?? ''}`}
+        open={Boolean(sendToBankPayment)}
+        onCancel={() => {
+          setSendToBankPayment(null);
+          setOvpFile(null);
+          ovpForm.resetFields();
+        }}
+        onOk={handleSendToBankSubmit}
+        okText="Send to Bank"
+        okButtonProps={{
+          icon: <SendOutlined />,
+          loading: sendingToBank,
+        }}
+        destroyOnHidden
+      >
+        {sendToBankPayment && (
+          <div style={{ marginBottom: 12, fontSize: 12, color: '#475569' }}>
+            <div>
+              <strong>Supplier:</strong> {sendToBankPayment.supplier_name}
+            </div>
+            <div>
+              <strong>Bank:</strong> {sendToBankPayment.bank_name}
+            </div>
+            <div>
+              <strong>Amount:</strong> {sendToBankPayment.currency}{' '}
+              {fmtNum(sendToBankPayment.foreign_amount)}
+            </div>
+          </div>
+        )}
+
+        <Form form={ovpForm} layout="vertical">
+          <Form.Item
+            name="sent_date"
+            label="Sent Date"
+            rules={[{ required: true, message: 'Please select sent date' }]}
+          >
+            <DatePicker
+              format="DD-MMM-YYYY"
+              style={{ width: '100%' }}
+              disabledDate={(current) =>
+                current && current > dayjs().endOf('day')
+              }
+            />
+          </Form.Item>
+
+          <Form.Item
+            name="reference_number"
+            label="OVP / Bank Reference Number"
+          >
+            <Input
+              placeholder="Enter OVP or bank transfer reference"
+              maxLength={100}
+            />
+          </Form.Item>
+
+          <Form.Item label="OVP Document (Optional)">
+            <Upload
+              maxCount={1}
+              beforeUpload={(file) => {
+                setOvpFile(file);
+                return false;
+              }}
+              onRemove={() => setOvpFile(null)}
+              accept=".pdf,.jpg,.jpeg,.png"
+            >
+              <Button icon={<UploadOutlined />} size="small">
+                Attach OVP Copy (PDF / Image)
+              </Button>
+            </Upload>
+          </Form.Item>
+
+          <Form.Item name="remarks" label="Remarks">
+            <Input.TextArea
+              rows={2}
+              placeholder="Optional notes..."
+              maxLength={500}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   );
-}
+};
 
 export default SupplierPayments;

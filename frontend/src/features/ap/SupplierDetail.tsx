@@ -5,6 +5,7 @@ import api from "../../lib/api";
 import { Download, Search, Settings2, Eye, PlusCircle } from "lucide-react";
 import InvoiceDetailsPopup from "./InvoiceDetailsPopup";
 import AddPaymentModal from "./AddPaymentModal";
+import { PaymentProgressBadge } from "../../components/ap/PaymentStatusBadges";
 import { useFiscalPeriod } from "../../context/FiscalPeriodContext";
 import {
   Button,
@@ -429,15 +430,7 @@ export default function SupplierDetailPage() {
       align: "center" as const,
       render: (v: string) => {
         const s = (v || "").toUpperCase();
-        const label = !s || s === "PENDING" ? "READY_FOR_PAYMENT" : s;
-        return (
-          <Tag
-            color={label === "PAID" ? "success" : label === "READY_FOR_PAYMENT" ? "default" : "blue"}
-            className="text-xs"
-          >
-            {label.replace(/_/g, " ")}
-          </Tag>
-        );
+        return <PaymentProgressBadge value={s || "READY_FOR_PAYMENT"} />;
       },
     },
     {

@@ -16,4 +16,10 @@ export default registerAs('env', () => ({
   jwtSecret: process.env.JWT_SECRET,
 
   requestTimeout: Number(process.env.REQUEST_TIMEOUT || 10000),
+
+  // Documents
+  userDbName: process.env.USER_DB_NAME || 'alchem_user_service',
+  tomcatDocumentBaseUrl:
+    process.env.TOMCAT_DOCUMENT_BASE_URL ||
+    'http://alchem.tejgroup.in:8085/uploads/alchem',
 }));
