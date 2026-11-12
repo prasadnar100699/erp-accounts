@@ -1,5 +1,10 @@
 import { Entity, PrimaryGeneratedColumn, Column } from 'typeorm';
 
+const bitBool = {
+  from: (v: Buffer | number | null) => (v == null ? null : Buffer.isBuffer(v) ? v[0] === 1 : v === 1),
+  to: (v: boolean | null) => (v == null ? v : v ? 1 : 0),
+};
+
 @Entity({ name: 'payment_waiting_list' })
 export class PaymentWaitingList {
   @PrimaryGeneratedColumn({ type: 'bigint', name: 'payment_waiting_id' })
@@ -106,4 +111,13 @@ export class PaymentWaitingList {
 
   @Column({ type: 'varchar', length: 255, nullable: true })
   bank_reference_no: string | null;
+
+  @Column({ type: 'bit', width: 1, name: 'ovp_sent_to_bank', default: () => "b'0'", transformer: bitBool })
+  ovp_sent_to_bank: boolean;
+
+  @Column({ type: 'date', nullable: true }) ovp_sent_date: string | null;
+  @Column({ type: 'varchar', length: 30, nullable: true, default: 'PENDING' }) bank_status: string | null;
+  @Column({ type: 'text', nullable: true }) bank_rejection_reason: string | null;
+  @Column({ type: 'datetime', nullable: true }) bank_rejected_at: Date | null;
+  @Column({ type: 'bigint', nullable: true }) bank_rejected_by: string | null;
 }

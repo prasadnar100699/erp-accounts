@@ -10,6 +10,7 @@ import {
   Query,
   Req,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -21,6 +22,8 @@ import { ConfirmPurchaseExpensePaymentDto } from '../dto/purchase-expense/confir
 import { CreateCashPurchaseExpensePaymentDto } from '../dto/purchase-expense/create-cash-purchase-expense-payment.dto';
 import { AllocateCashPaymentDto } from '../dto/purchase-expense/allocate-cash-payment.dto';
 import { BookPurchaseExpenseDto } from '../dto/purchase-expense/book-purchase-expense.dto';
+import { JwtAuthGuard } from '../../../../common/guards/jwt.guard';
+import { requireUserKey } from '../../../../common/utils/user-key.util';
 
 
 type AuthRequest = Request & {
@@ -45,11 +48,12 @@ export class PurchaseExpensePaymentController {
   }
 
   @Post('cash')
+  @UseGuards(JwtAuthGuard)
   async createCashPayment(
     @Body() dto: CreateCashPurchaseExpensePaymentDto,
     @Req() req: AuthRequest,
   ) {
-    return this.service.createCashPayment(dto, req.user?.id ?? 1);
+    return this.service.createCashPayment(dto, requireUserKey(req.user));
   }
 
   @Post(':expenseId/create-international-payment')

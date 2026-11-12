@@ -7,24 +7,32 @@
 // consistent with how the other accounting controllers (ap, ar, voucher,
 // etc.) are declared. If no global prefix is set, change the decorator
 // below to @Controller('api/v1/cashier').
-
-import { Controller, Get, Query, UsePipes, ValidationPipe } from '@nestjs/common';
-
 import { CashierService } from '../services/cashier.service';
 import { CashierQueryDto } from '../dto/cashier-query.dto';
 import { SiExpenseListResponseDto } from '../dto/si-expense-response.dto';
-
+import {
+  Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe,
+  Post, Query, Req, UseGuards, UsePipes, ValidationPipe,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import { JwtAuthGuard } from '../../../../common/guards/jwt.guard';
 // If other accounting controllers (ap/ar/voucher) apply an auth guard
 // per-controller rather than globally via APP_GUARD, add the same
 // @UseGuards(...) decorator here for consistency. Left out since the
 // guard's exact export name/class wasn't available to verify.
 @Controller('cashier')
+@UseGuards(JwtAuthGuard)
 export class CashierController {
   constructor(private readonly cashierService: CashierService) {}
 
-  @Get('si-expenses')
+  @Post('si-expenses/:expenseId/confirm')
+  @HttpCode(HttpStatus.CREATED)
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
-  async getSiExpenses(@Query() query: CashierQueryDto): Promise<SiExpenseListResponseDto> {
-    return this.cashierService.getSiExpenses(query);
+  async confirmPayment(
+    @Param('expenseId', ParseIntPipe) expenseId: number,
+    @Body() dto: ConfirmPaymentDto,
+    @Req() req: UserRequest,
+  ): Promise<ConfirmPaymentResponseDto> {
+    return this.cashierService.confirmPayment(expenseId, dto, req.user);
   }
 }

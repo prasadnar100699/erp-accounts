@@ -10,6 +10,9 @@ export class CashTransaction {
   @Column({ name: 'source_type', length: 50 })
   sourceType: string;
 
+  @Column({ type: 'enum', enum: ['IN', 'OUT'], default: 'OUT' })
+  direction: 'IN' | 'OUT';
+
   @Column({ name: 'source_id', type: 'bigint', unsigned: true })
   sourceId: number;
 
@@ -43,32 +46,20 @@ export class CashTransaction {
   @Column({ name: 'payee_key', type: 'varchar', length: 64, nullable: true })
   payeeKey: string | null;
 
-  @Column({ type: 'varchar', length: 1000, nullable: true })
+  @Column({ type: 'text', nullable: true })
   narration: string | null;
-
-  @Column({ type: 'varchar', length: 1000, nullable: true })
-  remarks: string | null;
 
   @Column({ name: 'paid_by', type: 'bigint', unsigned: true, nullable: true })
   paidBy: number | null;
 
-  @Column({ name: 'paid_by_name', type: 'varchar', length: 150, nullable: true })
-  paidByName: string | null;
-
   @Column({ length: 50, default: 'CASH_PAID' })
   status: string;
-
-  @Column({ name: 'is_posted', type: 'tinyint', width: 1, default: 0 })
-  isPosted: boolean;
 
   @Column({ name: 'journal_entry_id', type: 'bigint', unsigned: true, nullable: true })
   journalEntryId: number | null;
 
   @Column({ name: 'voucher_number', type: 'varchar', length: 50, nullable: true })
   voucherNumber: string | null;
-
-  @Column({ name: 'fiscal_period_id', type: 'bigint', unsigned: true, nullable: true })
-  fiscalPeriodId: number | null;
 
   @Column({ name: 'ledger_account_id', type: 'bigint', unsigned: true, nullable: true })
   ledgerAccountId: number | null;

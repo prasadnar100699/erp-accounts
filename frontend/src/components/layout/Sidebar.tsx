@@ -164,12 +164,17 @@ export const Sidebar: React.FC = () => {
             />
           </NavSection>
 
-          {/* Expenses — Payroll lives here */}
+          {/* Expenses */}
           <NavSection label="Expenses" icon={<Banknote className="w-5 h-5" />} defaultOpen>
             <NavItem
               to="/expenses/sti-expenses"
               icon={<Receipt className="w-4 h-4" />}
               label="STI Expenses"
+            />
+            <NavItem
+              to="/accounting/cashier/purchase-cash-expenses"
+              icon={<Banknote className="w-4 h-4" />}
+              label="Purchase Cash Expenses"
             />
             <NavItem
               to="/accounting/payroll"
@@ -219,11 +224,6 @@ export const Sidebar: React.FC = () => {
               icon={<Users className="w-4 h-4" />}
               label="Cash Payroll"
             /> */}
-            <NavItem
-              to="/accounting/cashier/purchase-cash-expenses"
-              icon={<Banknote className="w-4 h-4" />}
-              label="Purchase Cash Expenses"
-            />
             <NavItem
               to="/accounting/cashier/payment-history"
               icon={<CheckCircle2 className="w-4 h-4" />}

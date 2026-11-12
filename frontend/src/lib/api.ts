@@ -180,6 +180,7 @@ api.interceptors.response.use(
     if (status === 401) {
       localStorage.removeItem('jwt');
       localStorage.removeItem('token');
+      localStorage.removeItem('access_token');
       localStorage.removeItem('user');
       setTimeout(() => {
         window.location.href = '/login';

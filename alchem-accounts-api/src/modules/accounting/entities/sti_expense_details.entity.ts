@@ -268,4 +268,12 @@ export class StiExpenseDetails {
     default: 0,
   })
   remainingAmount: number;
+
+  @Column({
+    name: 'paid_at',
+    type: 'datetime',
+    nullable: true,
+    default: () => 'CURRENT_TIMESTAMP',
+  })
+  paidAt: Date | null;
 }

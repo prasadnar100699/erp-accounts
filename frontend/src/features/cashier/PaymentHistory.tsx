@@ -69,6 +69,15 @@ const PaymentHistory: React.FC = () => {
         return <Tag>{label}</Tag>;
       },
     },
+    {
+      title: 'Direction',
+      dataIndex: 'direction',
+      key: 'direction',
+      width: 100,
+      render: (direction: 'IN' | 'OUT') => (
+        <Tag color={direction === 'IN' ? 'green' : 'volcano'}>{direction}</Tag>
+      ),
+    },
     { title: 'Expense No', dataIndex: 'expenseNo', key: 'expenseNo', width: 120 },
     { title: 'Sales Invoice', dataIndex: 'salesInvoice', key: 'salesInvoice', width: 120 },
     { title: 'Client', dataIndex: 'client', key: 'client', width: 180, ellipsis: true },

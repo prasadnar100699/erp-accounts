@@ -78,8 +78,8 @@ export interface CreateStiExpenseDetailsPayload {
   paymentStatus: string;
   sourceSystem: string;
   sourceExpenseId: number | null;
-  createdAt: Date;
-  updatedAt: Date;
+  createdAt?: Date;
+  updatedAt?: Date;
   r1: string | null;
   r2: string | null;
 }

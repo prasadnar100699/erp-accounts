@@ -349,7 +349,7 @@ export class DmcRepository {
     const placeholders = dmcIds.map(() => '?').join(',');
     return this.accountsDataSource.query(
       `
-      SELECT id, source_id, payment_date, paid_by_name, local_amount
+      SELECT id, source_id, payment_date, paid_by, local_amount
       FROM cash_transactions
       WHERE source_type = 'DMC'
         AND source_id IN (${placeholders})

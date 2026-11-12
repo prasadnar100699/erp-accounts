@@ -312,6 +312,15 @@ const AddPaymentModal: React.FC<Props> = ({
       onClose();
     },
     onError: (err: any) => {
+      if (err?.response?.status === 401) {
+        Modal.error({
+          title: 'Session Expired',
+          content: 'Your login session has expired or is no longer valid. Sign in again before creating a voucher.',
+          okText: 'OK',
+        });
+        return;
+      }
+
       const detail =
         err?.response?.data?.message ||
         err?.response?.data?.detail ||

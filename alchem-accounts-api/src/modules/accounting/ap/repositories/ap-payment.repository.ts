@@ -68,9 +68,7 @@ export class ApPaymentRepository {
     manager?: EntityManager,
   ): Promise<ApPayment | null> {
     return this.getRepository(manager).findOne({
-      where: {
-        source_payment_waiting_id: waitingId,
-      },
+      where: { source_payment_waiting_id: waitingId, is_deleted: 0 },
     });
   }
 
@@ -186,9 +184,7 @@ export class ApPaymentRepository {
     manager?: EntityManager,
   ): Promise<boolean> {
     const count = await this.getRepository(manager).count({
-      where: {
-        source_payment_waiting_id: waitingId,
-      },
+      where: { source_payment_waiting_id: waitingId, is_deleted: 0 },
     });
 
     return count > 0;
@@ -207,10 +203,7 @@ export class ApPaymentRepository {
     }
 
     const count = await this.getRepository(manager).count({
-      where: {
-        supplier_key: supplierKey,
-        invoice_number: invoiceNumber,
-      },
+      where: { supplier_key: supplierKey, invoice_number: invoiceNumber, is_deleted: 0 },
     });
 
     return count > 0;

@@ -793,9 +793,7 @@ export class PurchaseExpensePaymentService {
           narration:
             dto.remarks ||
             `Cash paid - PE ${expense.invoice_number || dto.expense_id}`,
-          remarks: dto.remarks ?? null,
           paid_by: userId,
-          paid_by_name: null,
           ledger_account_id: ledgerAccountId,
           purchase_expense_payment_id: paymentId,
         },

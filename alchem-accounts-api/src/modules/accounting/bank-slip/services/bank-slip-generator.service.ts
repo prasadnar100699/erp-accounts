@@ -121,7 +121,15 @@ export class BankSlipGeneratorService {
       await this.apAuditRepository.logAction(
         payment.id,
         'BANK_SLIP_GENERATED',
-        currentUser?.id ?? 0,
+        Number(
+          currentUser?.id ??
+            currentUser?.userId ??
+            currentUser?.user_id ??
+            currentUser?.user_key ??
+            currentUser?.userKey ??
+            currentUser?.sub ??
+            0,
+        ),
         payment.payment_status ?? undefined,
         'BANK_SLIP_CREATED',
         {

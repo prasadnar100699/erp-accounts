@@ -12,6 +12,7 @@ import {
   Req,
   Res,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -26,16 +27,23 @@ import {
 } from '../services/ap.service';
 import * as fs from 'fs';
 import { SupplierResponse } from '../dto/supplier-response.dto';
-
+import { Patch } from '@nestjs/common';
+import { UpdateOvpDto } from '../dto/update-ovp.dto';
+import { PaymentWorkflowService } from '../services/payment-workflow.service';
 import { CreateSupplierVoucherDto } from '../dto/create-supplier-voucher.dto';
-
 import { CompletePaymentDto } from '../dto/complete-payment.dto';
+import { JwtAuthGuard } from '../../../../common/guards/jwt.guard';
+import { RejectPaymentDto } from '../dto/reject-payment.dto';
 
 type UserRequest = Request & { user?: any };
 
 @Controller('ap')
+@UseGuards(JwtAuthGuard)
 export class ApController {
-  constructor(private readonly apService: ApService) {}
+  constructor(
+    private readonly apService: ApService,
+    private readonly paymentWorkflowService: PaymentWorkflowService,
+  ) {}
 
   @Get('suppliers')
   async getSuppliers(): Promise<SupplierResponse[]> {
@@ -65,6 +73,7 @@ export class ApController {
   }
 
   @Post('supplier-payments/create-voucher')
+  @UseGuards(JwtAuthGuard)
   createVoucher(
     @Body() dto: CreateSupplierVoucherDto,
     @Req() request: UserRequest,
@@ -224,5 +233,56 @@ export class ApController {
   @Get('banks/mapped')
   async getMappedBanks() {
     return this.apService.getMappedBanks();
+  }
+
+  @Patch('payments/:paymentId/ovp')
+  @UseInterceptors(
+    FileInterceptor('document', {
+      storage: diskStorage({
+        destination: (req, file, callback) => {
+          const uploadDir = resolve(process.cwd(), 'storage', 'ovp-documents');
+          fs.mkdirSync(uploadDir, { recursive: true });
+          callback(null, uploadDir);
+        },
+        filename: (req, file, callback) => {
+          const ext = extname(file.originalname || 'file');
+          callback(null, `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`);
+        },
+      }),
+      limits: { fileSize: 10 * 1024 * 1024 },
+    }),
+  )
+  async markOvpSent(
+    @Param('paymentId', ParseIntPipe) paymentId: number,
+    @Body() dto: UpdateOvpDto,
+    @UploadedFile('document') file: any,
+    @Req() request: UserRequest,
+  ) {
+    const doc = file?.path
+      ? {
+          path: relative(process.cwd(), file.path).split('\\').join('/'),
+          name: file.originalname || file.filename,
+        }
+      : undefined;
+
+    return this.paymentWorkflowService.markOvpSent(
+      paymentId,
+      dto,
+      request.user,
+      doc,
+    );
+  }
+
+  @Patch('payments/:paymentId/reject')
+  async rejectPayment(
+    @Param('paymentId', ParseIntPipe) paymentId: number,
+    @Body() dto: RejectPaymentDto,
+    @Req() request: UserRequest,
+  ) {
+    return this.paymentWorkflowService.rejectPayment(
+      paymentId,
+      dto,
+      request.user,
+    );
   }
 }

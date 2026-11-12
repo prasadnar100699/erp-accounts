@@ -95,6 +95,9 @@ export class ApPayment {
   @Column({ type: 'int', nullable: true })
   created_by?: number | null;
 
+  @Column({ type: 'varchar', length: 150, nullable: true })
+  created_by_name?: string | null;
+
   // ── FX snapshot locked at voucher creation (domestic + international) ──
   @Column({ type: 'varchar', length: 10, nullable: true })
   currency: string | null;
@@ -107,4 +110,24 @@ export class ApPayment {
 
   @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
   local_amount: number | null;
+
+    @Column({ type: 'tinyint', default: 0 })
+  is_deleted!: number;
+
+  @Column({ type: 'datetime', precision: 6, nullable: true })
+  deleted_at?: Date | null;
+
+  @Column({ type: 'int', nullable: true })
+  deleted_by?: number | null;
+
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  deletion_reason?: string | null;
+  // active_waiting_id is a DB-generated column: intentionally NOT mapped.
+
+
+  @Column({ type: 'int', nullable: true })
+  slip_generated_by?: number | null;
+
+  @Column({ type: 'datetime', precision: 6, nullable: true })
+  slip_generated_at?: Date | null;
 }

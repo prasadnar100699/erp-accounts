@@ -68,6 +68,7 @@ interface PaymentHistoryApiItem {
   client: string;
   contactPerson: string;
   amount: number;
+  direction: 'IN' | 'OUT';
   expenseType: string;
   paidDate: string;
   cashier: string;
@@ -281,6 +282,7 @@ async function fetchPaymentHistory(
     client: item.client,
     contactPerson: item.contactPerson ?? '',
     amount: Number(item.amount ?? 0),
+    direction: item.direction,
     expenseType: item.expenseType ?? item.sourceType ?? '',
     paidDate: item.paidDate,
     cashier: item.cashier,

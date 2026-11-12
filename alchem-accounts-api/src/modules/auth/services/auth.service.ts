@@ -1,10 +1,25 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import * as jwt from 'jsonwebtoken';
 import { UserServiceClient } from '../clients/user-service.client';
 import { FiscalPeriodService } from '../../accounting/fiscal-period/services/fiscal-period.service';
 import { LoginDto } from '../dto/login.dto';
 import { JwtResponseDto } from '../dto/jwt-response.dto';
+
+const HMAC_ALGORITHMS: jwt.Algorithm[] = ['HS256', 'HS384', 'HS512'];
+const ASYMMETRIC_ALGORITHMS: jwt.Algorithm[] = [
+  'RS256',
+  'RS384',
+  'RS512',
+  'ES256',
+  'ES384',
+  'ES512',
+  'PS256',
+  'PS384',
+  'PS512',
+];
 
 @Injectable()
 export class AuthService {
@@ -12,6 +27,7 @@ export class AuthService {
     private readonly userServiceClient: UserServiceClient,
     @InjectDataSource('users') private readonly userDb: DataSource,
     private readonly fiscalPeriodService: FiscalPeriodService,
+    private readonly config: ConfigService,
   ) {}
 
   async signin(dto: LoginDto): Promise<JwtResponseDto> {
@@ -21,20 +37,38 @@ export class AuthService {
       dto.otp ?? 0,
     );
 
+    const userKey = Number(raw.user_key ?? raw.userKey ?? raw.id);
+    if (!Number.isSafeInteger(userKey) || userKey <= 0) {
+      throw new InternalServerErrorException(
+        'Authentication service did not return a valid user ID.',
+      );
+    }
+
     const [company, currentFiscal, userDetails] = await Promise.all([
-      this.resolveCompany(raw.id),
+      this.resolveCompany(userKey),
       this.fiscalPeriodService.getCurrentFiscalPeriod().catch(() => null),
-      this.getUserProfile(raw.id).catch(() => null),
+      this.getUserProfile(userKey).catch(() => null),
     ]);
+    const expiresIn = this.resolveTokenLifetimeSeconds(raw.expiresIn);
+    const accessToken = this.signAccessToken(
+      {
+        id: userKey,
+        user_key: userKey,
+        username: raw.username ?? dto.username,
+        email: raw.email ?? null,
+        roles: raw.roles || [],
+      },
+      expiresIn,
+    );
 
     return {
-      accessToken: raw.accessToken || raw.token,
-      tokenType: raw.tokenType || raw.type || 'Bearer',
-      id: raw.id,
-      username: raw.username,
-      email: raw.email,
+      accessToken,
+      tokenType: 'Bearer',
+      id: userKey,
+      username: raw.username ?? dto.username,
+      email: raw.email ?? '',
       roles: raw.roles || [],
-      expiresIn: raw.expiresIn,
+      expiresIn,
       company,
       fiscal: currentFiscal
         ? {
@@ -45,6 +79,93 @@ export class AuthService {
       fullName: userDetails?.fullName ?? null,
       department: userDetails?.department ?? null,
     };
+  }
+
+  private resolveTokenLifetimeSeconds(upstreamLifetime?: unknown): number {
+    const configuredLifetime =
+      upstreamLifetime ?? this.config.get<string>('JWT_EXPIRES_IN') ?? '1d';
+    if (
+      typeof configuredLifetime === 'number' &&
+      Number.isFinite(configuredLifetime) &&
+      configuredLifetime > 0
+    ) {
+      return Math.floor(configuredLifetime);
+    }
+
+    const match = /^(\d+)\s*(s|m|h|d)?$/i.exec(String(configuredLifetime).trim());
+    if (!match) {
+      throw new InternalServerErrorException(
+        'JWT_EXPIRES_IN must be a positive number of seconds or a duration such as 1h or 1d.',
+      );
+    }
+
+    const amount = Number(match[1]);
+    const unit = (match[2] || 's').toLowerCase();
+    const multipliers: Record<string, number> = {
+      s: 1,
+      m: 60,
+      h: 3600,
+      d: 86400,
+    };
+    const lifetimeSeconds = amount * multipliers[unit];
+    if (!Number.isSafeInteger(lifetimeSeconds) || lifetimeSeconds <= 0) {
+      throw new InternalServerErrorException('JWT_EXPIRES_IN is outside the supported range.');
+    }
+    return lifetimeSeconds;
+  }
+
+  private signAccessToken(
+    payload: {
+      id: number;
+      user_key: number;
+      username: string;
+      email: string | null;
+      roles: unknown;
+    },
+    expiresIn: number,
+  ): string {
+    const configuredAlgorithms = (this.config.get<string>('JWT_ALGORITHMS') ?? '')
+      .split(',')
+      .map((algorithm) => algorithm.trim())
+      .filter(Boolean) as jwt.Algorithm[];
+    const publicKey = this.config
+      .get<string>('JWT_PUBLIC_KEY')
+      ?.replace(/\\n/g, '\n');
+    let secret: jwt.Secret;
+    let algorithm: jwt.Algorithm;
+
+    if (publicKey) {
+      const privateKey = this.config
+        .get<string>('JWT_PRIVATE_KEY')
+        ?.replace(/\\n/g, '\n');
+      algorithm = configuredAlgorithms[0] ?? 'RS256';
+      if (!privateKey || !ASYMMETRIC_ALGORITHMS.includes(algorithm)) {
+        throw new InternalServerErrorException(
+          'A matching JWT_PRIVATE_KEY and asymmetric JWT_ALGORITHMS are required to issue API tokens.',
+        );
+      }
+      secret = privateKey;
+    } else {
+      const configuredSecret = this.config.get<string>('JWT_SECRET');
+      algorithm = configuredAlgorithms[0] ?? 'HS256';
+      if (!configuredSecret || !HMAC_ALGORITHMS.includes(algorithm)) {
+        throw new InternalServerErrorException(
+          'JWT_SECRET and a compatible HMAC JWT_ALGORITHMS setting are required to issue API tokens.',
+        );
+      }
+      secret =
+        (this.config.get<string>('JWT_SECRET_ENCODING') ?? 'utf8').toLowerCase() ===
+        'base64'
+          ? Buffer.from(configuredSecret, 'base64')
+          : configuredSecret;
+    }
+
+    const issuer = this.config.get<string>('JWT_ISSUER')?.trim();
+    return jwt.sign(payload, secret, {
+      algorithm,
+      expiresIn,
+      ...(issuer ? { issuer } : {}),
+    });
   }
 
   private async resolveCompany(userKey: number) {

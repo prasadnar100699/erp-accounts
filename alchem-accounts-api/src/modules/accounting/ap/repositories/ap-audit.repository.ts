@@ -14,6 +14,20 @@ export interface AuditFxSnapshot {
   local_amount?: number | null;
 }
 
+export interface AuditEventInput {
+  paymentId: number;
+  sourceWaitingId?: number | null;
+  action: string;
+  oldStatus?: string | null;
+  newStatus?: string | null;
+  oldValue?: string | null;
+  newValue?: string | null;
+  reason?: string | null;
+  remarks?: string | null;
+  performedBy?: number | null;
+  performedAt?: Date | null;
+}
+
 @Injectable()
 export class ApAuditRepository {
   constructor(
@@ -205,5 +219,27 @@ export class ApAuditRepository {
     await this.getRepository(manager).delete({
       payment_id: paymentId,
     });
+  }
+
+  /** Full audit event with old/new value, reason and source waiting id. */
+  async logEvent(input: AuditEventInput, manager?: EntityManager): Promise<ApPaymentAudit> {
+    const cut = (v: string | null | undefined, n: number) =>
+      v == null ? null : String(v).slice(0, n);
+    return this.createAudit(
+      {
+        payment_id: input.paymentId,
+        source_waiting_id: input.sourceWaitingId ?? null,
+        action: input.action.slice(0, 80),
+        performed_at: input.performedAt ?? new Date(),
+        old_status: cut(input.oldStatus, 50) ?? undefined,
+        new_status: cut(input.newStatus, 50) ?? undefined,
+        old_value: cut(input.oldValue, 500),
+        new_value: cut(input.newValue, 500),
+        reason: cut(input.reason, 500),
+        remarks: input.remarks ?? null,
+        performed_by: input.performedBy ?? 0,
+      },
+      manager,
+    );
   }
 }

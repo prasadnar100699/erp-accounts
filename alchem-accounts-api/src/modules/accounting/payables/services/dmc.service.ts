@@ -16,6 +16,7 @@ import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.
 import { CashTransactionRepository } from '../../cashier/repositories/cash-transaction.repository';
 import { CreateDmcCashPaymentDto } from '../dto/dmc/create-dmc-cash-payment.dto';
 import { PostingService } from '../../voucher/services/posting.service';
+import { fetchUserNames } from '../../../../common/utils/user-key.util';
 
 
 const toNumberOrNull = (value: unknown): number | null =>
@@ -32,6 +33,7 @@ export class DmcService {
     private readonly postingService: PostingService,
     private readonly fiscalPeriodService: FiscalPeriodService,
     private readonly cashTxRepo: CashTransactionRepository,
+    @InjectDataSource('users') private readonly usersDs: DataSource,
   ) {}
 
   async getList(companyKey?: number) {
@@ -76,10 +78,24 @@ export class DmcService {
         this.repo.findCashTransactionsByDmcIds(dmcIds).catch(() => []),
       ]);
 
+      const cashRowsWithNames = cashRows as Array<{
+        source_id: number | string;
+        paid_by: number | string | null;
+      }>;
+      const names = await fetchUserNames(
+        this.usersDs,
+        cashRowsWithNames.map((cash) => cash.paid_by),
+      );
+      const namedCashRows = cashRowsWithNames.map((cash) => ({
+        ...cash,
+        paid_by_name:
+          cash.paid_by != null ? names.get(Number(cash.paid_by)) ?? null : null,
+      }));
+
       accountingMap = new Map(
         (accountingRows as any[]).map((a) => [Number(a.dmc_id), a]),
       );
-      for (const c of cashRows as any[]) {
+      for (const c of namedCashRows) {
         const k = Number(c.source_id);
         if (!cashMap.has(k)) cashMap.set(k, c); // newest wins
       }
@@ -661,9 +677,7 @@ export class DmcService {
           narration:
             dto.remarks ||
             `Cash paid - DMC ${header.dmc_number || dto.dmc_id}`,
-          remarks: dto.remarks ?? null,
           paid_by: userId,
-          paid_by_name: null,
           ledger_account_id: ledgerAccountId,
           // no purchase_expense_payment_id for DMC
         },
