@@ -1,5 +1,5 @@
 // src/modules/accounting/fx/services/fx-rate.service.ts
-import { Injectable, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger, NotFoundException } from '@nestjs/common';
 import axios from 'axios';
 import { FxDailyRateRepository } from '../repositories/fx-daily-rate.repository';
 import { FxRateHistoryRepository } from '../repositories/fx-rate-history.repository';
@@ -57,6 +57,18 @@ export class FxRateService {
       total,
       skip,
       limit,
+    };
+  }
+
+  async deleteDailyRate(rateId: number, companyKey: number) {
+    const deleted = await this.fxDailyRateRepository.softDeleteById(rateId, companyKey);
+    if (!deleted) {
+      throw new NotFoundException(`Daily rate ${rateId} not found`);
+    }
+
+    return {
+      success: true,
+      message: 'Daily rate deleted successfully',
     };
   }
 

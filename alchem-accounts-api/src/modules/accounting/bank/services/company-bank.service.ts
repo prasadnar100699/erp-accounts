@@ -1,6 +1,7 @@
 // src/modules/accounting/bank/services/company-bank.service.ts
 import {
   Injectable,
+  HttpException,
   NotFoundException,
   Logger,
   BadRequestException,
@@ -591,8 +592,7 @@ export class CompanyBankService {
       } catch (e) {}
 
       this.logger.error('Failed to update bank', err);
-      if (err instanceof NotFoundException) throw err;
-      if (err instanceof BadRequestException) throw err;
+      if (err instanceof HttpException) throw err;
       throw new InternalServerErrorException('Internal server error while updating bank account');
     } finally {
       try {

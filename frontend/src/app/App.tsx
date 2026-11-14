@@ -60,10 +60,12 @@ const FXRevaluation             = lazy(() => import('../features/fx-revaluation/
 // ── NEW ──
 const AccountingPostingCenter   = lazy(() => import('../features/accounting-posting/AccountingPostingCenter'));
 const SalesCreditNotes          = lazy(() => import('../features/sales-credit-note/SalesCreditNotes'));
+
+
 // ── NEW: Cashier ──
-const SIExpenses                = lazy(() => import('../features/cashier/SIExpenses'));
-const PaymentHistory            = lazy(() => import('../features/cashier/PaymentHistory'));
-const PurchaseCashExpenses        = lazy(() => import('../features/cashier/PurchaseCashExpenses'));
+const CashDesk                 = lazy(() => import('../features/cashier/CashDesk'));
+const CashHistory              = lazy(() => import('../features/cashier/CashHistory'));
+
 
 const ARReceipts                = lazy(() => import('../features/ar/Receipts'));
 const ARClientsPage             = lazy(() => import('../features/ar/ARClientsPage'));
@@ -156,11 +158,6 @@ const App: React.FC = () => {
               {/* ── NEW: Payroll ── */}
               <Route path="payroll"          element={<BankPayroll />} />
               <Route path="employee-expenses" element={<EmployeeExpenses />} />
-              {/* ── NEW: Cashier ── */}
-              <Route path="cashier/si-expenses"      element={<SIExpenses />} />
-              <Route path="cashier/bank-payroll"    element={<BankPayroll />} />
-              <Route path="cashier/purchase-cash-expenses" element={<PurchaseCashExpenses />} />
-              <Route path="cashier/payment-history"  element={<PaymentHistory />} />
             </Route>
 
             {/* ── Receivables ─────────────────────────────────────────────── */}
@@ -193,6 +190,12 @@ const App: React.FC = () => {
             {/* ── Expenses ────────────────────────────────────────────────── */}
             <Route path="/expenses">
               <Route path="sti-expenses"   element={<STIExpensesPage />} />  {/* ← add this */}
+            </Route>
+
+            {/* ── Cashier ─────────────────────────────────────────────────── */}
+            <Route path="/cashier">
+              <Route path="cash-desk"      element={<CashDesk />} />        {/* ← add this */}
+              <Route path="cash-history"   element={<CashHistory />} />     {/* ← add this */}
             </Route>
 
             {/* ── System ──────────────────────────────────────────────────── */}

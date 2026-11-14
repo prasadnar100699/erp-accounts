@@ -11,6 +11,14 @@ import { DataSource } from 'typeorm';
 import { ClientMaster } from '../../integration/entities/client-master.entity';
 import { SalesHead as SalesInvoice } from '../../integration/entities/sales-head.entity';
 
+
+/**
+ * Invoices paid in cash (sales_head.client_payment_mode = 'Cash') are not
+ * part of the Posting Center queue. NULL / empty mode is NOT treated as cash.
+ */
+const NOT_CASH_PAYMENT_MODE_SQL =
+  `UPPER(TRIM(COALESCE(sh.client_payment_mode, ''))) <> 'CASH'`;
+
 @Injectable()
 export class SalesRepository {
   private readonly logger = new Logger(SalesRepository.name);
@@ -121,7 +129,8 @@ export class SalesRepository {
       .leftJoin('client_master', 'cm', 'cm.client_id = sh.client_id')
       .where('sh.approval_status = :approvedStatus', { approvedStatus: 'APPROVED' })
       .andWhere('COALESCE(sh.accounting_posted, 0) = 0')
-      .andWhere('COALESCE(sh.final_total, 0) > 0');
+      .andWhere('COALESCE(sh.final_total, 0) > 0')
+      .andWhere(NOT_CASH_PAYMENT_MODE_SQL);
 
     if (search_invoice) {
       qb.andWhere('sh.sales_inv_no LIKE :invNo', { invNo: `%${search_invoice}%` });
@@ -195,6 +204,7 @@ export class SalesRepository {
       .where('sh.approval_status = :approvedStatus', { approvedStatus: 'APPROVED' })
       .andWhere('COALESCE(sh.accounting_posted, 0) = 0')
       .andWhere('COALESCE(sh.final_total, 0) > 0')
+      .andWhere(NOT_CASH_PAYMENT_MODE_SQL)
       .orderBy('COALESCE(sh.invoice_date, sh.entry_date)', 'ASC')
       .getRawMany();
 
@@ -250,6 +260,7 @@ export class SalesRepository {
       WHERE sh.approval_status = 'APPROVED'
         AND COALESCE(sh.accounting_posted, 0) = 0
         AND COALESCE(sh.final_total, 0) > 0
+        AND ${NOT_CASH_PAYMENT_MODE_SQL}
     `);
     return Number(result[0].total);
   }
@@ -414,5 +425,14 @@ export class SalesRepository {
        WHERE sales_inv_id = ?`,
       [creditAmount, salesInvId],
     );
+  }
+
+  /** True when the invoice is Cash payment mode. Such invoices are posted only by the Cashier module. */
+  public async isCashPaymentMode(invoiceId: number): Promise<boolean> {
+    const rows = await this.dataSource.query(
+      `SELECT client_payment_mode FROM sales_head WHERE sales_inv_id = ? LIMIT 1`,
+      [invoiceId],
+    );
+    return String(rows?.[0]?.client_payment_mode ?? '').trim().toUpperCase() === 'CASH';
   }
 }

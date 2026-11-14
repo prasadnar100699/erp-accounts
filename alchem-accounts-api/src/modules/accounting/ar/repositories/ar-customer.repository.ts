@@ -7,6 +7,8 @@ import { ARCustomerQueryDto } from '../dto/ar-customer-query.dto';
 import { ARCustomerResponseDto, PaginatedARCustomersResponse } from '../dto/ar-customer-response.dto';
 import { ARCustomerDetailResponseDto, DebtorDetailDto, CustomerInvoiceItemDto } from '../dto/ar-customer-detail-response.dto';
 import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
+import { notCashPaymentModeSql } from '../utils/payment-mode.util';
+
 
 @Injectable()
 export class ARCustomerRepository {
@@ -64,6 +66,7 @@ export class ARCustomerRepository {
       FROM client_master cm
       INNER JOIN sales_head sh ON cm.client_id = sh.client_id
       WHERE sh.approval_status IN ('Approved', 'APPROVED')
+        AND ${notCashPaymentModeSql('sh')}
     `;
 
     const params: any[] = [];
@@ -120,6 +123,7 @@ export class ARCustomerRepository {
       FROM client_master cm
       INNER JOIN sales_head sh ON cm.client_id = sh.client_id
       WHERE sh.approval_status IN ('Approved', 'APPROVED')   -- Note: both cases
+        AND ${notCashPaymentModeSql('sh')}
     `;
 
     const params: any[] = [];
@@ -311,6 +315,7 @@ export class ARCustomerRepository {
       FROM sales_head 
       WHERE client_id = ?
         AND approval_status IN ('Approved', 'APPROVED')
+        AND ${notCashPaymentModeSql('sales_head')}
     `;
 
     const params: any[] = [clientId];

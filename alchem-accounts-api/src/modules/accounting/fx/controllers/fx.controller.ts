@@ -1,5 +1,5 @@
 // src/modules/accounting/fx/controllers/fx.controller.ts
-import { Controller, Get, Post, Body, Param, ParseIntPipe, Query } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Body, Param, ParseIntPipe, Query } from '@nestjs/common';
 import { ApiQuery, ApiTags } from '@nestjs/swagger';
 import { FxInvoiceService } from '../services/fx-invoice.service';
 import { FxRateService } from '../services/fx-rate.service';
@@ -40,6 +40,14 @@ export class FxController {
   @Get('daily-rates')
   async getDailyRates(@Query('skip') skip = '0', @Query('limit') limit = '20') {
     return this.fxRateService.getDailyRates(Number(skip), Number(limit));
+  }
+
+  @Delete('daily-rates/:rateId')
+  async deleteDailyRate(
+    @Param('rateId', ParseIntPipe) rateId: number,
+    @Query('company_key', ParseIntPipe) companyKey: number,
+  ) {
+    return this.fxRateService.deleteDailyRate(rateId, companyKey);
   }
 
   @Post('daily-rates/bulk')

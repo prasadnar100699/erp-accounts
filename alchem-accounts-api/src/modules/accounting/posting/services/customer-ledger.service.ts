@@ -66,7 +66,13 @@ export class CustomerLedgerService {
       const customer = await this.loadCustomer(clientId);
       const parentGroup = await this.findAccountsReceivableParent(queryRunner);
       const ledgerCode = this.buildLedgerCode(clientId);
-      const coaAccount = await this.createLedger(queryRunner, ledgerCode, customer, parentGroup.id);
+      const coaAccount = await this.createLedger(
+        queryRunner,
+        ledgerCode,
+        customer,
+        parentGroup.id,
+        companyKey,
+      );
 
       await this.createOrUpdateDebtorAccount(queryRunner, clientId, String(companyKey), coaAccount.id);
 
@@ -199,6 +205,7 @@ export class CustomerLedgerService {
     code: string,
     customer: ClientMaster,
     parentId: number,
+    companyKey: string,
   ): Promise<ChartOfAccount> {
     const coaRepository = queryRunner.manager.getRepository(ChartOfAccount);
 
@@ -224,7 +231,7 @@ export class CustomerLedgerService {
       is_locked: false,
       system_account: false,
       is_active: true,
-      currency: await this.companyService.getDefaultCurrency(),
+      currency: await this.companyService.getDefaultCurrency(companyKey),
       parent_id: parentId,
       is_default_control: false,
     } as any);

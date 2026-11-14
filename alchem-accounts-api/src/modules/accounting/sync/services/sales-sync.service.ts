@@ -26,6 +26,7 @@ export interface SyncResult {
 export interface BulkSyncSummary {
   success: number;
   failed: number;
+  skipped?: number;
   total: number;
   results: SyncResult[];
 }
@@ -89,6 +90,17 @@ export class SalesSyncService {
       `Initiating accounting module ledger synchronization for Invoice ID: ${invoiceId}`,
     );
 
+    // Cash invoices are posted ONLY by the Cashier module (Cash Desk → Receive).
+    if (await this.salesRepository.isCashPaymentMode(invoiceId)) {
+      this.logger.warn(`Invoice ${invoiceId} is Cash payment mode; skipped by sales sync.`);
+      return {
+        invoiceId,
+        invoiceNo: null,
+        status: 'SKIPPED',
+        reason: "Cash payment mode — posted only from the Cashier module",
+      };
+    }
+
     const queryRunner: QueryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -101,20 +113,11 @@ export class SalesSyncService {
 
       this.validateInvoice(invoice, lines);
 
-      const isCashInvoice = String(
-        (invoice as any).invType ?? (invoice as any).inv_type ?? '',
-      )
-        .toUpperCase()
-        .includes('CASH');
-
-      // Only provision customer ledger for credit sales
-      if (!isCashInvoice) {
-        await this.customerLedgerService.ensureCustomerLedger(
-          Number(invoice.clientId),
-          String(invoice.companyKey),
-          queryRunner,
-        );
-      }
+      await this.customerLedgerService.ensureCustomerLedger(
+        Number(invoice.clientId),
+        String(invoice.companyKey),
+        queryRunner,
+      );
 
       const companyId = Number(invoice.companyKey) || undefined;
       const localCurrency =
@@ -127,15 +130,8 @@ export class SalesSyncService {
         localCurrency,
       );
 
-      const operationalPostingResult = isCashInvoice
-        ? await this.eventPostingService.postCashSalesInvoice(
-            postingContext,
-            queryRunner,
-          )
-        : await this.eventPostingService.postSalesInvoice(
-            postingContext,
-            queryRunner,
-          );
+      const operationalPostingResult =
+        await this.eventPostingService.postSalesInvoice(postingContext, queryRunner);
 
       if (!operationalPostingResult?.journalEntryId) {
         throw new Error(
@@ -191,18 +187,21 @@ export class SalesSyncService {
     const results: SyncResult[] = [];
     let successCount = 0;
     let failedCount = 0;
+    let skippedCount = 0;
 
     for (const invoice of pendingInvoices) {
       const executionOutcome = await this.syncInvoice(invoice.salesInvId);
       results.push(executionOutcome);
 
       if (executionOutcome.status === 'SUCCESS') successCount++;
+      else if (executionOutcome.status === 'SKIPPED') skippedCount++;
       else failedCount++;
     }
 
     return {
       success: successCount,
       failed: failedCount,
+      skipped: skippedCount,
       total: pendingInvoices.length,
       results,
     };
@@ -242,8 +241,8 @@ export class SalesSyncService {
     const revenueAmount = totalAmount + discountAmount;
     const customerLedgerAmount = totalAmount + taxAmount;
 
-    const lines = await this.salesRepository.getInvoiceLines(invoiceId);
-    const cogsAmount = totalAmount > 0 ? totalAmount : 0;
+    // const lines = await this.salesRepository.getInvoiceLines(invoiceId);
+    // const cogsAmount = totalAmount > 0 ? totalAmount : 0;
 
     const companyId = Number(invoice.company_key) || undefined;
     let localCurrency: string | null = null;
@@ -257,13 +256,9 @@ export class SalesSyncService {
     const accountingPreview: any[] = [
       {
         entry_type: 'DEBIT',
-        account: isCashInvoice
-          ? 'Cash In Hand'
-          : 'Customer / Accounts Receivable',
+        account: 'Customer / Accounts Receivable',
         amount: customerLedgerAmount,
-        description: isCashInvoice
-          ? `Cash received from ${invoice.customer_name} (incl. tax)`
-          : `Receivable from ${invoice.customer_name} (incl. tax)`,
+        description: `Receivable from ${invoice.customer_name} (incl. tax)`,
       },
     ];
 
@@ -291,27 +286,32 @@ export class SalesSyncService {
       },
     );
 
-    if (cogsAmount > 0) {
-      accountingPreview.push(
-        {
-          entry_type: 'DEBIT',
-          account: 'Cost of Goods Sold',
-          amount: cogsAmount,
-          description: 'COGS',
-        },
-        {
-          entry_type: 'CREDIT',
-          account: 'Stock-in-Hand',
-          amount: cogsAmount,
-          description: 'Inventory reduction',
-        },
-      );
-    }
+    // if (cogsAmount > 0) {
+    //   accountingPreview.push(
+    //     {
+    //       entry_type: 'DEBIT',
+    //       account: 'Cost of Goods Sold',
+    //       amount: cogsAmount,
+    //       description: 'COGS',
+    //     },
+    //     {
+    //       entry_type: 'CREDIT',
+    //       account: 'Stock-in-Hand',
+    //       amount: cogsAmount,
+    //       description: 'Inventory reduction',
+    //     },
+    //   );
+    // }
 
-    const totalDebit =
-      customerLedgerAmount + discountAmount + (cogsAmount > 0 ? cogsAmount : 0);
-    const totalCredit =
-      taxAmount + revenueAmount + (cogsAmount > 0 ? cogsAmount : 0);
+    // Calculate totals using only the remaining accounting preview entries.
+    // COGS and Stock-in-Hand are excluded.
+    const totalDebit = accountingPreview
+      .filter((line) => line.entry_type === 'DEBIT')
+      .reduce((sum, line) => sum + Number(line.amount || 0), 0);
+
+    const totalCredit = accountingPreview
+      .filter((line) => line.entry_type === 'CREDIT')
+      .reduce((sum, line) => sum + Number(line.amount || 0), 0);
 
     return {
       invoice: {
@@ -328,7 +328,7 @@ export class SalesSyncService {
         tax_amount: taxAmount,
         discount_amount: discountAmount,
         customer_ledger_amount: customerLedgerAmount,
-        cogs_amount: cogsAmount,
+        // cogs_amount: cogsAmount,
         invoice_type: invoice.invoice_type,
         posting_status:
           invoice.accounting_posted === 1 ? 'POSTED' : 'PENDING',
@@ -364,7 +364,7 @@ export class SalesSyncService {
     // tax-inclusive figure unbalances the journal whenever tax > 0.
     const revenueAmount = totalAmount + discount;
     const customerLedgerAmount = totalAmount + taxAmount;
-    const cogsAmount = totalAmount > 0 ? totalAmount : 0;
+    // const cogsAmount = totalAmount > 0 ? totalAmount : 0;
 
     return {
       reference_id: Number(invoice.salesInvId),
@@ -400,7 +400,7 @@ export class SalesSyncService {
       discount_amount: discount,
       revenue_amount: revenueAmount,
       customer_ledger_amount: customerLedgerAmount,
-      cogs_amount: cogsAmount,
+      // cogs_amount: cogsAmount,
 
       debit_account_id: undefined,
 

@@ -1,0 +1,143 @@
+// src/modules/accounting/cashier/dto/cash-voucher.dto.ts
+import { Type } from 'class-transformer';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+} from 'class-validator';
+
+/** Matches frontend CashSourceType */
+export type CashSourceType =
+  | 'SI_EXPENSE'
+  | 'PURCHASE_EXPENSE'
+  | 'DMC'
+  | 'PAYROLL'
+  | 'CASH_SALES_INVOICE';
+
+/** PAYMENT tab statuses vs RECEIVE tab statuses */
+export type CashStatus = 'PAID' | 'UNPAID' | 'RECEIVED' | 'NOT_RECEIVED';
+
+export type CashDirection = 'PAYMENT' | 'RECEIVE';
+
+export const DEPARTMENT_BY_SOURCE: Record<CashSourceType, string> = {
+  SI_EXPENSE: 'Sales',
+  PURCHASE_EXPENSE: 'Purchase',
+  DMC: 'Importation',
+  PAYROLL: 'HR',
+  CASH_SALES_INVOICE: 'Sales',
+};
+
+export const SOURCE_LABEL: Record<CashSourceType, string> = {
+  SI_EXPENSE: 'SI Expense',
+  PURCHASE_EXPENSE: 'Purchase Expense',
+  DMC: 'DMC',
+  PAYROLL: 'Payroll',
+  CASH_SALES_INVOICE: 'Cash Sales Invoice',
+};
+
+/**
+ * Query params shared by GET /cashier/cash-payments and GET /cashier/cash-receives.
+ * Department is multi-select on the FE; send comma-separated or repeated query keys.
+ */
+export class CashVoucherQueryDto {
+  @IsOptional()
+  @IsString()
+  search?: string;
+
+  /** Comma-separated departments, e.g. Sales,Purchase */
+  @IsOptional()
+  @IsString()
+  departments?: string;
+
+  @IsOptional()
+  @IsIn(['PAID', 'UNPAID', 'RECEIVED', 'NOT_RECEIVED'])
+  status?: CashStatus;
+
+  @IsOptional()
+  @IsString()
+  fromDate?: string;
+
+  @IsOptional()
+  @IsString()
+  toDate?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  companyKey?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number = 1;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  limit?: number = 200;
+}
+
+/** One row in Cash Desk table — same shape the FE CashVoucherRow expects. */
+export class CashVoucherItemDto {
+  key: string;
+  sourceType: CashSourceType;
+  sourceId: number;
+  direction: CashDirection;
+
+  voucherNo: string;
+  date: string;
+  voucherType: string;
+  department: string;
+  amount: number;
+  currency: string;
+  /** Client / Supplier / Expense / Ledger */
+  party: string;
+  status: CashStatus;
+  preparedBy: string | null;
+  approvedBy: string | null;
+  attachmentUrl: string | null;
+
+  /** Optional extras used by actions / receipt print */
+  paymentId?: number | null;
+  cashTransactionId?: number | null;
+  receiptNo?: string | null;
+  remarks?: string | null;
+  salesInvoiceNo?: string | null;
+  contactPerson?: string | null;
+}
+
+export class CashVoucherListResponseDto {
+  success: boolean;
+  message: string;
+  data: CashVoucherItemDto[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    pages: number;
+  };
+
+  constructor(
+    data: CashVoucherItemDto[],
+    page: number,
+    limit: number,
+    total: number,
+    message: string,
+  ) {
+    this.success = true;
+    this.message = message;
+    this.data = data;
+    this.pagination = {
+      page,
+      limit,
+      total,
+      pages: limit > 0 ? Math.ceil(total / limit) : 0,
+    };
+  }
+}

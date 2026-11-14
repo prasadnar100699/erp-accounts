@@ -64,7 +64,7 @@ import { EmployeeExpenseModule } from './employee-expense/employee-expense.modul
     SalesCreditNoteModule,
 
     // ── NEW: Cashier ──
-    CashierModule,
+    // CashierModule,
     OpeningBalanceModule,
     CoaImportModule,
     PayrollModule,
@@ -100,7 +100,7 @@ import { EmployeeExpenseModule } from './employee-expense/employee-expense.modul
     SalesCreditNoteModule,
 
     // ── NEW: Cashier ──
-    CashierModule,
+    // CashierModule,
     StiModule,
     OpeningBalanceModule,
     CoaImportModule,

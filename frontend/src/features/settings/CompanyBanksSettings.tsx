@@ -909,7 +909,10 @@ const CompanyBanksSettings: React.FC = () => {
       const res = await fetch(`${apiBase}/banks/company/${editingBank.bank_id}`, {
         method: 'PUT', headers: jsonHeaders(), body: JSON.stringify(payload),
       });
-      if (!res.ok) throw new Error((await res.json()).detail || 'Failed to update bank');
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || err.detail || 'Failed to update bank');
+      }
       message.success('Bank updated successfully!');
       await Promise.all([refreshBanks(), refreshTemplates()]);
       setShowEditModal(false);

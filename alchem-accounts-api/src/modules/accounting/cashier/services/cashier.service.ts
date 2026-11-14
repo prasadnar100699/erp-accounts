@@ -10,20 +10,20 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
-import { CashierRepository } from '../repositories/cashier.repository';
+import { CashierRepository } from '../../cashier/repositories/cashier.repository';
 import { CashierQueryDto } from '../dto/cashier-query.dto';
-import { ConfirmPaymentDto } from '../dto/confirm-payment.dto';
+import { ConfirmPaymentDto } from '../../cashier/dto/confirm-payment.dto';
 import {
   PaginationMetaDto,
   SiExpenseListResponseDto,
   SiExpenseResponseDto,
-} from '../dto/si-expense-response.dto';
-import { ConfirmPaymentResponseDto } from '../dto/confirm-payment-response.dto';
-import { CreateStiExpenseDetailsPayload } from '../interfaces/si-expense.interface';
-import { CashierSummaryResponseDto } from '../dto/cashier-summary-response.dto';
-import { SiExpenseDetailResponseDto, SiExpenseDetailDataDto, } from '../dto/si-expense-detail-response.dto';
-import { VoucherPrintResponseDto } from '../dto/voucher-print-response.dto';
-import { CashTransactionRepository } from '../repositories/cash-transaction.repository';
+} from '../../cashier/dto/si-expense-response.dto';
+import { ConfirmPaymentResponseDto } from '../../cashier/dto/confirm-payment-response.dto';
+import { CreateStiExpenseDetailsPayload } from '../../cashier/interfaces/si-expense.interface';
+import { CashierSummaryResponseDto } from '../../cashier/dto/cashier-summary-response.dto';
+import { SiExpenseDetailResponseDto, SiExpenseDetailDataDto, } from '../../cashier/dto/si-expense-detail-response.dto';
+import { VoucherPrintResponseDto } from '../../cashier/dto/voucher-print-response.dto';
+import { CashTransactionRepository } from '../../cashier/repositories/cash-transaction.repository';
 import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { fetchUserNames } from '../../../../common/utils/user-key.util';
@@ -43,7 +43,7 @@ export class CashierService {
     @InjectDataSource('users') private readonly usersDs: DataSource,
   ) {}
 
-  private async resolveActor(user: any): Promise<CurrentUser> {
+  async resolveActor(user: any): Promise<CurrentUser> {
     const explicitKey = [user?.user_key, user?.id, user?.userId, user?.userKey, user?.sub]
       .map(Number)
       .find((n) => Number.isSafeInteger(n) && n > 0);
@@ -126,6 +126,7 @@ export class CashierService {
         throw new ConflictException('Expense already confirmed.');
       }
 
+      const narration = dto.narration?.trim() || dto.remarks?.trim() || '';
       const payload: CreateStiExpenseDetailsPayload = {
         expenseId: expense.id,
         expenseNo: expense.expenseNo ?? '',
@@ -140,7 +141,7 @@ export class CashierService {
         expenseType: expense.expenseType ?? '',
         expenseStatus: expense.invoiceStatus ?? '',
         paymentDate: dto.paymentDate,
-        remarks: dto.remarks ?? null,
+        remarks: narration || null,
         receiptNo: null,
         paidBy: currentUser.id,
         paidByName: currentUser.name,
@@ -167,9 +168,8 @@ export class CashierService {
               local_currency: 'BIF',
               exchange_rate: 1,
               local_amount: amount,
-              payee_name: expense.clientName ?? null,
-              payee_key: expense.clientId ?? null,
-              narration: dto.remarks || `Cash paid - SI ${expense.salesInvoiceNo || expense.id}`,
+              narration: narration || `Cash paid - SI ${expense.salesInvoiceNo || expense.id}`,
+              receiver_name: dto.receiverName.trim(),
               paid_by: currentUser.id,
               sti_expense_details_id: row.id,
             },
@@ -398,26 +398,29 @@ export class CashierService {
     });
 
     const names = await fetchUserNames(this.usersDs, rows.map((row) => row.paid_by));
+    const parties = await this.cashTxRepo.resolveParties(rows);
+
     const data = rows.map((r) => ({
       id: Number(r.id),
       receiptNo: r.voucher_number || `CT-${r.id}`,
       expenseNo: r.source_ref || String(r.source_id),
       salesInvoice: r.source_type === 'SI_EXPENSE' ? (r.source_ref ?? '') : '',
-      client: r.payee_name ?? '',
+      client: parties.get(`${r.source_type}-${r.source_id}`) ?? '',
       contactPerson: '',
       amount: Number(r.local_amount ?? r.amount ?? 0),
-      expenseType: r.source_type, // PURCHASE_EXPENSE | SI_EXPENSE | PAYROLL
-      paidDate: r.payment_date,
+      expenseType: r.source_type,
+      paidDate: r.payment_date,          // now a full timestamp
       paidBy: r.paid_by != null ? Number(r.paid_by) : null,
       cashier:
         r.paid_by != null
           ? names.get(Number(r.paid_by)) ?? `User #${r.paid_by}`
           : '',
+      receiverName: r.receiver_name ?? '',
       remarks: r.narration ?? null,
       sourceType: r.source_type,
       direction: r.direction,
       sourceId: Number(r.source_id),
-      currencyCode: r.currency_code,
+      currencyCode: r.local_currency ?? r.currency_code,
       status: r.status,
     }));
 

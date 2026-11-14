@@ -103,6 +103,26 @@ export class FxDailyRateRepository {
     return rows;
   }
 
+  async softDeleteById(rateId: number, companyKey: number): Promise<boolean> {
+    const result = await this.inventoryDs.query(
+      `
+      UPDATE forex_rate_master
+      SET is_delete = 1
+      WHERE forex_rate_key = ?
+        AND company_key = ?
+        AND IFNULL(is_delete, 0) = 0
+      `,
+      [rateId, companyKey],
+    );
+
+    const affected =
+      result?.affectedRows ??
+      result?.affected ??
+      (Array.isArray(result) ? result[0]?.affectedRows : 0);
+
+    return Number(affected ?? 0) > 0;
+  }
+
   /**
    * Find rate for a currency on a specific date.
    * Returns both BYR (AP) and SLR (AR) rates.

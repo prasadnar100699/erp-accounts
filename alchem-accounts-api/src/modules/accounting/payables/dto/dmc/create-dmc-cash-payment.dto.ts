@@ -1,4 +1,13 @@
-import { IsDateString, IsInt, IsOptional, IsPositive, IsString, MaxLength } from 'class-validator';
+import {
+  IsDateString,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsPositive,
+  IsString,
+  Matches,
+  MaxLength,
+} from 'class-validator';
 
 export class CreateDmcCashPaymentDto {
   @IsInt()
@@ -13,6 +22,17 @@ export class CreateDmcCashPaymentDto {
   @IsOptional()
   @IsDateString()
   payment_date?: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/\S/)
+  @MaxLength(255)
+  receiver_name: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  narration?: string;
 
   @IsOptional()
   @IsString()
