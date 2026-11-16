@@ -8,7 +8,7 @@ import { SalesHead } from '../../integration/entities/sales-head.entity';
 import { ClientMaster } from '../../integration/entities/client-master.entity';
 import { ClientContactDetails } from '../../integration/entities/client-contact-details.entity';
 import { StiExpenseDetails } from '../../entities/sti_expense_details.entity';
-import { CashierQueryDto } from '../dto/cashier-query.dto';
+import { CashierQueryDto } from '../../cashier/dto/cashier-query.dto';
 import {
   CreateStiExpenseDetailsPayload,
   ExpenseForConfirmationRaw,

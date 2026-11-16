@@ -1,4 +1,4 @@
 // src/features/cashier/index.ts
-export { default as SIExpenses } from './SIExpenses';
-export { default as CashPayroll } from './CashPayroll';
-export { default as PaymentHistory } from './PaymentHistory';
+// Cashier module = 2 pages only.
+export { default as CashDesk } from './CashDesk';       // all cash receive / cash payment entries
+export { default as CashHistory } from './CashHistory'; // cash transaction history

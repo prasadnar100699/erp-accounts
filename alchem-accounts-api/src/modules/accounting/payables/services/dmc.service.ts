@@ -649,6 +649,10 @@ export class DmcService {
     const currency = localCurrency;
     const fxRate = 1;
     const localAmount = amount;
+    const narration =
+      dto.narration?.trim() ||
+      dto.remarks?.trim() ||
+      `Cash paid - DMC ${header.dmc_number || dto.dmc_id}`;
 
     const queryRunner = this.accountsDataSource.createQueryRunner();
     await queryRunner.connect();
@@ -672,11 +676,8 @@ export class DmcService {
           local_currency: localCurrency,
           exchange_rate: fxRate,
           local_amount: localAmount,
-          payee_name: null,
-          payee_key: null,
-          narration:
-            dto.remarks ||
-            `Cash paid - DMC ${header.dmc_number || dto.dmc_id}`,
+          narration,
+          receiver_name: dto.receiver_name.trim(),
           paid_by: userId,
           ledger_account_id: ledgerAccountId,
           // no purchase_expense_payment_id for DMC

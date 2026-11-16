@@ -1,11 +1,3 @@
-// src/features/cashier/types/cashier.types.ts
-//
-// Business-facing types for the Cashier module.
-// NOTE: Field names here are deliberately business-friendly (per spec) and
-// must never leak internal accounting terms (STI, Commission, Against
-// Invoice, etc). Map from the real API DTOs to this shape at the service
-// boundary once a backend exists.
-
 export type ExpenseStatus = 'Pending' | 'Paid' | 'Cancelled';
 
 export interface SIExpense {
@@ -17,8 +9,7 @@ export interface SIExpense {
   expenseAmount: number;
   expenseType: string;
   status: ExpenseStatus;
-  createdDate: string; // ISO date
-  // Populated only once paid
+  createdDate: string;
   paymentDate?: string | null;
   remarks?: string | null;
   cashierName?: string | null;
@@ -37,8 +28,9 @@ export interface PaymentHistoryRecord {
   amount: number;
   direction: 'IN' | 'OUT';
   expenseType: string;
-  paidDate: string; // ISO date
+  paidDate: string;
   cashier: string;
+  receiverName?: string;
   remarks?: string | null;
 }
 
@@ -59,11 +51,6 @@ export interface PaymentHistoryFilters {
 export interface MarkPaidPayload {
   expenseId: number;
   paymentDate: string;
-  remarks?: string;
-}
-
-export interface CashierSummary {
-  pendingExpenses: number;
-  todaysPayments: number;
-  todaysPaymentAmount: number;
+  receiverName: string;
+  narration?: string;
 }

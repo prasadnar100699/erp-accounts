@@ -739,6 +739,10 @@ export class PurchaseExpensePaymentService {
             localCurrency,
           )) ?? 1;
     const localAmount = Math.round(amount * fxRate * 100) / 100;
+    const narration =
+      dto.narration?.trim() ||
+      dto.remarks?.trim() ||
+      `Cash paid - PE ${expense.invoice_number || dto.expense_id}`;
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -759,9 +763,7 @@ export class PurchaseExpensePaymentService {
           ledger_account_id: ledgerAccountId,
           bank_id: null,
           reference_no: null,
-          narration:
-            dto.remarks ||
-            `Cash paid - PE ${expense.invoice_number || dto.expense_id}`,
+          narration,
           fiscal_period_id: null,
           currency_code: currency,
           exchange_rate: fxRate,
@@ -788,11 +790,8 @@ export class PurchaseExpensePaymentService {
           local_currency: localCurrency,
           exchange_rate: fxRate,
           local_amount: localAmount,
-          payee_name: expense.supporting_account_name ?? null,
-          payee_key: expense.supporting_accounts_key ?? null,
-          narration:
-            dto.remarks ||
-            `Cash paid - PE ${expense.invoice_number || dto.expense_id}`,
+          narration,
+          receiver_name: dto.receiver_name.trim(),
           paid_by: userId,
           ledger_account_id: ledgerAccountId,
           purchase_expense_payment_id: paymentId,

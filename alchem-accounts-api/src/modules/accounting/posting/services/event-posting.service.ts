@@ -103,14 +103,7 @@ export class EventPostingService {
     );
   }
 
-  public async postCashSalesInvoice(
-    context: PostingContext,
-    queryRunner?: QueryRunner,
-  ): Promise<PostingResult> {
-    return this.postEvent('CASH_SALES_INVOICE', context, queryRunner);
-  }
-
-    public async postBatchAccrual(
+  public async postBatchAccrual(
     eventCode: string,
     aggregateContext: PostingContext,
     employeeLines: Array<{ employeeKey: number; amount: number; description: string }>,

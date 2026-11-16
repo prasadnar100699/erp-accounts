@@ -4,16 +4,15 @@ import type { PendingAllocation } from '@/features/payables/purchase-expense/typ
 
 export type PurchaseCashExpense = PendingAllocation;
 
-/** ALL cash purchase expenses with status (NOT_PAID / CASH_PAID / PAID). */
-export async function getPurchaseCashExpenses(
-  companyKey: number,
-): Promise<PurchaseCashExpense[]> {
+export async function getPurchaseCashExpenses(companyKey: number): Promise<PurchaseCashExpense[]> {
   return getPendingCashAllocations(companyKey);
 }
 
 export async function confirmCashPayment(payload: {
   expense_id: number;
   payment_date?: string;
+  receiver_name: string;
+  narration?: string;
   remarks?: string;
   ledger_account_id?: number;
 }) {

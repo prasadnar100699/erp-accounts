@@ -1,5 +1,4 @@
-// src/modules/accounting/cashier/controllers/cashier.controller.ts
-
+// src/modules/accounting/cashier-unified/controllers/cashier.controller.ts
 import {
   Body,
   Controller,
@@ -19,24 +18,48 @@ import type { Request } from 'express';
 import { JwtAuthGuard } from '../../../../common/guards/jwt.guard';
 
 import { CashierService } from '../services/cashier.service';
+import { CashVoucherService } from '../services/cash-voucher.service';
 import { CashierQueryDto } from '../dto/cashier-query.dto';
-import { SiExpenseListResponseDto } from '../dto/si-expense-response.dto';
 import { ConfirmPaymentDto } from '../dto/confirm-payment.dto';
-import { ConfirmPaymentResponseDto } from '../dto/confirm-payment-response.dto';
-import { CashierSummaryResponseDto } from '../dto/cashier-summary-response.dto';
-import { SiExpenseDetailResponseDto } from '../dto/si-expense-detail-response.dto';
-import { VoucherPrintResponseDto } from '../dto/voucher-print-response.dto';
+import { CashVoucherQueryDto } from '../dto/cash-voucher.dto';
+import { CashVoucherPrintService } from '../services/cash-voucher-print.service';
+import { CashSalesReceiveService } from '../services/cash-sales-receive.service';
+import { ReceiveCashInvoiceDto } from '../dto/receive-cash-invoice.dto';
+import { CashReceiveVoucherPrintService } from '../services/cash-receive-voucher-print.service';
+
 
 type UserRequest = Request & { user?: any };
 
 @Controller('cashier')
 @UseGuards(JwtAuthGuard)
 export class CashierController {
-  constructor(private readonly cashierService: CashierService) {}
+  constructor(
+    private readonly cashierService: CashierService,
+    private readonly cashVoucherService: CashVoucherService,
+    private readonly cashVoucherPrintService: CashVoucherPrintService,
+    private readonly cashReceiveVoucherPrintService: CashReceiveVoucherPrintService,
+    private readonly cashSalesReceiveService: CashSalesReceiveService,
+  ) {}
+
+  // ── Unified Cash Desk ──────────────────────────────────────────
+
+  @Get('cash-payments')
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async getCashPayments(@Query() query: CashVoucherQueryDto) {
+    return this.cashVoucherService.getCashPayments(query);
+  }
+
+  @Get('cash-receives')
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async getCashReceives(@Query() query: CashVoucherQueryDto) {
+    return this.cashVoucherService.getCashReceives(query);
+  }
+
+  // ── SI expenses ────────────────────────────────────────────────
 
   @Get('si-expenses')
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
-  async getSiExpenses(@Query() query: CashierQueryDto): Promise<SiExpenseListResponseDto> {
+  async getSiExpenses(@Query() query: CashierQueryDto) {
     return this.cashierService.getSiExpenses(query);
   }
 
@@ -47,27 +70,25 @@ export class CashierController {
     @Param('expenseId', ParseIntPipe) expenseId: number,
     @Body() dto: ConfirmPaymentDto,
     @Req() req: UserRequest,
-  ): Promise<ConfirmPaymentResponseDto> {
+  ) {
     return this.cashierService.confirmPayment(expenseId, dto, req.user);
   }
 
   @Get('summary')
-  async getSummary(): Promise<CashierSummaryResponseDto> {
+  async getSummary() {
     return this.cashierService.getSummary();
   }
 
   @Get('si-expenses/paid')
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
-  async getPaidSiExpenses(
-    @Query() query: CashierQueryDto,
-  ): Promise<SiExpenseListResponseDto> {
+  async getPaidSiExpenses(@Query() query: CashierQueryDto) {
     return this.cashierService.getPaidSiExpenses(query);
   }
 
   @Get('si-expenses/paid/:expenseId')
   async getPaidExpenseDetail(
     @Param('expenseId', ParseIntPipe) expenseId: number,
-  ): Promise<SiExpenseDetailResponseDto> {
+  ) {
     return this.cashierService.getExpenseDetail(expenseId);
   }
 
@@ -75,11 +96,12 @@ export class CashierController {
   async getVoucherPrint(
     @Param('expenseId', ParseIntPipe) expenseId: number,
     @Param('auditId', ParseIntPipe) auditId: number,
-  ): Promise<VoucherPrintResponseDto> {
+  ) {
     return this.cashierService.getVoucherPrintData(expenseId, auditId);
   }
 
-  // cashier.controller.ts
+  // ── Cash History ───────────────────────────────────────────────
+
   @Get('payment-history')
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
   async getPaymentHistory(
@@ -102,5 +124,33 @@ export class CashierController {
       page: page ? Number(page) : 1,
       limit: limit ? Number(limit) : 50,
     });
+  }
+
+  @Get('cash-payments/:cashTransactionId/voucher/pdf')
+  async getCashPaymentVoucherPdf(
+    @Param('cashTransactionId', ParseIntPipe) cashTransactionId: number,
+    @Query('receiver') receiver?: string,
+  ) {
+    return this.cashVoucherPrintService.generate(cashTransactionId, receiver);
+  }
+
+  @Post('cash-receives/:invoiceId/receive')
+  @HttpCode(HttpStatus.CREATED)
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async receiveCashInvoice(
+    @Param('invoiceId', ParseIntPipe) invoiceId: number,
+    @Body() dto: ReceiveCashInvoiceDto,
+    @Req() req: UserRequest,
+  ) {
+    return this.cashSalesReceiveService.receive(invoiceId, dto, req.user);
+  }
+
+  // Add endpoint right next to @Get('cash-payments/:cashTransactionId/voucher/pdf'):
+  @Get('cash-receives/:cashTransactionId/voucher/pdf')
+  async getCashReceiveVoucherPdf(
+    @Param('cashTransactionId', ParseIntPipe) cashTransactionId: number,
+    @Query('payer') payer?: string,
+  ) {
+    return this.cashReceiveVoucherPrintService.generate(cashTransactionId, payer);
   }
 }

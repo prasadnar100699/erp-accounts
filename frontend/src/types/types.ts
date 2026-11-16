@@ -32,6 +32,9 @@ export enum AppRoute {
   EXPENSE_CLAIMS_NEW = '/expenses/claims/new',
   MANUAL_EXPENSES = '/expenses/manual',
   MANUAL_EXPENSES_NEW = '/expenses/manual/new',
+  // Cashier
+  CASH_DESK = '/cashier/cash-desk',
+  CASH_HISTORY = '/cashier/cash-history',
   // Reports
   TRIAL_BALANCE = '/reports/trial-balance',
   PROFIT_LOSS = "/reports/profit-loss",

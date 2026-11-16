@@ -1,32 +1,50 @@
-// src/modules/accounting/cashier/cashier.module.ts
+// src/modules/accounting/cashier-unified/cashier.module.ts
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { CashierController } from './controllers/cashier.controller';
 import { CashierService } from './services/cashier.service';
+import { CashVoucherService } from './services/cash-voucher.service';
 import { CashierRepository } from './repositories/cashier.repository';
+import { CashTransactionRepository } from './repositories/cash-transaction.repository';
+import { CashVoucherRepository } from './repositories/cash-voucher.repository';
 
 import { StiInvoice } from '../integration/entities/sti-invoice.entity';
 import { SalesHead } from '../integration/entities/sales-head.entity';
 import { ClientMaster } from '../integration/entities/client-master.entity';
 import { ClientContactDetails } from '../integration/entities/client-contact-details.entity';
 import { StiExpenseDetails } from '../entities/sti_expense_details.entity';
-import { CashTransactionRepository } from './repositories/cash-transaction.repository';
 import { CashTransaction } from '../entities/cash-transaction.entity';
 import { JwtAuthGuard } from '../../../common/guards/jwt.guard';
+import { CashVoucherPrintService } from './services/cash-voucher-print.service';
+import { forwardRef } from '@nestjs/common';
+import { PostingModule } from '../posting/posting.module';
+import { SyncModule } from '../sync/sync.module';
+import { CashSalesRepository } from './repositories/cash-sales.repository';
+import { CashSalesReceiveService } from './services/cash-sales-receive.service';
+import { CashReceiveVoucherPrintService } from './services/cash-receive-voucher-print.service';
+
+
 @Module({
   imports: [
-    // Sales DB (read-only from this module's perspective) -- unchanged.
-    TypeOrmModule.forFeature(
-      [StiInvoice, SalesHead, ClientMaster, ClientContactDetails],
-      'sales',
-    ),
-    // Accounts DB (default connection) -- where the Confirm Payment
-    // snapshot is written. No connection name = default connection.
+    TypeOrmModule.forFeature([StiInvoice, SalesHead, ClientMaster, ClientContactDetails], 'sales'),
     TypeOrmModule.forFeature([StiExpenseDetails, CashTransaction]),
+    forwardRef(() => PostingModule),   // EventPostingService
+    forwardRef(() => SyncModule),
   ],
   controllers: [CashierController],
-  providers: [CashierService, CashierRepository, CashTransactionRepository, JwtAuthGuard],
-  exports: [CashierService, CashTransactionRepository],
+  providers: [
+    CashierService,
+    CashVoucherService,
+    CashierRepository,
+    CashTransactionRepository,
+    CashVoucherPrintService,
+    CashReceiveVoucherPrintService,
+    CashVoucherRepository,
+    JwtAuthGuard,
+    CashSalesRepository,
+    CashSalesReceiveService,
+  ],
+  exports: [CashierService, CashTransactionRepository, CashVoucherService, CashVoucherPrintService, CashReceiveVoucherPrintService, CashSalesReceiveService],
 })
 export class CashierModule {}

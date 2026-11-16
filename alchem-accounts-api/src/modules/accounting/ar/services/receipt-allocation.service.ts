@@ -12,6 +12,8 @@ import { CreateReceiptDto } from '../dto/create-receipt.dto';
 import { ReceiptAllocateDto } from '../dto/receipt-allocation.dto';
 import { BalanceType } from '../../entities/ar-unallocated-balance.entity';
 import { ARInvoiceState } from '../../entities/ar-invoice-state.entity';
+import { notCashPaymentModeSql } from '../utils/payment-mode.util';
+
 
 export interface AllocationLineResult {
   invoiceStateId: number;
@@ -178,6 +180,7 @@ export class ReceiptAllocationService {
       `SELECT sales_inv_id, sales_inv_no, invoice_date, final_amount, final_total, client_id
        FROM sales_head
        WHERE sales_inv_id = ? AND approval_status IN ('Approved', 'APPROVED')
+         AND ${notCashPaymentModeSql('sales_head')}
        LIMIT 1`,
       [invoiceIdOrSourceId],
     );

@@ -22,9 +22,6 @@ export class CashTransaction {
   @Column({ name: 'company_key', type: 'bigint', unsigned: true, nullable: true })
   companyKey: number | null;
 
-  @Column({ name: 'payment_date', type: 'date' })
-  paymentDate: string;
-
   @Column({ type: 'decimal', precision: 19, scale: 2, default: 0 })
   amount: number;
 
@@ -40,14 +37,14 @@ export class CashTransaction {
   @Column({ name: 'local_amount', type: 'decimal', precision: 19, scale: 2, nullable: true })
   localAmount: number | null;
 
-  @Column({ name: 'payee_name', type: 'varchar', length: 255, nullable: true })
-  payeeName: string | null;
-
-  @Column({ name: 'payee_key', type: 'varchar', length: 64, nullable: true })
-  payeeKey: string | null;
+  @Column({ name: 'payment_date', type: 'datetime' })
+  paymentDate: Date;
 
   @Column({ type: 'text', nullable: true })
   narration: string | null;
+
+  @Column({ name: 'receiver_name', type: 'varchar', length: 255, nullable: true })
+  receiverName: string | null;
 
   @Column({ name: 'paid_by', type: 'bigint', unsigned: true, nullable: true })
   paidBy: number | null;

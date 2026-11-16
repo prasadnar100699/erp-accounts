@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { ARAgingQueryDto } from '../dto/ar-aging-query.dto';
 import { parseCreditDays, getAgingBucket, AgingBucket } from '../utils/aging.util';
+import { notCashPaymentModeSql } from '../utils/payment-mode.util';
 
 interface RawInvoiceRow {
   sales_inv_id: number;
@@ -68,6 +69,7 @@ export class ARAgingRepository {
       INNER JOIN client_master cm ON cm.client_id = sh.client_id
       WHERE sh.approval_status IN ('Approved', 'APPROVED')
         AND (COALESCE(sh.final_total, sh.final_amount, 0) - COALESCE(sh.received_amount, 0)) > 0
+        AND ${notCashPaymentModeSql('sh')}
     `;
     const params: any[] = [];
 
