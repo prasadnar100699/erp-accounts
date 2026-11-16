@@ -259,8 +259,8 @@ const CashDesk: React.FC = () => {
       sorter: (a, b) => new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime(),
       render: (v: string) => fmtDate(v),
     },
-    { title: 'Type', dataIndex: 'voucherType', width: 150, render: (v: string) => <Tag>{v}</Tag> },
-    { title: 'Department', dataIndex: 'department', width: 120 },
+    { title: 'Type', dataIndex: 'voucherType', width: 100, render: (v: string) => <Tag>{v}</Tag> },
+    // { title: 'Department', dataIndex: 'department', width: 120 },
     ...receiveBreakdownCols,
     {
       title: direction === 'RECEIVE' ? 'Total' : 'Amount', dataIndex: 'amount', width: 150, align: 'right',
@@ -297,7 +297,7 @@ const CashDesk: React.FC = () => {
     //     ),
     // },
     {
-      title: 'Action', key: 'action', width: 150, align: 'center', fixed: 'right',
+      title: 'Action', key: 'action', width: 100, align: 'center', fixed: 'right',
       render: (_, r) => {
         const settled = isSettled(r.status);
         if (settled) {
@@ -327,7 +327,7 @@ const CashDesk: React.FC = () => {
               loading={busyKey === r.key}
               onClick={() => openReceive(r)}
             >
-              Receive Sales Cash
+              Received
             </Button>
           );
         }
