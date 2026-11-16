@@ -11,7 +11,7 @@ import dayjs from 'dayjs';
 
 import {
   printCashPaymentVoucherPdf,
-  printCashReceiveVoucherPdf,
+  printCashSalesReceiveVoucherPdf,
   usePaymentHistory,
 } from './api/cashierApi';
 import { ALL_DEPARTMENTS, DEPARTMENT_BY_SOURCE } from './api/cashVoucherAdapters';
@@ -76,7 +76,7 @@ const CashHistory: React.FC = () => {
   const printVoucher = async (record: PaymentHistoryRecord) => {
     try {
       if (record.direction === 'IN') {
-        await printCashReceiveVoucherPdf(record.id);
+        await printCashSalesReceiveVoucherPdf(record.id);
       } else {
         await printCashPaymentVoucherPdf(record.id);
       }

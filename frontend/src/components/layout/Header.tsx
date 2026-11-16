@@ -1,12 +1,20 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Bell, Calendar, ChevronDown, Loader, HelpCircle } from 'lucide-react';
-import { useTheme } from '@/context/ThemeContext';
+import { Bell, Calendar, ChevronDown, Loader, HelpCircle, Menu } from 'lucide-react';
 import { useFiscalPeriod } from '@/context/FiscalPeriodContext';
 import { UserProfileDropdown } from './UserProfileDropdown';
 import { VoucherTypeGuideModal } from '@/components/common/VoucherTypeGuideModal';
 
-export const Header: React.FC = () => {
-  const { theme, toggleTheme } = useTheme();
+interface HeaderProps {
+  /** Called when the hamburger is clicked (wire to your sidebar collapse state). */
+  onToggleSidebar?: () => void;
+  /** Number shown on the bell badge. Badge is hidden when 0. */
+  notificationCount?: number;
+}
+
+export const Header: React.FC<HeaderProps> = ({
+  onToggleSidebar,
+  notificationCount = 0,
+}) => {
   const { currentFiscalPeriod, allFiscalPeriods, switchFiscalPeriod, loading } =
     useFiscalPeriod();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -61,43 +69,49 @@ export const Header: React.FC = () => {
   };
 
   return (
-    <header className="h-16 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between px-8 shrink-0 transition-colors duration-200">
-      <div className="flex-1" />
+    <header className="h-[58px] bg-[#2A4A97] flex items-center justify-between px-6 shrink-0 shadow-sm">
+      {/* Left: hamburger */}
+      <div className="flex items-center">
+        <button
+          type="button"
+          onClick={onToggleSidebar}
+          aria-label="Toggle sidebar"
+          className="p-2 -ml-2 text-white/90 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+      </div>
 
-      <div className="flex items-center gap-4">
+      {/* Right: actions */}
+      <div className="flex items-center gap-3">
         {/* Voucher type / number guide */}
         <button
           type="button"
           onClick={() => setVoucherGuideOpen(true)}
           title="Voucher types & number prefixes"
-          className="flex items-center gap-1.5 px-3 py-2 text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 hover:bg-slate-50 dark:hover:bg-slate-900 rounded-lg transition-colors text-sm font-medium"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 text-white/90 hover:text-white hover:bg-white/10 rounded-md transition-colors text-xs font-medium"
         >
-          <HelpCircle className="w-4 h-4" />
+          <HelpCircle className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Voucher Codes</span>
-        </button>
-
-        {/* Notifications */}
-        <button className="relative p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-900 rounded-full transition-colors">
-          <Bell className="w-5 h-5" />
-          <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full border-2 border-white dark:border-slate-950" />
         </button>
 
         {/* Fiscal Period Selector */}
         <div className="relative" ref={dropdownRef}>
           <button
             onClick={() => setIsDropdownOpen((prev) => !prev)}
-            className="flex items-center gap-2 px-4 py-2 bg-gradient-to-br from-blue-50 to-slate-50 dark:from-blue-950/40 dark:to-slate-900 rounded-lg text-slate-700 dark:text-slate-200 border border-blue-200 dark:border-blue-800/40 hover:border-blue-300 dark:hover:border-blue-700 hover:bg-gradient-to-br hover:from-blue-100 hover:to-slate-100 dark:hover:from-blue-900/50 dark:hover:to-slate-800 transition-all duration-200 shadow-sm hover:shadow-md"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 text-white rounded-md hover:bg-white/10 transition-colors"
+            title="Fiscal period"
           >
             {loading ? (
-              <Loader className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400" />
+              <Loader className="w-4 h-4 animate-spin" />
             ) : (
-              <Calendar className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <Calendar className="w-4 h-4" />
             )}
-            <span className="font-semibold text-sm whitespace-nowrap">
+            <span className="font-semibold text-xs whitespace-nowrap">
               {getPeriodDisplay()}
             </span>
             <ChevronDown
-              className={`w-3 h-3 text-slate-600 dark:text-slate-400 transition-transform duration-200 ${
+              className={`w-3 h-3 transition-transform duration-200 ${
                 isDropdownOpen ? 'rotate-180' : ''
               }`}
             />
@@ -176,6 +190,19 @@ export const Header: React.FC = () => {
             </div>
           )}
         </div>
+
+        {/* Notifications */}
+        <button
+          className="relative p-1.5 text-white hover:bg-white/10 rounded-full transition-colors"
+          aria-label="Notifications"
+        >
+          <Bell className="w-4 h-4" />
+          {notificationCount > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 flex items-center justify-center text-[10px] font-bold text-white bg-orange-500 rounded-full border-2 border-[#2A4A97]">
+              {notificationCount > 99 ? '99+' : notificationCount}
+            </span>
+          )}
+        </button>
 
         {/* User Profile */}
         <UserProfileDropdown />

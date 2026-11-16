@@ -51,6 +51,7 @@ export class SupplierLedgerService {
   public async ensureSupplierLedger(
     supplierKey: number,
     queryRunner?: QueryRunner,
+    companyKey?: number | string,
   ): Promise<number> {
 
     this.logger.log(
@@ -120,6 +121,7 @@ export class SupplierLedgerService {
           ledgerCode,
           supplier,
           parent.id,
+          companyKey,
         );
 
       await this.createSupplierMapping(
@@ -168,6 +170,7 @@ export class SupplierLedgerService {
           ledgerCode,
           supplier,
           parent.id,
+          companyKey,
         );
 
       await this.createSupplierMapping(
@@ -331,6 +334,7 @@ export class SupplierLedgerService {
     code: string,
     supplier: Supplier,
     parentId: number,
+    companyKey?: number | string,
   ): Promise<ChartOfAccount> {
     const coaRepository = queryRunner.manager.getRepository(ChartOfAccount);
 
@@ -355,7 +359,7 @@ export class SupplierLedgerService {
       is_locked: false,
       system_account: false,
       is_active: true,
-      currency: await this.companyService.getDefaultCurrency(),
+      currency: await this.companyService.getDefaultCurrency(companyKey),
       parent_id: parentId,
       is_default_control: false,
     });

@@ -1,5 +1,9 @@
 // src/modules/accounting/company/company.service.ts
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -98,15 +102,19 @@ export class CompanyService {
     const raw = profile?.default_currency;
 
     if (raw === null || raw === undefined || raw === '') {
-      throw new NotFoundException(
-        'Company default_currency is not configured in company_master.',
+      const companyRef =
+        companyKey !== undefined && companyKey !== null && companyKey !== ''
+          ? ` for company_key ${companyKey}`
+          : '';
+      throw new BadRequestException(
+        `Company default_currency is not configured in company_master${companyRef}.`,
       );
     }
 
     const currencyCode = await this.resolveCurrencyCode(raw);
 
     if (!currencyCode) {
-      throw new NotFoundException(
+      throw new BadRequestException(
         `Company default_currency key "${raw}" could not be resolved to a currency code.`,
       );
     }

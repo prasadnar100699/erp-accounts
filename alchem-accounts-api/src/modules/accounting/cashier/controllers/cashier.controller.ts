@@ -49,10 +49,10 @@ export class CashierController {
     return this.cashVoucherService.getCashPayments(query);
   }
 
-  @Get('cash-receives')
+  @Get('cash-sales-receives')
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
-  async getCashReceives(@Query() query: CashVoucherQueryDto) {
-    return this.cashVoucherService.getCashReceives(query);
+  async getCashSalesReceives(@Query() query: CashVoucherQueryDto) {
+    return this.cashVoucherService.getCashSalesReceives(query);
   }
 
   // ── SI expenses ────────────────────────────────────────────────
@@ -134,10 +134,10 @@ export class CashierController {
     return this.cashVoucherPrintService.generate(cashTransactionId, receiver);
   }
 
-  @Post('cash-receives/:invoiceId/receive')
+  @Post('cash-sales-receives/:invoiceId/receive')
   @HttpCode(HttpStatus.CREATED)
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
-  async receiveCashInvoice(
+  async receiveCashSalesInvoice(
     @Param('invoiceId', ParseIntPipe) invoiceId: number,
     @Body() dto: ReceiveCashInvoiceDto,
     @Req() req: UserRequest,
@@ -146,7 +146,7 @@ export class CashierController {
   }
 
   // Add endpoint right next to @Get('cash-payments/:cashTransactionId/voucher/pdf'):
-  @Get('cash-receives/:cashTransactionId/voucher/pdf')
+  @Get('cash-sales-receives/:cashTransactionId/voucher/pdf')
   async getCashReceiveVoucherPdf(
     @Param('cashTransactionId', ParseIntPipe) cashTransactionId: number,
     @Query('payer') payer?: string,

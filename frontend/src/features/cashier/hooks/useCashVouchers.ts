@@ -20,6 +20,10 @@ function mapApiRow(item: any): CashVoucherRow {
     preparedBy: item.preparedBy ?? null,
     approvedBy: item.approvedBy ?? null,
     attachmentUrl: item.attachmentUrl ?? null,
+    subtotalAmount: item.subtotalAmount != null ? Number(item.subtotalAmount) : null,
+    discountAmount: item.discountAmount != null ? Number(item.discountAmount) : null,
+    netAmount: item.netAmount != null ? Number(item.netAmount) : null,
+    taxAmount: item.taxAmount != null ? Number(item.taxAmount) : null,
     receipt: {
       id: Number(item.sourceId),
       expenseNo: item.voucherNo,
@@ -55,9 +59,9 @@ export function useCashVouchers() {
   });
 
   const receivesQ = useQuery({
-    queryKey: ['cashier', 'cash-receives', companyKey],
+    queryKey: ['cashier', 'cash-sales-receives', companyKey],
     queryFn: async () => {
-      const { data } = await api.get('/cashier/cash-receives', {
+      const { data } = await api.get('/cashier/cash-sales-receives', {
         params: { companyKey, limit: 500 },
       });
       return (data.data ?? []).map(mapApiRow) as CashVoucherRow[];
