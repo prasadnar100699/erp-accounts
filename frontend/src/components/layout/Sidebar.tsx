@@ -1,6 +1,6 @@
 // frontend/src/components/layout/Sidebar.tsx
-import React, { useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
   ArrowDownLeft,
@@ -10,7 +10,6 @@ import {
   ShieldCheck,
   Settings,
   ChevronDown,
-  ChevronRight,
   FileText,
   CreditCard,
   History,
@@ -22,223 +21,259 @@ import {
   Repeat,
   DollarSign,
   Users,
-  CheckCircle2,
   Truck,
   ServerCog,
   Banknote,
+  Building2,
+  Ship,
 } from 'lucide-react';
 import { AppRoute } from '@/types/types';
 
-interface NavItemProps {
+/* ───────────────────────── Navigation config ───────────────────────── */
+
+interface NavLinkItem {
   to: string;
   icon: React.ReactNode;
   label: string;
 }
 
-const NavItem = ({ to, icon, label }: NavItemProps) => (
+interface NavSectionConfig {
+  id: string;
+  label: string;
+  icon: React.ReactNode;
+  items: NavLinkItem[];
+}
+
+const ic = 'w-3.5 h-3.5';
+const sic = 'w-4 h-4';
+
+const SECTIONS: NavSectionConfig[] = [
+  {
+    id: 'accounting',
+    label: 'Accounting',
+    icon: <BookOpen className={sic} />,
+    items: [
+      { to: AppRoute.CHART_OF_ACCOUNTS, icon: <TreeDeciduous className={ic} />, label: 'Chart of Accounts' },
+      { to: AppRoute.GENERAL_LEDGER, icon: <Activity className={ic} />, label: 'General Ledger' },
+      { to: '/accounting/vouchers', icon: <FileText className={ic} />, label: 'Vouchers' },
+      { to: AppRoute.FX_REVALUATION, icon: <Coins className={ic} />, label: 'FX Revaluation' },
+      { to: '/accounting/posting-center', icon: <ServerCog className={ic} />, label: 'Posting Center' },
+      { to: '/accounting/sales-credit-notes', icon: <RefreshCcw className={ic} />, label: 'Sales Credit Note' },
+    ],
+  },
+  {
+    id: 'ar',
+    label: 'AR Receivables',
+    icon: <DollarSign className={sic} />,
+    items: [
+      { to: AppRoute.CUSTOMERS, icon: <Users className={ic} />, label: 'Debtors' },
+      { to: AppRoute.RECEIPTS, icon: <Receipt className={ic} />, label: 'Receipts' },
+      { to: AppRoute.AR_AGING, icon: <History className={ic} />, label: 'AR Aging' },
+    ],
+  },
+  {
+    id: 'payables',
+    label: 'Payables',
+    icon: <ArrowDownLeft className={sic} />,
+    items: [
+      { to: AppRoute.SUPPLIERS, icon: <Building2 className={ic} />, label: 'Suppliers' },
+      { to: AppRoute.SUPPLIER_PAYMENTS, icon: <CreditCard className={ic} />, label: 'Supplier Payments' },
+      { to: AppRoute.AP_AGING, icon: <History className={ic} />, label: 'AP Aging' },
+      { to: '/payables/agent-invoices', icon: <Truck className={ic} />, label: 'Agent Invoices' },
+      { to: '/payables/purchase-expenses', icon: <Ship className={ic} />, label: 'Importation/DMC Expense' },
+    ],
+  },
+  {
+    id: 'expenses',
+    label: 'Expenses',
+    icon: <Banknote className={sic} />,
+    items: [
+      { to: '/expenses/sti-expenses', icon: <Receipt className={ic} />, label: 'STI Expenses' },
+      { to: '/accounting/payroll', icon: <Users className={ic} />, label: 'Payroll' },
+      { to: '/accounting/employee-expenses', icon: <DollarSign className={ic} />, label: 'Employee Expenses' },
+    ],
+  },
+  {
+    id: 'reports',
+    label: 'Reports',
+    icon: <PieChart className={sic} />,
+    items: [
+      { to: AppRoute.TRIAL_BALANCE, icon: <Activity className={ic} />, label: 'Trial Balance' },
+      { to: AppRoute.PROFIT_LOSS, icon: <FileText className={ic} />, label: 'Profit & Loss' },
+      { to: AppRoute.BALANCE_SHEET, icon: <BookOpen className={ic} />, label: 'Balance Sheet' },
+      { to: AppRoute.CASH_FLOW, icon: <Repeat className={ic} />, label: 'Cash Flow Statement' },
+    ],
+  },
+  {
+    id: 'cashier',
+    label: 'Cashier',
+    icon: <Wallet className={sic} />,
+    items: [
+      { to: AppRoute.CASH_DESK, icon: <DollarSign className={ic} />, label: 'Cash Desk' },
+      { to: AppRoute.CASH_HISTORY, icon: <History className={ic} />, label: 'Cash History' },
+    ],
+  },
+];
+
+const SYSTEM_ITEMS: NavLinkItem[] = [
+  { to: AppRoute.AUDIT_TRAIL, icon: <ShieldCheck className={sic} />, label: 'Audit Trail' },
+  { to: AppRoute.SETTINGS, icon: <Settings className={sic} />, label: 'Settings' },
+];
+
+/** Section id whose items contain the current path (or null). */
+const sectionForPath = (pathname: string): string | null => {
+  const match = SECTIONS.find((s) =>
+    s.items.some((i) => pathname === i.to || pathname.startsWith(`${i.to}/`)),
+  );
+  return match ? match.id : null;
+};
+
+/* ───────────────────────── Building blocks ───────────────────────── */
+
+interface NavItemProps extends NavLinkItem {
+  nested?: boolean;
+  end?: boolean;
+}
+
+const NavItem = ({ to, icon, label, nested = false, end = false }: NavItemProps) => (
   <NavLink
     to={to}
+    end={end}
+    title={label}
     className={({ isActive }) =>
-      `flex items-center gap-3 px-4 py-2 text-sm font-medium rounded-md transition-colors
+      `flex items-center gap-2.5 rounded-md transition-colors text-[13px] leading-5
+      ${nested ? 'px-2.5 py-1.5' : 'px-3 py-2'}
       ${
         isActive
-          ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 border-l-2 border-blue-600 rounded-l-none'
-          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100'
+          ? 'bg-[#2A4A97] text-white font-medium shadow-sm'
+          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100'
       }`
     }
   >
-    {icon}
-    <span>{label}</span>
+    <span className="shrink-0">{icon}</span>
+    <span className="truncate">{label}</span>
   </NavLink>
 );
 
 interface NavSectionProps {
-  label: string;
-  icon: React.ReactNode;
-  children: React.ReactNode;
-  defaultOpen?: boolean;
+  section: NavSectionConfig;
+  isOpen: boolean;
+  hasActiveChild: boolean;
+  onToggle: () => void;
 }
 
-const NavSection = ({ label, icon, children, defaultOpen = false }: NavSectionProps) => {
-  const [isOpen, setIsOpen] = useState(defaultOpen);
+const NavSection = ({ section, isOpen, hasActiveChild, onToggle }: NavSectionProps) => (
+  <div>
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={isOpen}
+      className={`flex items-center justify-between w-full px-3 py-2 text-[13px] font-semibold rounded-md transition-colors group
+        ${
+          hasActiveChild
+            ? 'text-[#2A4A97] dark:text-blue-400'
+            : 'text-slate-600 dark:text-slate-300'
+        }
+        hover:bg-slate-100 dark:hover:bg-slate-900`}
+    >
+      <span className="flex items-center gap-2.5 min-w-0">
+        <span
+          className={`shrink-0 transition-colors ${
+            hasActiveChild
+              ? 'text-[#2A4A97] dark:text-blue-400'
+              : 'text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-200'
+          }`}
+        >
+          {section.icon}
+        </span>
+        <span className="truncate">{section.label}</span>
+      </span>
+      <ChevronDown
+        className={`w-3.5 h-3.5 shrink-0 text-slate-400 transition-transform duration-200 ${
+          isOpen ? 'rotate-180' : ''
+        }`}
+      />
+    </button>
 
-  return (
-    <div className="mb-1">
-      <button
-        onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center justify-between w-full px-4 py-2 text-sm font-semibold text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-900 rounded-md transition-colors group"
-      >
-        <div className="flex items-center gap-3">
-          <span className="text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-200 transition-colors">
-            {icon}
-          </span>
-          <span>{label}</span>
-        </div>
-        {isOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-      </button>
-      {isOpen && (
-        <div className="ml-6 mt-1 space-y-0.5 border-l border-slate-100 dark:border-slate-800 pl-4">
-          {children}
-        </div>
-      )}
-    </div>
-  );
-};
-
-export const Sidebar: React.FC = () => {
-  return (
-    <div className="w-64 h-screen bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 flex flex-col shrink-0 transition-colors duration-200">
-      {/* Header / Logo */}
-      <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-center">
-        <img src="/alchem_logo.png" alt="Alchem Industries Logo" className="h-8 w-auto" />
+    {isOpen && (
+      <div className="ml-[18px] mt-0.5 mb-1 space-y-0.5 border-l border-slate-200 dark:border-slate-800 pl-2.5">
+        {section.items.map((item) => (
+          <NavItem key={item.to} {...item} nested />
+        ))}
       </div>
+    )}
+  </div>
+);
 
-      {/* Main Navigation */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-1 scroll-smooth">
-        <NavItem
-          to={AppRoute.DASHBOARD}
-          icon={<LayoutDashboard className="w-5 h-5" />}
-          label="Dashboard"
-        />
+/* ───────────────────────── Sidebar ───────────────────────── */
 
-        <div className="my-4 pt-2">
-          {/* Accounting */}
-          <NavSection label="Accounting" icon={<BookOpen className="w-5 h-5" />} defaultOpen>
-            <NavItem
-              to={AppRoute.CHART_OF_ACCOUNTS}
-              icon={<TreeDeciduous className="w-4 h-4" />}
-              label="Chart of Accounts"
-            />
-            <NavItem
-              to={AppRoute.GENERAL_LEDGER}
-              icon={<Activity className="w-4 h-4" />}
-              label="General Ledger"
-            />
-            <NavItem
-              to="/accounting/vouchers"
-              icon={<FileText className="w-4 h-4" />}
-              label="Vouchers"
-            />
-            <NavItem
-              to={AppRoute.FX_REVALUATION}
-              icon={<Coins className="w-4 h-4" />}
-              label="FX Revaluation"
-            />
-            <NavItem
-              to="/accounting/posting-center"
-              icon={<ServerCog className="w-4 h-4" />}
-              label="Posting Center"
-            />
-            <NavItem
-              to="/accounting/sales-credit-notes"
-              icon={<RefreshCcw className="w-4 h-4" />}
-              label="Sales Credit Note"
-            />
-          </NavSection>
+interface SidebarProps {
+  /** Hide the sidebar completely (driven by the header hamburger). */
+  collapsed?: boolean;
+}
 
-          {/* AR Receivables */}
-          <NavSection label="AR Receivables" icon={<DollarSign className="w-5 h-5" />} defaultOpen>
-            <NavItem to={AppRoute.CUSTOMERS} icon={<Users className="w-4 h-4" />} label="Debtors" />
-            <NavItem to={AppRoute.RECEIPTS} icon={<Receipt className="w-4 h-4" />} label="Receipts" />
-            <NavItem to={AppRoute.AR_AGING} icon={<History className="w-4 h-4" />} label="AR Aging" />
-          </NavSection>
+export const Sidebar: React.FC<SidebarProps> = ({ collapsed = false }) => {
+  const { pathname } = useLocation();
 
-          {/* Payables */}
-          <NavSection label="Payables" icon={<ArrowDownLeft className="w-5 h-5" />} defaultOpen>
-            <NavItem to={AppRoute.SUPPLIERS} icon={<Users className="w-4 h-4" />} label="Suppliers" />
-            <NavItem
-              to={AppRoute.SUPPLIER_PAYMENTS}
-              icon={<CreditCard className="w-4 h-4" />}
-              label="Supplier Payments"
-            />
-            <NavItem to={AppRoute.AP_AGING} icon={<History className="w-4 h-4" />} label="AP Aging" />
-            <NavItem
-              to="/payables/agent-invoices"
-              icon={<Truck className="w-4 h-4" />}
-              label="Agent Invoices"
-            />
-            <NavItem
-              to="/payables/purchase-expenses"
-              icon={<Receipt className="w-4 h-4" />}
-              label="Importation/DMC Expense Payable"
-            />
-          </NavSection>
+  // Closed by default. Only the section containing the current page opens,
+  // and only one section is open at a time.
+  const [openSection, setOpenSection] = useState<string | null>(() =>
+    sectionForPath(pathname),
+  );
 
-          {/* Expenses */}
-          <NavSection label="Expenses" icon={<Banknote className="w-5 h-5" />} defaultOpen>
-            <NavItem
-              to="/expenses/sti-expenses"
-              icon={<Receipt className="w-4 h-4" />}
-              label="STI Expenses"
-            />
-            <NavItem
-              to="/accounting/payroll"
-              icon={<Users className="w-4 h-4" />}
-              label="Payroll"
-            />
-            <NavItem
-              to="/accounting/employee-expenses"
-              icon={<DollarSign className="w-4 h-4" />}
-              label="Employee Expenses"
-            />
-          </NavSection>
+  // Keep the section of the current page open when navigating (e.g. via links).
+  useEffect(() => {
+    const active = sectionForPath(pathname);
+    if (active) setOpenSection(active);
+  }, [pathname]);
 
-          {/* Reports */}
-          <NavSection label="Reports" icon={<PieChart className="w-5 h-5" />} defaultOpen>
-            <NavItem
-              to={AppRoute.TRIAL_BALANCE}
-              icon={<Activity className="w-4 h-4" />}
-              label="Trial Balance"
-            />
-            <NavItem
-              to={AppRoute.PROFIT_LOSS}
-              icon={<FileText className="w-4 h-4" />}
-              label="Profit & Loss"
-            />
-            <NavItem
-              to={AppRoute.BALANCE_SHEET}
-              icon={<BookOpen className="w-4 h-4" />}
-              label="Balance Sheet"
-            />
-            <NavItem
-              to={AppRoute.CASH_FLOW}
-              icon={<Repeat className="w-4 h-4" />}
-              label="Cash Flow Statement"
-            />
-          </NavSection>
+  const activeSectionId = sectionForPath(pathname);
 
-          {/* Cashier */}
-          <NavSection label="Cashier" icon={<Wallet className="w-4 h-4" />}>
-            <NavItem
-              to={AppRoute.CASH_DESK}
-              icon={<DollarSign className="w-4 h-4" />}
-              label="Cash Desk"
-            />
-            <NavItem
-              to={AppRoute.CASH_HISTORY}
-              icon={<History className="w-4 h-4" />}
-              label="Cash History"
-            />
-          </NavSection>
+  return (
+    <aside
+      className={`h-screen bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 flex flex-col shrink-0 overflow-hidden transition-all duration-200 ${
+        collapsed ? 'w-0 border-r-0' : 'w-56'
+      }`}
+      aria-hidden={collapsed}
+    >
+      <div className="w-56 h-full flex flex-col">
+        {/* Logo */}
+        <div className="h-[58px] px-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-center shrink-0">
+          <img src="/alchem_logo.png" alt="Alchem Industries Logo" className="h-7 w-auto" />
         </div>
 
-        {/* System */}
-        <div className="my-4 border-t border-slate-100 dark:border-slate-800 pt-4">
-          <p className="px-4 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-2">
+        {/* Navigation (scrolls independently; System block stays pinned below) */}
+        <nav className="flex-1 overflow-y-auto overflow-x-hidden px-2.5 py-3 space-y-0.5 scroll-smooth">
+          <NavItem
+            to={AppRoute.DASHBOARD}
+            icon={<LayoutDashboard className={sic} />}
+            label="Dashboard"
+            end
+          />
+
+          {SECTIONS.map((section) => (
+            <NavSection
+              key={section.id}
+              section={section}
+              isOpen={openSection === section.id}
+              hasActiveChild={activeSectionId === section.id}
+              onToggle={() =>
+                setOpenSection((prev) => (prev === section.id ? null : section.id))
+              }
+            />
+          ))}
+        </nav>
+
+        {/* System (always visible, never pushed off-screen) */}
+        <div className="shrink-0 border-t border-slate-100 dark:border-slate-800 px-2.5 py-2.5 space-y-0.5">
+          <p className="px-3 pb-1 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest">
             System
           </p>
-          <NavItem
-            to={AppRoute.AUDIT_TRAIL}
-            icon={<ShieldCheck className="w-5 h-5" />}
-            label="Audit Trail"
-          />
-          <NavItem
-            to={AppRoute.SETTINGS}
-            icon={<Settings className="w-5 h-5" />}
-            label="Settings"
-          />
+          {SYSTEM_ITEMS.map((item) => (
+            <NavItem key={item.to} {...item} />
+          ))}
         </div>
       </div>
-    </div>
+    </aside>
   );
 };

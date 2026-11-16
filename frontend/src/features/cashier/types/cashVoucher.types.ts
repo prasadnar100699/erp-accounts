@@ -46,6 +46,11 @@ export interface CashVoucherRow {
   approvedBy: string | null;
   attachmentUrl: string | null;
 
+  subtotalAmount?: number | null;
+  discountAmount?: number | null;
+  netAmount?: number | null;
+  taxAmount?: number | null;
+
   /** Shape PaymentReceiptPrint already understands (only meaningful once settled). */
   receipt: SIExpense;
   /** Original row, for actions that need source-specific ids. */

@@ -200,18 +200,18 @@ export function useMarkExpensePaid() {
   });
 }
 
-export async function receiveCashInvoice({ invoiceId, ...body }: ReceiveCashInvoicePayload) {
-  const { data } = await api.post(`/cashier/cash-receives/${invoiceId}/receive`, body);
+export async function receiveCashSalesInvoice({ invoiceId, ...body }: ReceiveCashInvoicePayload) {
+  const { data } = await api.post(`/cashier/cash-sales-receives/${invoiceId}/receive`, body);
   return data;
 }
 
-export async function printCashReceiveVoucherPdf(cashTransactionId: number): Promise<void> {
+export async function printCashSalesReceiveVoucherPdf(cashTransactionId: number): Promise<void> {
   const printWindow = window.open('', '_blank');
   if (!printWindow) throw new Error('Allow pop-ups to open the cash receipt voucher');
 
   try {
     const { data } = await api.get<Blob>(
-      `/cashier/cash-receives/${cashTransactionId}/voucher/pdf`,
+      `/cashier/cash-sales-receives/${cashTransactionId}/voucher/pdf`,
       { responseType: 'blob' },
     );
     const url = URL.createObjectURL(new Blob([data], { type: 'application/pdf' }));

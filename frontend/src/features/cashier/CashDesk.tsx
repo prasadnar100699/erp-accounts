@@ -1,6 +1,6 @@
 // src/features/cashier/CashDesk.tsx
 //
-// Single cashier screen: Cash Receive / Cash Payment tabs, department
+// Single cashier screen: Cash Sales Receive / Cash Payment tabs, department
 // multi-select filter, one unified table. Replaces the separate
 // SI Expenses / Purchase Cash Expenses / Payment History pages.
 
@@ -20,9 +20,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCashVouchers } from './hooks/useCashVouchers';
 import {
   printCashPaymentVoucherPdf,
-  printCashReceiveVoucherPdf,
+  printCashSalesReceiveVoucherPdf,
   useMarkExpensePaid,
-  receiveCashInvoice,
+  receiveCashSalesInvoice,
 } from './api/cashierApi';
 import { confirmCashPayment } from './api/purchaseCashExpenseApi';
 import { confirmDmcCashPayment } from './api/dmcApi';
@@ -66,7 +66,7 @@ const CashDesk: React.FC = () => {
 
   const [recvRow, setRecvRow] = useState<CashVoucherRow | null>(null);
   const [recvForm] = Form.useForm<{ receivedFrom: string; narration?: string }>();
-  const recvMutation = useMutation({ mutationFn: receiveCashInvoice });
+  const recvMutation = useMutation({ mutationFn: receiveCashSalesInvoice });
 
   const { payments, receipts, isLoading, isFetching, hasError, refetch } = useCashVouchers();
   const queryClient = useQueryClient();
@@ -150,12 +150,12 @@ const CashDesk: React.FC = () => {
     }
   };
 
-  // ── Confirm cash received (receive tab) ───────────────────────
+  // ── Confirm cash sales receipt ────────────────────────────────
   const openReceive = (row: CashVoucherRow) => {
     recvForm.resetFields();
     recvForm.setFieldsValue({
       receivedFrom: row.party || '',
-      narration: `Cash received - Sales Invoice ${row.voucherNo}`,
+      narration: `Cash sales received - Sales Invoice ${row.voucherNo}`,
     });
     setRecvRow(row);
   };
@@ -174,13 +174,13 @@ const CashDesk: React.FC = () => {
       },
       {
         onSuccess: () => {
-          message.success('Cash received and posted to ledger');
+          message.success('Cash sales receipt recorded and posted to ledger');
           queryClient.invalidateQueries({ queryKey: ['cashier'] });
           setRecvRow(null);
           recvForm.resetFields();
         },
         onError: (e: any) =>
-          message.error(e?.response?.data?.message || (e instanceof Error ? e.message : 'Failed to receive cash')),
+          message.error(e?.response?.data?.message || (e instanceof Error ? e.message : 'Failed to receive cash sales')),
         onSettled: () => setBusyKey(null),
       },
     );
@@ -199,7 +199,7 @@ const CashDesk: React.FC = () => {
 
     try {
       if (row.direction === 'RECEIVE') {
-        await printCashReceiveVoucherPdf(cashTransactionId);
+        await printCashSalesReceiveVoucherPdf(cashTransactionId);
       } else {
         await printCashPaymentVoucherPdf(cashTransactionId);
       }
@@ -207,16 +207,23 @@ const CashDesk: React.FC = () => {
       message.error(
         error instanceof Error
           ? error.message
-          : `Failed to print cash ${row.direction === 'RECEIVE' ? 'receipt' : 'payment'} voucher`,
+          : `Failed to print cash ${row.direction === 'RECEIVE' ? 'sales receipt' : 'payment'} voucher`,
       );
     }
   };
 
   const exportCsv = () => {
-    const head = ['Voucher No', 'Date', 'Voucher Type', 'Department', 'Amount', 'Client/Supplier/Expense/Ledger', 'Status', 'Prepared By', 'Approved By'];
+    const head = [
+      'Voucher No', 'Date', 'Voucher Type', 'Department', 'Amount',
+      'Client/Supplier/Expense/Ledger', 'Status', 'Prepared By', 'Approved By',
+      ...(direction === 'RECEIVE' ? ['Discount', 'Tax'] : []),
+    ];
     const body = filtered.map((r) => [
       r.voucherNo, fmtDate(r.date), r.voucherType, r.department, r.amount.toFixed(2),
       r.party, STATUS_LABEL[r.status], r.preparedBy ?? '', r.approvedBy ?? '',
+      ...(direction === 'RECEIVE'
+        ? [(r.discountAmount ?? 0).toFixed(2), (r.taxAmount ?? 0).toFixed(2)]
+        : []),
     ]);
     const csv = [head, ...body].map((l) => l.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
@@ -226,6 +233,20 @@ const CashDesk: React.FC = () => {
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  const receiveBreakdownCols: ColumnsType<CashVoucherRow> =
+    direction === 'RECEIVE'
+      ? [
+          {
+            title: 'Discount', dataIndex: 'discountAmount', width: 120, align: 'right',
+            render: (v: number | null) => (v == null ? '—' : fmtAmount(v)),
+          },
+          {
+            title: 'Tax', dataIndex: 'taxAmount', width: 110, align: 'right',
+            render: (v: number | null) => (v == null ? '—' : fmtAmount(v)),
+          },
+        ]
+      : [];
 
   const columns: ColumnsType<CashVoucherRow> = [
     {
@@ -238,10 +259,11 @@ const CashDesk: React.FC = () => {
       sorter: (a, b) => new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime(),
       render: (v: string) => fmtDate(v),
     },
-    { title: 'Type', dataIndex: 'voucherType', width: 150, render: (v: string) => <Tag>{v}</Tag> },
-    { title: 'Department', dataIndex: 'department', width: 120 },
+    { title: 'Type', dataIndex: 'voucherType', width: 100, render: (v: string) => <Tag>{v}</Tag> },
+    // { title: 'Department', dataIndex: 'department', width: 120 },
+    ...receiveBreakdownCols,
     {
-      title: 'Amount', dataIndex: 'amount', width: 150, align: 'right',
+      title: direction === 'RECEIVE' ? 'Total' : 'Amount', dataIndex: 'amount', width: 150, align: 'right',
       sorter: (a, b) => a.amount - b.amount,
       render: (v: number, r) => (
         <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
@@ -275,7 +297,7 @@ const CashDesk: React.FC = () => {
     //     ),
     // },
     {
-      title: 'Action', key: 'action', width: 150, align: 'center', fixed: 'right',
+      title: 'Action', key: 'action', width: 100, align: 'center', fixed: 'right',
       render: (_, r) => {
         const settled = isSettled(r.status);
         if (settled) {
@@ -284,7 +306,7 @@ const CashDesk: React.FC = () => {
               title={
                 r.direction === 'PAYMENT'
                   ? 'Print cash payment voucher'
-                  : 'Print cash receipt voucher'
+                  : 'Print cash sales receipt voucher'
               }
             >
               <Button
@@ -305,7 +327,7 @@ const CashDesk: React.FC = () => {
               loading={busyKey === r.key}
               onClick={() => openReceive(r)}
             >
-              Receive
+              Received
             </Button>
           );
         }
@@ -392,7 +414,7 @@ const CashDesk: React.FC = () => {
           onChange={(k) => { setDirection(k as CashDirection); setStatus(null); }}
           style={{ padding: '0 12px' }}
           items={[
-            { key: 'RECEIVE', label: `Cash Receive (${receipts.length})` },
+            { key: 'RECEIVE', label: `Cash Sales Receive (${receipts.length})` },
             { key: 'PAYMENT', label: `Cash Payment (${payments.length})` },
           ]}
         />
@@ -462,10 +484,10 @@ const CashDesk: React.FC = () => {
       </Modal>
 
       <Modal
-        title="Confirm Cash Received"
+        title="Confirm Cash Sales Receipt"
         open={!!recvRow}
         centered
-        okText="Receive Cash"
+        okText="Receive Sales Cash"
         confirmLoading={!!(recvRow && busyKey === recvRow.key)}
         onCancel={() => { setRecvRow(null); recvForm.resetFields(); }}
         onOk={submitReceive}
@@ -483,7 +505,14 @@ const CashDesk: React.FC = () => {
                 <Text type="secondary">{recvRow.party}</Text>
               </div>
               <div style={{ textAlign: 'right' }}>
-                <Text type="secondary" style={{ fontSize: 12 }}>Amount</Text>
+                {recvRow.subtotalAmount != null && (
+                  <div style={{ fontSize: 12, color: '#667085', lineHeight: 1.7 }}>
+                    <div>Subtotal: {fmtAmount(recvRow.subtotalAmount)}</div>
+                    <div>Discount: − {fmtAmount(recvRow.discountAmount ?? 0)}</div>
+                    <div>Tax: + {fmtAmount(recvRow.taxAmount ?? 0)}</div>
+                  </div>
+                )}
+                <Text type="secondary" style={{ fontSize: 12 }}>Total to collect</Text>
                 <Title level={4} style={{ margin: '4px 0 0', whiteSpace: 'nowrap' }}>
                   {recvRow.currency} {fmtAmount(recvRow.amount)}
                 </Title>

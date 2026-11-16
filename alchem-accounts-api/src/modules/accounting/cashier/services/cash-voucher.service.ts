@@ -68,10 +68,10 @@ export class CashVoucherService {
   }
 
   /**
-   * Unified Cash Receives list for Cash Desk → Receive tab.
+   * Unified Cash Sales Receives list for Cash Desk → Cash Sales Receive tab.
    * Sources: CASH_SALES_INVOICE (+ other IN cash_transactions).
    */
-  async getCashReceives(
+  async getCashSalesReceives(
     query: CashVoucherQueryDto,
   ): Promise<CashVoucherListResponseDto> {
     try {
@@ -94,15 +94,15 @@ export class CashVoucherService {
         page,
         limit,
         total,
-        'Cash receives fetched successfully',
+        'Cash sales receipts fetched successfully',
       );
     } catch (error) {
       this.logger.error(
-        `getCashReceives failed: ${(error as Error).message}`,
+        `getCashSalesReceives failed: ${(error as Error).message}`,
         (error as Error).stack,
       );
       throw new HttpException(
-        'Failed to fetch cash receives',
+        'Failed to fetch cash sales receipts',
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
     }

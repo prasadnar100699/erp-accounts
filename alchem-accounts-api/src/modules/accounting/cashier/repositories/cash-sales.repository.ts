@@ -5,6 +5,13 @@ import { DataSource } from 'typeorm';
 
 const IS_CASH_MODE_SQL = `UPPER(TRIM(COALESCE(sh.client_payment_mode, ''))) = 'CASH'`;
 const IS_APPROVED_SQL = `sh.approval_status IN ('Approved', 'APPROVED')`;
+const DISCOUNT_SQL = `COALESCE(
+  NULLIF(sh.discount_amount, 0),
+  (SELECT SUM((spd.product_qty * spd.product_rate) * spd.discount / 100)
+     FROM sales_product_details spd
+    WHERE spd.product_price_category = 'WHOLESALE'
+      AND spd.sales_inv_details = sh.sales_inv_id),
+  0)`;
 
 export interface CashInvoiceRow {
   invoice_id: number;
@@ -15,6 +22,18 @@ export interface CashInvoiceRow {
   company_key: number | null;
   /** Cash to collect = final_total + tax_amount (same figure the posting debits to Cash) */
   amount: number;
+  subtotal_amount: number;
+  discount_amount: number;
+  net_amount: number;
+  tax_amount: number;
+}
+
+export interface CashInvoiceNames {
+  invoiceNo: string;
+  clientName: string;
+  netAmount: number;
+  taxAmount: number;
+  discountAmount: number;
 }
 
 export interface CashInvoicePostingData {
@@ -47,7 +66,10 @@ export class CashSalesRepository {
         sh.client_id,
         cm.client_name,
         sh.company_key,
-        COALESCE(sh.final_total, 0) + COALESCE(sh.tax_amount, 0) AS amount
+        COALESCE(sh.final_total, 0) + COALESCE(sh.tax_amount, 0) AS amount,
+        COALESCE(sh.final_total, 0) AS net_amount,
+        COALESCE(sh.tax_amount, 0)  AS tax_amount,
+        ${DISCOUNT_SQL}             AS discount_amount
       FROM sales_head sh
       LEFT JOIN client_master cm ON cm.client_id = sh.client_id
       WHERE ${IS_APPROVED_SQL}
@@ -77,7 +99,10 @@ export class CashSalesRepository {
         sh.client_id,
         cm.client_name,
         sh.company_key,
-        COALESCE(sh.final_total, 0) + COALESCE(sh.tax_amount, 0) AS amount
+        COALESCE(sh.final_total, 0) + COALESCE(sh.tax_amount, 0) AS amount,
+        COALESCE(sh.final_total, 0) AS net_amount,
+        COALESCE(sh.tax_amount, 0)  AS tax_amount,
+        ${DISCOUNT_SQL}             AS discount_amount
       FROM sales_head sh
       LEFT JOIN client_master cm ON cm.client_id = sh.client_id
       WHERE sh.sales_inv_id = ?
@@ -93,14 +118,15 @@ export class CashSalesRepository {
   }
 
   /** Invoice no + client name for already-received rows. Key = sales_inv_id. */
-  async findNames(
-    invoiceIds: number[],
-  ): Promise<Map<number, { invoiceNo: string; clientName: string }>> {
-    const out = new Map<number, { invoiceNo: string; clientName: string }>();
+  async findNames(invoiceIds: number[]): Promise<Map<number, CashInvoiceNames>> {
+    const out = new Map<number, CashInvoiceNames>();
     if (!invoiceIds.length) return out;
     const rows = await this.salesDs.query(
       `
-      SELECT sh.sales_inv_id, sh.sales_inv_no, cm.client_name
+      SELECT sh.sales_inv_id, sh.sales_inv_no, cm.client_name,
+             COALESCE(sh.final_total, 0) AS net_amount,
+             COALESCE(sh.tax_amount, 0)  AS tax_amount,
+             ${DISCOUNT_SQL}             AS discount_amount
       FROM sales_head sh
       LEFT JOIN client_master cm ON cm.client_id = sh.client_id
       WHERE sh.sales_inv_id IN (${invoiceIds.map(() => '?').join(',')})
@@ -111,12 +137,17 @@ export class CashSalesRepository {
       out.set(Number(r.sales_inv_id), {
         invoiceNo: r.sales_inv_no ?? '',
         clientName: r.client_name ?? '',
+        netAmount: Number(r.net_amount),
+        taxAmount: Number(r.tax_amount),
+        discountAmount: Number(r.discount_amount),
       });
     }
     return out;
   }
 
   private map(r: any): CashInvoiceRow {
+    const net = Number(r.net_amount ?? 0);
+    const discount = Number(r.discount_amount ?? 0);
     return {
       invoice_id: Number(r.invoice_id),
       invoice_no: r.invoice_no ?? null,
@@ -125,6 +156,10 @@ export class CashSalesRepository {
       client_name: r.client_name ?? null,
       company_key: r.company_key != null ? Number(r.company_key) : null,
       amount: Number(r.amount ?? 0),
+      net_amount: net,
+      discount_amount: discount,
+      subtotal_amount: net + discount,
+      tax_amount: Number(r.tax_amount ?? 0),
     };
   }
 

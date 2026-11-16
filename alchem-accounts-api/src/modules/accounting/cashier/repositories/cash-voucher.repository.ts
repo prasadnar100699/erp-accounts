@@ -25,7 +25,7 @@ import {
   DEPARTMENT_BY_SOURCE,
   SOURCE_LABEL,
 } from '../dto/cash-voucher.dto';
-import { CashSalesRepository } from './cash-sales.repository';
+import { CashSalesRepository, type CashInvoiceNames } from './cash-sales.repository';
 
 
 @Injectable()
@@ -434,12 +434,10 @@ export class CashVoucherRepository {
   // ─────────────────────────────────────────────────────────────
 
   /**
-   * Cash sales invoices awaiting / already received.
-   * Wire to your real sales cash-invoice tables when available.
-   * Until then returns rows already written to cash_transactions with direction IN.
-   * Party is blank until the cash-sales source (Sales DB) is wired in.
+   * Cash sales invoices awaiting or already received, with invoice details
+   * resolved from the Sales DB.
    */
-    async findCashSalesReceiveRows(
+  async findCashSalesReceiveRows(
     companyKey?: number,
   ): Promise<CashVoucherItemDto[]> {
     // 1) Received: cash book rows (Accounts DB)
@@ -472,7 +470,7 @@ export class CashVoucherRepository {
     const settledInvoiceIds = settled
       .filter((r) => this.mapInSourceType(r.source_type) === 'CASH_SALES_INVOICE')
       .map((r) => Number(r.source_id));
-    let names = new Map<number, { invoiceNo: string; clientName: string }>();
+    let names = new Map<number, CashInvoiceNames>();
     try {
       names = await this.cashSalesRepo.findNames([...new Set(settledInvoiceIds)]);
     } catch (e) {
@@ -499,6 +497,10 @@ export class CashVoucherRepository {
         receiptNo: r.voucher_number || `CT-${r.id}`,
         salesInvoiceNo: n?.invoiceNo || r.source_ref || null,
         remarks: r.narration ?? null,
+        subtotalAmount: n ? n.netAmount + n.discountAmount : null,
+        discountAmount: n?.discountAmount ?? null,
+        netAmount: n?.netAmount ?? null,
+        taxAmount: n?.taxAmount ?? null,
       });
     });
 
@@ -522,6 +524,10 @@ export class CashVoucherRepository {
             preparedBy: null,
             approvedBy: null,
             salesInvoiceNo: p.invoice_no,
+            subtotalAmount: p.subtotal_amount,
+            discountAmount: p.discount_amount,
+            netAmount: p.net_amount,
+            taxAmount: p.tax_amount,
           }),
         );
       }
@@ -533,7 +539,7 @@ export class CashVoucherRepository {
     }
 
     return rows;
-}
+  }
 
   // ─────────────────────────────────────────────────────────────
   // helpers
@@ -567,6 +573,10 @@ export class CashVoucherRepository {
     salesInvoiceNo?: string | null;
     contactPerson?: string | null;
     attachmentUrl?: string | null;
+    subtotalAmount?: number | null;
+    discountAmount?: number | null;
+    netAmount?: number | null;
+    taxAmount?: number | null;
   }): CashVoucherItemDto {
     return {
       key: `${partial.sourceType}-${partial.sourceId}`,
@@ -590,6 +600,10 @@ export class CashVoucherRepository {
       remarks: partial.remarks ?? null,
       salesInvoiceNo: partial.salesInvoiceNo ?? null,
       contactPerson: partial.contactPerson ?? null,
+      subtotalAmount: partial.subtotalAmount ?? null,
+      discountAmount: partial.discountAmount ?? null,
+      netAmount: partial.netAmount ?? null,
+      taxAmount: partial.taxAmount ?? null,
     };
   }
 

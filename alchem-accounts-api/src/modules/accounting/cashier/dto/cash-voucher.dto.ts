@@ -39,7 +39,7 @@ export const SOURCE_LABEL: Record<CashSourceType, string> = {
 };
 
 /**
- * Query params shared by GET /cashier/cash-payments and GET /cashier/cash-receives.
+ * Query params shared by GET /cashier/cash-payments and GET /cashier/cash-sales-receives.
  * Department is multi-select on the FE; send comma-separated or repeated query keys.
  */
 export class CashVoucherQueryDto {
@@ -110,6 +110,12 @@ export class CashVoucherItemDto {
   remarks?: string | null;
   salesInvoiceNo?: string | null;
   contactPerson?: string | null;
+
+  /** Cash sales invoice breakdown (only set for CASH_SALES_INVOICE) */
+  subtotalAmount?: number | null;
+  discountAmount?: number | null;
+  netAmount?: number | null;
+  taxAmount?: number | null;
 }
 
 export class CashVoucherListResponseDto {

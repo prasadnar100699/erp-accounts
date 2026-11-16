@@ -196,6 +196,7 @@ export class AccountResolverService {
         await this.supplierLedgerService.ensureSupplierLedger(
           supplierKeyNum,
           queryRunner,
+          context.company_id ?? context.company_key,
         );
 
     }
@@ -234,6 +235,7 @@ export class AccountResolverService {
           await this.supplierLedgerService.ensureSupplierLedger(
             supplierKeyNum,
             queryRunner,
+            context.company_id ?? context.company_key,
           );
 
       }
