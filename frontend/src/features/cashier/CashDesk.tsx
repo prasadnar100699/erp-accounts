@@ -4,9 +4,11 @@
 // multi-select filter, one unified table. Replaces the separate
 // SI Expenses / Purchase Cash Expenses / Payment History pages.
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useCompany } from '@/context/CompanyContext';
+import { useCashSalesReceives, useCashSalesReceiveFilters } from './hooks/useCashSalesReceives';
 import {
-  Button, Card, Col, DatePicker, Form, Input, message, Modal, Row, Select,
+  Button, Card, Col, ConfigProvider, DatePicker, Form, Input, message, Modal, Row, Select,
   Space, Table, Tabs, Tag, Tooltip, Typography,
 } from 'antd';
 import {
@@ -41,6 +43,8 @@ const fmtDate = (v?: string | null) => (v && dayjs(v).isValid() ? dayjs(v).forma
 const fmtAmount = (n: number) =>
   Number(n ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const todayStr = () => dayjs().format('YYYY-MM-DD');
+const TAG_STYLE: React.CSSProperties = { margin: 0, fontSize: 11, lineHeight: '18px', padding: '0 6px' };
+const ACTION_BTN_STYLE: React.CSSProperties = { height: 22, padding: '0 8px', fontSize: 12 };
 
 const STATUS_OPTIONS: Record<CashDirection, { value: CashStatus; label: string }[]> = {
   PAYMENT: [
@@ -54,10 +58,16 @@ const STATUS_OPTIONS: Record<CashDirection, { value: CashStatus; label: string }
 };
 
 const CashDesk: React.FC = () => {
-  const [direction, setDirection] = useState<CashDirection>('PAYMENT');
+  const [direction, setDirection] = useState<CashDirection>('RECEIVE');
   const [departments, setDepartments] = useState<string[]>([]);
+  const [paymentTypes, setPaymentTypes] = useState<string[]>([]);
+  const [recvDeptIds, setRecvDeptIds] = useState<number[]>([]);
+  const [recvClientIds, setRecvClientIds] = useState<number[]>([]);
   const [status, setStatus] = useState<CashStatus | null>(null);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [range, setRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [payRow, setPayRow] = useState<CashVoucherRow | null>(null);
@@ -68,19 +78,60 @@ const CashDesk: React.FC = () => {
   const [recvForm] = Form.useForm<{ receivedFrom: string; narration?: string }>();
   const recvMutation = useMutation({ mutationFn: receiveCashSalesInvoice });
 
-  const { payments, receipts, isLoading, isFetching, hasError, refetch } = useCashVouchers();
+  const company = useCompany();
+  const companyKey = company?.company_key ?? undefined;
   const queryClient = useQueryClient();
+  const {
+    payments,
+    isLoading: payLoading,
+    isFetching: payFetching,
+    hasError: payHasError,
+    refetch: refetchPayments,
+  } = useCashVouchers();
+  const recvFilters = useCashSalesReceiveFilters(companyKey);
+  const recvQ = useCashSalesReceives(
+    {
+      companyKey,
+      departmentIds: recvDeptIds,
+      clientIds: recvClientIds,
+      status,
+      search: debouncedSearch,
+      dateRange: range ? [range[0].format('YYYY-MM-DD'), range[1].format('YYYY-MM-DD')] : null,
+      page,
+      pageSize,
+    },
+    direction === 'RECEIVE',
+  );
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search.trim()), 400);
+    return () => clearTimeout(t);
+  }, [search]);
+  useEffect(() => {
+    setPage(1);
+  }, [recvDeptIds, recvClientIds, status, range, debouncedSearch, direction, pageSize]);
+
+  const isLoading = direction === 'RECEIVE' ? recvQ.isLoading : payLoading;
+  const isFetching = direction === 'RECEIVE' ? recvQ.isFetching : payFetching;
+  const hasError = direction === 'RECEIVE' ? !!recvQ.error : payHasError;
+  const refetch = () => (direction === 'RECEIVE' ? recvQ.refetch() : refetchPayments());
   const siPaid = useMarkExpensePaid();
 
   const peMutation = useMutation({ mutationFn: confirmCashPayment });
   const dmcMutation = useMutation({ mutationFn: confirmDmcCashPayment });
 
-  const rowsForTab = direction === 'PAYMENT' ? payments : receipts;
+  const paymentTypeOptions = useMemo(
+    () =>
+      [...new Set(payments.map((r) => r.voucherType).filter((type) => type.trim().length > 0))]
+        .sort((a, b) => a.localeCompare(b))
+        .map((type) => ({ value: type, label: type })),
+    [payments],
+  );
 
-  const filtered = useMemo(() => {
+  const paymentFiltered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return rowsForTab.filter((r) => {
+    return payments.filter((r) => {
       if (departments.length && !departments.includes(r.department)) return false;
+      if (paymentTypes.length && !paymentTypes.includes(r.voucherType)) return false;
       if (status && r.status !== status) return false;
       if (range) {
         const d = dayjs(r.date);
@@ -90,14 +141,33 @@ const CashDesk: React.FC = () => {
       return [r.voucherNo, r.party, r.voucherType, r.preparedBy, r.approvedBy]
         .some((v) => (v ?? '').toLowerCase().includes(q));
     });
-  }, [rowsForTab, departments, status, range, search]);
+  }, [payments, departments, paymentTypes, status, range, search]);
+
+  const filtered = direction === 'RECEIVE' ? (recvQ.data?.rows ?? []) : paymentFiltered;
+  const entryCount = direction === 'RECEIVE' ? (recvQ.data?.total ?? 0) : paymentFiltered.length;
 
   const totals = useMemo(() => {
-    const settled = filtered.filter((r) => isSettled(r.status));
-    const open = filtered.filter((r) => !isSettled(r.status));
+    if (direction === 'RECEIVE') {
+      const s = recvQ.data?.summary;
+      return {
+        total: s?.totalAmount ?? 0,
+        settledAmt: s?.receivedAmount ?? 0,
+        openAmt: s?.pendingAmount ?? 0,
+        settledN: s?.receivedCount ?? 0,
+        openN: s?.pendingCount ?? 0,
+      };
+    }
+    const settled = paymentFiltered.filter((r) => isSettled(r.status));
+    const open = paymentFiltered.filter((r) => !isSettled(r.status));
     const sum = (rs: CashVoucherRow[]) => rs.reduce((s, r) => s + r.amount, 0);
-    return { total: sum(filtered), settledAmt: sum(settled), openAmt: sum(open), settledN: settled.length, openN: open.length };
-  }, [filtered]);
+    return {
+      total: sum(paymentFiltered),
+      settledAmt: sum(settled),
+      openAmt: sum(open),
+      settledN: settled.length,
+      openN: open.length,
+    };
+  }, [direction, recvQ.data, paymentFiltered]);
 
   // ── Confirm cash paid (payment tab) ───────────────────────────
   const openPay = (row: CashVoucherRow) => {
@@ -234,36 +304,63 @@ const CashDesk: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
-  const receiveBreakdownCols: ColumnsType<CashVoucherRow> =
-    direction === 'RECEIVE'
-      ? [
-          {
-            title: 'Discount', dataIndex: 'discountAmount', width: 120, align: 'right',
-            render: (v: number | null) => (v == null ? '—' : fmtAmount(v)),
-          },
-          {
-            title: 'Tax', dataIndex: 'taxAmount', width: 110, align: 'right',
-            render: (v: number | null) => (v == null ? '—' : fmtAmount(v)),
-          },
-        ]
-      : [];
+  const isRecv = direction === 'RECEIVE';
+  const ellipsisCell = (v: string) => <Tooltip title={v}>{v || '—'}</Tooltip>;
+
+  const receiveBreakdownCols: ColumnsType<CashVoucherRow> = isRecv
+    ? [
+        {
+          title: 'Discount', dataIndex: 'discountAmount', width: 140, align: 'right',
+          render: (v: number | null, r: CashVoucherRow) => v == null ? '—' : (
+            <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
+              <Text type="secondary" style={{ fontSize: 11, marginRight: 4 }}>{r.currency}</Text>
+              {fmtAmount(v)}
+            </Text>
+          ),
+        },
+        {
+          title: 'Tax', dataIndex: 'taxAmount', width: 140, align: 'right',
+          render: (v: number | null, r: CashVoucherRow) => v == null ? '—' : (
+            <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
+              <Text type="secondary" style={{ fontSize: 11, marginRight: 4 }}>{r.currency}</Text>
+              {fmtAmount(v)}
+            </Text>
+          ),
+        },
+      ]
+    : [];
 
   const columns: ColumnsType<CashVoucherRow> = [
     {
-      title: 'Voucher No.', dataIndex: 'voucherNo', width: 140, fixed: 'left',
+      title: 'Sales Invoice No.', dataIndex: 'voucherNo', width: 90, fixed: 'left',
       sorter: (a, b) => a.voucherNo.localeCompare(b.voucherNo),
       render: (v: string) => <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>{v}</Text>,
     },
     {
-      title: 'Date', dataIndex: 'date', width: 115,
+      title: 'Date', dataIndex: 'date', width: 70, align: 'center',
       sorter: (a, b) => new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime(),
       render: (v: string) => fmtDate(v),
     },
-    { title: 'Type', dataIndex: 'voucherType', width: 100, render: (v: string) => <Tag>{v}</Tag> },
-    // { title: 'Department', dataIndex: 'department', width: 120 },
+    ...(!isRecv
+      ? [{
+          title: 'Type',
+          dataIndex: 'voucherType',
+          width: 50,
+          render: (v: string) => <Tag style={TAG_STYLE}>{v}</Tag>,
+        } as ColumnsType<CashVoucherRow>[number]]
+      : []),
+    ...(isRecv
+      ? [{
+          title: 'Department',
+          dataIndex: 'department',
+          width: 140,
+          ellipsis: { showTitle: false },
+          render: ellipsisCell,
+        } as ColumnsType<CashVoucherRow>[number]]
+      : []),
     ...receiveBreakdownCols,
     {
-      title: direction === 'RECEIVE' ? 'Total' : 'Amount', dataIndex: 'amount', width: 150, align: 'right',
+      title: isRecv ? 'Total' : 'Amount', dataIndex: 'amount', width: 135, align: 'right',
       sorter: (a, b) => a.amount - b.amount,
       render: (v: number, r) => (
         <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
@@ -273,45 +370,30 @@ const CashDesk: React.FC = () => {
       ),
     },
     {
-      title: direction === 'RECEIVE' ? 'Client' : 'Client / Supplier / Expense / Ledger',
-      dataIndex: 'party', width: 230, ellipsis: true,
-      render: (v: string) => <Tooltip title={v}>{v || '—'}</Tooltip>,
+      title: isRecv ? 'Client' : 'Client / Supplier / Expense / Ledger',
+      dataIndex: 'party', width: isRecv ? 240 : 260,
+      ellipsis: { showTitle: false }, render: ellipsisCell,
     },
     {
-      title: 'Status', dataIndex: 'status', width: 130, align: 'center',
+      title: 'Status', dataIndex: 'status', width: 105, align: 'center',
       render: (s: CashStatus) => (
-        <Tag color={isSettled(s) ? 'green' : 'red'} style={{ margin: 0, fontWeight: 500 }}>{STATUS_LABEL[s]}</Tag>
+        <Tag color={isSettled(s) ? 'green' : 'red'} style={{ ...TAG_STYLE, fontWeight: 500 }}>
+          {STATUS_LABEL[s]}
+        </Tag>
       ),
     },
-    // { title: 'Cash Paid By', dataIndex: 'preparedBy', width: 140, render: (v: string | null) => v || '—' },
-    // { title: 'Approved By', dataIndex: 'approvedBy', width: 140, render: (v: string | null) => v || '—' },
-    // {
-    //   title: 'Attachment', dataIndex: 'attachmentUrl', width: 100, align: 'center',
-    //   render: (url: string | null) =>
-    //     url ? (
-    //       <Tooltip title="Open attachment">
-    //         <Button type="text" size="small" icon={<PaperClipOutlined />} href={url} target="_blank" />
-    //       </Tooltip>
-    //     ) : (
-    //       <Text type="secondary">—</Text>
-    //     ),
-    // },
     {
       title: 'Action', key: 'action', width: 100, align: 'center', fixed: 'right',
       render: (_, r) => {
-        const settled = isSettled(r.status);
-        if (settled) {
+        if (isSettled(r.status)) {
           return (
             <Tooltip
-              title={
-                r.direction === 'PAYMENT'
-                  ? 'Print cash payment voucher'
-                  : 'Print cash sales receipt voucher'
-              }
+              title={r.direction === 'PAYMENT' ? 'Print cash payment voucher' : 'Print cash sales receipt voucher'}
             >
               <Button
                 type="text"
                 size="small"
+                style={ACTION_BTN_STYLE}
                 icon={<PrinterOutlined />}
                 onClick={() => printVoucher(r)}
               />
@@ -323,6 +405,7 @@ const CashDesk: React.FC = () => {
             <Button
               size="small"
               type="primary"
+              style={ACTION_BTN_STYLE}
               icon={<CheckCircleOutlined />}
               loading={busyKey === r.key}
               onClick={() => openReceive(r)}
@@ -335,6 +418,7 @@ const CashDesk: React.FC = () => {
           <Button
             size="small"
             type="primary"
+            style={ACTION_BTN_STYLE}
             icon={<DollarOutlined />}
             loading={busyKey === r.key}
             onClick={() => openPay(r)}
@@ -345,6 +429,8 @@ const CashDesk: React.FC = () => {
       },
     },
   ];
+
+  const tableScrollX = isRecv ? 1160 : 1050;
 
   const kpi = (label: string, value: React.ReactNode, color: string) => (
     <Col xs={12} md={6}>
@@ -359,81 +445,191 @@ const CashDesk: React.FC = () => {
   const openWord = direction === 'PAYMENT' ? 'Unpaid' : 'Not Received';
 
   return (
-    <div style={{ padding: 12, background: '#f5f6f8', minHeight: '100%' }}>
+    <div style={{ background: '#f5f6f8', minHeight: '100%' }}>
 
+      <Card size="small" style={{ marginBottom: 4, borderRadius: 8 }} styles={{ body: { padding: 0 } }}>
+        <Tabs
+          size="small"
+          tabBarGutter={16}
+          tabBarStyle={{ margin: 0 }}
+          activeKey={direction}
+          onChange={(k) => {
+            setDirection(k as CashDirection);
+            setStatus(null);
+            setPage(1);
+          }}
+          style={{ padding: '0 10px' }}
+          items={[
+            { key: 'RECEIVE', label: `Cash Sales Receive${direction === 'RECEIVE' ? ` (${recvQ.data?.total ?? 0})` : ''}` },
+            { key: 'PAYMENT', label: `Cash Payment (${payments.length})` },
+          ]}
+        />
+      </Card>
 
-      <Row gutter={8} style={{ marginBottom: 8 }}>
+      <Row gutter={8} style={{ marginBottom: 4 }}>
         {kpi('Total Amount', fmtAmount(totals.total), '#1677ff')}
-        {kpi('Entries', filtered.length, '#722ed1')}
+        {kpi('Entries', entryCount, '#722ed1')}
         {kpi(`${openWord} (${totals.openN})`, fmtAmount(totals.openAmt), '#f5222d')}
         {kpi(`${settledWord} (${totals.settledN})`, fmtAmount(totals.settledAmt), '#52c41a')}
       </Row>
 
-      <Card size="small" style={{ marginBottom: 12, borderRadius: 8 }}>
-        <Space wrap size={8}>
-          <Select
-            mode="multiple"
-            allowClear
-            maxTagCount="responsive"
-            placeholder="Department (all)"
-            value={departments}
-            onChange={setDepartments}
-            style={{ minWidth: 220 }}
-            options={ALL_DEPARTMENTS.map((d) => ({ value: d, label: d }))}
-          />
-          <Select
-            allowClear
-            placeholder="Status"
-            value={status}
-            onChange={(v) => setStatus(v ?? null)}
-            style={{ width: 150 }}
-            options={STATUS_OPTIONS[direction]}
-          />
-          <RangePicker
-            value={range}
-            onChange={(v) => setRange(v && v[0] && v[1] ? [v[0], v[1]] : null)}
-            format="DD-MMM-YYYY"
-            style={{ width: 250 }}
-          />
-          <Input
-            placeholder="Voucher no, party, user…"
-            prefix={<SearchOutlined />}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            allowClear
-            style={{ width: 240 }}
-          />
-          <Button icon={<ReloadOutlined />} onClick={() => refetch()} loading={isFetching}>Refresh</Button>
-          <Button icon={<DownloadOutlined />} onClick={exportCsv} disabled={!filtered.length}>Export CSV</Button>
-        </Space>
+      <Card
+        size="small"
+        style={{ marginBottom: 4, borderRadius: 8 }}
+        styles={{ body: { padding: '8px 10px' } }}
+      >
+        <div style={{ width: '100%', overflowX: 'auto' }}>
+          <Space wrap={false} size={6} style={{ width: 'max-content', minWidth: '100%' }}>
+            {direction === 'RECEIVE' ? (
+              <>
+                <Select
+                  size="small"
+                  mode="multiple"
+                  allowClear
+                  showSearch
+                  optionFilterProp="label"
+                  maxTagCount="responsive"
+                  placeholder="Department (all)"
+                  loading={recvFilters.isLoading}
+                  value={recvDeptIds}
+                  onChange={setRecvDeptIds}
+                  style={{ width: 200, marginRight: 6 }}
+                  options={(recvFilters.data?.departments ?? []).map((d) => ({
+                    value: d.id,
+                    label: `${d.name} (${d.count})`,
+                  }))}
+                />
+                <Select
+                  size="small"
+                  mode="multiple"
+                  allowClear
+                  showSearch
+                  optionFilterProp="label"
+                  maxTagCount="responsive"
+                  placeholder="Client (all)"
+                  loading={recvFilters.isLoading}
+                  value={recvClientIds}
+                  onChange={setRecvClientIds}
+                  style={{ width: 220 }}
+                  options={(recvFilters.data?.clients ?? []).map((c) => ({
+                    value: c.id,
+                    label: `${c.name} (${c.count})`,
+                  }))}
+                />
+              </>
+            ) : (
+              <>
+                <Select
+                  size="small"
+                  mode="multiple"
+                  allowClear
+                  maxTagCount="responsive"
+                  placeholder="Department (all)"
+                  value={departments}
+                  onChange={setDepartments}
+                  style={{ width: 200 }}
+                  options={ALL_DEPARTMENTS.map((d) => ({ value: d, label: d }))}
+                />
+                <Select
+                  size="small"
+                  mode="multiple"
+                  allowClear
+                  showSearch
+                  optionFilterProp="label"
+                  maxTagCount="responsive"
+                  placeholder="Type (all)"
+                  value={paymentTypes}
+                  onChange={setPaymentTypes}
+                  style={{ width: 170 }}
+                  options={paymentTypeOptions}
+                />
+              </>
+            )}
+            <Select
+              size="small"
+              allowClear
+              placeholder="Status"
+              value={status}
+              onChange={(v) => setStatus(v ?? null)}
+              style={{ width: 120 }}
+              options={STATUS_OPTIONS[direction]}
+            />
+            <RangePicker
+              size="small"
+              value={range}
+              onChange={(v) => setRange(v && v[0] && v[1] ? [v[0], v[1]] : null)}
+              format="DD-MMM-YYYY"
+              style={{ width: 220 }}
+            />
+            <Input
+              size="small"
+              placeholder={direction === 'RECEIVE' ? 'Invoice no or client…' : 'Voucher no, party, user…'}
+              prefix={<SearchOutlined />}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              allowClear
+              style={{ width: 200 }}
+            />
+            <Button size="small" icon={<ReloadOutlined />} onClick={() => refetch()} loading={isFetching}>
+              Refresh
+            </Button>
+            {/* <Button
+              size="small"
+              icon={<DownloadOutlined />}
+              onClick={exportCsv}
+              disabled={!filtered.length}
+            >
+              {direction === 'RECEIVE' ? 'Export page CSV' : 'Export CSV'}
+            </Button> */}
+          </Space>
+        </div>
       </Card>
 
       <Card size="small" style={{ borderRadius: 8 }} styles={{ body: { padding: 0 } }}>
-        <Tabs
-          activeKey={direction}
-          onChange={(k) => { setDirection(k as CashDirection); setStatus(null); }}
-          style={{ padding: '0 12px' }}
-          items={[
-            { key: 'RECEIVE', label: `Cash Sales Receive (${receipts.length})` },
-            { key: 'PAYMENT', label: `Cash Payment (${payments.length})` },
-          ]}
-        />
-        <Table<CashVoucherRow>
-          columns={columns}
-          dataSource={filtered}
-          rowKey="key"
-          loading={isLoading}
-          size="small"
-          scroll={{ x: 1500 }}
-          pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t, r) => `${r[0]}-${r[1]} of ${t}` }}
-          locale={{
-            emptyText: hasError
-              ? 'Some sources failed to load. Try Refresh.'
-              : direction === 'RECEIVE'
-                ? 'No cash receipts found'
-                : 'No cash payments found',
+        <ConfigProvider
+          theme={{
+            components: {
+              Table: {
+                cellPaddingBlockSM: 3,
+                cellPaddingInlineSM: 8,
+                cellFontSizeSM: 12,
+                headerBg: '#fafafa',
+              },
+            },
           }}
-        />
+        >
+          <Table<CashVoucherRow>
+            columns={columns}
+            dataSource={filtered}
+            rowKey="key"
+            loading={isLoading}
+            size="small"
+            scroll={{ x: tableScrollX }}
+            pagination={
+              direction === 'RECEIVE'
+                ? {
+                    current: page,
+                    pageSize,
+                    total: recvQ.data?.total ?? 0,
+                    size: 'small',
+                    showSizeChanger: true,
+                    showTotal: (t, r) => `${r[0]}-${r[1]} of ${t}`,
+                    onChange: (p, ps) => {
+                      setPage(p);
+                      if (ps !== pageSize) setPageSize(ps);
+                    },
+                  }
+                : { pageSize: 20, size: 'small', showSizeChanger: true, showTotal: (t, r) => `${r[0]}-${r[1]} of ${t}` }
+            }
+            locale={{
+              emptyText: hasError
+                ? 'Some sources failed to load. Try Refresh.'
+                : direction === 'RECEIVE'
+                  ? 'No cash receipts found'
+                  : 'No cash payments found',
+            }}
+          />
+        </ConfigProvider>
       </Card>
 
       <Modal

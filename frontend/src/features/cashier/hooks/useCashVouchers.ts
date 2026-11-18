@@ -3,7 +3,7 @@ import api from '@/lib/api';
 import { useCompany } from '@/context/CompanyContext';
 import type { CashVoucherRow } from '../types/cashVoucher.types';
 
-function mapApiRow(item: any): CashVoucherRow {
+export function mapApiRow(item: any): CashVoucherRow {
   return {
     key: item.key,
     sourceType: item.sourceType,
@@ -58,23 +58,11 @@ export function useCashVouchers() {
     staleTime: 20_000,
   });
 
-  const receivesQ = useQuery({
-    queryKey: ['cashier', 'cash-sales-receives', companyKey],
-    queryFn: async () => {
-      const { data } = await api.get('/cashier/cash-sales-receives', {
-        params: { companyKey, limit: 500 },
-      });
-      return (data.data ?? []).map(mapApiRow) as CashVoucherRow[];
-    },
-    staleTime: 20_000,
-  });
-
   return {
     payments: paymentsQ.data ?? [],
-    receipts: receivesQ.data ?? [],
-    isLoading: paymentsQ.isLoading || receivesQ.isLoading,
-    isFetching: paymentsQ.isFetching || receivesQ.isFetching,
-    hasError: !!(paymentsQ.error || receivesQ.error),
-    refetch: () => Promise.all([paymentsQ.refetch(), receivesQ.refetch()]),
+    isLoading: paymentsQ.isLoading,
+    isFetching: paymentsQ.isFetching,
+    hasError: !!paymentsQ.error,
+    refetch: () => paymentsQ.refetch(),
   };
 }

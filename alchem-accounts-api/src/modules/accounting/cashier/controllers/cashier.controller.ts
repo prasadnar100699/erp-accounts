@@ -153,4 +153,11 @@ export class CashierController {
   ) {
     return this.cashReceiveVoucherPrintService.generate(cashTransactionId, payer);
   }
+
+  @Get('cash-sales-receives/filters')
+  async getCashSalesReceiveFilters(
+    @Query('companyKey', new ParseIntPipe({ optional: true })) companyKey?: number,
+  ) {
+    return this.cashVoucherService.getCashSalesReceiveFilters(companyKey);
+  }
 }

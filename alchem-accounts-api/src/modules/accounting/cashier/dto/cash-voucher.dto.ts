@@ -5,6 +5,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  Matches,
   Max,
   Min,
 } from 'class-validator';
@@ -40,7 +41,7 @@ export const SOURCE_LABEL: Record<CashSourceType, string> = {
 
 /**
  * Query params shared by GET /cashier/cash-payments and GET /cashier/cash-sales-receives.
- * Department is multi-select on the FE; send comma-separated or repeated query keys.
+ * Department and client filters are multi-select on the FE; send comma-separated ids.
  */
 export class CashVoucherQueryDto {
   @IsOptional()
@@ -51,6 +52,17 @@ export class CashVoucherQueryDto {
   @IsOptional()
   @IsString()
   departments?: string;
+
+  @IsOptional()
+  @Matches(/^\d+(,\d+)*$/, {
+    message: 'departmentIds must be comma-separated numbers',
+  })
+  departmentIds?: string;
+
+  /** Comma-separated client_master.client_id values, e.g. "17,23" (Cash Sales Receive tab) */
+  @IsOptional()
+  @Matches(/^\d+(,\d+)*$/, { message: 'clientIds must be comma-separated numbers' })
+  clientIds?: string;
 
   @IsOptional()
   @IsIn(['PAID', 'UNPAID', 'RECEIVED', 'NOT_RECEIVED'])
@@ -96,6 +108,7 @@ export class CashVoucherItemDto {
   department: string;
   amount: number;
   currency: string;
+
   /** Client / Supplier / Expense / Ledger */
   party: string;
   status: CashStatus;
@@ -116,18 +129,32 @@ export class CashVoucherItemDto {
   discountAmount?: number | null;
   netAmount?: number | null;
   taxAmount?: number | null;
+
+  departmentId?: number | null;
+}
+
+export interface CashVoucherListSummary {
+  totalCount: number;
+  totalAmount: number;
+  receivedCount: number;
+  receivedAmount: number;
+  pendingCount: number;
+  pendingAmount: number;
+}
+
+export interface PaginationMeta {
+  page: number;
+  limit: number;
+  total: number;
+  pages: number;
 }
 
 export class CashVoucherListResponseDto {
   success: boolean;
   message: string;
   data: CashVoucherItemDto[];
-  pagination: {
-    page: number;
-    limit: number;
-    total: number;
-    pages: number;
-  };
+  pagination: PaginationMeta;
+  summary?: CashVoucherListSummary;
 
   constructor(
     data: CashVoucherItemDto[],
@@ -135,6 +162,7 @@ export class CashVoucherListResponseDto {
     limit: number,
     total: number,
     message: string,
+    summary?: CashVoucherListSummary,
   ) {
     this.success = true;
     this.message = message;
@@ -145,5 +173,9 @@ export class CashVoucherListResponseDto {
       total,
       pages: limit > 0 ? Math.ceil(total / limit) : 0,
     };
+
+    if (summary) {
+      this.summary = summary;
+    }
   }
 }
