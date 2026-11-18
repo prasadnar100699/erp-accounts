@@ -4,6 +4,8 @@
 
 ## 1. Document Purpose
 
+abcd
+
 This is an implementation handover for maintainers, architects, database engineers, and future analysis agents. It describes verified behavior, identifies documentation/code gaps, and labels unsupported conclusions. Source paths use workspace-relative links.
 
 Evidence labels:
