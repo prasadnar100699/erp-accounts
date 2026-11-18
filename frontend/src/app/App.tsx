@@ -75,6 +75,7 @@ const Suppliers                 = lazy(() => import('../features/ap/Suppliers'))
 const SupplierDetail            = lazy(() => import('../features/ap/SupplierDetail'));
 const APAging                   = lazy(() => import('../features/ap/APAging'));
 const TrialBalance              = lazy(() => import('../features/reports/TrialBalance'));
+const ExpensePaymentReport      = lazy(() => import('../features/reports/ExpensePaymentReport'));
 const AuditTrail                = lazy(() => import('../features/audit/AuditTrail'));
 const Settings                  = lazy(() => import('../features/settings/Settings'));
 const AccountingEventConfig     = lazy(() => import('../features/accounting/AccountingEventConfig'));
@@ -86,6 +87,8 @@ const STIExpensesPage           = lazy(() => import('../features/expenses/sti-ex
 const ProfitAndLoss             = lazy(() => import('../features/reports/ProfitAndLoss'));
 const BalanceSheet              = lazy(() => import('../features/reports/BalanceSheet'));
 const CashFlowStatement         = lazy(() => import('../features/reports/CashFlowStatement'));
+const SalesReport               = lazy(() => import('../features/sales-reports/CashSalesReport'));
+const CreditSalesReport         = lazy(() => import('../features/sales-reports/CreditSalesReport'));
 const BankPayroll               = lazy(() => import('../features/payroll/BankPayroll'));
 const EmployeeExpenses          = lazy(() => import('../features/expenses/employee-expense/EmployeeExpenses'));
 // ─── App ──────────────────────────────────────────────────────────────────────
@@ -137,8 +140,6 @@ const App: React.FC = () => {
 
           {/* Protected routes – all wrapped in Layout */}
           <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>
-            <Route path="/" element={<Navigate to={AppRoute.DASHBOARD} replace />} />
-
             {/* Dashboard */}
             <Route path={AppRoute.DASHBOARD} element={<Dashboard />} />
 
@@ -185,23 +186,27 @@ const App: React.FC = () => {
               <Route path="profit-loss"      element={<ProfitAndLoss />} />
               <Route path="balance-sheet"    element={<BalanceSheet />} />
               <Route path="cash-flow"        element={<CashFlowStatement />} />
+              <Route path="sales"            element={<SalesReport />} />
+              <Route path="credit-sales"     element={<CreditSalesReport />} />
+              <Route path="expense-payments" element={<ExpensePaymentReport />} />
             </Route>
 
             {/* ── Expenses ────────────────────────────────────────────────── */}
             <Route path="/expenses">
-              <Route path="sti-expenses"   element={<STIExpensesPage />} />  {/* ← add this */}
+              <Route path="sti-expenses"   element={<STIExpensesPage />} />  
             </Route>
 
             {/* ── Cashier ─────────────────────────────────────────────────── */}
             <Route path="/cashier">
-              <Route path="cash-desk"      element={<CashDesk />} />        {/* ← add this */}
-              <Route path="cash-history"   element={<CashHistory />} />     {/* ← add this */}
+              <Route path="cash-desk"      element={<CashDesk />} />        
+              <Route path="cash-history"   element={<CashHistory />} />     
             </Route>
 
             {/* ── System ──────────────────────────────────────────────────── */}
             <Route path={AppRoute.AUDIT_TRAIL}      element={<AuditTrail />} />
             <Route path={AppRoute.SETTINGS}          element={<Settings />} />
             <Route path="/settings/fiscal-periods"   element={<Settings />} />
+
           </Route>
 
           {/* 404 */}

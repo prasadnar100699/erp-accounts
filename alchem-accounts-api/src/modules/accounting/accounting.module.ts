@@ -37,6 +37,8 @@ import { OpeningBalanceModule } from './opening-balance/opening-balance.module';
 import { CoaImportModule } from './coa-import/coa-import.module';
 import { PayrollModule } from './payroll/payroll.module';
 import { EmployeeExpenseModule } from './employee-expense/employee-expense.module';
+import { SalesReportsModule } from './sales-reports/sales-reports.module';
+import { DashboardModule } from './dashboard/dashboard.module';
 
 
 @Module({
@@ -70,6 +72,8 @@ import { EmployeeExpenseModule } from './employee-expense/employee-expense.modul
     PayrollModule,
     EmployeeExpenseModule,
     DocumentsModule,
+    SalesReportsModule,
+    DashboardModule ,
 
     // Multi-database feature modules
     TypeOrmModule.forFeature([SalesHead, ClientMaster], 'sales'),
@@ -105,6 +109,8 @@ import { EmployeeExpenseModule } from './employee-expense/employee-expense.modul
     OpeningBalanceModule,
     CoaImportModule,
     PayrollModule,
+    SalesReportsModule,
+    DashboardModule,
   ],
 })
 export class AccountingModule {}

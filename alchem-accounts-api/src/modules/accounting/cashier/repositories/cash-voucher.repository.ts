@@ -24,8 +24,13 @@ import {
   CashVoucherItemDto,
   DEPARTMENT_BY_SOURCE,
   SOURCE_LABEL,
+  CashVoucherListSummary,
 } from '../dto/cash-voucher.dto';
-import { CashSalesRepository, type CashInvoiceNames } from './cash-sales.repository';
+import {
+  CashSalesRepository,
+  type CashInvoiceListQuery,
+  type CashInvoiceNames,
+} from './cash-sales.repository';
 
 
 @Injectable()
@@ -37,14 +42,11 @@ export class CashVoucherRepository {
     process.env.USER_DB_NAME?.trim() || 'alchem_user_service';
 
   constructor(
-    @InjectDataSource()
-    private readonly accountsDs: DataSource,
-    @InjectDataSource('sales')
-    private readonly salesDs: DataSource,
-    @InjectDataSource('inventory')
-    private readonly inventoryDs: DataSource,
-    @InjectRepository(StiInvoice, 'sales')
-    private readonly stiRepo: Repository<StiInvoice>,
+    @InjectDataSource() private readonly accountsDs: DataSource,
+    @InjectDataSource('sales') private readonly salesDs: DataSource,
+    @InjectDataSource('inventory') private readonly inventoryDs: DataSource,
+    @InjectDataSource('users') private readonly usersDs: DataSource,   // NEW
+    @InjectRepository(StiInvoice, 'sales') private readonly stiRepo: Repository<StiInvoice>,
     private readonly cashSalesRepo: CashSalesRepository,
   ) {}
 
@@ -623,5 +625,126 @@ export class CashVoucherRepository {
     }
     const s = String(v);
     return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : s;
+  }
+
+    /** department_master lookup (Users DB). */
+  async getDepartmentNames(ids: (number | null | undefined)[]): Promise<Map<number, string>> {
+    const out = new Map<number, string>();
+    const uniq = [...new Set(ids.filter((i): i is number => i != null))];
+    if (!uniq.length) return out;
+    try {
+      const rows = await this.usersDs.query(
+        `SELECT department_key, department_name
+         FROM \`${this.userDb}\`.department_master
+         WHERE department_key IN (${uniq.map(() => '?').join(',')})`,
+        uniq,
+      );
+      for (const r of rows) out.set(Number(r.department_key), String(r.department_name ?? ''));
+    } catch (e) {
+      this.logger.warn(`Department lookup failed: ${(e as Error).message}`);
+    }
+    return out;
+  }
+
+  /** Filter options for the Cash Sales Receive tab. */
+  async findCashSalesReceiveFilters(companyKey?: number) {
+    const [counts, clientRows] = await Promise.all([
+      this.cashSalesRepo.findDepartmentCounts(companyKey),
+      this.cashSalesRepo.findClientCounts(companyKey),
+    ]);
+    const names = await this.getDepartmentNames(counts.map((c) => c.department_id));
+    const departments = counts
+      .map((c) => ({
+        id: c.department_id,
+        name: names.get(c.department_id) || `Department #${c.department_id}`,
+        count: c.cnt,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const clients = clientRows.map((c) => ({
+      id: c.client_id,
+      name: c.client_name,
+      count: c.cnt,
+    }));
+    return {
+      departments,
+      clients,
+      statuses: [
+        { value: 'RECEIVED', label: 'Received' },
+        { value: 'NOT_RECEIVED', label: 'Not Received' },
+      ],
+    };
+  }
+
+  /** One page of Cash Sales Receive rows (paged in SQL on sales_head). */
+  async findCashSalesReceivePage(q: CashInvoiceListQuery): Promise<{
+    items: CashVoucherItemDto[];
+    total: number;
+    summary: CashVoucherListSummary;
+  }> {
+    const { rows, total, summary } = await this.cashSalesRepo.findPage(q);
+
+    // Cash book rows for the received invoices on this page only (Accounts DB)
+    const receivedIds = rows.filter((r) => r.received).map((r) => r.invoice_id);
+    const cashMap = new Map<number, any>();
+    if (receivedIds.length) {
+      try {
+        const ct = await this.accountsDs.query(
+          `
+          SELECT id, source_id, payment_date,
+                 COALESCE(local_amount, amount) AS amount,
+                 COALESCE(currency_code, 'BIF') AS currency_code,
+                 narration, receiver_name, paid_by, voucher_number
+          FROM cash_transactions
+          WHERE direction = 'IN'
+            AND source_type = 'CASH_SALES_INVOICE'
+            AND status <> 'CANCELLED'
+            AND source_id IN (${receivedIds.map(() => '?').join(',')})
+          ORDER BY id DESC
+          `,
+          receivedIds,
+        );
+        for (const c of ct) {
+          const k = Number(c.source_id);
+          if (!cashMap.has(k)) cashMap.set(k, c); // newest wins
+        }
+      } catch (e) {
+        this.logger.warn(`Cash receive book lookup failed: ${(e as Error).message}`);
+      }
+    }
+
+    const deptNames = await this.getDepartmentNames(rows.map((r) => r.department_id));
+
+    const items = rows.map((r) => {
+      const c = r.received ? cashMap.get(r.invoice_id) : undefined;
+      const item = this.baseItem({
+        sourceType: 'CASH_SALES_INVOICE',
+        sourceId: r.invoice_id,
+        direction: 'RECEIVE',
+        voucherNo: c
+          ? String(c.voucher_number || r.invoice_no || `CR-${c.id}`)
+          : (r.invoice_no ?? `SI-${r.invoice_id}`),
+        date: this.toYmd(c ? c.payment_date : r.invoice_date),
+        amount: c ? Number(c.amount ?? r.amount) : r.amount,
+        currency: String(c?.currency_code || 'BIF').toUpperCase(),
+        party: r.client_name ?? '',
+        status: r.received ? 'RECEIVED' : 'NOT_RECEIVED',
+        preparedBy: null,
+        approvedBy: null,
+        cashTransactionId: c ? Number(c.id) : null,
+        receiptNo: c ? c.voucher_number || `CT-${c.id}` : null,
+        salesInvoiceNo: r.invoice_no,
+        remarks: c?.narration ?? null,
+        subtotalAmount: r.subtotal_amount,
+        discountAmount: r.discount_amount,
+        netAmount: r.net_amount,
+        taxAmount: r.tax_amount,
+      });
+      item.department =
+        (r.department_id != null && deptNames.get(r.department_id)) || item.department;
+      item.departmentId = r.department_id;
+      return item;
+    });
+
+    return { items, total, summary };
   }
 }

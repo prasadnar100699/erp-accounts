@@ -67,47 +67,6 @@ export class CashVoucherService {
     }
   }
 
-  /**
-   * Unified Cash Sales Receives list for Cash Desk → Cash Sales Receive tab.
-   * Sources: CASH_SALES_INVOICE (+ other IN cash_transactions).
-   */
-  async getCashSalesReceives(
-    query: CashVoucherQueryDto,
-  ): Promise<CashVoucherListResponseDto> {
-    try {
-      let rows = await this.repo.findCashSalesReceiveRows(query.companyKey);
-      rows = this.applyFilters(rows, query, 'RECEIVE');
-      rows.sort(
-        (a, b) =>
-          new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime(),
-      );
-
-      rows = await this.enrichPreparedBy(rows);
-
-      const page = query.page ?? 1;
-      const limit = query.limit ?? 200;
-      const total = rows.length;
-      const slice = rows.slice((page - 1) * limit, page * limit);
-
-      return new CashVoucherListResponseDto(
-        slice,
-        page,
-        limit,
-        total,
-        'Cash sales receipts fetched successfully',
-      );
-    } catch (error) {
-      this.logger.error(
-        `getCashSalesReceives failed: ${(error as Error).message}`,
-        (error as Error).stack,
-      );
-      throw new HttpException(
-        'Failed to fetch cash sales receipts',
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
-    }
-  }
-
   private applyFilters(
     rows: CashVoucherItemDto[],
     query: CashVoucherQueryDto,
@@ -152,5 +111,62 @@ export class CashVoucherService {
     // Nothing to resolve if names already set; cash_transactions paid_by is
     // filled in repo only as ids in some paths — optional enhancement:
     return rows;
+  }
+
+  async getCashSalesReceives(query: CashVoucherQueryDto): Promise<CashVoucherListResponseDto> {
+    try {
+      const page = query.page ?? 1;
+      const limit = query.limit ?? 200;
+
+      const { items, total, summary } = await this.repo.findCashSalesReceivePage({
+        companyKey: query.companyKey,
+        departmentIds: this.parseIds(query.departmentIds),
+        clientIds: this.parseIds(query.clientIds),
+        status:
+          query.status === 'RECEIVED' || query.status === 'NOT_RECEIVED'
+            ? query.status
+            : undefined,
+        search: query.search,
+        fromDate: query.fromDate,
+        toDate: query.toDate,
+        page,
+        limit,
+      });
+
+      return new CashVoucherListResponseDto(
+        items,
+        page,
+        limit,
+        total,
+        'Cash sales receipts fetched successfully',
+        summary,
+      );
+    } catch (error) {
+      this.logger.error(
+        `getCashSalesReceives failed: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
+      throw new HttpException('Failed to fetch cash sales receipts', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  async getCashSalesReceiveFilters(companyKey?: number) {
+    try {
+      const data = await this.repo.findCashSalesReceiveFilters(companyKey);
+      return { success: true, message: 'Cash sales receive filters fetched successfully', data };
+    } catch (error) {
+      this.logger.error(
+        `getCashSalesReceiveFilters failed: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
+      throw new HttpException('Failed to fetch filters', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  private parseIds(csv?: string): number[] {
+    return (csv ?? '')
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isSafeInteger(n) && n > 0);
   }
 }
