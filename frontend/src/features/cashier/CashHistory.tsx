@@ -15,7 +15,7 @@ import {
   usePaymentHistory,
 } from './api/cashierApi';
 import { ALL_DEPARTMENTS, DEPARTMENT_BY_SOURCE } from './api/cashVoucherAdapters';
-import PaymentReceiptPrint from '../chart-of-accounts/cashier/components/PaymentReceiptPrint';
+import PaymentReceiptPrint from './components/PaymentReceiptPrint';
 import { SOURCE_LABEL, type CashSourceType } from './types/cashVoucher.types';
 import type { PaymentHistoryRecord, SIExpense } from './types/cashier.types';
 

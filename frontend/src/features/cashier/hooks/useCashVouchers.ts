@@ -19,11 +19,12 @@ export function mapApiRow(item: any): CashVoucherRow {
     status: item.status,
     preparedBy: item.preparedBy ?? null,
     approvedBy: item.approvedBy ?? null,
-    attachmentUrl: item.attachmentUrl ?? null,
     subtotalAmount: item.subtotalAmount != null ? Number(item.subtotalAmount) : null,
     discountAmount: item.discountAmount != null ? Number(item.discountAmount) : null,
     netAmount: item.netAmount != null ? Number(item.netAmount) : null,
     taxAmount: item.taxAmount != null ? Number(item.taxAmount) : null,
+    attachmentUrl: item.attachmentUrl ?? null,
+    attachments: Array.isArray(item.attachments) ? item.attachments : [],
     receipt: {
       id: Number(item.sourceId),
       expenseNo: item.voucherNo,

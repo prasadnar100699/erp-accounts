@@ -103,7 +103,7 @@ const SECTIONS: NavSectionConfig[] = [
       { to: AppRoute.PROFIT_LOSS, icon: <FileText className={ic} />, label: 'Profit & Loss' },
       { to: AppRoute.BALANCE_SHEET, icon: <BookOpen className={ic} />, label: 'Balance Sheet' },
       { to: AppRoute.CASH_FLOW, icon: <Repeat className={ic} />, label: 'Cash Flow Statement' },
-      { to: '/reports/sales', icon: <TrendingUp className={ic} />, label: 'Sales Report' },
+      { to: '/reports/sales', icon: <TrendingUp className={ic} />, label: 'Cash Sales Report' },
       { to: '/reports/credit-sales', icon: <TrendingUp className={ic} />, label: 'Credit Sales Report' },
       { to: '/reports/expense-payments', icon: <Banknote className={ic} />, label: 'Expense & Payment Report' },
     ],

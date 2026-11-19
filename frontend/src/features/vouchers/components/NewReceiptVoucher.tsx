@@ -27,6 +27,7 @@ import {
 import dayjs from 'dayjs';
 import { useAuth } from '@/context/AuthContext';
 import api from '@/lib/api';
+import { useCompanyCurrency } from '@/hooks/useCompanyCurrency';
 
 const { Title, Text } = Typography;
 
@@ -76,6 +77,7 @@ const isCashOrBank = (a: AccountOption) => {
 
 const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, onSuccess }) => {
   const [form] = Form.useForm();
+  const { currency: companyCurrency } = useCompanyCurrency();
   const { user } = useAuth();
 
   const [loading, setLoading] = useState(false);
@@ -160,7 +162,7 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
           ...a,
           id: String(a.id),
           balance: Number(a.balance || 0),
-          currency: a.currency || 'INR',
+          currency: a.currency,
         })
       );
       setAccounts(Array.isArray(accList) ? accList : []);
@@ -423,7 +425,7 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      {formatBalance(a.balance || 0, a.currency || 'INR')}
+                      {formatBalance(a.balance || 0, a.currency || companyCurrency)}
                     </span>
                   </div>
                 </Select.Option>
@@ -644,11 +646,11 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
               message="Voucher is out of balance"
               description={
                 <div>
-                  Total Debit: ₹ {totalDebit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  Total Debit: {companyCurrency} {totalDebit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                   <br />
-                  Total Credit: ₹ {totalCredit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  Total Credit: {companyCurrency} {totalCredit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                   <br />
-                  <strong>Difference: ₹ {Math.abs(totalDebit - totalCredit).toLocaleString('en-IN')}</strong>
+                  <strong>Difference: {companyCurrency} {Math.abs(totalDebit - totalCredit).toLocaleString('en-IN')}</strong>
                 </div>
               }
               type="error"
@@ -686,13 +688,13 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
               <div>
                 <Text strong>Total Debit</Text>
                 <div style={{ fontSize: 22, color: '#52c41a', fontWeight: 600 }}>
-                  ₹ {totalDebit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  {companyCurrency} {totalDebit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </div>
               </div>
               <div>
                 <Text strong>Total Credit</Text>
                 <div style={{ fontSize: 22, color: '#f5222d', fontWeight: 600 }}>
-                  ₹ {totalCredit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  {companyCurrency} {totalCredit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </div>
               </div>
             </Space>

@@ -2,7 +2,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import * as XLSX from 'xlsx';
 import { CoaRepository } from '../../coa/repositories/coa.repository';
-import { CompanyService } from '../../company/company.service';
+import { COA_CURRENCY, PRIMARY_GROUP_NAMES } from '../../coa/constants/coa.constants';
 import {
   CoaImportRowInputDto,
   CoaImportRowResultDto,
@@ -31,7 +31,6 @@ const VALID_NORMAL = new Set(['DEBIT', 'CREDIT']);
 export class CoaImportService {
   constructor(
     private readonly coaRepo: CoaRepository,
-    private readonly companyService: CompanyService,
   ) {}
 
   async parseFile(buffer: Buffer): Promise<CoaImportRowInputDto[]> {
@@ -97,12 +96,8 @@ export class CoaImportService {
     rows: CoaImportRowInputDto[],
     options: ImportCoaOptionsDto,
   ): Promise<CoaImportPreviewDto> {
-    // Resolve the company default ONCE per validation run, not per row.
-    // NOTE: called with no argument on purpose — company_key may be a
-    // non-numeric string and CompanyService.getCompanyProfile runs Number() on it.
-    const companyCurrency = await this.companyService.getDefaultCurrency();
-    const fallbackCurrency =
-      options.defaultCurrency?.trim().toUpperCase() || companyCurrency;
+    // Every account is BIF; the sheet's Currency column may only be blank or BIF.
+    void options;
 
     const results: CoaImportRowResultDto[] = [];
     const seenCodes = new Set<string>();
@@ -148,6 +143,18 @@ export class CoaImportService {
         }
       }
 
+      // ── Currency: BIF only ───────────────────────────────────────────
+      if (row.currency && row.currency !== COA_CURRENCY) {
+        errors.push(`Currency must be ${COA_CURRENCY} (got "${row.currency}").`);
+      }
+
+      // ── Top level is fixed to the 7 primary groups ───────────────────
+      if (!row.parentCode) {
+        errors.push(
+          `Parent Code is required. Top-level groups are fixed — put this account under one of: ${PRIMARY_GROUP_NAMES.join(', ')}.`,
+        );
+      }
+
       // ── Normal balance ───────────────────────────────────────────────
       let normalBalance = row.normalBalance;
       if (normalBalance && !VALID_NORMAL.has(normalBalance)) {
@@ -177,6 +184,15 @@ export class CoaImportService {
           if (sheetParent && sheetParent.status === 'VALID') {
             // parent will be created/updated in this batch — parentId resolved at confirm time
             parentId = sheetParent.existingAccountId ?? undefined;
+            if (!sheetParent.isGroup) {
+              errors.push(
+                `Parent "${row.parentCode}" is a ledger, not a group. Only group accounts can be parents.`,
+              );
+            } else if (sheetParent.accountType !== row.accountType) {
+              errors.push(
+                `Account Type must match its parent "${row.parentCode}" (${sheetParent.accountType}).`,
+              );
+            }
           } else if (sheetParent && sheetParent.status === 'ERROR') {
             errors.push(
               `Parent code "${row.parentCode}" is on an invalid row in this sheet.`,
@@ -189,6 +205,10 @@ export class CoaImportService {
               if (!dbParent.is_group) {
                 errors.push(
                   `Parent "${row.parentCode}" is a ledger, not a group. Only group accounts can be parents.`,
+                );
+              } else if (dbParent.account_type !== row.accountType) {
+                errors.push(
+                  `Account Type must match its parent "${row.parentCode}" (${dbParent.account_type}).`,
                 );
               }
             } else {
@@ -220,7 +240,7 @@ export class CoaImportService {
       const result: CoaImportRowResultDto = {
         ...row,
         normalBalance,
-        currency: row.currency?.trim().toUpperCase() || fallbackCurrency,
+        currency: COA_CURRENCY,
         // always set so preview DTO (required boolean) is satisfied
         allowPosting:
           row.allowPosting !== undefined ? row.allowPosting : !row.isGroup,

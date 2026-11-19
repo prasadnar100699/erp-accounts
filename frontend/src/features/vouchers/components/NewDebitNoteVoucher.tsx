@@ -289,9 +289,9 @@ const LedgerPreview: React.FC<LedgerPreviewProps> = ({
   supplierName,
   adjustAmount,
   taxAmount,
+  currency,
 }) => {
-  const fmtINR = (v: number) =>
-    new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(v);
+  const fmtCurrency = (v: number) => fmt(v, currency || 'BIF');
 
   const totalGL = parseFloat((adjustAmount + taxAmount).toFixed(2));
 
@@ -321,7 +321,7 @@ const LedgerPreview: React.FC<LedgerPreviewProps> = ({
           <tr>
             <td style={{ padding: '4px 0' }}>{supplierName} (AP)</td>
             <td style={{ textAlign: 'right', padding: '4px 0', fontWeight: 600 }}>
-              {fmtINR(totalGL)}
+              {fmtCurrency(totalGL)}
             </td>
             <td style={{ textAlign: 'right', padding: '4px 0' }}>—</td>
           </tr>
@@ -329,14 +329,14 @@ const LedgerPreview: React.FC<LedgerPreviewProps> = ({
             <td style={{ padding: '4px 0' }}>Purchase Return A/c</td>
             <td style={{ textAlign: 'right', padding: '4px 0' }}>—</td>
             <td style={{ textAlign: 'right', padding: '4px 0', fontWeight: 600 }}>
-              {fmtINR(adjustAmount)}
+              {fmtCurrency(adjustAmount)}
             </td>
           </tr>
           {taxAmount > 0 && (
             <tr>
               <td style={{ padding: '4px 0' }}>Input Tax (Reversal)</td>
               <td style={{ textAlign: 'right' }}>—</td>
-              <td style={{ textAlign: 'right' }}>{fmtINR(taxAmount)}</td>
+              <td style={{ textAlign: 'right' }}>{fmtCurrency(taxAmount)}</td>
             </tr>
           )}
         </tbody>

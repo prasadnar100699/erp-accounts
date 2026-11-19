@@ -55,6 +55,8 @@ export interface CashVoucherRow {
   receipt: SIExpense;
   /** Original row, for actions that need source-specific ids. */
   raw: unknown;
+
+  attachments?: CashAttachment[];
 }
 
 /** Display label for the Type column (Cash Desk + History). */
@@ -65,3 +67,9 @@ export const SOURCE_LABEL: Record<CashSourceType, string> = {
   PAYROLL: 'Payroll',
   CASH_SALES_INVOICE: 'Cash Sales Invoice',
 };
+
+export interface CashAttachment {
+  documentKey: number;
+  fileName: string;
+  downloadUrl?: string;
+}

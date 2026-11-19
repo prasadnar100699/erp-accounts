@@ -1,6 +1,10 @@
 // src/modules/accounting/coa-import/services/coa-import-template.service.ts
 import { Injectable } from '@nestjs/common';
 import * as XLSX from 'xlsx';
+import {
+  COA_CURRENCY,
+  PRIMARY_GROUPS,
+} from '../../coa/constants/coa.constants';
 
 const HEADERS = [
   'Account Code',
@@ -15,21 +19,23 @@ const HEADERS = [
   'Is Active (YES/NO)',
 ] as const;
 
+const C = COA_CURRENCY;
+
+// Sample rows. Every row hangs under one of the 7 fixed primary groups
+// (1000 / 2000 / 3000 / 4000 / 4500 / 5000 / 5500). The primary groups
+// themselves are NOT in the sheet — they already exist and cannot be imported.
 const SAMPLE_ROWS: (string | number)[][] = [
-  ['1000', 'Assets', 'ASSET', 'YES', '', 'DEBIT', 'INR', 'NO', 'Root assets group', 'YES'],
-  ['1100', 'Current Assets', 'ASSET', 'YES', '1000', 'DEBIT', 'INR', 'NO', '', 'YES'],
-  ['1110', 'Cash-in-Hand', 'ASSET', 'NO', '1100', 'DEBIT', 'INR', 'YES', '', 'YES'],
-  ['1120', 'Bank Accounts', 'ASSET', 'YES', '1100', 'DEBIT', 'INR', 'NO', '', 'YES'],
-  ['1121', 'HDFC Current A/c', 'ASSET', 'NO', '1120', 'DEBIT', 'INR', 'YES', '', 'YES'],
-  ['2000', 'Liabilities', 'LIABILITY', 'YES', '', 'CREDIT', 'INR', 'NO', 'Root liabilities', 'YES'],
-  ['2100', 'Current Liabilities', 'LIABILITY', 'YES', '2000', 'CREDIT', 'INR', 'NO', '', 'YES'],
-  ['2110', 'Sundry Creditors', 'LIABILITY', 'NO', '2100', 'CREDIT', 'INR', 'YES', '', 'YES'],
-  ['3000', 'Equity', 'EQUITY', 'YES', '', 'CREDIT', 'INR', 'NO', '', 'YES'],
-  ['3100', 'Capital Account', 'EQUITY', 'NO', '3000', 'CREDIT', 'INR', 'YES', '', 'YES'],
-  ['4000', 'Income', 'INCOME', 'YES', '', 'CREDIT', 'INR', 'NO', '', 'YES'],
-  ['4100', 'Sales', 'INCOME', 'NO', '4000', 'CREDIT', 'INR', 'YES', '', 'YES'],
-  ['5000', 'Expenses', 'EXPENSE', 'YES', '', 'DEBIT', 'INR', 'NO', '', 'YES'],
-  ['5100', 'Office Expenses', 'EXPENSE', 'NO', '5000', 'DEBIT', 'INR', 'YES', '', 'YES'],
+  ['1100', 'Cash & Bank', 'ASSET', 'YES', '1000', 'DEBIT', C, 'NO', '', 'YES'],
+  ['1110', 'Cash-in-Hand', 'ASSET', 'NO', '1100', 'DEBIT', C, 'YES', '', 'YES'],
+  ['1120', 'Bank Accounts', 'ASSET', 'YES', '1100', 'DEBIT', C, 'NO', '', 'YES'],
+  ['1121', 'Main Bank A/c', 'ASSET', 'NO', '1120', 'DEBIT', C, 'YES', '', 'YES'],
+  ['2100', 'Sundry Creditors', 'LIABILITY', 'YES', '2000', 'CREDIT', C, 'NO', '', 'YES'],
+  ['2110', 'Trade Creditors', 'LIABILITY', 'NO', '2100', 'CREDIT', C, 'YES', '', 'YES'],
+  ['3100', 'Share Capital', 'EQUITY', 'NO', '3000', 'CREDIT', C, 'YES', '', 'YES'],
+  ['4100', 'Product Sales', 'INCOME', 'NO', '4000', 'CREDIT', C, 'YES', '', 'YES'],
+  ['4600', 'Interest Received', 'INCOME', 'NO', '4500', 'CREDIT', C, 'YES', '', 'YES'],
+  ['5100', 'Purchases', 'EXPENSE', 'NO', '5000', 'DEBIT', C, 'YES', '', 'YES'],
+  ['5600', 'Office Expenses', 'EXPENSE', 'NO', '5500', 'DEBIT', C, 'YES', '', 'YES'],
 ];
 
 @Injectable()
@@ -41,29 +47,26 @@ export class CoaImportTemplateService {
       wch,
     }));
 
+    const primaryList = PRIMARY_GROUPS.map(
+      (g) => `${g.code} ${g.name} (${g.account_type})`,
+    );
+
     const instr = XLSX.utils.aoa_to_sheet([
       ['Chart of Accounts — Import Instructions'],
       [''],
       ['1. Account Code and Account Name are required.'],
-      ['2. Account Type must be one of: ASSET, LIABILITY, EQUITY, INCOME, EXPENSE.'],
-      ['3. Is Group: YES for folder/group accounts, NO for postable ledgers.'],
-      [
-        '4. Parent Code: leave blank for top-level; otherwise must match another code in this sheet or an existing COA code.',
-      ],
-      [
-        '5. Parents must appear ABOVE their children in the sheet (or already exist in the database).',
-      ],
-      [
-        '6. Normal Balance: DEBIT or CREDIT. If blank, defaults from type (Asset/Expense → DEBIT, others → CREDIT).',
-      ],
+      ['2. Parent Code is REQUIRED. Top-level groups are fixed — every account must sit under one of these primary groups (or a sub-group below them):'],
+      ...primaryList.map((l) => [`      • ${l}`]),
+      ['3. Account Type must be one of ASSET, LIABILITY, EQUITY, INCOME, EXPENSE and must match the parent\'s type.'],
+      ['4. Is Group: YES for sub-groups (folders), NO for postable ledgers.'],
+      ['5. Parents must appear ABOVE their children in the sheet (or already exist in the database). A parent must be a group.'],
+      ['6. Normal Balance: DEBIT or CREDIT. If blank, defaults from type (Asset/Expense → DEBIT, others → CREDIT).'],
       ['7. Allow Posting: defaults to NO for groups, YES for ledgers.'],
-      ['8. Currency defaults to INR when blank.'],
+      [`8. Currency is ${C} for every account. Leave it blank or enter ${C}; any other currency is rejected.`],
       ['9. Delete the sample rows and paste your real accounts before uploading.'],
-      [
-        '10. Codes must be unique within the sheet and (unless "Update existing" is on) must not already exist in COA.',
-      ],
+      ['10. Codes must be unique within the sheet and (unless "Update existing" is on) must not already exist in COA.'],
     ]);
-    instr['!cols'] = [{ wch: 110 }];
+    instr['!cols'] = [{ wch: 120 }];
 
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Chart of Accounts');

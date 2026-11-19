@@ -23,6 +23,8 @@ import {
   PatchPartyImportSessionRowsDto,
 } from '../dto/party-import-session.dto';
 import { PARTY_CONFIG, PartyType } from '../config/party-ledger.config';
+import { Actor } from '../../coa/decorators/actor.decorator';
+import type { AuditActor } from '../../coa/audit/coa-audit.types';
 
 /**
  * Supplier / Client ledger import.
@@ -100,8 +102,11 @@ export class CoaPartyImportController {
   }
 
   @Post('suppliers/sessions/:sessionId/confirm')
-  confirmSupplierSession(@Param('sessionId') sessionId: string) {
-    return this.sessionService.confirm('SUPPLIER', sessionId);
+  confirmSupplierSession(
+    @Param('sessionId') sessionId: string,
+    @Actor() actor: AuditActor,
+  ) {
+    return this.sessionService.confirm('SUPPLIER', sessionId, actor);
   }
 
   @Get('suppliers/sessions/:sessionId/export')
@@ -170,8 +175,11 @@ export class CoaPartyImportController {
   }
 
   @Post('clients/sessions/:sessionId/confirm')
-  confirmClientSession(@Param('sessionId') sessionId: string) {
-    return this.sessionService.confirm('CLIENT', sessionId);
+  confirmClientSession(
+    @Param('sessionId') sessionId: string,
+    @Actor() actor: AuditActor,
+  ) {
+    return this.sessionService.confirm('CLIENT', sessionId, actor);
   }
 
   @Get('clients/sessions/:sessionId/export')

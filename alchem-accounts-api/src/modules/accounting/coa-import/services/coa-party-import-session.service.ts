@@ -14,7 +14,8 @@ import {
   CoaImportBatch,
   CoaImportBatchStatus,
 } from '../../entities/coa-import-batch.entity';
-import { CompanyService } from '../../company/company.service';
+import { COA_CURRENCY } from '../../coa/constants/coa.constants';
+import { AuditActor } from '../../coa/audit/coa-audit.types';
 import { ImportCoaOptionsDto } from '../dto/import-coa-options.dto';
 import {
   CreatePartyImportSessionDto,
@@ -58,7 +59,6 @@ export class CoaPartyImportSessionService {
     private readonly partyImportService: CoaPartyImportService,
     private readonly openingService: CoaPartyOpeningService,
     private readonly templateService: CoaPartyTemplateService,
-    private readonly companyService: CompanyService,
   ) {}
 
   /* ───────────── parent picker ───────────── */
@@ -121,9 +121,7 @@ export class CoaPartyImportSessionService {
     // Session default currency: explicit value from the UI, else the company
     // profile currency. Stored on the batch so later edits/confirm use the
     // same value the user saw in the preview.
-    const sessionCurrency =
-      dto.defaultCurrency?.trim().toUpperCase() ||
-      (await this.companyService.getDefaultCurrency());
+    const sessionCurrency = COA_CURRENCY; // every account is BIF
 
     const options: ImportCoaOptionsDto = {
       updateExisting: !!dto.updateExisting,
@@ -267,6 +265,7 @@ export class CoaPartyImportSessionService {
   async confirm(
     type: PartyType,
     sessionId: string,
+    actor?: AuditActor,
   ): Promise<PartyImportConfirmResultDto> {
     const batch = await this.loadBatch(type, sessionId, true);
 
@@ -282,7 +281,7 @@ export class CoaPartyImportSessionService {
 
     // Company currency is the journal currency (amounts are stored in local
     // currency). Ledger rows still use row → session default → company default.
-    const companyCurrency = await this.companyService.getDefaultCurrency();
+    const companyCurrency = COA_CURRENCY;
 
     const options: ImportCoaOptionsDto = {
       updateExisting: batch.update_existing,
@@ -340,6 +339,7 @@ export class CoaPartyImportSessionService {
         batch.parent_account_id,
         options,
         queryRunner,
+        { ...actor, source: 'IMPORT', batchId: batch.session_id },
       );
 
       // 2) Opening lines from non-zero balances

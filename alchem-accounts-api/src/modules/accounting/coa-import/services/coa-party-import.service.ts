@@ -14,7 +14,9 @@ import { ApSupplierAccount } from '../../entities/ap-supplier-account.entity';
 import { ARDebtorAccount } from '../../entities/ar-debtor-account.entity';
 import { SupplierMaster } from '../../integration/entities/supplier-master.entity';
 import { ClientMaster } from '../../integration/entities/client-master.entity';
-import { CompanyService } from '../../company/company.service';
+import { CoaAuditService } from '../../coa/audit/coa-audit.service';
+import { AuditActor } from '../../coa/audit/coa-audit.types';
+import { COA_CURRENCY } from '../../coa/constants/coa.constants';
 import { ImportCoaOptionsDto } from '../dto/import-coa-options.dto';
 import { CoaImportPreviewDto, CoaImportRowDto } from '../dto/coa-import-preview.dto';
 import {
@@ -65,7 +67,7 @@ export class CoaPartyImportService {
     @InjectDataSource() private readonly defaultDs: DataSource,
     @InjectDataSource('inventory') private readonly inventoryDs: DataSource,
     @InjectDataSource('sales') private readonly salesDs: DataSource,
-    private readonly companyService: CompanyService,
+    private readonly audit: CoaAuditService,
   ) {}
 
   /**
@@ -76,9 +78,8 @@ export class CoaPartyImportService {
   private async resolveFallbackCurrency(
     options: ImportCoaOptionsDto,
   ): Promise<string> {
-    const explicit = options.defaultCurrency?.trim().toUpperCase();
-    if (explicit) return explicit;
-    return this.companyService.getDefaultCurrency();
+    void options;
+    return COA_CURRENCY; // every account is BIF
   }
 
   private async generateUniqueAutoCode(
@@ -298,6 +299,9 @@ export class CoaPartyImportService {
       if (!row.accountName?.trim()) {
         errors.push('Account Name is required.');
       }
+      if (row.currency && row.currency.trim().toUpperCase() !== COA_CURRENCY) {
+        errors.push(`Currency must be ${COA_CURRENCY} (got ${row.currency}).`);
+      }
       if (codeKey && seenCodes.has(codeKey)) {
         errors.push('Duplicate Account Code in this sheet.');
       }
@@ -428,6 +432,9 @@ export class CoaPartyImportService {
         );
       }
       if (!row.accountName?.trim()) errors.push('Account Name is required.');
+      if (row.currency && row.currency.trim().toUpperCase() !== COA_CURRENCY) {
+        errors.push(`Currency must be ${COA_CURRENCY} (got ${row.currency}).`);
+      }
       if (codeKey && seenCodes.has(codeKey)) {
         errors.push('Duplicate Account Code in this session.');
       }
@@ -500,6 +507,7 @@ export class CoaPartyImportService {
     parentAccountId: number,
     options: ImportCoaOptionsDto,
     queryRunner: QueryRunner,
+    actor?: AuditActor,
   ): Promise<PostBatchResult> {
     const cfg = PARTY_CONFIG[type];
     const coaRepo = queryRunner.manager.getRepository(ChartOfAccount);
@@ -526,6 +534,7 @@ export class CoaPartyImportService {
       });
 
       if (account) {
+        const before = { ...account };
         if (!options.updateExisting) {
           throw new BadRequestException(
             `Account ${code} already exists and updateExisting is false.`,
@@ -542,6 +551,17 @@ export class CoaPartyImportService {
         account.is_group = false;
         account = await coaRepo.save(account);
         updated++;
+        await this.audit.record(
+          {
+            account,
+            action: 'IMPORT_UPDATE',
+            before: before as any,
+            after: account as any,
+            actor,
+            summary: `Updated by ${type.toLowerCase()} ledger import`,
+          },
+          queryRunner.manager,
+        );
       } else {
         const entity = coaRepo.create({
           code,
@@ -561,6 +581,17 @@ export class CoaPartyImportService {
 
         account = await coaRepo.save(entity);
         created++;
+        await this.audit.record(
+          {
+            account,
+            action: 'IMPORT_CREATE',
+            before: null,
+            after: account as any,
+            actor,
+            summary: `Created by ${type.toLowerCase()} ledger import under "${parent.name}"`,
+          },
+          queryRunner.manager,
+        );
       }
 
       if (!account) {

@@ -26,6 +26,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 // import api from '../../../lib/api';
 import api from '../../../lib/api';
+import { useCompanyCurrency } from '@/hooks/useCompanyCurrency';
 
 const { Title, Text } = Typography;
 const formatBalance = (
@@ -78,6 +79,7 @@ interface NewJournalVoucherProps {
 
 const NewJournalVoucher: React.FC<NewJournalVoucherProps> = ({ open, onClose, onSuccess, initialValues, editMode, voucherId, loading: externalLoading }) => {
   const [form] = Form.useForm();
+  const { currency: companyCurrency } = useCompanyCurrency();
   const [loading, setLoading] = useState(false);
   const [accountsLoading, setAccountsLoading] = useState(true);
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
@@ -154,7 +156,7 @@ const NewJournalVoucher: React.FC<NewJournalVoucherProps> = ({ open, onClose, on
             a.balance || 0
           ),
           currency:
-            a.currency || 'INR',
+            a.currency,
         }));
       setAccounts(Array.isArray(accList) ? accList : []);
     } catch (err) {
@@ -411,7 +413,7 @@ const NewJournalVoucher: React.FC<NewJournalVoucherProps> = ({ open, onClose, on
                     >
                       {formatBalance(
                         a.balance || 0,
-                        a.currency || 'INR'
+                        a.currency || companyCurrency
                       )}
                     </span>
                   </div>
@@ -598,11 +600,11 @@ const NewJournalVoucher: React.FC<NewJournalVoucherProps> = ({ open, onClose, on
               message="Voucher is out of balance"
               description={
                 <div>
-                  Total Debit: ₹ {totalDebit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  Total Debit: {companyCurrency} {totalDebit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                   <br />
-                  Total Credit: ₹ {totalCredit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  Total Credit: {companyCurrency} {totalCredit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                   <br />
-                  <strong>Difference: ₹ {Math.abs(totalDebit - totalCredit).toLocaleString('en-IN')}</strong>
+                  <strong>Difference: {companyCurrency} {Math.abs(totalDebit - totalCredit).toLocaleString('en-IN')}</strong>
                 </div>
               }
               type="error"
@@ -631,13 +633,13 @@ const NewJournalVoucher: React.FC<NewJournalVoucherProps> = ({ open, onClose, on
               <div>
                 <Text strong>Total Debit</Text>
                 <div style={{ fontSize: 22, color: '#52c41a', fontWeight: 600 }}>
-                  ₹ {totalDebit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  {companyCurrency} {totalDebit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </div>
               </div>
               <div>
                 <Text strong>Total Credit</Text>
                 <div style={{ fontSize: 22, color: '#f5222d', fontWeight: 600 }}>
-                  ₹ {totalCredit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  {companyCurrency} {totalCredit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </div>
               </div>
             </Space>

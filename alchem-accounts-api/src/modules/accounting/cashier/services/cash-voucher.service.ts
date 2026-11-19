@@ -1,13 +1,23 @@
 // src/modules/accounting/cashier/services/cash-voucher.service.ts
-import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  NotFoundException,
+  StreamableFile,
+} from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { fetchUserNames } from '../../../../common/utils/user-key.util';
+import * as fs from 'fs';
+import * as path from 'path';
 import {
   CashStatus,
   CashVoucherItemDto,
   CashVoucherListResponseDto,
   CashVoucherQueryDto,
+  PURCHASE_EXPENSE_DOC_CATEGORY,
 } from '../dto/cash-voucher.dto';
 import { CashVoucherRepository } from '../repositories/cash-voucher.repository';
 
@@ -35,6 +45,7 @@ export class CashVoucherService {
       ]);
 
       let rows = [...si, ...pe, ...dmc];
+
       rows = this.applyFilters(rows, query, 'PAYMENT');
       rows.sort(
         (a, b) =>
@@ -168,5 +179,72 @@ export class CashVoucherService {
       .split(',')
       .map((s) => Number(s.trim()))
       .filter((n) => Number.isSafeInteger(n) && n > 0);
+  }
+
+  /** Streams one purchase-expense attachment, restricted to its document category. */
+  async downloadAttachment(documentKey: number): Promise<StreamableFile> {
+    const userDb = process.env.USER_DB_NAME?.trim() || 'alchem_user_service';
+    const rows = await this.usersDs.query(
+      `
+      SELECT d.file_path, d.document_name
+      FROM \`${userDb}\`.documents d
+      JOIN \`${userDb}\`.document_category dc
+        ON dc.category_key = d.doc_category_key
+      WHERE d.document_key = ? AND dc.doc_category = ?
+      LIMIT 1
+      `,
+      [documentKey, PURCHASE_EXPENSE_DOC_CATEGORY],
+    );
+    const doc = rows?.[0];
+    if (!doc) throw new NotFoundException('Attachment not found.');
+
+    const fileName = path.basename(
+      String(doc.document_name ?? '').replace(/[\\/]/g, path.sep),
+    );
+    if (!fileName || fileName === '.' || fileName === '..') {
+      throw new BadRequestException('Attachment has no valid file name.');
+    }
+
+    const storedPath = String(doc.file_path ?? '').trim();
+    if (!storedPath) throw new NotFoundException('Attachment file not found on server.');
+
+    const uploadsBaseDir = process.env.UPLOADS_BASE_DIR?.trim();
+    const normalizedStoredPath = storedPath.replace(/[\\/]/g, path.sep);
+    let directory: string;
+    if (uploadsBaseDir) {
+      const folder = path.basename(normalizedStoredPath);
+      if (!folder || folder === '.' || folder === '..') {
+        throw new NotFoundException('Attachment file not found on server.');
+      }
+      const base = path.resolve(uploadsBaseDir);
+      directory = path.resolve(base, folder);
+      const relative = path.relative(base, directory);
+      if (relative.startsWith('..') || path.isAbsolute(relative)) {
+        throw new BadRequestException('Invalid attachment path.');
+      }
+    } else {
+      directory = path.resolve(normalizedStoredPath);
+    }
+
+    const fullPath = path.resolve(directory, fileName);
+    if (path.dirname(fullPath) !== directory) {
+      throw new BadRequestException('Invalid attachment path.');
+    }
+
+    try {
+      const stat = await fs.promises.stat(fullPath);
+      if (!stat.isFile()) throw new NotFoundException('Attachment file not found on server.');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.logger.warn(`Attachment file missing for document ${documentKey}`);
+        throw new NotFoundException('Attachment file not found on server.');
+      }
+      throw error;
+    }
+
+    return new StreamableFile(fs.createReadStream(fullPath), {
+      disposition: `attachment; filename="${encodeURIComponent(fileName)}"`,
+      type: 'application/octet-stream',
+    });
   }
 }
