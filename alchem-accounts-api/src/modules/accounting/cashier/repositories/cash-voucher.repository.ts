@@ -19,10 +19,12 @@ import { SalesHead } from '../../integration/entities/sales-head.entity';
 import { ClientMaster } from '../../integration/entities/client-master.entity';
 import { ClientContactDetails } from '../../integration/entities/client-contact-details.entity';
 import {
+  CashVoucherAttachmentDto,
   CashSourceType,
   CashStatus,
   CashVoucherItemDto,
   DEPARTMENT_BY_SOURCE,
+  PURCHASE_EXPENSE_DOC_CATEGORY,
   SOURCE_LABEL,
   CashVoucherListSummary,
 } from '../dto/cash-voucher.dto';
@@ -31,7 +33,7 @@ import {
   type CashInvoiceListQuery,
   type CashInvoiceNames,
 } from './cash-sales.repository';
-
+import { fetchUserNames } from '../../../../common/utils/user-key.util';
 
 @Injectable()
 export class CashVoucherRepository {
@@ -45,7 +47,7 @@ export class CashVoucherRepository {
     @InjectDataSource() private readonly accountsDs: DataSource,
     @InjectDataSource('sales') private readonly salesDs: DataSource,
     @InjectDataSource('inventory') private readonly inventoryDs: DataSource,
-    @InjectDataSource('users') private readonly usersDs: DataSource,   // NEW
+    @InjectDataSource('users') private readonly usersDs: DataSource,
     @InjectRepository(StiInvoice, 'sales') private readonly stiRepo: Repository<StiInvoice>,
     private readonly cashSalesRepo: CashSalesRepository,
   ) {}
@@ -197,7 +199,13 @@ export class CashVoucherRepository {
    * Purchase expenses with payment_method = CASH.
    *   Step 1 (Inventory DB): all CASH expenses (+ supplier name, currency code)
    *   Step 2 (Accounts DB):  payments + cash_transactions for those expenses
+   *   Step 2b (Accounts DB): expense voucher numbers (purchase_expense_accounting)
+   *   Step 2c (Users DB):    attached bills
    *   Step 3: merge in JS. Payment row exists -> PAID, otherwise UNPAID.
+   *
+   * Voucher No = purchase_expense_accounting.expense_voucher_number.
+   * If the expense has not been booked yet, falls back to the invoice number,
+   * then to PE-<expense_id>.
    *
    * Note: UNPAID rows carry the expense's own currency (e.g. USD) and amount;
    * PAID rows carry the local (BIF) amount recorded at payment time.
@@ -212,12 +220,20 @@ export class CashVoucherRepository {
     let sql = `
       SELECT
         pe.expense_id AS source_id,
+        pe.user_id AS created_by,
         COALESCE(NULLIF(pe.invoice_number, ''), NULLIF(pe.invoice_or_voucher_number, ''),
-                 CONCAT('PE-', pe.expense_id)) AS voucher_no,
+                 CONCAT('PE-', pe.expense_id)) AS fallback_voucher_no,
         pe.date AS invoice_date,
         pe.amount AS amount,
         COALESCE(cm.currency_code, 'BIF') AS currency_code,
+        pe.account_type AS account_type,
         sa.name AS account_name,
+        (
+          SELECT GROUP_CONCAT(lp.parameter_details
+                              ORDER BY lp.landing_price_key SEPARATOR ', ')
+          FROM ${inv}.landing_price_param lp
+          WHERE FIND_IN_SET(lp.landing_price_key, REPLACE(pe.parameter_keys, ' ', ''))
+        ) AS parameter_names,
         pe.remarks AS pe_remarks,
         pe.company_key
       FROM ${inv}.purchase_expense pe
@@ -247,6 +263,15 @@ export class CashVoucherRepository {
       return [];
     }
     if (!expenses.length) return [];
+
+    const userKeys = [
+      ...new Set(
+        expenses
+          .map((e) => Number(e.created_by))
+          .filter((id) => Number.isSafeInteger(id) && id > 0),
+      ),
+    ];
+    const userNames = await fetchUserNames(this.usersDs, userKeys);
 
     // 2) Accounts DB only
     const ids = expenses.map((e) => Number(e.source_id));
@@ -280,6 +305,35 @@ export class CashVoucherRepository {
       );
     }
 
+    // 2b) Accounts DB only: expense voucher numbers
+    const voucherMap = new Map<number, string>();
+    try {
+      const accRows = await this.accountsDs.query(
+        `
+        SELECT expense_id, expense_voucher_number
+        FROM purchase_expense_accounting
+        WHERE expense_id IN (${ph})
+          AND expense_voucher_number IS NOT NULL
+          AND TRIM(expense_voucher_number) <> ''
+        `,
+        ids,
+      );
+      for (const a of accRows) {
+        voucherMap.set(
+          Number(a.expense_id),
+          String(a.expense_voucher_number).trim(),
+        );
+      }
+    } catch (e) {
+      this.logger.error(
+        `PE voucher number fetch failed: ${(e as Error).message}`,
+        (e as Error).stack,
+      );
+    }
+
+    // 2c) Users DB only: attached bills
+    const attachmentMap = await this.findPurchaseExpenseAttachments(ids);
+
     const payMap = new Map<number, any>();
     for (const p of payRows) {
       const k = Number(p.expense_id);
@@ -293,11 +347,23 @@ export class CashVoucherRepository {
       const paid = !!p;
       const status: CashStatus = paid ? 'PAID' : 'UNPAID';
 
+      // Account Type | Account Name | Parameter(s)
+      const party = [e.account_type, e.account_name, e.parameter_names]
+        .map((v) => String(v ?? '').trim())
+        .filter(Boolean)
+        .join(' | ');
+      const createdBy = Number(e.created_by);
+
+      // Accounting voucher no first, then invoice no, then PE-<id>
+      const voucherNo = voucherMap.get(id) || String(e.fallback_voucher_no ?? `PE-${id}`);
+
+      const attachments = attachmentMap.get(id) ?? [];
+
       return this.baseItem({
         sourceType: 'PURCHASE_EXPENSE',
         sourceId: id,
         direction: 'PAYMENT',
-        voucherNo: String(e.voucher_no ?? `PE-${id}`),
+        voucherNo,
         date: this.toYmd(
           paid
             ? p.cash_payment_date || p.paid_at || e.invoice_date
@@ -309,16 +375,70 @@ export class CashVoucherRepository {
         currency: String(
           paid ? p.local_currency || e.currency_code : e.currency_code,
         ).toUpperCase(),
-        party: String(e.account_name || ''),
+        party,
         status,
-        preparedBy: null, // resolve names from paid_by in the service layer
+        preparedBy:
+          Number.isSafeInteger(createdBy) && createdBy > 0
+            ? userNames.get(createdBy) ?? `User #${createdBy}`
+            : null,
         approvedBy: null,
         paymentId: p?.payment_id != null ? Number(p.payment_id) : null,
         cashTransactionId:
           p?.cash_transaction_id != null ? Number(p.cash_transaction_id) : null,
         remarks: p?.pay_narration || e.pe_remarks || null,
+        attachmentUrl: attachments[0]?.downloadUrl ?? null,
+        attachments,
       });
     });
+  }
+
+  /** Bills attached to purchase expenses (Users DB). Key = expense_id. */
+  private async findPurchaseExpenseAttachments(
+    expenseIds: number[],
+  ): Promise<Map<number, CashVoucherAttachmentDto[]>> {
+    const result = new Map<number, CashVoucherAttachmentDto[]>();
+    if (!expenseIds.length) return result;
+
+    const placeholders = expenseIds.map(() => '?').join(',');
+    const rows = await this.usersDs.query(
+      `
+      SELECT
+        d.document_key,
+        d.document_name,
+        d.transaction_key
+      FROM \`${this.userDb}\`.documents d
+      INNER JOIN \`${this.userDb}\`.document_category dc
+        ON dc.category_key = d.doc_category_key
+      WHERE dc.doc_category = ?
+        AND d.transaction_key IN (${placeholders})
+      ORDER BY d.document_key ASC
+      `,
+      [PURCHASE_EXPENSE_DOC_CATEGORY, ...expenseIds],
+    );
+
+    for (const row of rows) {
+      const expenseId = Number(row.transaction_key);
+      const documentKey = Number(row.document_key);
+      if (
+        !Number.isSafeInteger(expenseId) ||
+        !Number.isSafeInteger(documentKey)
+      ) {
+        continue;
+      }
+
+      const attachments = result.get(expenseId) ?? [];
+      attachments.push({
+        documentKey,
+        fileName: String(row.document_name ?? `document-${documentKey}`),
+        downloadUrl: `/api/v1/cashier/attachments/${documentKey}/download`,
+      });
+      result.set(expenseId, attachments);
+    }
+
+    this.logger.log(
+      `Purchase expense attachments: ${rows.length} documents matched`,
+    );
+    return result;
   }
 
   /**
@@ -575,6 +695,7 @@ export class CashVoucherRepository {
     salesInvoiceNo?: string | null;
     contactPerson?: string | null;
     attachmentUrl?: string | null;
+    attachments?: CashVoucherAttachmentDto[];
     subtotalAmount?: number | null;
     discountAmount?: number | null;
     netAmount?: number | null;
@@ -596,6 +717,7 @@ export class CashVoucherRepository {
       preparedBy: partial.preparedBy,
       approvedBy: partial.approvedBy,
       attachmentUrl: partial.attachmentUrl ?? null,
+      attachments: partial.attachments ?? [],
       paymentId: partial.paymentId ?? null,
       cashTransactionId: partial.cashTransactionId ?? null,
       receiptNo: partial.receiptNo ?? null,
@@ -627,7 +749,7 @@ export class CashVoucherRepository {
     return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : s;
   }
 
-    /** department_master lookup (Users DB). */
+  /** department_master lookup (Users DB). */
   async getDepartmentNames(ids: (number | null | undefined)[]): Promise<Map<number, string>> {
     const out = new Map<number, string>();
     const uniq = [...new Set(ids.filter((i): i is number => i != null))];

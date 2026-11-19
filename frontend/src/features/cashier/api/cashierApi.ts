@@ -15,6 +15,22 @@ export interface ReceiveCashInvoicePayload {
   narration?: string;
 }
 
+export async function downloadCashAttachment(
+  documentKey: number,
+  fileName: string,
+): Promise<void> {
+  const { data } = await api.get<Blob>(
+    `/cashier/attachments/${documentKey}/download`,
+    { responseType: 'blob' },
+  );
+  const url = URL.createObjectURL(data);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 interface ApiResponse<T> {
   data?: T[];
 }

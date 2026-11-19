@@ -1,7 +1,6 @@
 // src/features/chart-of-accounts/ChartOfAccounts.tsx
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
 import {
   Button,
   Input,
@@ -16,7 +15,6 @@ import {
   message,
   Tooltip,
   Space,
-  Select,
 } from 'antd';
 import {
   PlusOutlined,
@@ -32,10 +30,15 @@ import {
   HomeOutlined,
   CheckCircleOutlined,
   UndoOutlined,
+  HistoryOutlined,
 } from '@ant-design/icons';
 import api from '@/lib/api';
+import CoaHistoryDrawer from './CoaHistoryDrawer';
 
-const { Title } = Typography;
+const { Title, Text } = Typography;
+
+/** Every account is held in BIF (enforced by the API as well). */
+const COA_CURRENCY = 'BIF';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -58,32 +61,30 @@ interface Account {
   children?: Account[];
 }
 
-// ── FIX: canonical account_type values, matching CoaService's DB casing
-// (ASSET / LIABILITY / EQUITY / INCOME / EXPENSE). The old <Select.Option>
-// list used Title-case values ('Asset', 'Liability', ...) — CREATE happened
-// to survive that because the backend DTO uppercases before validating, but
-// EDIT was broken: form.setFieldsValue() loads the real uppercase value from
-// the API, which matched none of the Title-case options, so the dropdown
-// rendered as unselected every time you opened an existing root account. ──
-const ACCOUNT_TYPE_OPTIONS = [
-  { value: 'ASSET', label: 'Asset' },
-  { value: 'LIABILITY', label: 'Liability' },
-  { value: 'EQUITY', label: 'Equity' },
-  { value: 'INCOME', label: 'Income' },
-  { value: 'EXPENSE', label: 'Expense' },
-] as const;
-
 // Top-level category accent colors
 const CATEGORY_COLORS: Record<string, string> = {
-  Assets:      '#3B8BD4',
-  Liabilities: '#D85A30',
-  Equity:      '#1D9E75',
-  Income:      '#BA7517',
-  Expenses:    '#D4537E',
+  'CURRENT ASSETS':      '#3B8BD4',
+  'CURRENT LIABILITIES': '#D85A30',
+  'CAPITAL & EQUITY':    '#1D9E75',
+  'DIRECT INCOME':       '#BA7517',
+  'INDIRECT INCOME':     '#C9A227',
+  'DIRECT EXPENSES':     '#D4537E',
+  'INDIRECT EXPENSES':   '#8E5BD4',
 };
 
+// The ONLY categories shown in the sidebar, in this order.
+const PRIMARY_GROUP_ORDER = [
+  'CURRENT ASSETS',
+  'CURRENT LIABILITIES',
+  'CAPITAL & EQUITY',
+  'DIRECT INCOME',
+  'INDIRECT INCOME',
+  'DIRECT EXPENSES',
+  'INDIRECT EXPENSES',
+];
+
 function getCategoryColor(name: string): string {
-  return CATEGORY_COLORS[name] ?? '#888';
+  return CATEGORY_COLORS[name.trim().toUpperCase()] ?? '#888';
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -131,6 +132,9 @@ function highlightText(text: string, q: string): React.ReactNode {
 }
 
 // ─── AccountModal ─────────────────────────────────────────────────────────────
+// New accounts are always created UNDER an existing group (one of the 7 fixed
+// primary groups or a sub-group). Type is inherited from the parent and the
+// currency is always BIF, so neither is editable here.
 
 interface AccountModalProps {
   isOpen: boolean;
@@ -138,7 +142,6 @@ interface AccountModalProps {
   onSuccess: () => void;
   editAccount?: Account | null;
   parentAccount?: Account | null;
-  isRootMode: boolean;
 }
 
 const AccountModal: React.FC<AccountModalProps> = ({
@@ -147,22 +150,9 @@ const AccountModal: React.FC<AccountModalProps> = ({
   onSuccess,
   editAccount,
   parentAccount,
-  isRootMode,
 }) => {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
-
-  // 👁️ Watch the value of 'is_group' state from the form fields directly
-  const isGroupChecked = Form.useWatch('is_group', form);
-
-  const { data: currencies = [] } = useQuery({
-    queryKey: ['currencies'],
-    queryFn: async () => {
-      const res = await api.get('/accounting/currencies');
-      return res.data || [];
-    },
-    enabled: isOpen,
-  });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -173,21 +163,13 @@ const AccountModal: React.FC<AccountModalProps> = ({
         name: editAccount.name,
         description: editAccount.description || '',
         is_group: editAccount.is_group,
-        currency: editAccount.currency || undefined,
-        // ── FIX: no longer needs a case-insensitive lookup — the value from
-        // the API (uppercase) now matches ACCOUNT_TYPE_OPTIONS directly. ──
-        account_type: editAccount.account_type,
       });
       return;
     }
 
     form.resetFields();
-    form.setFieldsValue({
-      code: '',
-      is_group: isRootMode,
-      currency: undefined,
-    });
-  }, [isOpen, editAccount, isRootMode, form]);
+    form.setFieldsValue({ code: '', is_group: false });
+  }, [isOpen, editAccount, form]);
 
   const handleSubmit = async () => {
     try {
@@ -197,26 +179,21 @@ const AccountModal: React.FC<AccountModalProps> = ({
       const payload: Record<string, any> = {
         name: values.name.trim(),
         description: values.description?.trim() || null,
-        is_group: !!values.is_group,                 // never undefined
-        allow_posting: !values.is_group,             // ledgers can post, groups cannot
-        currency: values.is_group ? undefined : values.currency || undefined,
+        is_group: !!values.is_group,
+        allow_posting: !values.is_group, // ledgers can post, groups cannot
+        currency: COA_CURRENCY,
       };
-
-      if (!editAccount) {
-        payload.code = values.code.trim();
-      }
-
-      if (isRootMode) {
-        payload.account_type = values.account_type;
-      } else if (parentAccount) {
-        payload.account_type = parentAccount.account_type;
-        payload.parent_id = parentAccount.id;
-      }
 
       if (editAccount) {
         await api.patch(`/accounting/coa/${editAccount.id}`, payload);
         message.success('Account updated');
       } else {
+        if (!parentAccount) {
+          message.error('Pick a parent group first');
+          return;
+        }
+        payload.code = values.code.trim();
+        payload.parent_id = parentAccount.id;
         await api.post('/accounting/coa', payload);
         message.success('Account created');
       }
@@ -228,17 +205,10 @@ const AccountModal: React.FC<AccountModalProps> = ({
 
       const nestMsg = err.response?.data?.message;
       let errorMsg = Array.isArray(nestMsg) ? nestMsg[0] : nestMsg;
+      if (!errorMsg) errorMsg = 'Failed to save account';
 
-      // Default fallback
-      if (!errorMsg) {
-        errorMsg = 'Failed to save account';
-      }
-
-      // Detect which field the error belongs to
-      const isCodeError =
-        /code already exists|unique code/i.test(errorMsg);
-      const isNameError =
-        /name already exists|same parent/i.test(errorMsg);
+      const isCodeError = /code already exists|unique code/i.test(errorMsg);
+      const isNameError = /name already exists|same parent/i.test(errorMsg);
 
       if (isCodeError) {
         form.setFields([{ name: 'code', errors: [errorMsg] }]);
@@ -254,9 +224,9 @@ const AccountModal: React.FC<AccountModalProps> = ({
 
   const title = editAccount
     ? 'Edit Account'
-    : isRootMode
-    ? 'New Root Account'
     : `New Account under "${parentAccount?.name}"`;
+
+  const inheritedType = editAccount?.account_type ?? parentAccount?.account_type;
 
   return (
     <Modal
@@ -266,12 +236,10 @@ const AccountModal: React.FC<AccountModalProps> = ({
       onOk={handleSubmit}
       confirmLoading={loading}
       okText={editAccount ? 'Update' : 'Create'}
-      destroyOnClose
+      destroyOnHidden
       width={480}
     >
       <Form form={form} layout="vertical" className="mt-4">
-
-        {/* Code */}
         <Form.Item
           label="Code"
           name="code"
@@ -280,7 +248,6 @@ const AccountModal: React.FC<AccountModalProps> = ({
           <Input placeholder="Enter account code" className="font-mono" disabled={!!editAccount} />
         </Form.Item>
 
-        {/* Name */}
         <Form.Item
           label="Name"
           name="name"
@@ -289,71 +256,25 @@ const AccountModal: React.FC<AccountModalProps> = ({
           <Input placeholder="Enter account name" autoFocus />
         </Form.Item>
 
-        {/* Account Type dropdown */}
-        {isRootMode && (
-          <Form.Item
-            label="Account Type"
-            name="account_type"
-            rules={[{ required: true, message: 'Account type is required' }]}
-          >
-            <Select placeholder="Select account type">
-              {ACCOUNT_TYPE_OPTIONS.map((opt) => (
-                <Select.Option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </Select.Option>
-              ))}
-            </Select>
-          </Form.Item>
-        )}
+        <div className="flex gap-6 mb-4">
+          <div>
+            <div className="text-xs text-gray-400 mb-1">Type (from parent)</div>
+            <Tag color="blue" style={{ margin: 0 }}>{inheritedType ?? '—'}</Tag>
+          </div>
+          <div>
+            <div className="text-xs text-gray-400 mb-1">Currency</div>
+            <Tag style={{ margin: 0 }} className="font-mono">{COA_CURRENCY}</Tag>
+            <Text type="secondary" className="text-xs ml-2">all accounts use BIF</Text>
+          </div>
+        </div>
 
-        {/* Currency — Dynamically disabled if group account.
-            ── FIX: was previously `required: !isGroupChecked`, forcing every
-            ledger account to have a currency. The backend explicitly allows
-            a ledger with no currency (it falls back to the base currency),
-            so this only needs to be disabled for groups, never required. ── */}
-        <Form.Item label="Currency" name="currency">
-          <Select
-            showSearch
-            allowClear
-            placeholder={
-              isGroupChecked
-                ? 'Group accounts cannot have currency'
-                : 'Select currency (optional — defaults to base currency)'
-            }
-            disabled={isGroupChecked}
-            optionFilterProp="children"
-            filterOption={(input, option) =>
-              String(option?.children ?? '').toLowerCase().includes(input.toLowerCase())
-            }
-          >
-            {currencies.map((c: any) => (
-              <Select.Option key={c.currency_code} value={c.currency_code}>
-                {c.currency_code} — {c.currency_name}
-              </Select.Option>
-            ))}
-          </Select>
-        </Form.Item>
-
-        {/* Description */}
         <Form.Item label="Description" name="description">
           <Input.TextArea rows={2} placeholder="Optional description" />
         </Form.Item>
 
-        {/* Is Group Checkbox */}
         <Form.Item name="is_group" valuePropName="checked">
-          <Checkbox
-            disabled={isRootMode || (!!editAccount && editAccount.parent_id === null)}
-            onChange={(e) => {
-              if (e.target.checked) {
-                // Instantly clear field values down to payload safe states
-                form.setFieldValue('currency', undefined);
-              }
-            }}
-          >
-            This is a Group (can have sub-accounts)
-          </Checkbox>
+          <Checkbox>This is a Group (can have sub-accounts)</Checkbox>
         </Form.Item>
-
       </Form>
     </Modal>
   );
@@ -373,6 +294,7 @@ interface AccountRowProps {
   onRestore: (acc: Account) => void;
   onLock: (acc: Account) => void;
   onAddChild: (parent: Account) => void;
+  onHistory: (acc: Account) => void;
 }
 
 const AccountRow: React.FC<AccountRowProps> = ({
@@ -387,14 +309,20 @@ const AccountRow: React.FC<AccountRowProps> = ({
   onRestore,
   onLock,
   onAddChild,
+  onHistory,
 }) => {
   const hasKids = !!(account.children && account.children.length > 0);
   // ── FIX: canDelete now checks the real `system_account` field (see Account
   // interface note above) instead of the always-undefined `is_predefined`. ──
-  const canDelete = !account.is_locked && !account.system_account;
+  // Top-level rows: a system_account root is one of the 7 fixed primary groups
+  // (read-only). Any other root is legacy data that must be re-parented.
+  const isRoot = account.parent_id === null;
+  const isPrimary = isRoot && !!account.system_account;
+  const isLegacy = isRoot && !account.system_account;
+  const canDelete = !isRoot && !account.is_locked && !account.system_account;
   // ── FIX: editing is blocked by the backend for locked AND system
   // accounts — the button should match that, not just `!is_locked`. ──
-  const canEdit = !account.is_locked && !account.system_account;
+  const canEdit = !isRoot && !account.is_locked && !account.system_account;
 
   return (
     <div
@@ -453,6 +381,19 @@ const AccountRow: React.FC<AccountRowProps> = ({
         {searchQ ? highlightText(account.name, searchQ) : account.name}
       </span>
 
+      {isPrimary && (
+        <Tag color="geekblue" style={{ fontSize: 10, lineHeight: '14px', padding: '0 4px', margin: '0 4px', flexShrink: 0 }}>
+          Primary
+        </Tag>
+      )}
+      {isLegacy && (
+        <Tooltip title="Not one of the 7 primary groups. Re-parent its accounts under a primary group.">
+          <Tag color="warning" style={{ fontSize: 10, lineHeight: '14px', padding: '0 4px', margin: '0 4px', flexShrink: 0 }}>
+            Legacy
+          </Tag>
+        </Tooltip>
+      )}
+
       {!account.is_active && (
         <Tag color="red" style={{ fontSize: 10, lineHeight: '14px', padding: '0 4px', margin: '0 4px', flexShrink: 0 }}>
           Inactive
@@ -460,7 +401,7 @@ const AccountRow: React.FC<AccountRowProps> = ({
       )}
 
       {/* Currency badge */}
-      <div className="flex-shrink-0 w-16 flex justify-center">
+      {/* <div className="flex-shrink-0 w-16 flex justify-center">
         {account.currency ? (
           <span className="font-mono text-xs text-gray-500 bg-gray-100 rounded px-1.5 py-0.5">
             {account.currency}
@@ -468,7 +409,7 @@ const AccountRow: React.FC<AccountRowProps> = ({
         ) : (
           <span className="text-xs text-gray-300">—</span>
         )}
-      </div>
+      </div> */}
 
       {/* Type badge */}
       <div className="flex-shrink-0 w-20 flex justify-center">
@@ -514,8 +455,18 @@ const AccountRow: React.FC<AccountRowProps> = ({
       {/* Hover actions */}
       <div
         className="flex items-center gap-0.5 flex-shrink-0 justify-end"
-        style={{ width: 140 }}
+        style={{ width: 170 }}
       >
+        <Tooltip title="History">
+          <Button
+            type="text"
+            size="small"
+            style={{ padding: '0 4px', height: 22 }}
+            icon={<HistoryOutlined style={{ fontSize: 12, color: '#6b7280' }} />}
+            onClick={(e) => { e.stopPropagation(); onHistory(account); }}
+          />
+        </Tooltip>
+
         {!account.is_active && (
           <Tooltip title="Restore account">
             <Button
@@ -535,7 +486,7 @@ const AccountRow: React.FC<AccountRowProps> = ({
             state). That made it impossible to add anything under exactly the
             accounts you'd lock — your important top-level groups — via the
             UI, even though the API always allowed it. ── */}
-        {account.is_active && account.is_group && (
+        {account.is_active && account.is_group && !isLegacy && (
           <Tooltip title="Add sub-account">
             <Button
               type="text"
@@ -566,7 +517,7 @@ const AccountRow: React.FC<AccountRowProps> = ({
           </Tooltip>
         )}
 
-        {account.is_active && (
+        {account.is_active && !isRoot && (
           <Popconfirm
             title={account.is_locked ? 'Unlock this account?' : 'Lock this account permanently?'}
             okText={account.is_locked ? 'Unlock' : 'Lock'}
@@ -632,7 +583,7 @@ const ChartOfAccounts: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [editAccount, setEditAccount] = useState<Account | null>(null);
   const [parentForNew, setParentForNew] = useState<Account | null>(null);
-  const [isRootMode, setIsRootMode] = useState(false);
+  const [historyAccount, setHistoryAccount] = useState<Account | null>(null);
 
   const navigate = useNavigate();
 
@@ -722,6 +673,20 @@ const ChartOfAccounts: React.FC = () => {
     return rows;
   }, [accounts, openNodes, search, activeCat]);
 
+  // Sidebar: exactly the 7 fixed primary groups (system roots), never legacy roots.
+  const primaryGroups = useMemo(
+    () =>
+      PRIMARY_GROUP_ORDER.map((n) =>
+        accounts.find(
+          (a) =>
+            a.parent_id === null &&
+            !!a.system_account &&
+            a.name.trim().toUpperCase() === n,
+        ),
+      ).filter((a): a is Account => !!a),
+    [accounts],
+  );
+
   // ── CRUD ───────────────────────────────────────────────────────────────────
 
   const handleDelete = async (account: Account) => {
@@ -760,22 +725,13 @@ const ChartOfAccounts: React.FC = () => {
     }
   };
 
-  const openNewRoot = () => {
-    setIsRootMode(true);
-    setEditAccount(null);
-    setParentForNew(null);
-    setModalOpen(true);
-  };
-
   const openNewChild = (parent: Account) => {
-    setIsRootMode(false);
     setEditAccount(null);
     setParentForNew(parent);
     setModalOpen(true);
   };
 
   const openEdit = (acc: Account) => {
-    setIsRootMode(acc.parent_id === null);
     setEditAccount(acc);
     setParentForNew(null);
     setModalOpen(true);
@@ -786,7 +742,6 @@ const ChartOfAccounts: React.FC = () => {
     setTimeout(() => {
       setEditAccount(null);
       setParentForNew(null);
-      setIsRootMode(false);
     }, 200);
   };
 
@@ -825,9 +780,7 @@ const ChartOfAccounts: React.FC = () => {
           >
             Refresh
           </Button>
-          <Button type="primary" icon={<PlusOutlined />} onClick={openNewRoot}>
-            New Group
-          </Button>
+          <Tag color="geekblue" style={{ margin: 0 }}>7 fixed primary groups</Tag>
         </Space>
       </div>
 
@@ -836,7 +789,7 @@ const ChartOfAccounts: React.FC = () => {
         {/* Sidebar */}
         <div className="w-44 flex-shrink-0 border-r border-gray-100 bg-slate-50 flex flex-col overflow-hidden">
           <div className="px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider border-b border-gray-100">
-            Categories
+            Primary Groups
           </div>
           <div className="flex-1 overflow-y-auto py-1">
             <button
@@ -854,7 +807,7 @@ const ChartOfAccounts: React.FC = () => {
               </span>
             </button>
 
-            {accounts.map((root) => {
+            {primaryGroups.map((root) => {
               const color = getCategoryColor(root.name);
               const isActive = activeCat === root.name;
               return (
@@ -951,16 +904,16 @@ const ChartOfAccounts: React.FC = () => {
             <div className="flex-1 text-xs font-semibold text-gray-400 uppercase tracking-wide ml-1">
               Name
             </div>
-            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-center" style={{ width: 64 }}>
+            {/* <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-center" style={{ width: 64 }}>
               Currency
-            </div>
+            </div> */}
             <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-center" style={{ width: 80 }}>
               Type
             </div>
             <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-center" style={{ width: 64 }}>
               Status
             </div>
-            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-right" style={{ width: 140 }}>
+            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-right" style={{ width: 170 }}>
               Actions
             </div>
           </div>
@@ -976,7 +929,7 @@ const ChartOfAccounts: React.FC = () => {
                       ? 'No accounts match your search'
                       : activeCat
                       ? `No accounts in ${activeCat}`
-                      : 'No accounts yet. Create your first group.'
+                      : 'No primary groups found. Restart the API so they are created.'
                   }
                 />
               ) : (
@@ -994,6 +947,7 @@ const ChartOfAccounts: React.FC = () => {
                     onRestore={handleRestore}
                     onLock={handleLock}
                     onAddChild={openNewChild}
+                    onHistory={setHistoryAccount}
                   />
                 ))
               )}
@@ -1018,8 +972,9 @@ const ChartOfAccounts: React.FC = () => {
         onSuccess={fetchAccounts}
         editAccount={editAccount}
         parentAccount={parentForNew}
-        isRootMode={isRootMode}
       />
+
+      <CoaHistoryDrawer account={historyAccount} onClose={() => setHistoryAccount(null)} />
     </div>
   );
 };

@@ -162,4 +162,19 @@ export class CompanyService {
     const code = rows?.[0]?.currency_code;
     return code ? String(code).trim().toUpperCase() : null;
   }
+
+  async getDefaultCurrencyInfo(companyKey?: number | string) {
+    const code = await this.getDefaultCurrency(companyKey);
+    const userDbName = this.configService.get<string>('USER_DB_NAME');
+    const rows = await this.userDb.query(
+      `SELECT symbol, decimal_places FROM ${userDbName}.currency_master
+      WHERE currency_code = ? AND (delete_flag = 0 OR delete_flag IS NULL) LIMIT 1`,
+      [code],
+    );
+    return {
+      currency_code: code,
+      symbol: rows?.[0]?.symbol ?? null,
+      decimal_places: rows?.[0]?.decimal_places != null ? Number(rows[0].decimal_places) : 2,
+    };
+  }
 }

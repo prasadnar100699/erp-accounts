@@ -1,11 +1,9 @@
 // src/modules/accounting/coa/repositories/coa.repository.ts
-
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, QueryRunner } from 'typeorm';
+import { EntityManager, IsNull, Repository } from 'typeorm';
 
 import { ChartOfAccount } from '../../entities/coa.entity';
-import { DEFAULT_COA_CURRENCY } from '../dto/create-coa.dto';
 
 @Injectable()
 export class CoaRepository {
@@ -14,49 +12,44 @@ export class CoaRepository {
     private readonly repo: Repository<ChartOfAccount>,
   ) {}
 
+  /** Use the caller's transaction when one is supplied. */
+  private r(manager?: EntityManager): Repository<ChartOfAccount> {
+    return manager ? manager.getRepository(ChartOfAccount) : this.repo;
+  }
+
   async findAll(): Promise<ChartOfAccount[]> {
     return this.repo.find({
-      relations: {
-        children: true,
-      },
-      order: {
-        code: 'ASC',
-      },
+      relations: { children: true },
+      order: { code: 'ASC' },
+    });
+  }
+
+  async findRoots(): Promise<ChartOfAccount[]> {
+    return this.repo.find({
+      where: { parent_id: IsNull() } as any,
+      order: { code: 'ASC' },
     });
   }
 
   async findByCode(code: string): Promise<ChartOfAccount | null> {
-    return this.repo.findOne({
-      where: { code },
-    });
+    return this.repo.findOne({ where: { code } });
   }
 
   async existsById(id: number): Promise<boolean> {
-    return this.repo.exists({
-      where: { id },
-    });
+    return this.repo.exists({ where: { id } });
   }
 
   async findChildren(parentId: number): Promise<ChartOfAccount[]> {
     return this.repo.find({
-      where: {
-        parent_id: parentId,
-      },
-      order: {
-        code: 'ASC',
-      },
+      where: { parent_id: parentId },
+      order: { code: 'ASC' },
     });
   }
 
   async findActiveChildren(parentId: number): Promise<ChartOfAccount[]> {
     return this.repo.find({
-      where: {
-        parent_id: parentId,
-        is_active: true,
-      },
-      order: {
-        code: 'ASC',
-      },
+      where: { parent_id: parentId, is_active: true },
+      order: { code: 'ASC' },
     });
   }
 
@@ -66,15 +59,10 @@ export class CoaRepository {
 
     while (currentId !== null) {
       ancestorIds.push(currentId);
-
-      const account = await this.repo.findOne({
-        select: {
-          id: true,
-          parent_id: true,
-        },
+      const account: ChartOfAccount | null = await this.repo.findOne({
+        select: { id: true, parent_id: true },
         where: { id: currentId },
       });
-
       currentId = account?.parent_id ?? null;
     }
 
@@ -82,12 +70,7 @@ export class CoaRepository {
   }
 
   async findTree(): Promise<any[]> {
-    const accounts = await this.repo.find({
-      order: {
-        code: 'ASC',
-      },
-    });
-
+    const accounts = await this.repo.find({ order: { code: 'ASC' } });
     return this.buildTree(accounts);
   }
 
@@ -99,84 +82,47 @@ export class CoaRepository {
 
     for (const acc of accounts) {
       if (acc.parent_id === parentId) {
-        const children = this.buildTree(
-          accounts,
-          acc.id,
-        );
-
-        tree.push({
-          ...acc,
-          children:
-            children.length > 0
-              ? children
-              : [],
-        });
+        const children = this.buildTree(accounts, acc.id);
+        tree.push({ ...acc, children });
       }
     }
 
-    return tree.sort((a, b) =>
-      a.code.localeCompare(b.code),
-    );
+    return tree.sort((a, b) => a.code.localeCompare(b.code));
   }
 
   async findOne(
     id: number,
+    manager?: EntityManager,
   ): Promise<ChartOfAccount | null> {
-    return this.repo.findOne({
+    return this.r(manager).findOne({
       where: { id },
-      relations: {
-        parent: true,
-      },
+      relations: { parent: true },
     });
   }
 
   async create(
     data: Partial<ChartOfAccount>,
+    manager?: EntityManager,
   ): Promise<ChartOfAccount> {
     try {
       const accountData = {
         ...data,
-
-        parent_id:
-          data.parent_id ?? null,
-
-        description:
-          data.description ?? null,
-
-        normal_balance:
-          data.normal_balance ?? null,
-
-        currency: 
-          data.currency ?? null,
-
-        allow_posting:
-          data.allow_posting ?? false,
-
-        is_group:
-          data.is_group ?? false,
-
-        is_default_control:
-          data.is_default_control ?? false,
-
-        is_active:
-          data.is_active ?? true,
-
-        is_locked:
-          data.is_locked ?? false,
-          
-
-        system_account:
-          data.system_account ?? false,
+        parent_id: data.parent_id ?? null,
+        description: data.description ?? null,
+        normal_balance: data.normal_balance ?? null,
+        currency: data.currency ?? null,
+        allow_posting: data.allow_posting ?? false,
+        is_group: data.is_group ?? false,
+        is_default_control: data.is_default_control ?? false,
+        is_active: data.is_active ?? true,
+        is_locked: data.is_locked ?? false,
+        system_account: data.system_account ?? false,
       } as Partial<ChartOfAccount>;
 
-      const account = this.repo.create(accountData);
-
-      return await this.repo.save(account);
+      const repo = this.r(manager);
+      return await repo.save(repo.create(accountData));
     } catch (error) {
-      console.error(
-        'COA CREATE ERROR:',
-        error,
-      );
+      console.error('COA CREATE ERROR:', error);
       throw error;
     }
   }
@@ -184,34 +130,24 @@ export class CoaRepository {
   async update(
     id: number,
     data: Partial<ChartOfAccount>,
+    manager?: EntityManager,
   ): Promise<ChartOfAccount | null> {
-    await this.repo.update(id, data);
-
-    return this.findOne(id);
+    await this.r(manager).update(id, data as any);
+    return this.findOne(id, manager);
   }
 
   async delete(id: number): Promise<void> {
     await this.repo.delete(id);
   }
 
-  async hasPostings(
-    accountId: number,
-  ): Promise<boolean> {
-    // TODO:
-    // Replace when GL module is implemented
-
+  async hasPostings(_accountId: number): Promise<boolean> {
+    // TODO: Replace when GL module is implemented
     return false;
   }
 
-  async findLedgerSummary(
-    id: number,
-  ): Promise<ChartOfAccount | null> {
+  async findLedgerSummary(id: number): Promise<ChartOfAccount | null> {
     return this.repo.findOne({
-      select: {
-        id: true,
-        code: true,
-        name: true,
-      },
+      select: { id: true, code: true, name: true },
       where: { id },
     });
   }

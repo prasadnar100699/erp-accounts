@@ -1,37 +1,43 @@
 // src/modules/accounting/coa/services/coa.service.spec.ts
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { CoaService } from '../services/coa.service';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
+import { CoaService } from './coa.service';
 import { CoaRepository } from '../repositories/coa.repository';
+import { CoaAuditService } from '../audit/coa-audit.service';
 
 describe('CoaService', () => {
   let service: CoaService;
   let repo: jest.Mocked<CoaRepository>;
+  let audit: jest.Mocked<CoaAuditService>;
+  const manager = {} as any;
+  const dataSource: any = {
+    transaction: jest.fn((cb: any) => cb(manager)),
+  };
 
   beforeEach(() => {
     repo = {
-      findAll: jest.fn(),
       findByCode: jest.fn(),
-      findChildren: jest.fn(),
-      findActiveChildren: jest.fn(),
-      findTree: jest.fn(),
+      findChildren: jest.fn().mockResolvedValue([]),
+      findActiveChildren: jest.fn().mockResolvedValue([]),
       findOne: jest.fn(),
       getAncestorIds: jest.fn(),
-      existsById: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
       delete: jest.fn(),
-      hasPostings: jest.fn(),
-      findLedgerSummary: jest.fn(),
-      findByNameAndParent: jest.fn(),
+      hasPostings: jest.fn().mockResolvedValue(false),
+      findByNameAndParent: jest.fn().mockResolvedValue(null),
     } as unknown as jest.Mocked<CoaRepository>;
-
-    service = new CoaService(repo);
+    audit = { record: jest.fn() } as unknown as jest.Mocked<CoaAuditService>;
+    service = new CoaService(repo, dataSource, audit);
   });
 
-  const baseAccount = (overrides: Partial<any> = {}) => ({
-    id: 1,
-    code: '1000',
-    name: 'Current Assets',
+  const acc = (o: Partial<any> = {}) => ({
+    id: 10,
+    code: '1100',
+    name: 'Cash & Bank',
     account_type: 'ASSET',
     normal_balance: 'DEBIT',
     allow_posting: false,
@@ -39,242 +45,220 @@ describe('CoaService', () => {
     is_locked: false,
     system_account: false,
     is_active: true,
-    currency: null,
-    parent_id: null,
+    currency: 'BIF',
+    parent_id: 1,
     is_default_control: false,
-    ...overrides,
+    ...o,
   });
+  const primary = (o: Partial<any> = {}) =>
+    acc({ id: 1, code: '1000', name: 'CURRENT ASSETS', parent_id: null, system_account: true, is_locked: true, ...o });
 
   describe('create', () => {
-    it('defaults a group account to BIF and still forces allow_posting=false', async () => {
-      repo.findByCode.mockResolvedValue(null);
-      repo.findByNameAndParent.mockResolvedValue(null);
-      repo.create.mockImplementation(async (data) => ({ id: 1, ...data } as any));
-
-      const dto: any = {
-        code: '3000',
-        name: 'Capital Account',
-        account_type: 'EQUITY',
-        is_group: true,
-      };
-
-      const result = await service.create(dto);
-
-      expect(result.allow_posting).toBe(false);
-      expect(result.currency).toBe('BIF');
+    it('rejects creating a top-level account (primary groups are fixed)', async () => {
+      await expect(
+        service.create({ code: '9000', name: 'Rogue Root' } as any),
+      ).rejects.toThrow(BadRequestException);
     });
 
-    it('keeps an explicit currency on a non-group ledger account', async () => {
-      repo.findByCode.mockResolvedValue(null);
-      repo.findByNameAndParent.mockResolvedValue(null);
-      repo.create.mockImplementation(async (data) => ({ id: 2, ...data } as any));
-
-      const dto: any = {
-        code: '1120-USD',
-        name: 'USD Bank Account',
-        account_type: 'ASSET',
-        is_group: false,
-        currency: 'USD',
-      };
-
-      const result = await service.create(dto);
-      expect(result.currency).toBe('USD');
+    it('rejects a ledger as parent', async () => {
+      repo.findOne.mockResolvedValue(acc({ is_group: false }) as any);
+      await expect(
+        service.create({ code: '1111', name: 'X', parent_id: 10 } as any),
+      ).rejects.toThrow(BadRequestException);
     });
 
-    it('defaults currency to BIF for a ledger created without one', async () => {
+    it('inherits account_type from parent, forces BIF, audits CREATE', async () => {
+      repo.findOne.mockResolvedValue(primary() as any);
       repo.findByCode.mockResolvedValue(null);
-      repo.findByNameAndParent.mockResolvedValue(null);
-      repo.create.mockImplementation(async (data) => ({ id: 3, ...data } as any));
+      repo.create.mockImplementation(async (d: any) => ({ id: 50, ...d }) as any);
 
-      const dto: any = {
-        code: '1210',
-        name: 'Input TVA',
-        account_type: 'ASSET',
-        is_group: false,
-      };
+      const r: any = await service.create(
+        { code: '1110', name: 'Cash-in-Hand', parent_id: 1, is_group: false } as any,
+        { id: 'u1', name: 'Prasad' },
+      );
 
-      const result = await service.create(dto);
-      expect(result.currency).toBe('BIF');
+      expect(r.account_type).toBe('ASSET');
+      expect(r.currency).toBe('BIF');
+      expect(r.allow_posting).toBe(true);
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'CREATE', actor: { id: 'u1', name: 'Prasad' } }),
+        manager,
+      );
+    });
+
+    it('groups never allow posting', async () => {
+      repo.findOne.mockResolvedValue(primary() as any);
+      repo.findByCode.mockResolvedValue(null);
+      repo.create.mockImplementation(async (d: any) => ({ id: 51, ...d }) as any);
+      const r: any = await service.create(
+        { code: '1120', name: 'Banks', parent_id: 1, is_group: true, allow_posting: true } as any,
+      );
+      expect(r.allow_posting).toBe(false);
+    });
+
+    it.each(['USD', 'INR'])('rejects non-BIF currency (%s)', async (currency) => {
+      repo.findOne.mockResolvedValue(primary() as any);
+      await expect(
+        service.create({ code: '1130', name: 'USD Bank', parent_id: 1, currency } as any),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('rejects an account_type that conflicts with the parent', async () => {
+      repo.findOne.mockResolvedValue(primary() as any);
+      await expect(
+        service.create({ code: '1130', name: 'X', parent_id: 1, account_type: 'EXPENSE' } as any),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('rejects a duplicate code', async () => {
-      repo.findByCode.mockResolvedValue(baseAccount());
-
+      repo.findOne.mockResolvedValue(primary() as any);
+      repo.findByCode.mockResolvedValue(acc() as any);
       await expect(
-        service.create({ code: '1000', name: 'X', account_type: 'ASSET' } as any),
+        service.create({ code: '1100', name: 'X', parent_id: 1 } as any),
       ).rejects.toThrow(ConflictException);
     });
 
     it('rejects a duplicate name under the same parent', async () => {
+      repo.findOne.mockResolvedValue(primary() as any);
       repo.findByCode.mockResolvedValue(null);
-      repo.findByNameAndParent.mockResolvedValue(baseAccount());
-
+      repo.findByNameAndParent.mockResolvedValue(acc() as any);
       await expect(
-        service.create({
-          code: '9999',
-          name: 'Current Assets',
-          account_type: 'ASSET',
-          parent_id: null,
-        } as any),
+        service.create({ code: '9999', name: 'Cash & Bank', parent_id: 1 } as any),
       ).rejects.toThrow(ConflictException);
-    });
-
-    it('rejects a non-existent parent_id', async () => {
-      repo.findByCode.mockResolvedValue(null);
-      repo.existsById.mockResolvedValue(false);
-
-      await expect(
-        service.create({
-          code: '9999',
-          name: 'Orphan',
-          account_type: 'ASSET',
-          parent_id: 999,
-        } as any),
-      ).rejects.toThrow(BadRequestException);
     });
   });
 
   describe('update', () => {
-    it('converting a ledger to a group clears allow_posting and preserves currency', async () => {
-      repo.findOne.mockResolvedValue(
-        baseAccount({ is_group: false, allow_posting: true, currency: 'USD' }),
-      );
-      repo.update.mockImplementation(async (id, data) =>
-        ({ ...baseAccount({ is_group: false, currency: 'USD' }), ...data } as any),
-      );
-
-      const result = await service.update(1, { is_group: true } as any);
-
-      expect(result!.allow_posting).toBe(false);
-      expect(repo.update).toHaveBeenCalledWith(1, {
-        is_group: true,
-        allow_posting: false,
-      });
+    it('rejects editing a primary group', async () => {
+      repo.findOne.mockResolvedValue(primary() as any);
+      await expect(service.update(1, { name: 'X' } as any)).rejects.toThrow(BadRequestException);
     });
 
-    it.each([null, ''])('defaults a cleared currency (%s) to BIF', async (currency) => {
-      repo.findOne.mockResolvedValue(
-        baseAccount({ is_group: false, currency: 'USD' }),
-      );
-      repo.update.mockResolvedValue(
-        baseAccount({ is_group: false, currency: 'BIF' }),
-      );
-
-      await service.update(1, { currency } as any);
-
-      expect(repo.update).toHaveBeenCalledWith(1, { currency: 'BIF' });
+    it('rejects moving an account to the top level', async () => {
+      repo.findOne.mockResolvedValue(acc() as any);
+      await expect(service.update(10, { parent_id: null } as any)).rejects.toThrow(BadRequestException);
     });
 
-    it('rejects self-parenting', async () => {
-      repo.findOne.mockResolvedValue(baseAccount({ id: 5 }));
-
-      await expect(service.update(5, { parent_id: 5 } as any)).rejects.toThrow(
-        BadRequestException,
-      );
+    it('rejects moving across account types', async () => {
+      repo.findOne
+        .mockResolvedValueOnce(acc() as any) // the account
+        .mockResolvedValueOnce(primary({ id: 2, account_type: 'LIABILITY' }) as any); // new parent
+      await expect(service.update(10, { parent_id: 2 } as any)).rejects.toThrow(BadRequestException);
     });
 
-    it('rejects an invalid (non-existent) parent', async () => {
-      repo.findOne.mockResolvedValue(baseAccount({ id: 5 }));
-      repo.existsById.mockResolvedValue(false);
-
-      await expect(service.update(5, { parent_id: 999 } as any)).rejects.toThrow(
-        BadRequestException,
-      );
-    });
-
-    it('rejects a circular hierarchy (parent is actually a descendant)', async () => {
-      // Account 1 is being asked to become a child of account 10, but 10's
-      // ancestor chain already contains 1 (i.e. 10 is currently a descendant
-      // of 1) — this would create a cycle.
-      repo.findOne.mockResolvedValue(baseAccount({ id: 1 }));
-      repo.existsById.mockResolvedValue(true);
+    it('rejects a circular hierarchy', async () => {
+      repo.findOne
+        .mockResolvedValueOnce(acc({ id: 1, parent_id: 7 }) as any)
+        .mockResolvedValueOnce(acc({ id: 10, parent_id: 4 }) as any);
       repo.getAncestorIds.mockResolvedValue([10, 4, 1]);
-
-      await expect(service.update(1, { parent_id: 10 } as any)).rejects.toThrow(
-        BadRequestException,
-      );
+      await expect(service.update(1, { parent_id: 10 } as any)).rejects.toThrow(BadRequestException);
     });
 
-    it('rejects editing a locked account', async () => {
-      repo.findOne.mockResolvedValue(baseAccount({ is_locked: true }));
-
-      await expect(service.update(1, { name: 'New name' } as any)).rejects.toThrow(
-        BadRequestException,
-      );
-    });
-
-    it('rejects editing a system account', async () => {
-      repo.findOne.mockResolvedValue(baseAccount({ system_account: true }));
-
-      await expect(service.update(1, { name: 'New name' } as any)).rejects.toThrow(
-        BadRequestException,
-      );
+    it('rejects editing a locked / system account', async () => {
+      repo.findOne.mockResolvedValue(acc({ is_locked: true }) as any);
+      await expect(service.update(10, { name: 'N' } as any)).rejects.toThrow(BadRequestException);
+      repo.findOne.mockResolvedValue(acc({ system_account: true }) as any);
+      await expect(service.update(10, { name: 'N' } as any)).rejects.toThrow(BadRequestException);
     });
 
     it('rejects a duplicate name under the same parent on rename', async () => {
-      repo.findOne.mockResolvedValue(baseAccount({ id: 1, name: 'Old Name', parent_id: null }));
-      repo.findByNameAndParent.mockResolvedValue(baseAccount({ id: 2, name: 'New Name' }));
+      repo.findOne.mockResolvedValue(acc() as any);
+      repo.findByNameAndParent.mockResolvedValue(acc({ id: 99 }) as any);
+      await expect(service.update(10, { name: 'Taken' } as any)).rejects.toThrow(ConflictException);
+    });
 
-      await expect(service.update(1, { name: 'New Name' } as any)).rejects.toThrow(
-        ConflictException,
+    it('rejects non-BIF currency; clearing it falls back to BIF', async () => {
+      repo.findOne.mockResolvedValue(acc({ is_group: false, allow_posting: true }) as any);
+      await expect(service.update(10, { currency: 'USD' } as any)).rejects.toThrow(BadRequestException);
+
+      repo.update.mockResolvedValue(acc() as any);
+      await service.update(10, { currency: '' } as any); // already BIF => no-op
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it('writes an UPDATE audit row with only the changed fields', async () => {
+      repo.findOne.mockResolvedValue(acc() as any);
+      repo.update.mockResolvedValue(acc({ name: 'Cash and Bank' }) as any);
+
+      await service.update(10, { name: 'Cash and Bank' } as any, { id: 'u1', name: 'Prasad' });
+
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'UPDATE' }),
+        manager,
+      );
+      expect(repo.update).toHaveBeenCalledWith(
+        10,
+        expect.objectContaining({ name: 'Cash and Bank' }),
+        manager,
       );
     });
 
-    it('allows the same name under a different parent', async () => {
-      repo.findOne.mockResolvedValue(baseAccount({ id: 1, name: 'Old Name', parent_id: 7 }));
-      repo.findByNameAndParent.mockResolvedValue(null);
-      repo.update.mockResolvedValue(baseAccount({ id: 1, name: 'Sales Account' }) as any);
+    it('does nothing (no audit) when nothing changed', async () => {
+      repo.findOne.mockResolvedValue(acc() as any);
+      await service.update(10, { name: 'Cash & Bank' } as any);
+      expect(repo.update).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    });
 
-      await expect(
-        service.update(1, { name: 'Sales Account' } as any),
-      ).resolves.toBeDefined();
+    it('rejects converting a group with children into a ledger', async () => {
+      repo.findOne.mockResolvedValue(acc() as any);
+      repo.findChildren.mockResolvedValue([acc({ id: 11 })] as any);
+      await expect(service.update(10, { is_group: false } as any)).rejects.toThrow(BadRequestException);
     });
 
     it('rejects deactivating an account with active children', async () => {
-      repo.findOne.mockResolvedValue(baseAccount({ id: 1, is_active: true }));
-      repo.findActiveChildren.mockResolvedValue([baseAccount({ id: 2 })] as any);
-
-      await expect(service.update(1, { is_active: false } as any)).rejects.toThrow(
-        BadRequestException,
-      );
+      repo.findOne.mockResolvedValue(acc() as any);
+      repo.findActiveChildren.mockResolvedValue([acc({ id: 11 })] as any);
+      await expect(service.update(10, { is_active: false } as any)).rejects.toThrow(BadRequestException);
     });
   });
 
-  describe('toggleActive / deleteAccount (soft delete)', () => {
-    it('blocks deactivation via toggleActive when active children exist', async () => {
-      repo.findOne.mockResolvedValue(baseAccount({ id: 1, is_active: true }));
-      repo.findActiveChildren.mockResolvedValue([baseAccount({ id: 2 })] as any);
-
+  describe('toggleActive / toggleLock / deleteAccount', () => {
+    it('blocks every state change on a primary group', async () => {
+      repo.findOne.mockResolvedValue(primary() as any);
       await expect(service.toggleActive(1)).rejects.toThrow(BadRequestException);
+      await expect(service.toggleLock(1)).rejects.toThrow(BadRequestException);
+      await expect(service.deleteAccount(1)).rejects.toThrow(BadRequestException);
     });
 
-    it('blocks deactivation via toggleActive when the account has postings', async () => {
-      repo.findOne.mockResolvedValue(baseAccount({ id: 1, is_active: true }));
-      repo.findActiveChildren.mockResolvedValue([]);
-      repo.hasPostings.mockResolvedValue(true);
-
-      await expect(service.toggleActive(1)).rejects.toThrow(BadRequestException);
+    it('blocks deactivation when active children exist', async () => {
+      repo.findOne.mockResolvedValue(acc() as any);
+      repo.findActiveChildren.mockResolvedValue([acc({ id: 11 })] as any);
+      await expect(service.toggleActive(10)).rejects.toThrow(BadRequestException);
     });
 
-    it('allows re-activating an inactive account without the guard', async () => {
-      repo.findOne.mockResolvedValue(baseAccount({ id: 1, is_active: false }));
-      repo.update.mockResolvedValue(baseAccount({ id: 1, is_active: true }) as any);
-
-      await expect(service.toggleActive(1)).resolves.toBeDefined();
+    it('re-activates without the deactivation guard and audits ACTIVATE', async () => {
+      repo.findOne.mockResolvedValue(acc({ is_active: false }) as any);
+      repo.update.mockResolvedValue(acc() as any);
+      await service.toggleActive(10);
       expect(repo.findActiveChildren).not.toHaveBeenCalled();
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'ACTIVATE' }),
+        manager,
+      );
     });
 
-    it('soft-deletes (deactivates) via deleteAccount, never a hard delete', async () => {
-      repo.findOne.mockResolvedValue(baseAccount({ id: 1, is_active: true }));
-      repo.findActiveChildren.mockResolvedValue([]);
-      repo.hasPostings.mockResolvedValue(false);
-      repo.update.mockResolvedValue(baseAccount({ id: 1, is_active: false }) as any);
-
-      const result = await service.deleteAccount(1);
-
+    it('soft-deletes (deactivates), never a hard delete, and audits DEACTIVATE', async () => {
+      repo.findOne.mockResolvedValue(acc() as any);
+      repo.update.mockResolvedValue(acc({ is_active: false }) as any);
+      const r = await service.deleteAccount(10);
       expect(repo.delete).not.toHaveBeenCalled();
-      expect(repo.update).toHaveBeenCalledWith(1, { is_active: false });
-      expect(result.success).toBe(true);
+      expect(repo.update).toHaveBeenCalledWith(10, { is_active: false }, manager);
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'DEACTIVATE' }),
+        manager,
+      );
+      expect(r.success).toBe(true);
+    });
+
+    it('audits LOCK / UNLOCK', async () => {
+      repo.findOne.mockResolvedValue(acc() as any);
+      const r = await service.toggleLock(10);
+      expect(r.is_locked).toBe(true);
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'LOCK' }),
+        manager,
+      );
     });
 
     it('throws NotFoundException for a non-existent account', async () => {

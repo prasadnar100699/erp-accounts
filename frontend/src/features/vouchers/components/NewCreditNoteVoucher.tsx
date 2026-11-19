@@ -23,6 +23,7 @@ import {
 import { useMutation, useQuery } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 import { ArrowRightOutlined, InfoCircleOutlined } from '@ant-design/icons';
+import api from '@/lib/api';
 
 const { Text } = Typography;
 const { Option } = Select;
@@ -35,6 +36,13 @@ interface Supplier {
   code: string;
   name: string;
   currency: string;
+}
+
+interface CurrencyMaster {
+  currency_key: number;
+  currency_code: string;
+  currency_name: string;
+  symbol?: string;
 }
 
 interface SupplierInvoice {
@@ -73,10 +81,10 @@ interface NewCreditNoteVoucherProps {
 // ─── Mock data (swap queryFn bodies for real api.get calls) ───────────────────
 
 const MOCK_SUPPLIERS: Supplier[] = [
-  { id: 1, code: 'SUP001', name: 'Tata Steel Ltd',      currency: 'INR' },
-  { id: 2, code: 'SUP002', name: 'Reliance Industries', currency: 'INR' },
+  { id: 1, code: 'SUP001', name: 'Tata Steel Ltd',      currency: 'BIF' },
+  { id: 2, code: 'SUP002', name: 'Reliance Industries', currency: 'BIF' },
   { id: 3, code: 'SUP003', name: 'Infosys Limited',     currency: 'BIF' },
-  { id: 4, code: 'SUP004', name: 'Hindustan Unilever',  currency: 'INR' },
+  { id: 4, code: 'SUP004', name: 'Hindustan Unilever',  currency: 'BIF' },
 ];
 
 const MOCK_INVOICES: Record<number, SupplierInvoice[]> = {
@@ -103,7 +111,7 @@ const TAX_CODES = [
   { code: 'EXEMPT', label: 'Exempt',     rate: 0    },
 ];
 
-const BASE_CURRENCY = 'INR';
+const BASE_CURRENCY = 'BIF';
 
 // ─── Ledger Preview Sub-component ─────────────────────────────────────────────
 // FIX: Extracted from useMemo into a proper component to prevent the
@@ -128,7 +136,7 @@ const LedgerPreview: React.FC<LedgerPreviewProps> = ({
   amount,
 }) => {
   const fmt = (v: number) => 
-    new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(v);
+    new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'BIF' }).format(v);
 
   return (
     <div style={{ padding: '12px 16px', background: '#f8f9fa', borderRadius: 6, fontSize: 13 }}>
@@ -190,7 +198,7 @@ const AdjustmentTable: React.FC<AdjustmentTableProps> = ({
   onAdjustChange,
 }) => {
   const fmt = (v: number) =>
-    new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(v);
+    new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'BIF' }).format(v);
 
   const allocated = rows
     .filter((r) => r.selected)
@@ -332,6 +340,16 @@ const NewCreditNoteVoucher: React.FC<NewCreditNoteVoucherProps> = ({
   const date          = Form.useWatch('date',          form);
 
   const [adjustmentRows, setAdjustmentRows] = useState<AdjustmentRow[]>([]);
+
+  const { data: currencies = [], isLoading: currenciesLoading } = useQuery<CurrencyMaster[]>({
+    queryKey: ['currencies'],
+    queryFn: async () => {
+      const res = await api.get('/accounting/currencies');
+      return res.data?.data || res.data || [];
+    },
+    enabled: open,
+    staleTime: 60 * 60 * 1000,
+  });
 
   // ── Derived values ────────────────────────────────────────────────────────
 
@@ -662,11 +680,13 @@ const NewCreditNoteVoucher: React.FC<NewCreditNoteVoucherProps> = ({
             </Form.Item>
 
             <Form.Item name="currency" label="Currency" rules={[{ required: true }]}>
-              <Select disabled={!supplierId}>
-                <Option value="INR">INR</Option>
-                <Option value="USD">USD</Option>
-                <Option value="EUR">EUR</Option>
-                <Option value="GBP">GBP</Option>
+              <Select disabled={!supplierId} loading={currenciesLoading}>
+                {currencies.map((currency) => (
+                  <Option key={currency.currency_key} value={currency.currency_code}>
+                    {currency.currency_code} - {currency.currency_name}
+                    {currency.symbol ? ` (${currency.symbol})` : ''}
+                  </Option>
+                ))}
               </Select>
             </Form.Item>
           </div>

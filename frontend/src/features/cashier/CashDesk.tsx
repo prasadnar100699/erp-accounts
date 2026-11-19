@@ -21,6 +21,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { useCashVouchers } from './hooks/useCashVouchers';
 import {
+  downloadCashAttachment,
   printCashPaymentVoucherPdf,
   printCashSalesReceiveVoucherPdf,
   useMarkExpensePaid,
@@ -29,7 +30,7 @@ import {
 import { confirmCashPayment } from './api/purchaseCashExpenseApi';
 import { confirmDmcCashPayment } from './api/dmcApi';
 import { ALL_DEPARTMENTS } from './api/cashVoucherAdapters';
-import PaymentReceiptPrint from '../chart-of-accounts/cashier/components/PaymentReceiptPrint';
+import PaymentReceiptPrint from './components/PaymentReceiptPrint';
 import {
   isSettled, STATUS_LABEL,
   type CashDirection, type CashStatus, type CashVoucherRow,
@@ -374,6 +375,39 @@ const CashDesk: React.FC = () => {
       dataIndex: 'party', width: isRecv ? 240 : 260,
       ellipsis: { showTitle: false }, render: ellipsisCell,
     },
+    ...(!isRecv
+      ? [{
+          title: 'Attachment',
+          key: 'attachment',
+          width: 90,
+          align: 'center',
+          render: (_: unknown, r: CashVoucherRow) => {
+            const files = r.attachments ?? [];
+            if (!files.length) return '-';
+            return (
+              <Space size={2}>
+                {files.map((file) => (
+                  <Tooltip key={file.documentKey} title={file.fileName}>
+                    <Button
+                      type="text"
+                      size="small"
+                      style={ACTION_BTN_STYLE}
+                      icon={<DownloadOutlined />}
+                      onClick={async () => {
+                        try {
+                          await downloadCashAttachment(file.documentKey, file.fileName);
+                        } catch {
+                          message.error('Failed to download attachment');
+                        }
+                      }}
+                    />
+                  </Tooltip>
+                ))}
+              </Space>
+            );
+          },
+        } as ColumnsType<CashVoucherRow>[number]]
+      : []),
     {
       title: 'Status', dataIndex: 'status', width: 105, align: 'center',
       render: (s: CashStatus) => (
@@ -383,10 +417,11 @@ const CashDesk: React.FC = () => {
       ),
     },
     {
-      title: 'Action', key: 'action', width: 100, align: 'center', fixed: 'right',
+      title: 'Action', key: 'action', width: isRecv ? 100 : 150, align: 'center', fixed: 'right',
       render: (_, r) => {
+        let main: React.ReactNode;
         if (isSettled(r.status)) {
-          return (
+          main = (
             <Tooltip
               title={r.direction === 'PAYMENT' ? 'Print cash payment voucher' : 'Print cash sales receipt voucher'}
             >
@@ -399,9 +434,8 @@ const CashDesk: React.FC = () => {
               />
             </Tooltip>
           );
-        }
-        if (r.direction === 'RECEIVE') {
-          return (
+        } else if (r.direction === 'RECEIVE') {
+          main = (
             <Button
               size="small"
               type="primary"
@@ -413,24 +447,29 @@ const CashDesk: React.FC = () => {
               Received
             </Button>
           );
+        } else {
+          main = (
+            <Button
+              size="small"
+              type="primary"
+              style={ACTION_BTN_STYLE}
+              icon={<DollarOutlined />}
+              loading={busyKey === r.key}
+              onClick={() => openPay(r)}
+            >
+              Cash Paid
+            </Button>
+          );
         }
+
         return (
-          <Button
-            size="small"
-            type="primary"
-            style={ACTION_BTN_STYLE}
-            icon={<DollarOutlined />}
-            loading={busyKey === r.key}
-            onClick={() => openPay(r)}
-          >
-            Cash Paid
-          </Button>
+          <Space size={2}>{main}</Space>
         );
       },
     },
   ];
 
-  const tableScrollX = isRecv ? 1160 : 1050;
+  const tableScrollX = isRecv ? 1160 : 1140;
 
   const kpi = (label: string, value: React.ReactNode, color: string) => (
     <Col xs={12} md={6}>
@@ -643,7 +682,7 @@ const CashDesk: React.FC = () => {
           form.resetFields();
         }}
         onOk={submitPay}
-        destroyOnClose
+        destroyOnHidden
       >
         <div style={{ marginBottom: 18, color: '#667085' }}>
           Record the cash payment now. Ledger posting will be completed later by Accounts.
@@ -687,7 +726,7 @@ const CashDesk: React.FC = () => {
         confirmLoading={!!(recvRow && busyKey === recvRow.key)}
         onCancel={() => { setRecvRow(null); recvForm.resetFields(); }}
         onOk={submitReceive}
-        destroyOnClose
+        destroyOnHidden
       >
         <div style={{ marginBottom: 18, color: '#667085' }}>
           Receiving this cash posts the invoice to the ledger immediately.

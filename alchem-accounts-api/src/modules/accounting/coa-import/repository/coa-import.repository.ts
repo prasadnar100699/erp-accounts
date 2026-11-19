@@ -5,6 +5,9 @@ import { DataSource, QueryRunner, Repository } from 'typeorm';
 import { ChartOfAccount } from '../../entities/coa.entity';
 import { CoaImportRowResultDto } from '../dto/coa-import-row.dto';
 import { ImportCoaOptionsDto } from '../dto/import-coa-options.dto';
+import { CoaAuditService } from '../../coa/audit/coa-audit.service';
+import { AuditActor } from '../../coa/audit/coa-audit.types';
+import { COA_CURRENCY } from '../../coa/constants/coa.constants';
 
 /**
  * Persists validated COA rows in dependency order (parents before children)
@@ -21,12 +24,14 @@ export class CoaImportRepository {
     private readonly coaRepo: Repository<ChartOfAccount>,
     @InjectDataSource()
     private readonly dataSource: DataSource,
+    private readonly audit: CoaAuditService,
   ) {}
 
   async postBatch(
     validRows: CoaImportRowResultDto[],
     options: ImportCoaOptionsDto,
     afterCreate?: (qr: QueryRunner, codeToId: Map<string, number>) => Promise<void>,
+    actor?: AuditActor,
   ): Promise<{ created: number; updated: number; accountIds: number[] }> {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -88,7 +93,7 @@ export class CoaImportRepository {
             is_group: row.isGroup,
             parent_id: parentId,
             normal_balance: row.normalBalance ?? null,
-            currency: row.currency || options.defaultCurrency || 'INR',
+            currency: COA_CURRENCY, // every account is BIF
             allow_posting: row.allowPosting ?? !row.isGroup,
             description: row.description ?? null,
             is_active: row.isActive !== false,
@@ -96,6 +101,9 @@ export class CoaImportRepository {
           };
 
           if (row.alreadyExists && row.existingAccountId && options.updateExisting) {
+            const before = await queryRunner.manager.findOne(ChartOfAccount, {
+              where: { id: row.existingAccountId },
+            });
             await queryRunner.manager.update(
               ChartOfAccount,
               { id: row.existingAccountId },
@@ -114,12 +122,34 @@ export class CoaImportRepository {
             codeToId.set(codeKey, row.existingAccountId);
             accountIds.push(row.existingAccountId);
             updated++;
+            await this.audit.record(
+              {
+                account: { id: row.existingAccountId, code: payload.code, name: payload.name },
+                action: 'IMPORT_UPDATE',
+                before: (before ?? null) as any,
+                after: { ...(before ?? {}), ...payload } as any,
+                actor,
+                summary: `Updated by import (row ${row.rowNumber})`,
+              },
+              queryRunner.manager,
+            );
           } else {
             const entity = queryRunner.manager.create(ChartOfAccount, payload);
             const saved = await queryRunner.manager.save(ChartOfAccount, entity);
             codeToId.set(codeKey, saved.id);
             accountIds.push(saved.id);
             created++;
+            await this.audit.record(
+              {
+                account: saved,
+                action: 'IMPORT_CREATE',
+                before: null,
+                after: saved as any,
+                actor,
+                summary: `Created by import (row ${row.rowNumber})`,
+              },
+              queryRunner.manager,
+            );
           }
 
           pending.splice(i, 1);

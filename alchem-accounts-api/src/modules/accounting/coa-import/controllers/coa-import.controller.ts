@@ -17,6 +17,8 @@ import { CoaImportRepository } from '../repository/coa-import.repository';
 import { ImportCoaOptionsDto } from '../dto/import-coa-options.dto';
 import { CoaImportPreviewDto } from '../dto/coa-import-preview.dto';
 import { CoaImportRowResultDto } from '../dto/coa-import-row.dto';
+import { Actor } from '../../coa/decorators/actor.decorator';
+import type { AuditActor } from '../../coa/audit/coa-audit.types';
 
 @Controller('accounting/coa/import')
 export class CoaImportController {
@@ -66,6 +68,7 @@ export class CoaImportController {
   async confirmImport(
     @UploadedFile() file: Express.Multer.File,
     @Body() options: ImportCoaOptionsDto,
+    @Actor() actor: AuditActor,
   ) {
     if (!file) {
       throw new BadRequestException('No file uploaded.');
@@ -103,7 +106,12 @@ export class CoaImportController {
         existingAccountId: r.existingAccountId,
       }));
 
-    const result = await this.coaImportRepo.postBatch(validRows, options);
+    const result = await this.coaImportRepo.postBatch(
+      validRows,
+      options,
+      undefined,
+      { ...actor, source: 'IMPORT', batchId: `coa-import-${Date.now()}` },
+    );
 
     return {
       success: true,

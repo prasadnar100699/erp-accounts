@@ -9,8 +9,12 @@ import {
   MaxLength,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
-import { ACCOUNT_TYPES, NORMAL_BALANCES } from './create-coa.dto';
+import { NORMAL_BALANCES } from './create-coa.dto';
 
+/**
+ * account_type is intentionally NOT updatable: it is inherited from the parent
+ * chain (primary group). Moving an account is only allowed within the same type.
+ */
 export class UpdateCoaDto {
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
@@ -22,17 +26,6 @@ export class UpdateCoaDto {
   @IsString()
   @IsOptional()
   description?: string;
-
-  // ── FIX ──────────────────────────────────────────────────────────────────
-  // Was Title-case ('Asset' | 'Liability' | ...), inconsistent with the
-  // Master COA data's uppercase representation and with CreateCoaDto (which
-  // had no restriction at all). Now shares the same canonical list.
-  // ─────────────────────────────────────────────────────────────────────────
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
-  @IsString()
-  @IsOptional()
-  @IsIn(ACCOUNT_TYPES)
-  account_type?: string;
 
   @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
   @IsString()
@@ -48,6 +41,7 @@ export class UpdateCoaDto {
   @IsOptional()
   is_group?: boolean;
 
+  /** Only BIF (or empty => BIF) is accepted; enforced in CoaService. */
   @ValidateIf((o) => o.currency !== null)
   @Transform(({ value }) =>
     typeof value === 'string' ? value.trim().toUpperCase() : value,
@@ -57,6 +51,7 @@ export class UpdateCoaDto {
   @MaxLength(10)
   currency?: string | null;
 
+  /** Re-parenting within the same account type. null is rejected by the service. */
   @ValidateIf((o) => o.parent_id !== null)
   @IsNumber()
   @IsOptional()

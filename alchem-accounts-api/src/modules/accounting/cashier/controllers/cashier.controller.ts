@@ -55,6 +55,13 @@ export class CashierController {
     return this.cashVoucherService.getCashSalesReceives(query);
   }
 
+  @Get('attachments/:documentKey/download')
+  async downloadAttachment(
+    @Param('documentKey', ParseIntPipe) documentKey: number,
+  ) {
+    return this.cashVoucherService.downloadAttachment(documentKey);
+  }
+
   // ── SI expenses ────────────────────────────────────────────────
 
   @Get('si-expenses')

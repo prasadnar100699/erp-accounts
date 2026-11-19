@@ -7,7 +7,7 @@ import * as XLSX from 'xlsx';
 import { ChartOfAccount } from '../../entities/coa.entity';
 import { SupplierMaster } from '../../integration/entities/supplier-master.entity';
 import { ClientMaster } from '../../integration/entities/client-master.entity';
-import { CompanyService } from '../../company/company.service';
+import { COA_CURRENCY } from '../../coa/constants/coa.constants';
 import {
   PARTY_CONFIG,
   PARTY_TEMPLATE_HEADERS,
@@ -29,23 +29,11 @@ export class CoaPartyTemplateService {
     private readonly coaRepo: Repository<ChartOfAccount>,
     @InjectDataSource('inventory') private readonly inventoryDs: DataSource,
     @InjectDataSource('sales') private readonly salesDs: DataSource,
-    private readonly companyService: CompanyService,
   ) {}
 
-  /**
-   * Safe company currency for templates.
-   * Never throws — falls back to empty string so the sheet still downloads.
-   */
+  /** Every account is BIF. */
   private async resolveCompanyCurrency(): Promise<string> {
-    try {
-      const currency = await this.companyService.getDefaultCurrency();
-      return (currency || '').trim().toUpperCase();
-    } catch (err) {
-      this.logger.warn(
-        `Company default_currency not available for template: ${(err as Error).message}`,
-      );
-      return ''; // user can fill Currency column manually
-    }
+    return COA_CURRENCY;
   }
 
   /**
@@ -106,7 +94,7 @@ export class CoaPartyTemplateService {
         '3. You may edit Account Name, Currency, Description, Is Active, or delete rows you do not want.',
       ],
       [
-        '4. Currency is pre-filled from the company profile default currency when available. Change per row if needed.',
+        '4. Currency is BIF for every ledger (pre-filled). Any other currency is rejected.',
       ],
       [
         '5. Opening Debit / Opening Credit are optional. Numbers only (blank or 0 if none). Prefer one side only.',

@@ -39,6 +39,14 @@ export const SOURCE_LABEL: Record<CashSourceType, string> = {
   CASH_SALES_INVOICE: 'Cash Sales Invoice',
 };
 
+export const PURCHASE_EXPENSE_DOC_CATEGORY = 'PURCHASE_EXPENSE_DOCUMENT';
+
+export class CashVoucherAttachmentDto {
+  documentKey: number;
+  fileName: string;
+  downloadUrl: string;
+}
+
 /**
  * Query params shared by GET /cashier/cash-payments and GET /cashier/cash-sales-receives.
  * Department and client filters are multi-select on the FE; send comma-separated ids.
@@ -85,6 +93,12 @@ export class CashVoucherQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  fiscal_period_id?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
   page?: number = 1;
 
   @IsOptional()
@@ -114,7 +128,9 @@ export class CashVoucherItemDto {
   status: CashStatus;
   preparedBy: string | null;
   approvedBy: string | null;
-  attachmentUrl: string | null;
+  attachmentUrl?: string | null;
+  departmentId?: number | null;
+  attachments?: CashVoucherAttachmentDto[];
 
   /** Optional extras used by actions / receipt print */
   paymentId?: number | null;
@@ -130,7 +146,6 @@ export class CashVoucherItemDto {
   netAmount?: number | null;
   taxAmount?: number | null;
 
-  departmentId?: number | null;
 }
 
 export interface CashVoucherListSummary {

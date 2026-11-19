@@ -8,7 +8,7 @@ import { CashVoucherService } from './services/cash-voucher.service';
 import { CashierRepository } from './repositories/cashier.repository';
 import { CashTransactionRepository } from './repositories/cash-transaction.repository';
 import { CashVoucherRepository } from './repositories/cash-voucher.repository';
-
+import { DocumentsModule } from '../documents/documents.module';
 import { StiInvoice } from '../integration/entities/sti-invoice.entity';
 import { SalesHead } from '../integration/entities/sales-head.entity';
 import { ClientMaster } from '../integration/entities/client-master.entity';
@@ -31,6 +31,7 @@ import { CashReceiveVoucherPrintService } from './services/cash-receive-voucher-
     TypeOrmModule.forFeature([StiExpenseDetails, CashTransaction]),
     forwardRef(() => PostingModule),   // EventPostingService
     forwardRef(() => SyncModule),
+    forwardRef(() => DocumentsModule),
   ],
   controllers: [CashierController],
   providers: [
