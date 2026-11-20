@@ -8,10 +8,15 @@ import { CreatePaymentVoucherDto } from '../dto/create-payment-voucher.dto';
 import { CreateContraVoucherDto } from '../dto/create-contra-voucher.dto';
 import { CreateJournalVoucherDto } from '../dto/create-journal-voucher.dto';
 import { PostVoucherDto } from '../dto/post-voucher.dto';
+import { VoucherPrintService } from '../services/voucher-print.service';
+
 
 @Controller('journals')
 export class VoucherController {
-  constructor(private readonly voucherService: VoucherService) {}
+  constructor(
+    private readonly voucherService: VoucherService,
+    private readonly voucherPrintService: VoucherPrintService,
+  ) {}
 
   @Get()
   async getJournals(@Query() query: VoucherQueryDto) {
@@ -81,5 +86,10 @@ export class VoucherController {
     @Param('journal_id', ParseIntPipe) journalId: number,
   ) {
     return this.voucherService.reverseVoucher(journalId);
+  }
+  
+  @Get(':journal_id/print')
+  async printVoucher(@Param('journal_id', ParseIntPipe) journalId: number) {
+    return this.voucherPrintService.generate(journalId);
   }
 }

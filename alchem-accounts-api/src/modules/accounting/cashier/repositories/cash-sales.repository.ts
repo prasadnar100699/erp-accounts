@@ -29,6 +29,12 @@ export interface CashInvoiceListQuery {
   limit: number;
 }
 
+export interface CashInvoicePaidInfo {
+  receivedAmount: number;      // cash collected (final_total + tax_amount)
+  receiptNo: string | null;    // cash voucher number, e.g. CR-000012-2026
+  receiptDate: string;         // dto.receiptDate (YYYY-MM-DD)
+}
+
 export interface CashInvoiceListRow extends CashInvoiceRow {
   department_id: number | null;
   received: boolean;
@@ -251,18 +257,40 @@ export class CashSalesRepository {
   }
 
   /** Marks the invoice posted. Succeeds only if it is still unposted and Cash mode. */
-  async markPosted(invoiceId: number, journalEntryId: number): Promise<void> {
+  async markPosted(
+    invoiceId: number,
+    journalEntryId: number,
+    paid: CashInvoicePaidInfo,
+  ): Promise<void> {
+    const now = new Date();
+    const receiptYmd = String(paid.receiptDate).slice(0, 10);
+
     const result = await this.salesDs.query(
       `
       UPDATE sales_head AS sh
-      SET sh.accounting_posted = 1,
-          sh.accounting_posted_at = ?,
-          sh.journal_entry_id = ?
+      SET sh.accounting_posted      = 1,
+          sh.accounting_posted_at   = ?,
+          sh.journal_entry_id       = ?,
+          sh.payment_status         = 'PAID',
+          sh.received_amount        = ?,
+          sh.receipt_no             = ?,
+          sh.receipt_date           = ?,
+          sh.payment_date           = ?,
+          sh.payment_completed_date = ?
       WHERE sh.sales_inv_id = ?
         AND COALESCE(sh.accounting_posted, 0) = 0
         AND ${IS_CASH_MODE_SQL}
       `,
-      [new Date(), journalEntryId, invoiceId],
+      [
+        now,
+        journalEntryId,
+        paid.receivedAmount,
+        paid.receiptNo,
+        receiptYmd,
+        receiptYmd,
+        now,
+        invoiceId,
+      ],
     );
     const affected =
       result?.affectedRows ?? (Array.isArray(result) ? result[0]?.affectedRows : 0);

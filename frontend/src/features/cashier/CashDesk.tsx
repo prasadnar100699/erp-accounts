@@ -13,8 +13,9 @@ import {
 } from 'antd';
 import {
   CheckCircleOutlined, DownloadOutlined, DollarOutlined,
-  PrinterOutlined, ReloadOutlined, SearchOutlined,
+  PrinterOutlined, ReloadOutlined, SearchOutlined, FilePdfOutlined, 
 } from '@ant-design/icons';
+import { useSalesDocumentPrint } from '@/components/common/pdf/useSalesDocumentPrint';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -59,6 +60,7 @@ const STATUS_OPTIONS: Record<CashDirection, { value: CashStatus; label: string }
 };
 
 const CashDesk: React.FC = () => {
+  const { print: printSalesInvoice, printingId } = useSalesDocumentPrint();
   const [direction, setDirection] = useState<CashDirection>('RECEIVE');
   const [departments, setDepartments] = useState<string[]>([]);
   const [paymentTypes, setPaymentTypes] = useState<string[]>([]);
@@ -417,7 +419,7 @@ const CashDesk: React.FC = () => {
       ),
     },
     {
-      title: 'Action', key: 'action', width: isRecv ? 100 : 150, align: 'center', fixed: 'right',
+      title: 'Action', key: 'action', width: isRecv ? 130 : 150, align: 'center', fixed: 'right',
       render: (_, r) => {
         let main: React.ReactNode;
         if (isSettled(r.status)) {
@@ -463,13 +465,27 @@ const CashDesk: React.FC = () => {
         }
 
         return (
-          <Space size={2}>{main}</Space>
+          <Space size={2}>
+            {r.direction === 'RECEIVE' && (
+              <Tooltip title="Print sales invoice (PDF)">
+                <Button
+                  type="text"
+                  size="small"
+                  style={ACTION_BTN_STYLE}
+                  icon={<FilePdfOutlined />}
+                  loading={printingId === r.sourceId}
+                  onClick={() => printSalesInvoice(Number(r.sourceId), 'SI')}
+                />
+              </Tooltip>
+            )}
+            {main}
+          </Space>
         );
       },
     },
   ];
 
-  const tableScrollX = isRecv ? 1160 : 1140;
+  const tableScrollX = isRecv ? 1190 : 1140;
 
   const kpi = (label: string, value: React.ReactNode, color: string) => (
     <Col xs={12} md={6}>

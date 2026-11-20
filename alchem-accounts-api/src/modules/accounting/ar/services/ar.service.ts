@@ -530,40 +530,54 @@ export class ARService {
     //    invoice (across all receipts), so paidAmount kept accumulating
     //    the invoice's lifetime total instead of just this payment.
     const authToken = (context as any).authToken || (context as any).auth_token;
-    if (context.invoice_ids && context.invoice_ids.length > 0 && authToken) {
-      for (const invoiceStateId of context.invoice_ids) {
+    const invoiceStateIds = context.invoice_ids ?? [];
+    if (invoiceStateIds.length === 0) {
+      this.logger.debug(
+        `[AR WORKFLOW] STI skipped for receipt ${receiptId}: no invoice allocations.`,
+      );
+    } else if (!authToken) {
+      this.logger.warn(
+        `[AR WORKFLOW] STI skipped for receipt ${receiptId}: authorization token missing.`,
+      );
+    } else {
+      for (const invoiceStateId of invoiceStateIds) {
         const invoiceState = await queryRunner.manager.findOne(ARInvoiceState, {
           where: { invoice_state_id: invoiceStateId } as any,
         });
         const sourceInvoiceId = (invoiceState as any)?.source_invoice_id;
-        if (sourceInvoiceId) {
-          const allocations = await this.allocationRepo.findByInvoice(invoiceStateId, queryRunner);
-          const thisReceiptAllocations = allocations.filter(
-            (a) => Number(a.receipt_id) === receiptId,
+        if (!sourceInvoiceId) {
+          this.logger.debug(
+            `[AR WORKFLOW] STI skipped for invoice state ${invoiceStateId}: no source sales invoice ID.`,
           );
-          const allocatedToThisInvoice = thisReceiptAllocations.length > 0
-            ? thisReceiptAllocations.reduce((sum, a) => sum + Number(a.allocated_amount), 0)
-            : amount;
+          continue;
+        }
 
-          const paymentStatus = (invoiceState as any)?.payment_status ?? 'PARTIAL';
+        const allocations = await this.allocationRepo.findByInvoice(invoiceStateId, queryRunner);
+        const thisReceiptAllocations = allocations.filter(
+          (a) => Number(a.receipt_id) === receiptId,
+        );
+        const allocatedToThisInvoice = thisReceiptAllocations.length > 0
+          ? thisReceiptAllocations.reduce((sum, a) => sum + Number(a.allocated_amount), 0)
+          : amount;
 
-          const stiResult = await this.stiTriggerService.triggerPaymentSti({
-            salesInvId: Number(sourceInvoiceId),
-            paidAmount: allocatedToThisInvoice,
-            paymentStatus,
-            receiptId,
-            companyKey: receipt.company_key,
-            customerId: receipt.client_id,
-            invoiceIds: context.invoice_ids,
-            authToken: context.authToken,
-          });
+        const paymentStatus = (invoiceState as any)?.payment_status ?? 'PARTIAL';
 
-          if (!stiResult.success) {
-            this.logger.warn(
-              `[AR WORKFLOW] STI trigger FAILED for invoice ${sourceInvoiceId} (receipt ${receiptId}). ` +
-              `Marked for manual retry. Accounting posting proceeds regardless.`,
-            );
-          }
+        const stiResult = await this.stiTriggerService.triggerPaymentSti({
+          salesInvId: Number(sourceInvoiceId),
+          paidAmount: allocatedToThisInvoice,
+          paymentStatus,
+          receiptId,
+          companyKey: receipt.company_key,
+          customerId: receipt.client_id,
+          invoiceIds: invoiceStateIds,
+          authToken,
+        });
+
+        if (!stiResult.success) {
+          this.logger.warn(
+            `[AR WORKFLOW] STI trigger FAILED for invoice ${sourceInvoiceId} (receipt ${receiptId}). ` +
+            `Marked for manual retry. Accounting posting proceeds regardless.`,
+          );
         }
       }
     }

@@ -8,12 +8,17 @@ import {
   Send,
   FileText,
   TrendingUp,
+  Printer,
+  Search,
+  X,
+  RefreshCw,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { formatDate, formatCurrency, getStatusColor } from '../../lib/ar-utils';
 import api, { getCustomerDetail } from '../../lib/api';
 import { useFiscalPeriod } from '../../context/FiscalPeriodContext';
 import { ReceivePaymentModalFinal } from './ReceivePaymentModalFinal';
+import { useSalesDocumentPrint } from '@/components/common/pdf/useSalesDocumentPrint';
 
 // ────────────────────────────────────────────────────────────────
 // Types
@@ -54,74 +59,16 @@ interface CustomerDetailsProps {
 }
 
 // ────────────────────────────────────────────────────────────────
-// Reusable Components
-// ────────────────────────────────────────────────────────────────
-const SummaryCard = ({
-  label,
-  value,
-  colorClass = 'text-slate-900',
-  isCurrency = true,
-}: {
-  label: string;
-  value: number | string;
-  colorClass?: string;
-  isCurrency?: boolean;
-}) => (
-  <div className="bg-white border border-slate-200 rounded-lg p-4 shadow-sm">
-    <p className="text-[11px] text-slate-600 mb-1">{label}</p>
-    <p className={`text-lg font-semibold ${colorClass}`}>
-      {typeof value === 'number'
-        ? isCurrency
-          ? formatCurrency(value)
-          : value.toLocaleString('en-US', { minimumFractionDigits: 2 })
-        : value || '—'}
-    </p>
-  </div>
-);
-
-const ActionButton = ({
-  onClick,
-  icon,
-  label,
-  colorClass,
-  disabled = false,
-  title,
-}: {
-  onClick: () => void;
-  icon: React.ReactNode;
-  label: string;
-  colorClass: string;
-  disabled?: boolean;
-  title?: string;
-}) => (
-  <button
-    onClick={onClick}
-    disabled={disabled}
-    title={title}
-    className={`flex items-center justify-center gap-2 px-5 py-2.5 rounded-full shadow-lg transition text-sm font-medium min-w-[140px] ${
-      disabled
-        ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
-        : `${colorClass} text-white hover:opacity-90`
-    }`}
-  >
-    {icon}
-    {label}
-  </button>
-);
-
-// ────────────────────────────────────────────────────────────────
-// Helper: parse FastAPI / generic error detail into a string
+// Helpers
 // ────────────────────────────────────────────────────────────────
 const parseErrorDetail = (err: any, fallback = 'An error occurred'): string => {
-  const detail = err?.response?.data?.detail;
+  const detail = err?.response?.data?.detail ?? err?.response?.data?.message;
   if (!detail) return err?.message || fallback;
   if (typeof detail === 'string') return detail;
   if (Array.isArray(detail)) {
     return (
       detail
-        .map((e: any) =>
-          typeof e === 'string' ? e : e.msg || JSON.stringify(e)
-        )
+        .map((e: any) => (typeof e === 'string' ? e : e.msg || JSON.stringify(e)))
         .filter(Boolean)
         .join('; ') || fallback
     );
@@ -129,6 +76,82 @@ const parseErrorDetail = (err: any, fallback = 'An error occurred'): string => {
   if (typeof detail === 'object') return JSON.stringify(detail);
   return fallback;
 };
+
+const num = (v: unknown) => Number(v ?? 0) || 0;
+const fmtNum = (v: number) =>
+  v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// sales_head.sales_inv_id — the API sets invoice_state_id to this value
+const salesInvIdOf = (inv: Invoice) => Number(inv.invoice_state_id ?? inv.id);
+
+const GRID =
+  'grid grid-cols-[minmax(140px,1.6fr)_88px_88px_130px_78px_112px_112px_112px_128px_52px] gap-x-3';
+
+// ────────────────────────────────────────────────────────────────
+// Small UI pieces
+// ────────────────────────────────────────────────────────────────
+const Kpi = ({
+  label,
+  value,
+  tone,
+  hint,
+}: {
+  label: string;
+  value: number;
+  tone: string;
+  hint?: string;
+}) => (
+  <div className={`rounded-md border bg-white px-3 py-2 border-l-4 ${tone}`}>
+    <div className="text-[10px] uppercase tracking-wide text-slate-500 leading-none">{label}</div>
+    <div className="mt-1 text-[15px] font-semibold text-slate-900 tabular-nums leading-tight">
+      {formatCurrency(value)}
+    </div>
+    {hint && <div className="text-[10px] text-slate-400 leading-none mt-0.5">{hint}</div>}
+  </div>
+);
+
+const HeaderBtn = ({
+  onClick,
+  icon,
+  label,
+  variant = 'solid',
+  color,
+  disabled,
+  title,
+}: {
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+  variant?: 'solid' | 'outline';
+  color: string;
+  disabled?: boolean;
+  title?: string;
+}) => (
+  <button
+    onClick={onClick}
+    disabled={disabled}
+    title={title}
+    className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-medium transition ${
+      disabled
+        ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+        : variant === 'solid'
+        ? `${color} text-white hover:opacity-90 shadow-sm`
+        : `border bg-white hover:bg-slate-50 ${color}`
+    }`}
+  >
+    {icon}
+    {label}
+  </button>
+);
+
+const FieldInput = (props: React.InputHTMLAttributes<HTMLInputElement>) => (
+  <input
+    {...props}
+    className={`h-7 px-2 border border-slate-300 rounded text-xs bg-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 ${
+      props.className || ''
+    }`}
+  />
+);
 
 // ────────────────────────────────────────────────────────────────
 // Main Component
@@ -142,13 +165,11 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
   const navigate = useNavigate();
   const { currentFiscalPeriod } = useFiscalPeriod();
   const customerId = propCustomerId || routeCustomerId;
+  const { print: printSalesInvoice, printingId } = useSalesDocumentPrint();
 
   const handleBack = () => {
-    if (onBack) {
-      onBack();
-    } else {
-      navigate('/receivables/customers');
-    }
+    if (onBack) onBack();
+    else navigate('/receivables/customers');
   };
 
   const [customer, setCustomer] = useState<Customer | null>(null);
@@ -159,31 +180,22 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
   const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false);
   const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
 
-  // Invoice search & filter state
+  // Filters
   const [invoiceSearch, setInvoiceSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string>('');
-  const [invoiceDateFrom, setInvoiceDateFrom] = useState<string>('');
-  const [invoiceDateTo, setInvoiceDateTo] = useState<string>('');
-  const [dueDateFrom, setDueDateFrom] = useState<string>('');
-  const [dueDateTo, setDueDateTo] = useState<string>('');
-  const [amountMinInvoice, setAmountMinInvoice] = useState<string>('');
-  const [amountMaxInvoice, setAmountMaxInvoice] = useState<string>('');
-  const [amountMinReceived, setAmountMinReceived] = useState<string>('');
-  const [amountMaxReceived, setAmountMaxReceived] = useState<string>('');
-  const [amountMinOutstanding, setAmountMinOutstanding] = useState<string>('');
-  const [amountMaxOutstanding, setAmountMaxOutstanding] = useState<string>('');
-  const [openDropdown, setOpenDropdown] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [invoiceDateFrom, setInvoiceDateFrom] = useState('');
+  const [invoiceDateTo, setInvoiceDateTo] = useState('');
+  const [dueDateFrom, setDueDateFrom] = useState('');
+  const [dueDateTo, setDueDateTo] = useState('');
+  const [minOutstanding, setMinOutstanding] = useState('');
+  const [maxOutstanding, setMaxOutstanding] = useState('');
 
   const fetchCustomer = async () => {
     try {
       setLoading(true);
       setError(null);
-
       const data = await getCustomerDetail(customerId);
-      if (!data?.debtor) {
-        throw new Error('Debtor data missing in response');
-      }
-
+      if (!data?.debtor) throw new Error('Debtor data missing in response');
       setCustomer(data.debtor);
       setInvoices(data.invoices || []);
     } catch (err: any) {
@@ -196,134 +208,99 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
   };
 
   useEffect(() => {
-    if (customerId) {
-      fetchCustomer();
-    }
+    if (customerId) fetchCustomer();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customerId, currentFiscalPeriod]);
 
-  // Derived values
-  const outstanding = Number(customer?.outstanding ?? 0);
-  const onAccount = Number(customer?.on_account_amount ?? 0);
-  const advance = Number(customer?.advance_amount ?? 0);
-  const totalReceived = Number(customer?.creditTotal ?? 0);
-  const totalAdjusted = Number(customer?.total_adjusted_amount ?? 0);
+  // Derived
+  const outstanding = num(customer?.outstanding);
+  const onAccount = num(customer?.on_account_amount);
+  const advance = num(customer?.advance_amount);
+  const totalReceived = num(customer?.creditTotal);
+  const totalAdjusted = num(customer?.total_adjusted_amount);
   const parkedTotal = onAccount + advance;
   const hasParkedMoney = parkedTotal > 0;
 
+  const creditLimit = num(customer?.credit_limit);
   const creditUtilization =
-    customer && customer.credit_limit > 0
-      ? Math.min(100, Math.max(0, (outstanding / customer.credit_limit) * 100))
-      : 0;
+    creditLimit > 0 ? Math.min(100, Math.max(0, (outstanding / creditLimit) * 100)) : 0;
+  const utilColor =
+    creditUtilization > 90 ? 'bg-red-500' : creditUtilization > 70 ? 'bg-amber-500' : 'bg-emerald-500';
 
-  const getUtilColor = (pct: number) => {
-    if (pct > 90) return 'bg-red-500';
-    if (pct > 70) return 'bg-amber-500';
-    return 'bg-emerald-500';
-  };
-
-  // Filtered Invoices
   const filteredInvoices = useMemo(() => {
-    let result = invoices;
+    const q = invoiceSearch.trim().toLowerCase();
+    const inRange = (value: string | null, from: string, to: string) => {
+      if (!from && !to) return true;
+      if (!value) return false;
+      const d = new Date(value);
+      if (from && d < new Date(from)) return false;
+      if (to) {
+        const end = new Date(to);
+        end.setHours(23, 59, 59, 999);
+        if (d > end) return false;
+      }
+      return true;
+    };
 
-    if (invoiceSearch.trim()) {
-      const q = invoiceSearch.trim().toLowerCase();
-      result = result.filter((inv) =>
-        inv.sales_inv_no?.toLowerCase().includes(q) ||
-        formatDate(inv.invoice_date)?.toLowerCase().includes(q) ||
-        (inv.due_date ? formatDate(inv.due_date)?.toLowerCase().includes(q) : false) ||
-        formatCurrency(Number(inv.final_amount), false).toLowerCase().includes(q) ||
-        formatCurrency(Number(inv.received_amount), false).toLowerCase().includes(q) ||
-        formatCurrency(Number(inv.outstanding_amount), false).toLowerCase().includes(q) ||
-        inv.payment_status?.toLowerCase().includes(q)
-      );
-    }
-
-    if (statusFilter) {
-      result = result.filter((inv) => inv.payment_status === statusFilter);
-    }
-
-    if (invoiceDateFrom || invoiceDateTo) {
-      result = result.filter((inv) => {
-        const invDate = new Date(inv.invoice_date);
-        if (invoiceDateFrom && invDate < new Date(invoiceDateFrom)) return false;
-        if (invoiceDateTo) {
-          const toDate = new Date(invoiceDateTo);
-          toDate.setHours(23, 59, 59, 999);
-          if (invDate > toDate) return false;
-        }
-        return true;
-      });
-    }
-
-    if (dueDateFrom || dueDateTo) {
-      result = result.filter((inv) => {
-        if (!inv.due_date) return false;
-        const dueDate = new Date(inv.due_date);
-        if (dueDateFrom && dueDate < new Date(dueDateFrom)) return false;
-        if (dueDateTo) {
-          const toDate = new Date(dueDateTo);
-          toDate.setHours(23, 59, 59, 999);
-          if (dueDate > toDate) return false;
-        }
-        return true;
-      });
-    }
-
-    if (amountMinInvoice || amountMaxInvoice) {
-      result = result.filter((inv) => {
-        const amt = Number(inv.final_amount ?? 0);
-        if (amountMinInvoice && amt < Number(amountMinInvoice)) return false;
-        if (amountMaxInvoice && amt > Number(amountMaxInvoice)) return false;
-        return true;
-      });
-    }
-
-    if (amountMinReceived || amountMaxReceived) {
-      result = result.filter((inv) => {
-        const amt = Number(inv.received_amount ?? 0);
-        if (amountMinReceived && amt < Number(amountMinReceived)) return false;
-        if (amountMaxReceived && amt > Number(amountMaxReceived)) return false;
-        return true;
-      });
-    }
-
-    if (amountMinOutstanding || amountMaxOutstanding) {
-      result = result.filter((inv) => {
-        const amt = Number(inv.outstanding_amount ?? 0);
-        if (amountMinOutstanding && amt < Number(amountMinOutstanding)) return false;
-        if (amountMaxOutstanding && amt > Number(amountMaxOutstanding)) return false;
-        return true;
-      });
-    }
-
-    return result;
+    return invoices.filter((inv) => {
+      if (q) {
+        const hit =
+          inv.sales_inv_no?.toLowerCase().includes(q) ||
+          inv.voucher_number?.toLowerCase().includes(q) ||
+          formatDate(inv.invoice_date)?.toLowerCase().includes(q) ||
+          (inv.due_date ? formatDate(inv.due_date)?.toLowerCase().includes(q) : false) ||
+          inv.payment_status?.toLowerCase().includes(q) ||
+          String(inv.final_amount).includes(q) ||
+          String(inv.outstanding_amount).includes(q);
+        if (!hit) return false;
+      }
+      if (statusFilter && inv.payment_status !== statusFilter) return false;
+      if (!inRange(inv.invoice_date, invoiceDateFrom, invoiceDateTo)) return false;
+      if (!inRange(inv.due_date, dueDateFrom, dueDateTo)) return false;
+      const out = num(inv.outstanding_amount);
+      if (minOutstanding !== '' && out < Number(minOutstanding)) return false;
+      if (maxOutstanding !== '' && out > Number(maxOutstanding)) return false;
+      return true;
+    });
   }, [
-    invoiceSearch,
-    invoices,
-    statusFilter,
-    invoiceDateFrom,
-    invoiceDateTo,
-    dueDateFrom,
-    dueDateTo,
-    amountMinInvoice,
-    amountMaxInvoice,
-    amountMinReceived,
-    amountMaxReceived,
-    amountMinOutstanding,
-    amountMaxOutstanding,
+    invoices, invoiceSearch, statusFilter, invoiceDateFrom, invoiceDateTo,
+    dueDateFrom, dueDateTo, minOutstanding, maxOutstanding,
   ]);
 
+  const totals = useMemo(
+    () =>
+      filteredInvoices.reduce(
+        (a, i) => ({
+          final: a.final + num(i.final_amount),
+          received: a.received + num(i.received_amount),
+          outstanding: a.outstanding + num(i.outstanding_amount),
+        }),
+        { final: 0, received: 0, outstanding: 0 },
+      ),
+    [filteredInvoices],
+  );
+
+  const hasFilters = !!(
+    invoiceSearch || statusFilter || invoiceDateFrom || invoiceDateTo ||
+    dueDateFrom || dueDateTo || minOutstanding || maxOutstanding
+  );
+
+  const clearFilters = () => {
+    setInvoiceSearch(''); setStatusFilter('');
+    setInvoiceDateFrom(''); setInvoiceDateTo('');
+    setDueDateFrom(''); setDueDateTo('');
+    setMinOutstanding(''); setMaxOutstanding('');
+  };
+
+  // ── guard states ──
   if (!customerId) {
     return (
       <div className="flex h-full items-center justify-center text-red-600 bg-slate-50">
         <div className="text-center max-w-md px-6">
-          <AlertCircle size={48} className="mx-auto mb-4" />
-          <h2 className="text-xl font-semibold mb-2">Invalid Customer ID</h2>
-          <p className="text-sm mb-6">No customer ID provided in the URL.</p>
-          <button
-            onClick={handleBack}
-            className="px-6 py-2.5 bg-slate-700 text-white rounded-md hover:bg-slate-800 transition"
-          >
+          <AlertCircle size={40} className="mx-auto mb-3" />
+          <h2 className="text-lg font-semibold mb-1">Invalid Customer ID</h2>
+          <p className="text-sm mb-5">No customer ID provided in the URL.</p>
+          <button onClick={handleBack} className="px-5 py-2 bg-slate-700 text-white rounded-md hover:bg-slate-800 text-sm">
             ← Back to List
           </button>
         </div>
@@ -334,26 +311,19 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center bg-slate-50">
-        <Loader2 size={32} className="animate-spin text-slate-400" />
+        <Loader2 size={28} className="animate-spin text-slate-400" />
       </div>
     );
   }
 
   if (error || !customer) {
-    const displayError =
-      typeof error === 'string'
-        ? error
-        : 'Unable to load customer data. Please try again.';
     return (
       <div className="flex h-full items-center justify-center text-red-600 bg-slate-50">
         <div className="text-center max-w-md px-6">
-          <AlertCircle size={48} className="mx-auto mb-4" />
-          <h2 className="text-xl font-semibold mb-2">Customer not found</h2>
-          <p className="text-sm mb-6">{displayError}</p>
-          <button
-            onClick={handleBack}
-            className="px-6 py-2.5 bg-slate-700 text-white rounded-md hover:bg-slate-800 transition"
-          >
+          <AlertCircle size={40} className="mx-auto mb-3" />
+          <h2 className="text-lg font-semibold mb-1">Customer not found</h2>
+          <p className="text-sm mb-5">{error || 'Unable to load customer data. Please try again.'}</p>
+          <button onClick={handleBack} className="px-5 py-2 bg-slate-700 text-white rounded-md hover:bg-slate-800 text-sm">
             ← Back to List
           </button>
         </div>
@@ -362,331 +332,263 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
   }
 
   return (
-    <div className="flex flex-col h-full bg-white text-[13px]">
-      {/* Sticky Header */}
-      <div className="sticky top-0 z-20 border-b border-slate-200 bg-white px-5 py-3 shadow-sm flex-shrink-0">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
+    <div className="flex flex-col h-full bg-slate-50 text-[12px]">
+      {/* ── Header ── */}
+      <div className="flex-shrink-0 bg-white border-b border-slate-200 px-4 py-2.5">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               onClick={handleBack}
-              className="p-2 hover:bg-slate-100 rounded-full transition"
+              className="p-1.5 hover:bg-slate-100 rounded-full transition flex-shrink-0"
               title="Back to customers list"
             >
-              <ArrowLeft size={18} className="text-slate-600" />
+              <ArrowLeft size={16} className="text-slate-600" />
             </button>
-            <div>
-              <h1 className="text-lg font-semibold text-slate-900 truncate max-w-[300px]">
+            <div className="min-w-0">
+              <h1 className="text-[15px] font-semibold text-slate-900 truncate leading-tight">
                 {customer.name}
               </h1>
-              <div className="text-xs text-slate-600 flex gap-3 mt-1">
-                <span>ID: {customer.id}</span>
+              <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2">
+                <span>ID {customer.id}</span>
                 <span>•</span>
                 <span>{customer.type || 'Debtor'}</span>
+                <span>•</span>
+                <span className="truncate max-w-[320px]">{customer.address || 'No address available'}</span>
               </div>
             </div>
           </div>
 
-          <div className="text-right">
-            <div className="text-xl font-semibold text-red-700">
-              {formatCurrency(outstanding)}
-            </div>
-            <div className="text-xs text-slate-500 mt-1">
-              Outstanding • Last payment:{' '}
-              {formatDate(customer.lastPaymentDate) || 'Never'}
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-600">
-          <div>
-            <span className="font-medium">Credit Limit:</span>{' '}
-            {formatCurrency(customer.credit_limit)}
-          </div>
-          <div className="max-w-[260px] truncate">
-            {customer.address || 'No address available'}
-          </div>
-        </div>
-
-        <div className="mt-3">
-          <div className="flex items-center gap-1 mb-1">
-            <span className="text-sm font-medium text-slate-700">
-              Credit Utilization
-            </span>
-            <span
-              className="text-xs text-slate-400 cursor-help"
-              title="How much of the credit limit is currently used."
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <HeaderBtn
+              onClick={() => setIsReceiveModalOpen(true)}
+              icon={<Send size={13} />}
+              label="Receive Payment"
+              color="bg-emerald-600"
+            />
+            <HeaderBtn
+              onClick={() => setIsAdjustModalOpen(true)}
+              icon={<TrendingUp size={13} />}
+              label={hasParkedMoney ? `Adjust ${formatCurrency(parkedTotal)}` : 'Adjust'}
+              color="bg-indigo-600"
+              disabled={!hasParkedMoney}
+              title={hasParkedMoney ? 'Manually adjust parked funds to invoices' : 'No parked funds available'}
+            />
+            {onViewLedger && (
+              <HeaderBtn
+                onClick={() => onViewLedger(customerId)}
+                icon={<FileText size={13} />}
+                label="Ledger"
+                variant="outline"
+                color="text-slate-700 border-slate-300"
+              />
+            )}
+            <button
+              onClick={fetchCustomer}
+              className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-600"
+              title="Refresh"
             >
-              <svg width="14" height="14" fill="none" viewBox="0 0 24 24">
-                <circle cx="12" cy="12" r="10" stroke="#94a3b8" strokeWidth="2" fill="none" />
-                <text x="12" y="16" textAnchor="middle" fontSize="12" fill="#94a3b8">i</text>
-              </svg>
-            </span>
-            <span className="ml-auto text-xs font-semibold text-slate-600">
-              {creditUtilization.toFixed(1)}%
-            </span>
+              <RefreshCw size={13} />
+            </button>
           </div>
-          <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+        </div>
+
+        {/* credit utilisation */}
+        <div className="mt-2 flex items-center gap-3">
+          <span className="text-[11px] text-slate-500 whitespace-nowrap">
+            Credit limit <b className="text-slate-700">{formatCurrency(creditLimit)}</b>
+          </span>
+          <div className="flex-1 h-1.5 bg-slate-200 rounded-full overflow-hidden">
             <div
-              className={`h-full transition-all ${getUtilColor(creditUtilization)}`}
-              style={{
-                width: `${creditUtilization}%`,
-                minWidth: creditUtilization > 0 ? '0.5rem' : 0,
-              }}
+              className={`h-full transition-all ${utilColor}`}
+              style={{ width: `${creditUtilization}%`, minWidth: creditUtilization > 0 ? 4 : 0 }}
             />
           </div>
-          <div className="flex justify-between mt-1 text-xs text-slate-500">
-            <span>Used</span>
-            <span>Limit</span>
-          </div>
-          <div className="flex justify-between text-xs font-medium text-slate-700">
-            <span>{formatCurrency(customer.outstanding)}</span>
-            <span>{formatCurrency(customer.credit_limit)}</span>
-          </div>
+          <span className="text-[11px] font-semibold text-slate-600 whitespace-nowrap">
+            {creditLimit > 0 ? `${creditUtilization.toFixed(1)}% used` : 'No limit set'}
+          </span>
+          <span className="text-[11px] text-slate-400 whitespace-nowrap">
+            Last payment {formatDate(customer.lastPaymentDate) || 'Never'}
+          </span>
         </div>
       </div>
 
-      {/* Main Content */}
-      <div className="flex-1 overflow-y-auto px-5 py-6 space-y-6">
-        {/* Summary Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
-          <SummaryCard label="Outstanding" value={outstanding} colorClass="text-red-700" />
-          <SummaryCard label="On Account" value={onAccount} colorClass="text-blue-700" />
-          <SummaryCard label="Advance" value={advance} colorClass="text-purple-700" />
-          <SummaryCard label="Total Adjusted" value={totalAdjusted} colorClass="text-amber-700" />
-          <SummaryCard label="Total Received" value={totalReceived} colorClass="text-emerald-700" />
+      {/* ── Body ── */}
+      <div className="flex-1 min-h-0 flex flex-col px-4 py-3 gap-3">
+        {/* KPIs */}
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-2 flex-shrink-0">
+          <Kpi label="Outstanding" value={outstanding} tone="border-l-red-500" />
+          <Kpi label="On Account" value={onAccount} tone="border-l-blue-500" />
+          <Kpi label="Advance" value={advance} tone="border-l-purple-500" />
+          <Kpi label="Total Adjusted" value={totalAdjusted} tone="border-l-amber-500" />
+          <Kpi label="Total Received" value={totalReceived} tone="border-l-emerald-500" />
         </div>
 
-        {/* Invoices Section */}
-        <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <h2 className="text-lg font-semibold text-slate-900">
-              Invoices ({filteredInvoices.length})
+        {/* Invoices card */}
+        <div className="flex-1 min-h-0 flex flex-col bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden">
+          {/* toolbar */}
+          <div className="flex-shrink-0 px-3 py-2 border-b border-slate-200 flex flex-wrap items-center gap-2">
+            <h2 className="text-[13px] font-semibold text-slate-900 mr-1">
+              Invoices <span className="text-slate-400 font-normal">({filteredInvoices.length}/{invoices.length})</span>
             </h2>
 
-            <div className="relative w-full sm:w-80">
-              <input
+            <div className="relative">
+              <Search size={12} className="absolute left-2 top-2 text-slate-400" />
+              <FieldInput
                 type="text"
-                placeholder="Search by Invoice No, Date, Amount..."
+                placeholder="Invoice / voucher / amount…"
                 value={invoiceSearch}
                 onChange={(e) => setInvoiceSearch(e.target.value)}
-                className="w-full pl-10 pr-4 py-2.5 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 text-sm"
+                className="pl-6 w-52"
               />
-              <div className="absolute left-3.5 top-3 text-slate-400">
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                </svg>
-              </div>
-            </div>
-          </div>
-
-          <div className="border border-slate-200 rounded-2xl shadow-sm bg-white overflow-x-auto">
-            {/* Table Header with Filters */}
-            <div className="bg-gradient-to-r from-slate-50 to-slate-100 border-b border-slate-200 sticky top-0 z-10 min-w-[1180px]">
-              <div className="grid grid-cols-[minmax(150px,2fr),120px,120px,120px,120px,120px,120px,120px,120px,120px] px-6 py-3.5 text-xs font-semibold text-slate-700 uppercase tracking-wider items-center">
-                <div className="cursor-default">Invoice No</div>
-
-                {/* Date Filter */}
-                <div className="relative">
-                  <button
-                    onClick={() => setOpenDropdown(openDropdown === 'date' ? null : 'date')}
-                    className="flex items-center gap-1 hover:text-slate-900 transition"
-                  >
-                    Date
-                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3"/></svg>
-                  </button>
-                  {openDropdown === 'date' && (
-                    <div className="absolute top-full left-0 mt-1 bg-white border border-slate-300 rounded-xl shadow-xl z-30 min-w-[210px] py-1">
-                      <div className="p-2 space-y-1 text-sm">
-                        <button onClick={() => { setInvoiceDateFrom(''); setInvoiceDateTo(''); setOpenDropdown(null); }} className="w-full text-left px-4 py-2 hover:bg-slate-100 rounded-lg font-medium">All Dates</button>
-                        <button onClick={() => { setInvoiceDateFrom(new Date().toISOString().split('T')[0]); setInvoiceDateTo(''); setOpenDropdown(null); }} className="w-full text-left px-4 py-2 hover:bg-slate-100 rounded-lg">Today</button>
-                        <button onClick={() => { const d = new Date(); d.setDate(d.getDate() - 7); setInvoiceDateFrom(d.toISOString().split('T')[0]); setInvoiceDateTo(''); setOpenDropdown(null); }} className="w-full text-left px-4 py-2 hover:bg-slate-100 rounded-lg">Last 7 Days</button>
-                        <button onClick={() => { setInvoiceDateFrom(''); setInvoiceDateTo(''); setOpenDropdown(null); }} className="w-full text-left px-4 py-2 hover:bg-slate-100 rounded-lg text-red-600">Clear Filter</button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Due Date Filter */}
-                <div className="relative">
-                  <button
-                    onClick={() => setOpenDropdown(openDropdown === 'duedate' ? null : 'duedate')}
-                    className="flex items-center gap-1 hover:text-slate-900 transition"
-                  >
-                    Due Date
-                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3"/></svg>
-                  </button>
-                  {openDropdown === 'duedate' && (
-                    <div className="absolute top-full left-0 mt-1 bg-white border border-slate-300 rounded-xl shadow-xl z-30 min-w-[210px] py-1">
-                      <div className="p-2 space-y-1 text-sm">
-                        <button onClick={() => { setDueDateFrom(''); setDueDateTo(''); setOpenDropdown(null); }} className="w-full text-left px-4 py-2 hover:bg-slate-100 rounded-lg font-medium">All Due Dates</button>
-                        <button onClick={() => { setDueDateFrom(new Date().toISOString().split('T')[0]); setDueDateTo(''); setOpenDropdown(null); }} className="w-full text-left px-4 py-2 hover:bg-slate-100 rounded-lg">Due Today</button>
-                        <button onClick={() => { const d = new Date(); d.setDate(d.getDate() - 7); setDueDateFrom(d.toISOString().split('T')[0]); setDueDateTo(''); setOpenDropdown(null); }} className="w-full text-left px-4 py-2 hover:bg-slate-100 rounded-lg">Due in Last 7 Days</button>
-                        <button onClick={() => { setDueDateFrom(''); setDueDateTo(''); setOpenDropdown(null); }} className="w-full text-left px-4 py-2 hover:bg-slate-100 rounded-lg text-red-600">Clear Filter</button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Voucher Number */}
-                <div className="cursor-default truncate">Voucher No</div>
-
-                {/* GL Posted */}
-                <div className="text-center cursor-default">GL Posted</div>
-
-                {/* Invoice Amount Filter */}
-                <div className="relative text-right">
-                  <button onClick={() => setOpenDropdown(openDropdown === 'invamt' ? null : 'invamt')} className="flex items-center justify-end gap-1 hover:text-slate-900 transition w-full">
-                    Invoice Amt
-                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3"/></svg>
-                  </button>
-                  {openDropdown === 'invamt' && (
-                    <div className="absolute top-full right-0 mt-1 bg-white border border-slate-300 rounded-xl shadow-xl z-30 min-w-[170px] p-2">
-                      <div className="space-y-2 text-xs">
-                        <input type="number" placeholder="Min inv" value={amountMinInvoice} onChange={(e) => setAmountMinInvoice(e.target.value)} className="w-full px-2 py-1 border border-slate-300 rounded-lg text-xs" />
-                        <input type="number" placeholder="Max inv" value={amountMaxInvoice} onChange={(e) => setAmountMaxInvoice(e.target.value)} className="w-full px-2 py-1 border border-slate-300 rounded-lg text-xs" />
-                        <button onClick={() => { setAmountMinInvoice(''); setAmountMaxInvoice(''); setOpenDropdown(null); }} className="w-full py-1 text-red-600 hover:bg-red-50 rounded-lg font-medium text-xs">Clear</button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Received Amount Filter */}
-                <div className="relative text-right">
-                  <button onClick={() => setOpenDropdown(openDropdown === 'rcvd' ? null : 'rcvd')} className="flex items-center justify-end gap-1 hover:text-slate-900 transition w-full">
-                    Received
-                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3"/></svg>
-                  </button>
-                  {openDropdown === 'rcvd' && (
-                    <div className="absolute top-full right-0 mt-1 bg-white border border-slate-300 rounded-xl shadow-xl z-30 min-w-[170px] p-2">
-                      <div className="space-y-2 text-xs">
-                        <input type="number" placeholder="Min received" value={amountMinReceived} onChange={(e) => setAmountMinReceived(e.target.value)} className="w-full px-2 py-1 border border-slate-300 rounded-lg text-xs" />
-                        <input type="number" placeholder="Max received" value={amountMaxReceived} onChange={(e) => setAmountMaxReceived(e.target.value)} className="w-full px-2 py-1 border border-slate-300 rounded-lg text-xs" />
-                        <button onClick={() => { setAmountMinReceived(''); setAmountMaxReceived(''); setOpenDropdown(null); }} className="w-full py-1 text-red-600 hover:bg-red-50 rounded-lg font-medium text-xs">Clear</button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Outstanding Amount Filter */}
-                <div className="relative text-right">
-                  <button onClick={() => setOpenDropdown(openDropdown === 'outst' ? null : 'outst')} className="flex items-center justify-end gap-1 hover:text-slate-900 transition w-full">
-                    Outstanding
-                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3"/></svg>
-                  </button>
-                  {openDropdown === 'outst' && (
-                    <div className="absolute top-full right-0 mt-1 bg-white border border-slate-300 rounded-xl shadow-xl z-30 min-w-[170px] p-2">
-                      <div className="space-y-2 text-xs">
-                        <input type="number" placeholder="Min outstanding" value={amountMinOutstanding} onChange={(e) => setAmountMinOutstanding(e.target.value)} className="w-full px-2 py-1 border border-slate-300 rounded-lg text-xs" />
-                        <input type="number" placeholder="Max outstanding" value={amountMaxOutstanding} onChange={(e) => setAmountMaxOutstanding(e.target.value)} className="w-full px-2 py-1 border border-slate-300 rounded-lg text-xs" />
-                        <button onClick={() => { setAmountMinOutstanding(''); setAmountMaxOutstanding(''); setOpenDropdown(null); }} className="w-full py-1 text-red-600 hover:bg-red-50 rounded-lg font-medium text-xs">Clear</button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Status Filter */}
-                <div className="relative text-center">
-                  <button onClick={() => setOpenDropdown(openDropdown === 'status' ? null : 'status')} className="flex items-center justify-center gap-1 hover:text-slate-900 transition mx-auto">
-                    Status
-                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3"/></svg>
-                  </button>
-                  {openDropdown === 'status' && (
-                    <div className="absolute top-full right-0 mt-1 bg-white border border-slate-300 rounded-xl shadow-xl z-30 min-w-[200px] py-1">
-                      <div className="p-2 space-y-1 text-sm">
-                        <button onClick={() => { setStatusFilter(''); setOpenDropdown(null); }} className="w-full text-left px-4 py-2 hover:bg-slate-100 rounded-lg font-medium">All Status</button>
-                        <button onClick={() => { setStatusFilter('NOT RECEIVED'); setOpenDropdown(null); }} className="w-full text-left px-4 py-2 hover:bg-slate-100 rounded-lg">Not Received</button>
-                        <button onClick={() => { setStatusFilter('PARTIALLY RECEIVED'); setOpenDropdown(null); }} className="w-full text-left px-4 py-2 hover:bg-slate-100 rounded-lg">Partially Received</button>
-                        <button onClick={() => { setStatusFilter('RECEIVED'); setOpenDropdown(null); }} className="w-full text-left px-4 py-2 hover:bg-slate-100 rounded-lg">Received</button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
             </div>
 
-            {/* Table Body */}
-            {filteredInvoices.length === 0 ? (
-              <div className="py-16 text-center text-slate-500 bg-slate-50/40">
-                <p className="text-sm">No invoices match your filters</p>
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100 min-w-[1180px]">
-                {filteredInvoices.map((inv, index) => (
-                  <div
-                    key={inv.id}
-                    className={`grid grid-cols-[minmax(150px,2fr),120px,120px,120px,120px,120px,120px,120px,120px,120px] px-6 py-4 items-center hover:bg-blue-50/30 transition-colors text-sm ${
-                      index % 2 === 0 ? 'bg-white' : 'bg-slate-50/20'
-                    }`}
-                  >
-                    <div className="font-medium text-slate-900 truncate">{inv.sales_inv_no || '—'}</div>
-                    <div className="text-slate-700">{formatDate(inv.invoice_date) || '—'}</div>
-                    <div className="text-slate-700">{inv.due_date ? formatDate(inv.due_date) || '—' : '—'}</div>
-                    <div className="text-slate-700 truncate" title={inv.voucher_number || ''}>
-                      {inv.voucher_number || '—'}
-                    </div>
-                    <div className="text-center">
-                      <span
-                        className={`inline-block px-3 py-1 text-xs font-medium rounded-full border ${
-                          inv.is_gl_posted
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-slate-50 text-slate-500 border-slate-200'
-                        }`}
-                      >
-                        {inv.is_gl_posted ? 'Posted' : 'Pending'}
-                      </span>
-                    </div>
-                    <div className="text-right font-mono font-semibold text-slate-900">
-                      {formatCurrency(Number(inv.final_amount ?? 0), false)}
-                    </div>
-                    <div className="text-right font-mono font-semibold text-emerald-700">
-                      {formatCurrency(Number(inv.received_amount ?? 0), false)}
-                    </div>
-                    <div className="text-right font-mono font-bold text-red-700">
-                      {formatCurrency(Number(inv.outstanding_amount ?? 0), false)}
-                    </div>
-                    <div className="text-center">
-                      <span className={`inline-block px-4 py-1 text-xs font-medium rounded-full border ${getStatusColor(inv.payment_status)}`}>
-                        {inv.payment_status || 'UNPAID'}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="h-7 px-2 border border-slate-300 rounded text-xs bg-white"
+            >
+              <option value="">All status</option>
+              <option value="NOT RECEIVED">Not Received</option>
+              <option value="PARTIALLY RECEIVED">Partially Received</option>
+              <option value="RECEIVED">Received</option>
+            </select>
+
+            <div className="flex items-center gap-1 text-[11px] text-slate-500">
+              Invoice
+              <FieldInput type="date" value={invoiceDateFrom} onChange={(e) => setInvoiceDateFrom(e.target.value)} />
+              –
+              <FieldInput type="date" value={invoiceDateTo} onChange={(e) => setInvoiceDateTo(e.target.value)} />
+            </div>
+
+            <div className="flex items-center gap-1 text-[11px] text-slate-500">
+              Due
+              <FieldInput type="date" value={dueDateFrom} onChange={(e) => setDueDateFrom(e.target.value)} />
+              –
+              <FieldInput type="date" value={dueDateTo} onChange={(e) => setDueDateTo(e.target.value)} />
+            </div>
+
+            <div className="flex items-center gap-1 text-[11px] text-slate-500">
+              Outstanding
+              <FieldInput type="number" placeholder="Min" value={minOutstanding} onChange={(e) => setMinOutstanding(e.target.value)} className="w-20" />
+              –
+              <FieldInput type="number" placeholder="Max" value={maxOutstanding} onChange={(e) => setMaxOutstanding(e.target.value)} className="w-20" />
+            </div>
+
+            {hasFilters && (
+              <button
+                onClick={clearFilters}
+                className="inline-flex items-center gap-1 h-7 px-2 text-xs text-red-600 hover:bg-red-50 rounded"
+              >
+                <X size={12} /> Clear
+              </button>
             )}
           </div>
+
+          {/* table */}
+          <div className="flex-1 min-h-0 overflow-auto">
+            <div className="min-w-[1130px]">
+              <div
+                className={`${GRID} sticky top-0 z-10 bg-slate-100 border-b border-slate-200 px-4 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600`}
+              >
+                <div>Invoice No</div>
+                <div>Date</div>
+                <div>Due</div>
+                <div>Voucher No</div>
+                <div className="text-center">GL</div>
+                <div className="text-right">Invoice Amt</div>
+                <div className="text-right">Received</div>
+                <div className="text-right">Outstanding</div>
+                <div className="text-center">Status</div>
+                <div className="text-center">Print</div>
+              </div>
+
+              {filteredInvoices.length === 0 ? (
+                <div className="py-14 text-center text-slate-500 text-sm">No invoices match your filters</div>
+              ) : (
+                filteredInvoices.map((inv, i) => {
+                  const id = salesInvIdOf(inv);
+                  return (
+                    <div
+                      key={inv.id}
+                      className={`${GRID} px-4 py-1.5 items-center border-b border-slate-100 hover:bg-blue-50/40 transition-colors ${
+                        i % 2 ? 'bg-slate-50/50' : 'bg-white'
+                      }`}
+                    >
+                      <div className="font-medium text-slate-900 truncate" title={inv.sales_inv_no}>
+                        {inv.sales_inv_no || '—'}
+                      </div>
+                      <div className="text-slate-600">{formatDate(inv.invoice_date) || '—'}</div>
+                      <div className="text-slate-600">{inv.due_date ? formatDate(inv.due_date) : '—'}</div>
+                      <div className="text-slate-600 truncate" title={inv.voucher_number || ''}>
+                        {inv.voucher_number || '—'}
+                      </div>
+                      <div className="text-center">
+                        <span
+                          className={`inline-block px-2 py-px text-[10px] font-medium rounded-full border ${
+                            inv.is_gl_posted
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-slate-50 text-slate-500 border-slate-200'
+                          }`}
+                        >
+                          {inv.is_gl_posted ? 'Posted' : 'Pending'}
+                        </span>
+                      </div>
+                      <div className="text-right font-mono tabular-nums text-slate-900">
+                        {formatCurrency(num(inv.final_amount), false)}
+                      </div>
+                      <div className="text-right font-mono tabular-nums text-emerald-700">
+                        {formatCurrency(num(inv.received_amount), false)}
+                      </div>
+                      <div
+                        className={`text-right font-mono tabular-nums ${
+                          num(inv.outstanding_amount) > 0 ? 'text-red-700 font-semibold' : 'text-slate-400'
+                        }`}
+                      >
+                        {formatCurrency(num(inv.outstanding_amount), false)}
+                      </div>
+                      <div className="text-center">
+                        <span
+                          className={`inline-block px-2 py-px text-[10px] font-medium rounded-full border ${getStatusColor(
+                            inv.payment_status,
+                          )}`}
+                        >
+                          {inv.payment_status || 'UNPAID'}
+                        </span>
+                      </div>
+                      <div className="text-center">
+                        <button
+                          onClick={() => printSalesInvoice(id, 'SI')}
+                          disabled={printingId === id}
+                          title="Print sales invoice (PDF)"
+                          className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-slate-200 disabled:opacity-60"
+                        >
+                          {printingId === id ? (
+                            <Loader2 size={13} className="animate-spin" />
+                          ) : (
+                            <Printer size={13} />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* totals footer */}
+          {filteredInvoices.length > 0 && (
+            <div className="flex-shrink-0 border-t border-slate-200 bg-slate-100 overflow-x-auto">
+              <div className={`${GRID} min-w-[1130px] px-4 py-1.5 text-[11px] font-semibold text-slate-800`}>
+                <div className="col-span-5">Total ({filteredInvoices.length} invoices)</div>
+                <div className="text-right font-mono tabular-nums">{fmtNum(totals.final)}</div>
+                <div className="text-right font-mono tabular-nums text-emerald-700">{fmtNum(totals.received)}</div>
+                <div className="text-right font-mono tabular-nums text-red-700">{fmtNum(totals.outstanding)}</div>
+                <div className="col-span-2" />
+              </div>
+            </div>
+          )}
         </div>
-      </div>
-
-      {/* Floating Action Buttons */}
-      <div className="fixed bottom-6 right-6 z-30 flex flex-col gap-3 sm:flex-row sm:gap-4">
-        <ActionButton
-          onClick={() => setIsReceiveModalOpen(true)}
-          icon={<Send size={16} />}
-          label="Receive Payment"
-          colorClass="bg-emerald-600 hover:bg-emerald-700"
-        />
-
-        <ActionButton
-          onClick={() => setIsAdjustModalOpen(true)}
-          icon={<TrendingUp size={16} />}
-          label={`Adjust ${formatCurrency(parkedTotal)}`}
-          colorClass="bg-indigo-600 hover:bg-indigo-700"
-          disabled={!hasParkedMoney}
-          title={
-            hasParkedMoney
-              ? 'Manually adjust parked funds to invoices'
-              : 'No parked funds available'
-          }
-        />
-
-        {onViewLedger && (
-          <ActionButton
-            onClick={() => onViewLedger(customerId!)}
-            icon={<FileText size={16} />}
-            label="View Ledger"
-            colorClass="bg-slate-700 hover:bg-slate-800"
-          />
-        )}
       </div>
 
       {/* Modals */}
@@ -702,13 +604,10 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
       {isAdjustModalOpen && customer && (
         <AdjustmentModal
           customer={customer}
-          invoices={invoices.filter((i) => Number(i.outstanding_amount) > 0)}
+          invoices={invoices.filter((i) => num(i.outstanding_amount) > 0)}
           parkedTotal={parkedTotal}
           onClose={() => setIsAdjustModalOpen(false)}
-          onSuccess={() => {
-            fetchCustomer();
-            toast.success('Adjustment completed successfully!');
-          }}
+          onSuccess={() => { fetchCustomer(); }}
         />
       )}
     </div>
@@ -726,9 +625,24 @@ interface AdjustmentModalProps {
   onSuccess: () => void;
 }
 
-// ────────────────────────────────────────────────────────────────
-// Adjustment Modal - FIXED with better error handling
-// ────────────────────────────────────────────────────────────────
+const STORAGE_KEY = 'user';
+
+function getStoredUser(): { company_key?: string; username?: string; name?: string; email?: string } | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return {
+      company_key: parsed?.company?.company_key ?? parsed?.company_key,
+      username: parsed?.username,
+      name: parsed?.name,
+      email: parsed?.email,
+    };
+  } catch {
+    return null;
+  }
+}
+
 const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
   customer,
   invoices,
@@ -737,107 +651,89 @@ const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
   onSuccess,
 }) => {
   const [fromType, setFromType] = useState<'ADVANCE' | 'ON_ACCOUNT'>('ON_ACCOUNT');
-  const [selectedInvoiceId, setSelectedInvoiceId] = useState<string>('');
-  const [amount, setAmount] = useState<string>('');
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
+  const [amount, setAmount] = useState('');
   const [remarks, setRemarks] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const STORAGE_KEY = 'user';
 
-  function getStoredUser(): { company_key?: string; username?: string; name?: string; email?: string } | null {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      // adjust this path to match your actual stored shape, e.g. parsed.company?.company_key
-      return {
-        company_key: parsed?.company?.company_key ?? parsed?.company_key,
-        username: parsed?.username,
-        name: parsed?.name,
-        email: parsed?.email,
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  const available = fromType === 'ADVANCE'
-    ? Number(customer.advance_amount ?? 0)
-    : Number(customer.on_account_amount ?? 0);
+  const available =
+    fromType === 'ADVANCE' ? num(customer.advance_amount) : num(customer.on_account_amount);
 
   const selectedInvoice = useMemo(() => {
     if (!selectedInvoiceId) return null;
-    return invoices.find((inv) => 
-      String(inv.invoice_state_id ?? inv.id) === selectedInvoiceId
-    );
+    return invoices.find((inv) => String(inv.invoice_state_id ?? inv.id) === selectedInvoiceId) ?? null;
   }, [selectedInvoiceId, invoices]);
 
   const maxPossible = selectedInvoice
-    ? Math.min(available, Number(selectedInvoice.outstanding_amount ?? 0))
+    ? Math.min(available, num(selectedInvoice.outstanding_amount))
     : available;
 
   const numericAmount = Number(amount || 0);
+  const canSubmit =
+    !submitting && !!selectedInvoice && numericAmount > 0 && numericAmount <= maxPossible;
 
-  const canSubmit = !submitting &&
-    selectedInvoiceId !== '' &&
-    selectedInvoice !== null &&
-    numericAmount > 0 &&
-    numericAmount <= maxPossible;
+  const handleSubmit = async () => {
+    if (!canSubmit || !selectedInvoice) {
+      return toast.error('Please select an invoice and valid amount');
+    }
 
-    const handleSubmit = async () => {
-      if (!canSubmit || !selectedInvoice) {
-        return toast.error('Please select an invoice and valid amount');
-      }
+    const storedUser = getStoredUser();
+    const companyKey = storedUser?.company_key;
+    const performedBy = storedUser?.username || storedUser?.email || storedUser?.name;
 
-      const storedUser = getStoredUser();
-      const companyKey = storedUser?.company_key;
-      const performedBy = storedUser?.username || storedUser?.email || storedUser?.name;
+    if (!companyKey) {
+      return toast.error('Missing company information — please log in again.');
+    }
 
-      if (!companyKey) {
-        return toast.error('Missing company information — please log in again.');
-      }
+    setSubmitting(true);
+    const toastId = toast.loading('Processing adjustment...');
 
-      setSubmitting(true);
-      const toastId = toast.loading('Processing adjustment...');
+    try {
+      const invoiceStateId = selectedInvoice.invoice_state_id
+        ? Number(selectedInvoice.invoice_state_id)
+        : Number(selectedInvoice.id);
 
-      try {
-        const invoiceStateId = selectedInvoice.invoice_state_id
-          ? Number(selectedInvoice.invoice_state_id)
-          : Number(selectedInvoice.id);
+      await api.post('/ar/manual-adjust', {
+        client_id: Number(customer.id),
+        invoice_state_id: invoiceStateId,
+        amount: numericAmount,
+        from_type: fromType,
+        company_key: companyKey,
+        created_by: performedBy,
+        remarks: remarks.trim() || undefined,
+      });
 
-        await api.post('/ar/manual-adjust', {
-          client_id: Number(customer.id),
-          invoice_state_id: invoiceStateId,
-          amount: numericAmount,
-          from_type: fromType,
-          company_key: companyKey,
-          created_by: performedBy,          // ← NEW
-          remarks: remarks.trim() || undefined,
-        });
-
-        toast.success('Adjustment completed successfully!', { id: toastId });
-        onSuccess();
-        onClose();
-      } catch (err: any) {
-        const errorMessage = parseErrorDetail(err, 'Failed to process adjustment');
-        toast.error(errorMessage, { id: toastId });
-      } finally {
-        setSubmitting(false);
-      }
+      toast.success('Adjustment completed successfully!', { id: toastId });
+      onSuccess();
+      onClose();
+    } catch (err: any) {
+      toast.error(parseErrorDetail(err, 'Failed to process adjustment'), { id: toastId });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
+  const inputCls =
+    'w-full h-9 px-3 border border-slate-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
+
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-3xl shadow-2xl max-w-lg w-full overflow-hidden">
-        <div className="p-6 border-b">
-          <h2 className="text-xl font-bold">Manual Adjustment</h2>
-          <p className="text-sm text-slate-600 mt-1">
-            Move parked funds ({formatCurrency(parkedTotal)}) to invoices
-          </p>
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-xl shadow-2xl max-w-md w-full overflow-hidden">
+        <div className="px-5 py-3.5 border-b flex items-start justify-between">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Manual Adjustment</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Move parked funds ({formatCurrency(parkedTotal)}) to an open invoice
+            </p>
+          </div>
+          <button onClick={onClose} disabled={submitting} className="p-1 hover:bg-slate-100 rounded">
+            <X size={16} className="text-slate-500" />
+          </button>
         </div>
 
-        <div className="p-6 space-y-6">
+        <div className="px-5 py-4 space-y-3.5">
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">Source of Funds</label>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Source of funds</label>
             <select
               value={fromType}
               onChange={(e) => {
@@ -845,85 +741,74 @@ const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
                 setSelectedInvoiceId('');
                 setAmount('');
               }}
-              className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500"
+              className={inputCls}
             >
-              <option value="ON_ACCOUNT">
-                On Account ({formatCurrency(customer.on_account_amount)})
-              </option>
-              <option value="ADVANCE">
-                Advance ({formatCurrency(customer.advance_amount)})
-              </option>
+              <option value="ON_ACCOUNT">On Account ({formatCurrency(customer.on_account_amount)})</option>
+              <option value="ADVANCE">Advance ({formatCurrency(customer.advance_amount)})</option>
             </select>
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">
-              Target Invoice <span className="text-xs text-slate-500">(only open invoices shown)</span>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Target invoice <span className="text-slate-400 font-normal">(open invoices only)</span>
             </label>
             <select
               value={selectedInvoiceId}
               onChange={(e) => setSelectedInvoiceId(e.target.value)}
-              className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500"
+              className={inputCls}
             >
-              <option value="">— Select Invoice —</option>
+              <option value="">— Select invoice —</option>
               {invoices.map((inv) => {
                 const val = String(inv.invoice_state_id ?? inv.id);
                 return (
                   <option key={val} value={val}>
-                    {inv.sales_inv_no} • Outstanding: {formatCurrency(Number(inv.outstanding_amount), false)}
+                    {inv.sales_inv_no} • Outstanding {formatCurrency(num(inv.outstanding_amount), false)}
                   </option>
                 );
               })}
             </select>
-
-            {selectedInvoice && (
-              <p className="mt-1 text-emerald-600 text-sm">
-                ✓ Selected: {selectedInvoice.sales_inv_no}
-              </p>
-            )}
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">Amount to Adjust</label>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Amount to adjust</label>
             <input
               type="number"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
-              placeholder={`Max: ${maxPossible.toFixed(2)}`}
+              placeholder={`Max ${maxPossible.toFixed(2)}`}
               min="0.01"
               step="0.01"
-              className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 font-mono"
+              className={`${inputCls} font-mono`}
             />
-            <p className="text-xs text-slate-500 mt-1.5">
-              Available: {available.toLocaleString('en-US', { minimumFractionDigits: 2 })} • 
-              Max: {maxPossible.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+            <p className="text-[11px] text-slate-500 mt-1">
+              Available {fmtNum(available)} • Max {fmtNum(maxPossible)}
             </p>
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">Remarks (optional)</label>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Remarks (optional)</label>
             <textarea
               value={remarks}
               onChange={(e) => setRemarks(e.target.value)}
               rows={2}
-              className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-3 py-2 border border-slate-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               placeholder="Reason for manual adjustment..."
             />
           </div>
         </div>
 
-        <div className="px-6 py-4 border-t flex justify-end gap-3">
+        <div className="px-5 py-3 border-t bg-slate-50 flex justify-end gap-2">
           <button
             onClick={onClose}
             disabled={submitting}
-            className="px-5 py-2.5 border border-slate-300 rounded-lg hover:bg-slate-50 transition disabled:opacity-50"
+            className="h-9 px-4 border border-slate-300 bg-white rounded-md text-sm hover:bg-slate-100 disabled:opacity-50"
           >
             Cancel
           </button>
           <button
             onClick={handleSubmit}
             disabled={!canSubmit}
-            className={`px-6 py-2.5 rounded-lg text-white transition min-w-[140px] flex items-center justify-center gap-2 ${
+            className={`h-9 px-5 rounded-md text-sm text-white flex items-center gap-2 ${
               canSubmit ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-indigo-300 cursor-not-allowed'
             }`}
           >

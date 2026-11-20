@@ -26,12 +26,16 @@ import { ReceiptAllocateDto } from '../dto/receipt-allocation.dto';
 import { ReceiptResponseDto } from '../dto/receipt-response.dto';
 import { ManualAdjustmentDto } from '../dto/manual-adjustment.dto';
 import { ARAgingQueryDto } from '../dto/ar-aging-query.dto';
+import { ARSalesPrintService } from '../services/ar-sales-print.service';
 
 
 @ApiTags('Accounts Receivable')
 @Controller('ar')
 export class ARController {
-  constructor(private readonly arService: ARService) {}
+  constructor(
+    private readonly arService: ARService,
+    private readonly salesPrintService: ARSalesPrintService,
+  ) {}
 
   @Get('customers')
   async listCustomers(@Query() queryDto: ARCustomerQueryDto) {
@@ -145,5 +149,11 @@ export class ARController {
   @Get('cash-ledgers')
   getCashLedgers() {
     return this.arService.getCashLedgers();
+  }
+
+  @Get('sales-invoices/:sales_inv_id/print')
+  @ApiOperation({ summary: 'Data for sales invoice / DN / PI / CN PDF' })
+  getSalesInvoicePrint(@Param('sales_inv_id', ParseIntPipe) id: number) {
+    return this.salesPrintService.getSalesInvoicePrint(id);
   }
 }

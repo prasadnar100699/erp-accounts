@@ -17,6 +17,7 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, QueryRunner } from 'typeorm';
 
+import { StiTriggerService } from '../../ar/services/sti-trigger.service';
 import {
   CashInvoicePostingData,
   CashSalesRepository,
@@ -44,11 +45,12 @@ export class CashSalesReceiveService {
     private readonly cashTxRepo: CashTransactionRepository,
     private readonly cashierService: CashierService,
     private readonly apSyncRepository: ApSyncRepository,
+    private readonly stiTriggerService: StiTriggerService,
     @Inject(forwardRef(() => EventPostingService))
     private readonly eventPostingService: EventPostingService,
   ) {}
 
-  async receive(invoiceId: number, dto: ReceiveCashInvoiceDto, user: any) {
+  async receive(invoiceId: number, dto: ReceiveCashInvoiceDto, user: any, authToken?: string) {
     try {
       const actor = await this.cashierService.resolveActor(user);
 
@@ -116,9 +118,40 @@ export class CashSalesReceiveService {
         await this.cashTxRepo.attachJournal(cashTxId, posting.journalEntryId, voucherNumber, qr);
 
         // 3) Mark the invoice posted (Sales DB). Throws if already posted → rollback.
-        await this.cashSalesRepo.markPosted(invoiceId, posting.journalEntryId);
+        await this.cashSalesRepo.markPosted(invoiceId, posting.journalEntryId, {
+          receivedAmount: amount,
+          receiptNo: voucherNumber,
+          receiptDate: dto.receiptDate,
+        });
 
         await qr.commitTransaction();
+
+        // 4) STI trigger — best-effort, AFTER commit so a slow/failed Java call
+        //    never rolls back or holds the accounting transaction.
+        let stiTriggered = false;
+        let stiStatusCode = 0;
+        try {
+          const sti = await this.stiTriggerService.triggerPaymentSti({
+            salesInvId: invoiceId,
+            paidAmount: amount,
+            paymentStatus: 'PAID',
+            receiptId: cashTxId,
+            companyKey: inv.companyKey != null ? String(inv.companyKey) : undefined,
+            customerId: inv.clientId,
+            invoiceIds: [invoiceId],
+            authToken,
+          });
+          stiTriggered = sti.success;
+          stiStatusCode = sti.statusCode;
+          if (!sti.success) {
+            this.logger.warn(
+              `[CASH RECEIVE] STI trigger FAILED for invoice ${invoiceId} (status ${sti.statusCode}). ` +
+                `Cash receipt stays posted; check logs/sti for details.`,
+            );
+          }
+        } catch (e) {
+          this.logger.warn(`[CASH RECEIVE] STI trigger error for invoice ${invoiceId}: ${(e as Error).message}`);
+        }
 
         return {
           success: true,
@@ -131,6 +164,8 @@ export class CashSalesReceiveService {
             voucherNumber,
             amount,
             currency: localCurrency,
+            stiTriggered,
+            stiStatusCode,
           },
         };
       } catch (err) {

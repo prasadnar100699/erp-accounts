@@ -6,8 +6,9 @@ import {
   Space, Table, Tag, Timeline, Tooltip, Typography, message,
 } from 'antd';
 import {
-  ClearOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined, WarningOutlined,
+  ClearOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined, WarningOutlined, FilePdfOutlined,
 } from '@ant-design/icons';
+import { useSalesDocumentPrint } from '@/components/common/pdf/useSalesDocumentPrint';
 import type { ColumnsType, TablePaginationConfig } from 'antd/es/table';
 import type { SorterResult } from 'antd/es/table/interface';
 import dayjs, { Dayjs } from 'dayjs';
@@ -183,6 +184,7 @@ const AgingBar: React.FC<{ s: Summary; active: string; onPick: (v: string) => vo
 
 // ── page ─────────────────────────────────────────────────────────────────────
 export const CreditSalesReport: React.FC = () => {
+  const { print: printSalesInvoice, printingId } = useSalesDocumentPrint();
   const [q, setQ] = useState<Q>(EMPTY_Q);
   const [applied, setApplied] = useState<Q>(EMPTY_Q);
   const [searchRaw, setSearchRaw] = useState('');
@@ -326,6 +328,20 @@ export const CreditSalesReport: React.FC = () => {
         <span style={{ borderLeft: `3px solid ${AGING_META[r.agingCategory]?.color || '#d9d9d9'}`, paddingLeft: 6 }}>
           <a onClick={() => openTrack(r.invoiceId)}>{v}</a>
         </span>
+      ),
+    },
+    {
+      title: 'Print', key: 'print', width: 55, fixed: 'left', align: 'center',
+      render: (_: unknown, r: Row) => (
+        <Tooltip title="Print sales invoice (PDF)">
+          <Button
+            type="text"
+            size="small"
+            icon={<FilePdfOutlined />}
+            loading={printingId === r.invoiceId}
+            onClick={() => printSalesInvoice(r.invoiceId, 'SI')}
+          />
+        </Tooltip>
       ),
     },
     {
@@ -524,7 +540,7 @@ export const CreditSalesReport: React.FC = () => {
         <Table<Row>
           size="small" bordered sticky loading={loading} rowKey="invoiceId"
           columns={columns} dataSource={rows}
-          scroll={{ x: 3050, y: 'calc(100vh - 335px)' }}
+          scroll={{ x: 3105, y: 'calc(100vh - 335px)' }}
           onChange={onTableChange as any}
           pagination={{
             current: page, pageSize: limit, total, size: 'small', showSizeChanger: true,
@@ -534,16 +550,16 @@ export const CreditSalesReport: React.FC = () => {
           summary={() => s ? (
             <Table.Summary fixed>
               <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 600 }}>
-                <Table.Summary.Cell index={0} colSpan={10}>Total (all filtered invoices)</Table.Summary.Cell>
-                <Table.Summary.Cell index={10} align="right">{fmt(s.grossAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={11} align="right">{fmt(s.discountAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={12} align="right">{fmt(s.taxAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={13} align="right">{fmt(s.netAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={14} align="right">—</Table.Summary.Cell>
-                <Table.Summary.Cell index={15} align="right">{fmt(s.collectedAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={16} align="right">{fmt(s.creditNoteAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={17} align="right">{fmt(s.outstandingAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={18} colSpan={8} />
+                <Table.Summary.Cell index={0} colSpan={11}>Total (all filtered invoices)</Table.Summary.Cell>
+                <Table.Summary.Cell index={11} align="right">{fmt(s.grossAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={12} align="right">{fmt(s.discountAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={13} align="right">{fmt(s.taxAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={14} align="right">{fmt(s.netAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={15} align="right">—</Table.Summary.Cell>
+                <Table.Summary.Cell index={16} align="right">{fmt(s.collectedAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={17} align="right">{fmt(s.creditNoteAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={18} align="right">{fmt(s.outstandingAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={19} colSpan={8} />
               </Table.Summary.Row>
             </Table.Summary>
           ) : null}

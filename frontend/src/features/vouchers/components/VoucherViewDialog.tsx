@@ -8,17 +8,16 @@ import {
   Tag,
   Space,
   Typography,
-  message,
 } from 'antd';
 import {
   PrinterOutlined,
-  DownloadOutlined,
   CheckCircleOutlined,
   RollbackOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { isAxiosError } from 'axios';
 import api from '@/lib/api';
+import { printVoucherPdf } from '../utils/printVoucherPdf';
 
 const { Text, Title } = Typography;
 
@@ -36,6 +35,7 @@ const VoucherViewDialog: React.FC<VoucherViewDialogProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<any>(null);
+  const [printing, setPrinting] = useState(false);
   const printRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -100,251 +100,14 @@ const VoucherViewDialog: React.FC<VoucherViewDialogProps> = ({
   };
 
   // ── Client-side print (Tally / Cash-Payment-Voucher style) ───────────────
-  const handlePrint = () => {
+  const handlePrint = async () => {
     if (!data) return;
-
-    const printWindow = window.open('', '_blank', 'width=900,height=700');
-    if (!printWindow) {
-      message.error('Please allow pop-ups to print');
-      return;
+    setPrinting(true);
+    try {
+      await printVoucherPdf(data.id);
+    } finally {
+      setPrinting(false);
     }
-
-    const voucherNo = data.voucher_number || `#${data.id}`;
-    const title = getVoucherTitle();
-    const dateStr = dayjs(data.date).format('DD MMM YYYY');
-    const narration = data.description || data.narration || '—';
-    const currency = data.currency || 'BIF';
-
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>${title} - ${voucherNo}</title>
-        <style>
-          @page { size: A4; margin: 14mm; }
-          * { box-sizing: border-box; margin: 0; padding: 0; }
-          body { font-family: 'Segoe UI', Arial, sans-serif; font-size: 12px; color: #111; }
-          .voucher { width: 100%; max-width: 190mm; margin: 0 auto; border: 1.5px solid #222; }
-          .header {
-            text-align: center;
-            padding: 14px 16px 10px;
-            border-bottom: 1.5px solid #222;
-          }
-          .company-name {
-            font-size: 22px;
-            font-weight: 800;
-            color: #0b3d91;
-            letter-spacing: 1px;
-            text-transform: uppercase;
-          }
-          .iso { font-size: 11px; color: #555; margin-top: 3px; }
-          .address-bar {
-            font-size: 10px;
-            text-align: center;
-            padding: 5px 12px;
-            border-bottom: 1px solid #888;
-            background: #f8f8f8;
-          }
-          .title-bar {
-            text-align: center;
-            font-size: 15px;
-            font-weight: 700;
-            letter-spacing: 1.5px;
-            padding: 9px;
-            border-bottom: 1.5px solid #222;
-            background: #f0f4ff;
-            text-transform: uppercase;
-          }
-          .meta-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            border-bottom: 1px solid #222;
-          }
-          .meta-cell {
-            padding: 7px 12px;
-            border-right: 1px solid #ccc;
-          }
-          .meta-cell:nth-child(2n) { border-right: none; }
-          .meta-label {
-            font-size: 9px;
-            color: #555;
-            text-transform: uppercase;
-          }
-          .meta-value {
-            font-size: 13px;
-            font-weight: 600;
-            margin-top: 2px;
-          }
-          .narration {
-            padding: 8px 12px;
-            border-bottom: 1px solid #222;
-          }
-          table.entries { width: 100%; border-collapse: collapse; }
-          table.entries th {
-            background: #f0f0f0;
-            border-bottom: 1px solid #222;
-            border-right: 1px solid #ccc;
-            padding: 6px 8px;
-            font-size: 10px;
-            text-transform: uppercase;
-            text-align: left;
-          }
-          table.entries th:last-child { border-right: none; }
-          table.entries td {
-            border-bottom: 1px solid #e5e5e5;
-            border-right: 1px solid #eee;
-            padding: 6px 8px;
-            font-size: 12px;
-          }
-          table.entries td:last-child { border-right: none; }
-          .dr { color: #0a7a3e; font-weight: 600; }
-          .cr { color: #b91c1c; font-weight: 600; }
-          .text-right { text-align: right; }
-          .totals td {
-            font-weight: 700;
-            background: #f8f8f8;
-            border-top: 1.5px solid #222;
-          }
-          .amount-words {
-            padding: 9px 12px;
-            border-bottom: 1px solid #222;
-            font-size: 12px;
-          }
-          .signatures {
-            display: grid;
-            grid-template-columns: repeat(4, 1fr);
-          }
-          .sig-box {
-            padding: 10px 8px 30px;
-            border-right: 1px solid #ccc;
-            text-align: center;
-          }
-          .sig-box:last-child { border-right: none; }
-          .sig-label {
-            font-size: 9px;
-            font-weight: 600;
-            text-transform: uppercase;
-            color: #555;
-            margin-bottom: 28px;
-          }
-          .sig-line {
-            border-top: 1px solid #333;
-            font-size: 9px;
-            color: #666;
-            padding-top: 3px;
-          }
-          @media print {
-            body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-          }
-        </style>
-      </head>
-      <body>
-        <div class="voucher">
-          <div class="header">
-            <div class="company-name">ALCHEM INDUSTRIES</div>
-            <div class="iso">An ISO 9001:2015 Certified Company</div>
-          </div>
-
-          <div class="address-bar">
-            13, Rue de la Victoire • B.P. 2491 Bujumbura, Burundi &nbsp;•&nbsp;
-            Tel: 22 22 24 22 / 22 24 98 84 &nbsp;•&nbsp; NIF: 400000221
-          </div>
-
-          <div class="title-bar">${title}</div>
-
-          <div class="meta-grid">
-            <div class="meta-cell">
-              <div class="meta-label">Voucher No</div>
-              <div class="meta-value">${voucherNo}</div>
-            </div>
-            <div class="meta-cell">
-              <div class="meta-label">Date</div>
-              <div class="meta-value">${dateStr}</div>
-            </div>
-            <div class="meta-cell">
-              <div class="meta-label">Source</div>
-              <div class="meta-value">${(data.reference_type || data.source || '—').replace(/_/g, ' ')}</div>
-            </div>
-            <div class="meta-cell">
-              <div class="meta-label">Reference</div>
-              <div class="meta-value">${data.reference_number || data.reference_id || '—'}</div>
-            </div>
-          </div>
-
-          <div class="narration">
-            <strong>Narration:</strong> ${narration}
-          </div>
-
-          <table class="entries">
-            <thead>
-              <tr>
-                <th style="width:48px">Dr/Cr</th>
-                <th>Particulars (Ledger)</th>
-                <th style="width:110px" class="text-right">Debit (${currency})</th>
-                <th style="width:110px" class="text-right">Credit (${currency})</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${(data.lines || [])
-                .map((line: any) => {
-                  const isDr = Number(line.debit) > 0;
-                  return `
-                    <tr>
-                      <td><span class="${isDr ? 'dr' : 'cr'}">${isDr ? 'Dr' : 'Cr'}</span></td>
-                      <td>
-                        ${line.account_name || '—'}
-                        ${line.account_code ? `<span style="color:#666;font-size:10px"> (${line.account_code})</span>` : ''}
-                      </td>
-                      <td class="text-right">${
-                        isDr
-                          ? Number(line.debit).toLocaleString('en-IN', { minimumFractionDigits: 2 })
-                          : '—'
-                      }</td>
-                      <td class="text-right">${
-                        !isDr
-                          ? Number(line.credit).toLocaleString('en-IN', { minimumFractionDigits: 2 })
-                          : '—'
-                      }</td>
-                    </tr>`;
-                })
-                .join('')}
-              <tr class="totals">
-                <td colspan="2" class="text-right">Total</td>
-                <td class="text-right">${totals.debit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                <td class="text-right">${totals.credit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-              </tr>
-            </tbody>
-          </table>
-
-          <div class="amount-words">
-            <strong>Amount in Words:</strong>
-            ${totals.debit.toLocaleString('en-IN')} ${currency} ONLY
-          </div>
-
-          <div class="signatures">
-            <div class="sig-box">
-              <div class="sig-label">Prepared By</div>
-              <div class="sig-line">&nbsp;</div>
-            </div>
-            <div class="sig-box">
-              <div class="sig-label">Verified By</div>
-              <div class="sig-line">&nbsp;</div>
-            </div>
-            <div class="sig-box">
-              <div class="sig-label">Approved By</div>
-              <div class="sig-line">&nbsp;</div>
-            </div>
-            <div class="sig-box">
-              <div class="sig-label">Receiver's Signature</div>
-              <div class="sig-line">&nbsp;</div>
-            </div>
-          </div>
-        </div>
-        <script>window.onload = function(){ window.print(); }</script>
-      </body>
-      </html>
-    `);
-    printWindow.document.close();
   };
 
   return (
@@ -407,11 +170,9 @@ const VoucherViewDialog: React.FC<VoucherViewDialogProps> = ({
                   {data.is_posted ? 'POSTED' : 'DRAFT'}
                 </Tag>
               )}
-              <Button icon={<PrinterOutlined />} onClick={handlePrint}>
+              <Button icon={<PrinterOutlined />} onClick={handlePrint} loading={printing}>
                 Print
               </Button>
-              {/* Optional: keep PDF button only if backend endpoint exists */}
-              {/* <Button icon={<DownloadOutlined />} onClick={handleDownloadPDF}>PDF</Button> */}
             </Space>
           </div>
 

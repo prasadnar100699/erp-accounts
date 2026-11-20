@@ -116,12 +116,15 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
       setModesLoading(true);
       try {
         const res = await api.get('/payment-modes');
-        const modes: PaymentMode[] = res.data || [];
+        const modes: PaymentMode[] = (res.data || []).filter(
+          (mode: PaymentMode) => !mode.name.toLowerCase().includes('cash'),
+        );
         setPaymentModes(modes);
-
-        if (modes.length > 0 && !paymentMode) {
-          setPaymentMode(modes[0].name);
-        }
+        setPaymentMode((currentMode) =>
+          modes.some((mode) => mode.name === currentMode)
+            ? currentMode
+            : modes[0]?.name ?? '',
+        );
       } catch (err: any) {
         console.error('Failed to load payment modes:', err);
         toast.error('Failed to load payment modes. Please try again.');
@@ -796,7 +799,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
               {errors.mode && <p className="text-red-600 text-xs mt-1">{errors.mode}</p>}
               {paymentModes.length === 0 && !modesLoading && (
                 <p className="text-amber-600 text-xs mt-1">
-                  No payment modes configured. Contact admin.
+                  No non-cash payment modes configured. Contact admin.
                 </p>
               )}
             </div>
