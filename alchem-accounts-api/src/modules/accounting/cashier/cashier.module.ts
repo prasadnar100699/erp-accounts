@@ -23,6 +23,7 @@ import { SyncModule } from '../sync/sync.module';
 import { CashSalesRepository } from './repositories/cash-sales.repository';
 import { CashSalesReceiveService } from './services/cash-sales-receive.service';
 import { CashReceiveVoucherPrintService } from './services/cash-receive-voucher-print.service';
+import { StiTriggerService } from '../ar/services/sti-trigger.service';
 
 
 @Module({
@@ -45,6 +46,7 @@ import { CashReceiveVoucherPrintService } from './services/cash-receive-voucher-
     JwtAuthGuard,
     CashSalesRepository,
     CashSalesReceiveService,
+    StiTriggerService,
   ],
   exports: [CashierService, CashTransactionRepository, CashVoucherService, CashVoucherPrintService, CashReceiveVoucherPrintService, CashSalesReceiveService],
 })

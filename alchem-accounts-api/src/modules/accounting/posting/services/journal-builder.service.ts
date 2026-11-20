@@ -141,7 +141,8 @@ export class JournalBuilderService {
     const journalHeader = new JournalEntry();
     journalHeader.date = transactionDate.toISOString().split('T')[0];
     journalHeader.description = context.narration || context.description || `${event.eventName} - ${context.reference_no || context.invoice_number}`;
-    journalHeader.currency = context.currency || (await this.companyService.getDefaultCurrency());
+    journalHeader.currency = context.currency ||
+      (await this.companyService.getDefaultCurrency(context.company_key));
     journalHeader.exchange_rate = context.exchange_rate ? Number(context.exchange_rate) : 1;
     journalHeader.foreign_currency = context.foreign_currency ? String(context.foreign_currency).toUpperCase() : null;
     journalHeader.foreign_amount = context.foreign_amount ? Number(context.foreign_amount) : null;
@@ -374,7 +375,8 @@ export class JournalBuilderService {
     journalHeader.date = transactionDate.toISOString().split('T')[0];
     journalHeader.description =
       aggregateContext.narration || aggregateContext.description || `${event.eventName} - ${aggregateContext.reference_no}`;
-    journalHeader.currency =  aggregateContext.currency || (await this.companyService.getDefaultCurrency());
+    journalHeader.currency = aggregateContext.currency ||
+      (await this.companyService.getDefaultCurrency(aggregateContext.company_key));
     journalHeader.exchange_rate = aggregateContext.exchange_rate ? Number(aggregateContext.exchange_rate) : 1;
     journalHeader.foreign_currency = aggregateContext.foreign_currency
       ? String(aggregateContext.foreign_currency).toUpperCase()

@@ -13,6 +13,7 @@ import { GeneralLedgerEntry } from '../entities/general-ledger-entry.entity';
 import { JournalEntry } from '../entities/journal-entry.entity';
 import { JournalLine } from '../entities/journal-line.entity';
 import { ChartOfAccount } from '../entities/coa.entity';
+import { VoucherPrintService } from './services/voucher-print.service';
 
 @Module({
   imports: [
@@ -31,6 +32,7 @@ import { ChartOfAccount } from '../entities/coa.entity';
     VoucherNumberService,
     JournalRepository,
     PostingService,
+    VoucherPrintService,
   ],
   exports: [
     VoucherService,

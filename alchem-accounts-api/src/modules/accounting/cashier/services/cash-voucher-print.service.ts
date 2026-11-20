@@ -28,11 +28,7 @@ const COMPANY = {
     'Produits pour l\u2019agriculture',
     'Produits chimiques et produits de piscine',
   ],
-  banks: [
-    ['BCB A/C No.: 131120-00100062846-02', 'IBB A/C No.: 701-0099301-93'],
-    ['BANCOBU A/C No.: 301-00196020101-45', 'BGF A/C No.: 800/001/50/25074/1/92'],
-    ['info@alchemburundi.com', 'www.alchemburundi.com'],
-  ],
+  contacts: ['info@alchemburundi.com', 'www.alchemburundi.com'],
   logoPath:
     process.env.COMPANY_LOGO_PATH ||
     path.resolve(process.cwd(), 'storage', 'app-logo', 'alchem_logo_final.png'),
@@ -418,13 +414,15 @@ export class CashVoucherPrintService {
       rowLine(sigBottom);
 
       // ── Footer ──
-      const fx = [L + 8, L + 190, L + 395];
-      COMPANY.banks.forEach((lines, i) => {
-        doc.font('Helvetica').fontSize(6).text(lines.join('\n'), fx[i], sigBottom + 6, {
-          width: 180,
-          lineGap: 2,
-        });
-      });
+      doc.font('Helvetica').fontSize(6.5).text(
+        COMPANY.contacts.join('   |   '),
+        L + 8,
+        sigBottom + 11,
+        {
+          width: W - 16,
+          align: 'center',
+        },
+      );
 
       doc.end();
     });

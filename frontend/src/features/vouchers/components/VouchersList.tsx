@@ -36,7 +36,9 @@ import {
   CheckCircleOutlined,
   ExclamationCircleOutlined,
   WarningOutlined,
+  PrinterOutlined,
 } from '@ant-design/icons';
+import { printVoucherPdf } from '../utils/printVoucherPdf';
 
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
@@ -450,7 +452,7 @@ const VouchersList: React.FC = () => {
     {
       title: 'Actions',
       key: 'actions',
-      width: 260,
+      width: 300,
       align: 'center',
       fixed: 'right',
       render: (_, record) => {
@@ -469,6 +471,12 @@ const VouchersList: React.FC = () => {
               type="text"
               icon={<EyeOutlined />}
               onClick={() => setViewVoucher(record.id)}
+            />
+            <Button
+              type="text"
+              icon={<PrinterOutlined />}
+              title="Print voucher"
+              onClick={() => printVoucherPdf(record.id)}
             />
             {record.is_posted ? (
               isAlreadyReversed ? (

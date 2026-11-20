@@ -29,6 +29,7 @@ import { ARInvoiceStateRepository } from './repositories/ar-invoice-state.reposi
 import { ARDebtorAccountRepository } from './repositories/ar-debtor-account.repository';
 import { ARCustomerRepository } from './repositories/ar-customer.repository';
 import { ARBankRepository } from './repositories/ar-bank.repository';
+import { ARSalesPrintRepository } from './repositories/ar-sales-print.repository';
 import { ARManualAdjustmentRepository } from './repositories/ar-manual-adjustment.repository';
 import { ARLedgerRepository } from './repositories/ar-ledger.repository';
 import { SalesRepository } from '../sync/repositories/sales.repository';
@@ -44,6 +45,7 @@ import { ReceiptAllocationService } from './services/receipt-allocation.service'
 import { ReceiptPaymentService } from './services/receipt-payment.service';
 import { ReceiptAuditService } from './services/receipt-audit.service';
 import { StiTriggerService } from './services/sti-trigger.service';
+import { ARSalesPrintService } from './services/ar-sales-print.service';
 
 // Controllers
 import { ARController } from './controllers/ar.controller';
@@ -78,6 +80,7 @@ import { ARController } from './controllers/ar.controller';
     ReceiptPaymentService,
     ReceiptAuditService,
     StiTriggerService,
+    ARSalesPrintService,
     SalesRepository,
 
     // Repositories
@@ -90,6 +93,7 @@ import { ARController } from './controllers/ar.controller';
     ARDebtorAccountRepository,
     ARCustomerRepository,
     ARBankRepository,
+    ARSalesPrintRepository,
     ARManualAdjustmentRepository,
     ARLedgerRepository,
     ARAgingRepository,

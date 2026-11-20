@@ -2,12 +2,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import api from '@/lib/api';
 import {
-  Button, Descriptions, Drawer, Input, Select, Space,
-  Table, Tag, Timeline, Typography, message,
+  Button, DatePicker, Descriptions, Drawer, Input, Select, Space,
+  Table, Tag, Timeline, Tooltip, Typography, message,
 } from 'antd';
-import { DownloadOutlined, ReloadOutlined, ClearOutlined, SearchOutlined } from '@ant-design/icons';
+import { DownloadOutlined, ReloadOutlined, ClearOutlined, SearchOutlined, FilePdfOutlined } from '@ant-design/icons';
+import { useSalesDocumentPrint } from '@/components/common/pdf/useSalesDocumentPrint';
 import type { ColumnsType } from 'antd/es/table';
-import dayjs from 'dayjs';
+import dayjs, { Dayjs } from 'dayjs';
 import * as XLSX from 'xlsx';
 
 const { Text } = Typography;
@@ -43,9 +44,10 @@ interface Q {
   departmentIds: number[]; clientIds: number[];
   collectionStatus?: string;
   createdBy?: number; receivedBy?: number; search: string;
+  invoiceDateRange: [string, string] | null;
 }
 
-const EMPTY_Q: Q = { departmentIds: [], clientIds: [], search: '' };
+const EMPTY_Q: Q = { departmentIds: [], clientIds: [], search: '', invoiceDateRange: null };
 
 const fmt = (v: number) =>
   Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -66,6 +68,10 @@ function toParams(q: Q) {
   (['collectionStatus', 'createdBy', 'receivedBy'] as const).forEach((k) => {
     if (q[k] !== undefined && q[k] !== null && q[k] !== '') p[k] = q[k];
   });
+  if (q.invoiceDateRange) {
+    p.fromDate = q.invoiceDateRange[0];
+    p.toDate = q.invoiceDateRange[1];
+  }
   if (q.search.trim()) p.search = q.search.trim();
   return p;
 }
@@ -79,6 +85,7 @@ const KpiItem: React.FC<{ label: string; value: string; sub?: string; color?: st
 );
 
 export const CashSalesReport: React.FC = () => {
+  const { print: printSalesInvoice, printingId } = useSalesDocumentPrint();
   const [q, setQ] = useState<Q>(EMPTY_Q);
   const [applied, setApplied] = useState<Q>(EMPTY_Q);
   const [searchRaw, setSearchRaw] = useState('');
@@ -124,6 +131,13 @@ export const CashSalesReport: React.FC = () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => set('search', v), 350);
   };
+
+  const rangeVal = (range: [string, string] | null): [Dayjs, Dayjs] | null =>
+    range ? [dayjs(range[0]), dayjs(range[1])] : null;
+  const setInvoiceDateRange = (dates: null | (Dayjs | null)[]) =>
+    set('invoiceDateRange', dates && dates[0] && dates[1]
+      ? [dates[0].format('YYYY-MM-DD'), dates[1].format('YYYY-MM-DD')]
+      : null);
 
   const clear = () => { setQ(EMPTY_Q); setApplied(EMPTY_Q); setSearchRaw(''); setPage(1); };
   const activeCount = useMemo(() => Object.entries(q).filter(([, v]) =>
@@ -203,6 +217,20 @@ export const CashSalesReport: React.FC = () => {
       title: 'Invoice No', dataIndex: 'invoiceNo', width: 140, fixed: 'left',
       render: (v: string, r) => <a onClick={() => openTrack(r.invoiceId)}>{v}</a>,
     },
+    {
+      title: 'Print', key: 'print', width: 55, fixed: 'left', align: 'center',
+      render: (_: unknown, r: Row) => (
+        <Tooltip title="Print sales invoice (PDF)">
+          <Button
+            type="text"
+            size="small"
+            icon={<FilePdfOutlined />}
+            loading={printingId === r.invoiceId}
+            onClick={() => printSalesInvoice(r.invoiceId, 'SI')}
+          />
+        </Tooltip>
+      ),
+    },
     // { title: 'Cust. Code', dataIndex: 'customerCode', width: 85 },
     { title: 'Customer', dataIndex: 'customerName', width: 185, ellipsis: true },
     { title: 'Type', dataIndex: 'customerType', width: 85 },
@@ -263,6 +291,9 @@ export const CashSalesReport: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <DatePicker.RangePicker size="small" style={{ width: 215 }} format="DD-MM-YYYY"
+            placeholder={['Invoice from', 'Invoice to']}
+            value={rangeVal(q.invoiceDateRange)} onChange={setInvoiceDateRange} />
           <Select size="small" mode="multiple" maxTagCount={1} allowClear placeholder="Department" style={{ width: 155 }}
             value={q.departmentIds} onChange={(v) => set('departmentIds', v)} options={opts(filters?.departments)} optionFilterProp="label" />
           <Select size="small" mode="multiple" maxTagCount={1} allowClear showSearch placeholder="Customer" style={{ width: 175 }}
@@ -304,7 +335,7 @@ export const CashSalesReport: React.FC = () => {
         <Table<Row>
           size="small" bordered sticky loading={loading} rowKey="invoiceId"
           columns={columns} dataSource={rows}
-          scroll={{ x: 3000, y: 'calc(100vh - 285px)' }}
+          scroll={{ x: 3055, y: 'calc(100vh - 285px)' }}
           pagination={{
             current: page, pageSize: limit, total, size: 'small', showSizeChanger: true,
             pageSizeOptions: ['25', '50', '100', '200'],
@@ -314,15 +345,15 @@ export const CashSalesReport: React.FC = () => {
           summary={() => s ? (
             <Table.Summary fixed>
               <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 600 }}>
-                <Table.Summary.Cell index={0} colSpan={8}>Total (all filtered invoices)</Table.Summary.Cell>
-                <Table.Summary.Cell index={8} align="right">{fmt(s.grossAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={9} align="right">{fmt(s.discountAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={10} align="right">{fmt(s.taxAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={11} align="right">{fmt(s.netSales)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={12} align="right">{fmt(s.invoiceTotal)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={13} align="right">{fmt(s.receivedAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={14} align="right">{fmt(s.pendingAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={15} colSpan={12} />
+                <Table.Summary.Cell index={0} colSpan={9}>Total (all filtered invoices)</Table.Summary.Cell>
+                <Table.Summary.Cell index={9} align="right">{fmt(s.grossAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={10} align="right">{fmt(s.discountAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={11} align="right">{fmt(s.taxAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={12} align="right">{fmt(s.netSales)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={13} align="right">{fmt(s.invoiceTotal)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={14} align="right">{fmt(s.receivedAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={15} align="right">{fmt(s.pendingAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={16} colSpan={12} />
               </Table.Summary.Row>
             </Table.Summary>
           ) : null}
