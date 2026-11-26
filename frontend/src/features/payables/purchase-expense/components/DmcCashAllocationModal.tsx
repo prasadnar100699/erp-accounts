@@ -24,6 +24,7 @@ import { isDmcCash } from '../utils/dmc.utils';
 import CreateCoaAccountModal, {
   type CreatedCoaAccount,
 } from '@/components/coa/CreateCoaAccountModal';
+import { formatAmount } from '../utils/formatters';
 
 const { Text, Title } = Typography;
 const { TextArea } = Input;
@@ -200,7 +201,7 @@ export default function DmcCashAllocationModal({
       return;
     }
     if (!isBalanced) {
-      setError(`Lines must balance and total ${expected.toFixed(2)}.`);
+      setError(`Lines must balance and total ${formatAmount(expected)}.`);
       return;
     }
     if (lines.some((line) => !line.accountId || Number(line.amount) <= 0)) {
@@ -294,7 +295,7 @@ export default function DmcCashAllocationModal({
               Expected:{' '}
             </Text>
             <Text strong>
-              {expected.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatAmount(expected)}
             </Text>
           </div>
 
@@ -360,11 +361,11 @@ export default function DmcCashAllocationModal({
               message="Out of balance"
               description={
                 <div>
-                  Debit: {totalDebit.toFixed(2)} · Credit:{' '}
-                  {totalCredit.toFixed(2)} · Diff:{' '}
-                  {Math.abs(difference).toFixed(2)}
+                  Debit: {formatAmount(totalDebit)} · Credit:{' '}
+                  {formatAmount(totalCredit)} · Diff:{' '}
+                  {formatAmount(Math.abs(difference))}
                   <br />
-                  Expected total: {expected.toFixed(2)}
+                  Expected total: {formatAmount(expected)}
                 </div>
               }
             />
@@ -506,7 +507,7 @@ export default function DmcCashAllocationModal({
                 Debit
               </Text>
               <div style={{ fontWeight: 600, color: '#52c41a' }}>
-                {totalDebit.toFixed(2)}
+                {formatAmount(totalDebit)}
               </div>
             </div>
             <div>
@@ -514,7 +515,7 @@ export default function DmcCashAllocationModal({
                 Credit
               </Text>
               <div style={{ fontWeight: 600, color: '#f5222d' }}>
-                {totalCredit.toFixed(2)}
+                {formatAmount(totalCredit)}
               </div>
             </div>
             <div>
@@ -527,7 +528,7 @@ export default function DmcCashAllocationModal({
                   color: Math.abs(difference) < 0.01 ? '#52c41a' : '#ff4d4f',
                 }}
               >
-                {difference.toFixed(2)}
+                {formatAmount(difference)}
               </div>
             </div>
           </div>

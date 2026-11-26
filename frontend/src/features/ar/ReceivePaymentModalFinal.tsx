@@ -7,6 +7,9 @@ import { ARCustomer } from '../../types/ar.types';
 import { formatCurrency } from '../../lib/ar-utils';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
+import { useCompanyCurrency } from '@/hooks/useCompanyCurrency';
+import { formatCurrency as formatCurrencyFromMaster } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 
 type PaymentType = 'AGAINST_INVOICE' | 'ON_ACCOUNT' | 'ADVANCE';
 
@@ -66,18 +69,19 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
   onSuccess,
 }) => {
   const queryClient = useQueryClient();
+  const { symbol } = useCompanyCurrency();
   const [paymentType, setPaymentType] = useState<PaymentType>('AGAINST_INVOICE');
   const [amountReceived, setAmountReceived] = useState('');
   const [amountTouched, setAmountTouched] = useState(false);
-  const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split('T')[0]);
+  const [paymentDate, setPaymentDate] = useState(todayYmd);
   const [paymentMode, setPaymentMode] = useState<string>('');
   const [bankName, setBankName] = useState('');
   const [bankId, setBankId] = useState<number | null>(null);
   const [selectedLedgerCode, setSelectedLedgerCode] = useState('');
   const [selectedLedgerName, setSelectedLedgerName] = useState('');
   const [referenceNo, setReferenceNo] = useState('');
-  const [chequeDate, setChequeDate] = useState('');
-  const [ddDate, setDdDate] = useState('');
+  const [chequeDate, setChequeDate] = useState(todayYmd);
+  const [ddDate, setDdDate] = useState(todayYmd);
   const [upiId, setUpiId] = useState('');
   const [remarks, setRemarks] = useState('');
 
@@ -642,9 +646,8 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
   /** Format a bank balance with sign + currency code */
   const formatBankBalance = (bank: MappedBank): string => {
     const bal = bank.balance ?? 0;
-    return `${bal < 0 ? '-' : ''}${bank.currency} ${Math.abs(bal).toLocaleString('en-IN', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
+    return `${bal < 0 ? '-' : ''}${formatCurrencyFromMaster(Math.abs(bal), {
+      currencyCode: bank.currency,
     })}`;
   };
 
@@ -746,7 +749,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Received Amount *</label>
               <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 font-medium">FBu</span>
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 font-medium">{symbol}</span>
                 <input
                   type="number"
                   step="0.01"
@@ -847,14 +850,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                       <option key={b.bank_id} value={b.bank_name}>
                         {b.bank_name}
                         {b.ledger_code ? ` — ${b.ledger_code}` : ''}
-                        {b.currency
-                          ? ` | ${b.balance! < 0 ? '-' : ''}${b.currency} ${Math.abs(
-                              b.balance || 0
-                            ).toLocaleString('en-IN', {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            })}`
-                          : ''}
+                        {b.currency ? ` | ${formatBankBalance(b)}` : ''}
                       </option>
                     ))}
                   </select>
@@ -1129,7 +1125,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                                   <div className="text-xs text-gray-500 mt-0.5">
                                     Due {inv.dueDate} •{' '}
                                     <span className="text-emerald-600 font-medium">
-                                      FBu {formatCurrency(inv.outstanding, false)}
+                                      {formatCurrency(inv.outstanding)}
                                     </span>
                                   </div>
                                 </div>
@@ -1168,11 +1164,11 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                         <div className="flex-1 min-w-0">
                           <div className="text-sm font-medium truncate">{inv.invoiceNo}</div>
                           <div className="text-xs text-gray-500 mt-0.5">
-                            Due {inv.dueDate} • FBu {formatCurrency(inv.outstanding, false)}
+                            Due {inv.dueDate} • {formatCurrency(inv.outstanding)}
                           </div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-xs text-gray-600 font-medium">FBu</span>
+                          <span className="text-xs text-gray-600 font-medium">{symbol}</span>
                           <input
                             type="number"
                             step="0.01"
@@ -1246,7 +1242,7 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                   const amt = Number(amountReceived) || 0;
 
                   const lines: string[] = [
-                    `Dr  ${accDisplay.padEnd(36)}  FBu ${formatCurrency(amt, false)}`,
+                    `Dr  ${accDisplay.padEnd(36)}  ${formatCurrency(amt)}`,
                   ];
 
                   if (balanceDisplay) {
@@ -1254,17 +1250,17 @@ export const ReceivePaymentModalFinal: React.FC<Props> = ({
                   }
 
                   lines.push(
-                    `Cr  ${customer.name.slice(0, 28).padEnd(36)}  FBu ${formatCurrency(amt, false)}`
+                    `Cr  ${customer.name.slice(0, 28).padEnd(36)}  ${formatCurrency(amt)}`
                   );
 
                   if (totalApplied > 0) {
                     lines.push(
-                      `   → Allocated to invoices: FBu ${formatCurrency(totalApplied, false)}`
+                      `   → Allocated to invoices: ${formatCurrency(totalApplied)}`
                     );
                   }
                   if (unallocated > 0) {
                     lines.push(
-                      `   → On Account / Advance: FBu ${formatCurrency(unallocated, false)}`
+                      `   → On Account / Advance: ${formatCurrency(unallocated)}`
                     );
                   }
 

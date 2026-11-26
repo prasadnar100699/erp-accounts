@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Download, ChevronDown, ChevronUp } from 'lucide-react';
 import api from '@/lib/api';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 interface Props {
   isOpen: boolean;
@@ -121,13 +122,8 @@ export const ARCustomerAgingModal: React.FC<Props> = ({
     URL.revokeObjectURL(url);
   };
 
-  const formatINR = (val: number) =>
-    val > 0
-      ? `₹ ${val.toLocaleString('en-IN', {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })}`
-      : '-';
+  const formatINR = (val: number, currencyCode?: string) =>
+    val > 0 ? formatCurrency(val, { currencyCode }) : '-';
 
   const getBucketColor = (bucket: string) => {
     if (bucket === '0-30') return 'bg-green-50 border-green-200 text-green-700';
@@ -166,31 +162,31 @@ export const ARCustomerAgingModal: React.FC<Props> = ({
               <div className="bg-green-50 rounded-lg p-3 border border-green-200">
                 <div className="text-xs font-semibold text-green-700 uppercase">0-30</div>
                 <div className="text-base font-bold text-green-900 mt-1">
-                  {formatINR(customerInfo.aging_summary['0-30'])}
+                  {formatINR(customerInfo.aging_summary['0-30'], customerInfo.currency)}
                 </div>
               </div>
               <div className="bg-orange-50 rounded-lg p-3 border border-orange-200">
                 <div className="text-xs font-semibold text-orange-700 uppercase">31-60</div>
                 <div className="text-base font-bold text-orange-900 mt-1">
-                  {formatINR(customerInfo.aging_summary['31-60'])}
+                  {formatINR(customerInfo.aging_summary['31-60'], customerInfo.currency)}
                 </div>
               </div>
               <div className="bg-amber-50 rounded-lg p-3 border border-amber-200">
                 <div className="text-xs font-semibold text-amber-700 uppercase">61-90</div>
                 <div className="text-base font-bold text-amber-900 mt-1">
-                  {formatINR(customerInfo.aging_summary['61-90'])}
+                  {formatINR(customerInfo.aging_summary['61-90'], customerInfo.currency)}
                 </div>
               </div>
               <div className="bg-red-50 rounded-lg p-3 border border-red-200">
                 <div className="text-xs font-semibold text-red-700 uppercase">90+</div>
                 <div className="text-base font-bold text-red-900 mt-1">
-                  {formatINR(customerInfo.aging_summary['91+'])}
+                  {formatINR(customerInfo.aging_summary['91+'], customerInfo.currency)}
                 </div>
               </div>
               <div className="bg-neutral-100 rounded-lg p-3 border border-neutral-300">
                 <div className="text-xs font-semibold text-neutral-700 uppercase">Total</div>
                 <div className="text-base font-bold text-neutral-900 mt-1">
-                  {formatINR(customerInfo.aging_summary.total)}
+                  {formatINR(customerInfo.aging_summary.total, customerInfo.currency)}
                 </div>
               </div>
             </div>
@@ -260,7 +256,7 @@ export const ARCustomerAgingModal: React.FC<Props> = ({
                               </div>
                             </div>
                             <div className="text-right font-semibold text-neutral-900">
-                              {formatINR(inv.outstanding_amount)}
+                              {formatINR(inv.outstanding_amount, inv.currency)}
                             </div>
                           </div>
                         </div>

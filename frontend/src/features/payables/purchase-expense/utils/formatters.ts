@@ -1,3 +1,5 @@
+import { formatCurrency as formatCurrencyFromMaster } from '@/lib/currencyFormatting';
+
 export function formatDate(val: string | null | undefined): string {
   if (!val) return '—';
   try {
@@ -11,9 +13,12 @@ export function formatDate(val: string | null | undefined): string {
   }
 }
 
-export function formatAmount(val: string | number | null | undefined): string {
+export function formatAmount(
+  val: string | number | null | undefined,
+  currencyCode?: string | null,
+): string {
   const n = Number(val ?? 0);
   return isNaN(n)
     ? '—'
-    : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    : formatCurrencyFromMaster(n, { currencyCode });
 }

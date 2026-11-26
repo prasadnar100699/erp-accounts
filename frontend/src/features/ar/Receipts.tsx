@@ -27,7 +27,7 @@ import dayjs from 'dayjs';
 import jsPDF from 'jspdf';
 import api from '@/lib/api';
 import { openPdfPrintPreview } from '@/lib/pdfPrintPreview';
-import { formatCurrency } from '@/lib/ar-utils';
+import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 import toast from 'react-hot-toast';
 import { useFiscalPeriod } from '@/context/FiscalPeriodContext';
 
@@ -51,6 +51,7 @@ interface Receipt {
   bank_name?: string;
   remarks?: string;
   created_by?: string;
+  currency?: string;
 }
 
 interface ReceiptsApiResponse {
@@ -99,7 +100,7 @@ const getStatusBadge = (status: string | undefined) => {
 
 // FIX (date format): grid dates now render as "13-Aug-2026" instead of "13/08/2026"
 const formatDateShort = (iso: string) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
-const formatNum = (n: number) => formatCurrency(n, false);
+const formatNum = (n: number) => formatCurrency(n);
 
 const isApproved = (r: Receipt) => r.receipt_status === 'RECEIPT_CONFIRMED';
 
@@ -154,7 +155,7 @@ const generateReceiptPDF = (record: Receipt): void => {
   const H = doc.internal.pageSize.getHeight();
   const margin = 8;
   const innerW = W - margin * 2;
-  const currency = 'FBu';
+  const currency = record.currency || getDefaultCurrencyCode();
 
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.4);
@@ -181,12 +182,12 @@ const generateReceiptPDF = (record: Receipt): void => {
   // Label/value rows, mirroring VoucherRow layout
   const rows: [string, string][] = [
     ['Reçu De (Received From)', record.client_name || '—'],
-    ['Montant (Amount)', `${currency} ${record.receipt_amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
+    ['Montant (Amount)', formatCurrency(record.receipt_amount, { currencyCode: currency })],
     ['Nous Disons (In Words)', amountInWords(record.receipt_amount, currency)],
     ['Mode De Paiement (Mode)', getCleanMode(record.receipt_mode)],
     ['Type', normalizeType(record.payment_type)],
-    ['Alloué (Allocated)', `${currency} ${record.allocated_amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
-    ['Non Alloué (Unallocated)', `${currency} ${record.unallocated_amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
+    ['Alloué (Allocated)', formatCurrency(record.allocated_amount, { currencyCode: currency })],
+    ['Non Alloué (Unallocated)', formatCurrency(record.unallocated_amount, { currencyCode: currency })],
     ['Statut (Status)', (record.receipt_status || '').replace('RECEIPT_', '')],
   ];
 
@@ -240,9 +241,11 @@ export default function Receipts() {
   const [pageSize, setPageSize] = useState(20);
 
   // Filter state (passed directly to API)
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
-  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
+  const [dateFrom, setDateFrom] = useState(() => dayjs().format('YYYY-MM-DD'));
+  const [dateTo, setDateTo] = useState(() => dayjs().format('YYYY-MM-DD'));
+  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
+    () => [dayjs(), dayjs()],
+  );
   const [modeFilter, setModeFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
 
@@ -341,7 +344,7 @@ export default function Receipts() {
             Approve receipt <strong>{receipt.receipt_no}</strong> ({getCleanMode(receipt.receipt_mode)})?
           </p>
           <p className="text-sm text-slate-600">
-            Amount: <strong>FBu {formatNum(receipt.receipt_amount)}</strong>
+            Amount: <strong>{formatNum(receipt.receipt_amount)}</strong>
           </p>
           <p className="text-sm text-slate-600">
             This will confirm the payment and post the GL entries immediately.
@@ -440,14 +443,14 @@ export default function Receipts() {
       dataIndex: 'receipt_amount',
       key: 'amount',
       align: 'right' as const,
-      render: (amt: number) => <span className="font-medium">FBu {formatNum(amt)}</span>,
+      render: (amt: number) => <span className="font-medium">{formatNum(amt)}</span>,
     },
     {
       title: 'ALLOCATED',
       dataIndex: 'allocated_amount',
       key: 'allocated',
       align: 'right' as const,
-      render: (amt: number) => <span className="text-emerald-700">FBu {formatNum(amt)}</span>,
+      render: (amt: number) => <span className="text-emerald-700">{formatNum(amt)}</span>,
     },
     {
       title: 'UNALLOCATED',
@@ -455,7 +458,7 @@ export default function Receipts() {
       key: 'unallocated',
       align: 'right' as const,
       render: (amt: number) =>
-        amt > 0 ? <span className="text-orange-600">FBu {formatNum(amt)}</span> : <span className="text-slate-400">0.00</span>,
+        amt > 0 ? <span className="text-orange-600">{formatNum(amt)}</span> : <span className="text-slate-400">{formatNum(0)}</span>,
     },
     {
       title: 'MODE',
@@ -594,18 +597,18 @@ export default function Receipts() {
       <div className="shrink-0 px-6 py-2.5 border-b bg-white text-sm flex flex-wrap items-center gap-x-6 gap-y-1">
         <Text>
           Total:{' '}
-          <Text strong>FBu {formatNum(filteredReceipts.reduce((s, r) => s + r.receipt_amount, 0))}</Text>
+          <Text strong>{formatNum(filteredReceipts.reduce((s, r) => s + r.receipt_amount, 0))}</Text>
         </Text>
         <Text>
           Allocated:{' '}
           <Text strong type="success">
-            FBu {formatNum(filteredReceipts.reduce((s, r) => s + r.allocated_amount, 0))}
+            {formatNum(filteredReceipts.reduce((s, r) => s + r.allocated_amount, 0))}
           </Text>
         </Text>
         <Text>
           Unallocated:{' '}
           <Text strong type="warning">
-            FBu {formatNum(filteredReceipts.reduce((s, r) => s + r.unallocated_amount, 0))}
+            {formatNum(filteredReceipts.reduce((s, r) => s + r.unallocated_amount, 0))}
           </Text>
         </Text>
         <Text type="secondary" className="ml-auto">
@@ -661,9 +664,9 @@ export default function Receipts() {
             <Descriptions.Item label="Receipt No">{viewReceipt.receipt_no}</Descriptions.Item>
             <Descriptions.Item label="Date">{formatDateShort(viewReceipt.receipt_date)}</Descriptions.Item>
             <Descriptions.Item label="Customer">{viewReceipt.client_name}</Descriptions.Item>
-            <Descriptions.Item label="Amount">FBu {formatNum(viewReceipt.receipt_amount)}</Descriptions.Item>
-            <Descriptions.Item label="Allocated">FBu {formatNum(viewReceipt.allocated_amount)}</Descriptions.Item>
-            <Descriptions.Item label="Unallocated">FBu {formatNum(viewReceipt.unallocated_amount)}</Descriptions.Item>
+            <Descriptions.Item label="Amount">{formatNum(viewReceipt.receipt_amount)}</Descriptions.Item>
+            <Descriptions.Item label="Allocated">{formatNum(viewReceipt.allocated_amount)}</Descriptions.Item>
+            <Descriptions.Item label="Unallocated">{formatNum(viewReceipt.unallocated_amount)}</Descriptions.Item>
             <Descriptions.Item label="Mode">{getCleanMode(viewReceipt.receipt_mode)}</Descriptions.Item>
             <Descriptions.Item label="Type">{getTypeBadge(viewReceipt.payment_type)}</Descriptions.Item>
             <Descriptions.Item label="Status">{getStatusBadge(viewReceipt.receipt_status)}</Descriptions.Item>

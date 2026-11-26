@@ -23,7 +23,7 @@ import {
   sum,
   type ExpenseFilters,
 } from '../utils/employeeExpense.utils';
-import { formatAmount } from '@/features/payables/purchase-expense/utils/formatters';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 const { RangePicker } = DatePicker;
@@ -243,7 +243,7 @@ export function EmployeeExpenseTab({
         {totals.map(([label, value]) => (
           <span key={label}>
             <Text type="secondary" style={{ fontSize: 12 }}>{label}: </Text>
-            <Text strong style={{ fontSize: 12 }}>{formatAmount(value)}</Text>
+            <Text strong style={{ fontSize: 12 }}>{formatCurrency(value)}</Text>
           </span>
         ))}
       </div>

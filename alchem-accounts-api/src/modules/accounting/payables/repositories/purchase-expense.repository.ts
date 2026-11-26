@@ -73,7 +73,8 @@ export class PurchaseExpenseRepository {
       LEFT JOIN \`${this.userDb}\`.bank_master bm
         ON bm.bank_key = pe.bank_key
 
-      WHERE (pe.active = 1 OR pe.active IS NULL)
+      WHERE CAST(IFNULL(pe.reflect_in_account, 0) AS UNSIGNED) = 1
+        AND (pe.active = 1 OR pe.active IS NULL)
         AND (
           pe.payment_method IS NULL
           OR UPPER(TRIM(pe.payment_method)) <> 'CASH'
@@ -178,7 +179,8 @@ export class PurchaseExpenseRepository {
       LEFT JOIN \`${this.userDb}\`.bank_master bdbm
         ON bdbm.bank_key = bd.bank_key
 
-      WHERE (pe.active = 1 OR pe.active IS NULL)
+      WHERE CAST(IFNULL(pe.reflect_in_account, 0) AS UNSIGNED) = 1
+        AND (pe.active = 1 OR pe.active IS NULL)
         AND UPPER(TRIM(pe.payment_method)) = 'CASH'
     `;
 
@@ -220,6 +222,7 @@ export class PurchaseExpenseRepository {
       LEFT JOIN \`${this.userDb}\`.bank_master bm
         ON bm.bank_key = pe.bank_key
       WHERE pe.expense_id = ?
+        AND CAST(IFNULL(pe.reflect_in_account, 0) AS UNSIGNED) = 1
       LIMIT 1
     `;
     const rows = await this.inventoryDataSource.query(sql, [expenseId]);

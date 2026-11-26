@@ -24,6 +24,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 import { ArrowRightOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import api from '@/lib/api';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 const { Option } = Select;
@@ -127,6 +128,7 @@ interface LedgerPreviewProps {
   totalAmount: number;
   taxAmount: number;
   amount: number;
+  currencyCode: string;
 }
 
 const LedgerPreview: React.FC<LedgerPreviewProps> = ({
@@ -134,9 +136,9 @@ const LedgerPreview: React.FC<LedgerPreviewProps> = ({
   totalAmount,
   taxAmount,
   amount,
+  currencyCode,
 }) => {
-  const fmt = (v: number) => 
-    new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'BIF' }).format(v);
+  const fmt = (v: number) => formatCurrency(v, { currencyCode });
 
   return (
     <div style={{ padding: '12px 16px', background: '#f8f9fa', borderRadius: 6, fontSize: 13 }}>
@@ -187,6 +189,7 @@ const LedgerPreview: React.FC<LedgerPreviewProps> = ({
 interface AdjustmentTableProps {
   rows: AdjustmentRow[];
   noteAmount: number;
+  currencyCode: string;
   onToggleRow: (id: number, checked: boolean) => void;
   onAdjustChange: (id: number, value: number) => void;
 }
@@ -194,11 +197,11 @@ interface AdjustmentTableProps {
 const AdjustmentTable: React.FC<AdjustmentTableProps> = ({
   rows,
   noteAmount,
+  currencyCode,
   onToggleRow,
   onAdjustChange,
 }) => {
-  const fmt = (v: number) =>
-    new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'BIF' }).format(v);
+  const fmt = (v: number) => formatCurrency(v, { currencyCode });
 
   const allocated = rows
     .filter((r) => r.selected)
@@ -790,6 +793,7 @@ const NewCreditNoteVoucher: React.FC<NewCreditNoteVoucherProps> = ({
                   <AdjustmentTable
                     rows={adjustmentRows}
                     noteAmount={totalAmount || 0}
+                    currencyCode={currency || BASE_CURRENCY}
                     onToggleRow={handleToggleRow}
                     onAdjustChange={handleAdjustChange}
                   />
@@ -805,7 +809,7 @@ const NewCreditNoteVoucher: React.FC<NewCreditNoteVoucherProps> = ({
               reference every render = infinite "Maximum update depth exceeded". */}
           {ledgerPreviewData && (
             <>
-              <LedgerPreview {...ledgerPreviewData} />
+              <LedgerPreview {...ledgerPreviewData} currencyCode={currency || BASE_CURRENCY} />
               <Divider style={{ margin: '10px 0' }} />
             </>
           )}

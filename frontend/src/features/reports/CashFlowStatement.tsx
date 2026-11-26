@@ -41,6 +41,10 @@ import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
 
 import { useCashFlow } from '@/hooks/useCashFlow';
+import {
+  formatCurrency as formatCurrencyFromMaster,
+  getCurrencySymbol,
+} from '@/lib/currencyFormatting';
 
 const { Text, Title } = Typography;
 
@@ -131,8 +135,7 @@ const DEFAULT_FILTERS: CFFilters = {
   expandAll: true,
 };
 
-/** Amounts are GL local-currency values. Swap for a company-profile value if you operate in BIF/TZS. */
-const CURRENCY_SYMBOL = '₹';
+const currencySymbol = () => getCurrencySymbol() || '';
 
 const SECTION_LABEL: Record<ActivityType, string> = {
   operating: 'Operating Activities',
@@ -156,10 +159,7 @@ const SECTION_BORDER: Record<ActivityType, string> = {
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 const fmt = (v: number | string | null | undefined): string =>
-  Number(v || 0).toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  formatCurrencyFromMaster(Number(v || 0));
 
 const fmtNet = (v: number): string => (v < 0 ? `(${fmt(Math.abs(v))})` : fmt(v));
 
@@ -364,7 +364,7 @@ const FormulaModal: React.FC<FormulaModalProps> = ({ open, onClose, fromDate, to
               }}
             >
               <div>
-                Opening = {CURRENCY_SYMBOL} {fmtNet(data.openingCashBalance)}
+                Opening = {fmtNet(data.openingCashBalance)}
               </div>
               <div>
                 Net cash flow = Inflow {fmt(data.totalInflow)} − Outflow {fmt(data.totalOutflow)} ={' '}
@@ -517,7 +517,7 @@ const KpiCard: React.FC<{
   value: number;
   tone?: 'neutral' | 'in' | 'out' | 'net';
   prefix?: string;
-}> = ({ label, value, tone = 'neutral', prefix = CURRENCY_SYMBOL }) => {
+}> = ({ label, value, tone = 'neutral' }) => {
   const color =
     tone === 'in'
       ? '#237804'
@@ -552,7 +552,7 @@ const KpiCard: React.FC<{
         className="tabular-nums"
         style={{ fontSize: 16, fontWeight: 600, color, whiteSpace: 'nowrap' }}
       >
-        {prefix} {tone === 'net' || tone === 'neutral' ? fmtNet(value) : fmt(value)}
+        {tone === 'net' || tone === 'neutral' ? fmtNet(value) : fmt(value)}
       </div>
     </Card>
   );
@@ -561,7 +561,12 @@ const KpiCard: React.FC<{
 // ─── Main Component ──────────────────────────────────────────────────────────
 
 export const CashFlowStatement: React.FC = () => {
-  const [filters, setFilters] = useState<CFFilters>(DEFAULT_FILTERS);
+  const [filters, setFilters] = useState<CFFilters>(() => ({
+    ...DEFAULT_FILTERS,
+    fromDate: dayjs().format('YYYY-MM-DD'),
+    toDate: dayjs().format('YYYY-MM-DD'),
+    period: 'custom',
+  }));
   const [fiscalRange, setFiscalRange] = useState<{ from: string; to: string } | null>(null);
   const [collapsed, setCollapsed] = useState<Set<ActivityType>>(new Set());
   const [searchRaw, setSearchRaw] = useState('');
@@ -870,7 +875,7 @@ export const CashFlowStatement: React.FC = () => {
         },
       },
       {
-        title: `Cash Inflow (${CURRENCY_SYMBOL})`,
+        title: `Cash Inflow (${currencySymbol()})`,
         dataIndex: 'inflow',
         key: 'inflow',
         width: 150,
@@ -879,7 +884,7 @@ export const CashFlowStatement: React.FC = () => {
         render: (v: number, r: CFRow) => (r.kind === 'section' ? <b>{fmt(v)}</b> : inflowCell(v)),
       },
       {
-        title: `Cash Outflow (${CURRENCY_SYMBOL})`,
+        title: `Cash Outflow (${currencySymbol()})`,
         dataIndex: 'outflow',
         key: 'outflow',
         width: 150,
@@ -888,7 +893,7 @@ export const CashFlowStatement: React.FC = () => {
         render: (v: number, r: CFRow) => (r.kind === 'section' ? <b>{fmt(v)}</b> : outflowCell(v)),
       },
       {
-        title: `Net Cash Flow (${CURRENCY_SYMBOL})`,
+        title: `Net Cash Flow (${currencySymbol()})`,
         dataIndex: 'net',
         key: 'net',
         width: 160,
@@ -931,7 +936,7 @@ export const CashFlowStatement: React.FC = () => {
         </Table.Summary.Cell>
         <Table.Summary.Cell index={4} align="right">
           <span className="tabular-nums font-bold">
-            {CURRENCY_SYMBOL} {fmtNet(closingCashBalance)}
+            {fmtNet(closingCashBalance)}
           </span>
         </Table.Summary.Cell>
       </Table.Summary.Row>
@@ -1348,13 +1353,13 @@ export const CashFlowStatement: React.FC = () => {
             <div>
               <Text type="secondary">Statement Closing</Text>{' '}
               <b className="tabular-nums">
-                {CURRENCY_SYMBOL} {fmtNet(closingCashBalance)}
+                {fmtNet(closingCashBalance)}
               </b>
             </div>
             <div>
               <Text type="secondary">Ledger Closing</Text>{' '}
               <b className="tabular-nums">
-                {CURRENCY_SYMBOL} {fmtNet(data.ledgerClosingBalance)}
+                {fmtNet(data.ledgerClosingBalance)}
               </b>
             </div>
             <div>
@@ -1363,7 +1368,7 @@ export const CashFlowStatement: React.FC = () => {
                 className="tabular-nums"
                 style={{ color: isBalanced ? '#237804' : '#cf1322' }}
               >
-                {CURRENCY_SYMBOL} {fmtNet(difference)}
+                {fmtNet(difference)}
               </b>
             </div>
             <Tag

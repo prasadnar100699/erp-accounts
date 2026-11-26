@@ -2,6 +2,7 @@
 import React from 'react';
 import { Modal, Descriptions, Tag, Typography } from 'antd';
 import type { BankPeriodSummary } from '../api/bankPayrollApi';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
@@ -10,8 +11,7 @@ const MONTH_NAMES = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
-const money = (v?: number) =>
-  (v ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (v?: number) => formatCurrency(v);
 
 interface Props {
   open: boolean;

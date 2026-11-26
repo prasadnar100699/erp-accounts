@@ -7,6 +7,7 @@ import {
   CheckCircleFilled, WarningFilled, BankOutlined,
 } from '@ant-design/icons';
 import type { BankPaymentPreview, PeriodPreview } from '../types/payroll.types';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
@@ -23,8 +24,7 @@ const MONTH_NAMES = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
-const money = (v?: number) =>
-  (v ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (v?: number) => formatCurrency(v);
 
 // Pull a named aggregate line out of the ledger summary for the stat cards.
 const findLine = (summary: PeriodPreview['summary'], match: string) =>
@@ -130,25 +130,23 @@ const PeriodPreviewDrawer: React.FC<Props> = ({
             {isBankPreview ? (
               <Statistic
                 title={<span><BankOutlined /> Total Bank Payment</span>}
-                value={displayedPayable}
-                precision={2}
+                value={formatCurrency(displayedPayable)}
                 valueStyle={{ fontWeight: 700 }}
               />
             ) : (
               <Row gutter={[16, 16]}>
-                <Col span={8}><Statistic title="Salary Expense (Dr)" value={salaryExpense} precision={2} /></Col>
-                <Col span={8}><Statistic title="Employer SS Expense (Dr)" value={employerSsExpense} precision={2} /></Col>
-                <Col span={8}><Statistic title="Employee SS Payable (Cr)" value={employeeSsPayable} precision={2} /></Col>
-                <Col span={8}><Statistic title="Employer SS Payable (Cr)" value={employerSsPayable} precision={2} /></Col>
-                <Col span={8}><Statistic title="Tax / IPR Payable (Cr)" value={taxPayable} precision={2} /></Col>
-                <Col span={8}><Statistic title="Pension Payable (Cr)" value={pensionPayable} precision={2} /></Col>
-                <Col span={8}><Statistic title="Loan Recovery (Cr)" value={loanRecovery} precision={2} /></Col>
-                <Col span={8}><Statistic title="Other Recovery (Cr)" value={otherRecovery} precision={2} /></Col>
+                <Col span={8}><Statistic title="Salary Expense (Dr)" value={formatCurrency(salaryExpense)} /></Col>
+                <Col span={8}><Statistic title="Employer SS Expense (Dr)" value={formatCurrency(employerSsExpense)} /></Col>
+                <Col span={8}><Statistic title="Employee SS Payable (Cr)" value={formatCurrency(employeeSsPayable)} /></Col>
+                <Col span={8}><Statistic title="Employer SS Payable (Cr)" value={formatCurrency(employerSsPayable)} /></Col>
+                <Col span={8}><Statistic title="Tax / IPR Payable (Cr)" value={formatCurrency(taxPayable)} /></Col>
+                <Col span={8}><Statistic title="Pension Payable (Cr)" value={formatCurrency(pensionPayable)} /></Col>
+                <Col span={8}><Statistic title="Loan Recovery (Cr)" value={formatCurrency(loanRecovery)} /></Col>
+                <Col span={8}><Statistic title="Other Recovery (Cr)" value={formatCurrency(otherRecovery)} /></Col>
                 <Col span={8}>
                   <Statistic
                     title={<span><BankOutlined /> Total Net Payable (Cr)</span>}
-                    value={totalPayable}
-                    precision={2}
+                    value={formatCurrency(totalPayable)}
                     valueStyle={{ fontWeight: 700 }}
                   />
                 </Col>

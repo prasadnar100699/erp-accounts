@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { X, Loader2, AlertCircle, Banknote, ArrowRightLeft, FileText, Package } from 'lucide-react';
 import { getAgentInvoiceDetail, AgentInvoiceDetail } from '../../lib/agentInvoiceApi';
+import { formatCurrency as formatCurrencyFromMaster } from '../../lib/currencyFormatting';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -15,16 +16,15 @@ function formatDate(val: string | null | undefined): string {
   } catch { return val; }
 }
 
-function formatAmount(val: string | number | null | undefined): string {
+function formatAmount(val: string | number | null | undefined, currency?: string | null): string {
   if (val == null) return '—';
-  const n = Number(val);
-  return isNaN(n) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number.isFinite(Number(val))
+    ? formatCurrencyFromMaster(val, { currencyCode: currency })
+    : '—';
 }
 
 function formatMoney(val: string | number | null | undefined, currency?: string | null): string {
-  const amt = formatAmount(val);
-  if (amt === '—') return '—';
-  return currency ? `${currency} ${amt}` : amt;
+  return formatAmount(val, currency);
 }
 
 // ── Sub-components ────────────────────────────────────────────────────────────
@@ -266,9 +266,9 @@ const AgentInvoiceDetailsModal: React.FC<AgentInvoiceDetailsModalProps> = ({
                     <KVRow label="Invoice Number"  value={pw?.invoice_number} />
                     <KVRow label="Invoice Date"    value={formatDate(pw?.invoice_date)} />
                     <KVRow label="Currency"        value={pw?.currency_code} />
-                    <KVRow label="Total Amount"    value={formatAmount(pw?.total_amount)} />
-                    <KVRow label="Amount to Pay"   value={formatAmount(pw?.amount_need_to_pay)} />
-                    <KVRow label="Partial Paid"    value={formatAmount(pw?.partial_paid_amount)} />
+                    <KVRow label="Total Amount"    value={formatAmount(pw?.total_amount, pw?.currency_code)} />
+                    <KVRow label="Amount to Pay"   value={formatAmount(pw?.amount_need_to_pay, pw?.currency_code)} />
+                    <KVRow label="Partial Paid"    value={formatAmount(pw?.partial_paid_amount, pw?.currency_code)} />
                   </div>
                   <div>
                     <KVRow label="Status"          value={pw?.status   ? <StatusBadge value={pw.status} />         : '—'} />
@@ -315,7 +315,7 @@ const AgentInvoiceDetailsModal: React.FC<AgentInvoiceDetailsModalProps> = ({
                       <KVRow label="Invoice Number"   value={ci.commercial_invoice_number ?? ci.invoice_number} />
                       <KVRow label="Invoice Date"     value={formatDate(ci.invoice_date)} />
                       <KVRow label="Supplier Key"     value={ci.supplier_key} />
-                      <KVRow label="Gross Amount"     value={formatAmount(ci.gross_amount ?? ci.total_amount)} />
+                      <KVRow label="Gross Amount"     value={formatAmount(ci.gross_amount ?? ci.total_amount, pw?.currency_code)} />
                       <KVRow label="Shipment Status"  value={ci.shipment_status} />
                     </div>
                     <div>
@@ -360,16 +360,16 @@ const AgentInvoiceDetailsModal: React.FC<AgentInvoiceDetailsModalProps> = ({
                               {item.qty ?? item.quantity ?? '—'}
                             </td>
                             <td className="px-3 py-2 text-right tabular-nums text-slate-700">
-                              {formatAmount(item.unit_price)}
+                              {formatAmount(item.unit_price, pw?.currency_code)}
                             </td>
                             <td className="px-3 py-2 text-right tabular-nums text-slate-700">
-                              {formatAmount(item.amount)}
+                              {formatAmount(item.amount, pw?.currency_code)}
                             </td>
                             <td className="px-3 py-2 text-right tabular-nums text-slate-700">
                               {item.tax_percent != null ? `${item.tax_percent}%` : '—'}
                             </td>
                             <td className="px-3 py-2 text-right tabular-nums font-semibold text-slate-900">
-                              {formatAmount(item.net_amount)}
+                              {formatAmount(item.net_amount, pw?.currency_code)}
                             </td>
                             <td className="px-3 py-2 text-slate-600">
                               {formatDate(item.expiry_date)}
@@ -386,7 +386,7 @@ const AgentInvoiceDetailsModal: React.FC<AgentInvoiceDetailsModalProps> = ({
                             Total
                           </td>
                           <td className="px-3 py-2 text-right font-mono font-semibold text-slate-900">
-                            {formatAmount(itemsTotal)}
+                            {formatAmount(itemsTotal, pw?.currency_code)}
                           </td>
                           <td colSpan={2} />
                         </tr>

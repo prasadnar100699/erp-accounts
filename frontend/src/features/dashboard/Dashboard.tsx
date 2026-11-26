@@ -10,6 +10,7 @@ import {
   CheckCircle2, Clock3, CreditCard, Download, FileSpreadsheet, FileText, Layers,
   Plus, ReceiptText, RefreshCw, Scale, TrendingDown, TrendingUp, Wallet,
 } from 'lucide-react';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 type Period = '6M' | 'YTD';
 
@@ -39,18 +40,6 @@ interface Summary {
 }
 
 // ── formatting ───────────────────────────────────────────────────────────────
-const compact = (v: number, cur?: string) => {
-  const a = Math.abs(v);
-  const s = v < 0 ? '−' : '';
-  const p = cur ? `${cur} ` : '';
-  if (a >= 1e9) return `${s}${p}${(a / 1e9).toFixed(2)}B`;
-  if (a >= 1e6) return `${s}${p}${(a / 1e6).toFixed(2)}M`;
-  if (a >= 1e3) return `${s}${p}${(a / 1e3).toFixed(1)}K`;
-  return `${s}${p}${a.toFixed(0)}`;
-};
-
-const full = (v: number) => Math.round(v).toLocaleString('en-IN');
-
 const shortDate = (iso: string) => {
   const d = new Date(`${iso}T00:00:00`);
   const t = new Date(); t.setHours(0, 0, 0, 0);
@@ -113,27 +102,18 @@ const Dashboard: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  // Smart unit scaling: uses K (thousands) if max P&L bar < 1M so bars never look tiny
-  const { chartData, unitLabel, divisor } = useMemo(() => {
-    if (!data) return { chartData: [], unitLabel: 'M', divisor: 1e6 };
+  const chartData = useMemo(() => {
+    if (!data) return [];
     const rows = period === '6M'
       ? data.series.slice(-6)
       : data.series.filter((p) => p.year === new Date().getFullYear());
 
-    const maxPnl = Math.max(0, ...rows.flatMap((r) => [Math.abs(r.revenue), Math.abs(r.expenses)]));
-    const useK = maxPnl > 0 && maxPnl < 1_000_000;
-    const div = useK ? 1e3 : 1e6;
-
-    return {
-      unitLabel: useK ? 'K' : 'M',
-      divisor: div,
-      chartData: rows.map((p) => ({
-        month: p.month,
-        revenue: +(p.revenue / div).toFixed(2),
-        expenses: +(p.expenses / div).toFixed(2),
-        cash: +(p.cash / 1e6).toFixed(2), // cash always in M
-      })),
-    };
+    return rows.map((p) => ({
+      month: p.month,
+      revenue: p.revenue,
+      expenses: p.expenses,
+      cash: p.cash,
+    }));
   }, [data, period]);
 
   const exportCsv = () => {
@@ -167,6 +147,13 @@ const Dashboard: React.FC = () => {
   }
 
   const cur = data.currency;
+  const money = (value: number) => formatCurrency(value, { currencyCode: cur });
+  const chartMoney = (value: number) =>
+    formatCurrency(value, {
+      currencyCode: cur,
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+    });
   const m = data.metrics;
   const aging = data.payablesAging;
   const att = data.attention;
@@ -271,12 +258,12 @@ const Dashboard: React.FC = () => {
           <p className={`mt-1 font-mono text-lg font-bold tracking-tight tabular-nums ${
             (data.cash?.total ?? 0) < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'
           }`}>
-            {data.cash ? compact(data.cash.total, cur) : '—'}
+            {data.cash ? money(data.cash.total) : '—'}
           </p>
           {data.cash && (
             <div className="mt-1 flex items-center justify-between font-mono text-[10px] text-slate-500 tabular-nums">
-              <span>Bank: <strong className="text-slate-700 dark:text-slate-300">{compact(data.cash.bankTotal)}</strong></span>
-              <span>Cash: <strong className="text-emerald-700 dark:text-emerald-400">{compact(data.cash.cashTotal)}</strong></span>
+              <span>Bank: <strong className="text-slate-700 dark:text-slate-300">{money(data.cash.bankTotal)}</strong></span>
+              <span>Cash: <strong className="text-emerald-700 dark:text-emerald-400">{money(data.cash.cashTotal)}</strong></span>
             </div>
           )}
         </Link>
@@ -290,7 +277,7 @@ const Dashboard: React.FC = () => {
             <TrendPill val={m.revenue.changePct} upIsGood />
           </div>
           <p className="mt-1 font-mono text-lg font-bold tracking-tight text-slate-900 tabular-nums dark:text-white">
-            {compact(m.revenue.value, cur)}
+            {money(m.revenue.value)}
           </p>
           <p className="mt-1 text-[10px] text-slate-400">{m.revenue.voucherCount} posted income vouchers</p>
         </Link>
@@ -304,7 +291,7 @@ const Dashboard: React.FC = () => {
             <TrendPill val={m.netIncome.changePct} upIsGood />
           </div>
           <p className="mt-1 font-mono text-lg font-bold tracking-tight text-emerald-700 tabular-nums dark:text-emerald-400">
-            {compact(m.netIncome.value, cur)}
+            {money(m.netIncome.value)}
           </p>
           <p className="mt-1 font-mono text-[10px] text-slate-400">{m.netIncome.marginPct}% profit margin</p>
         </Link>
@@ -318,7 +305,7 @@ const Dashboard: React.FC = () => {
             <TrendPill val={m.receivable.changePct} upIsGood={false} />
           </div>
           <p className="mt-1 font-mono text-lg font-bold tracking-tight text-slate-900 tabular-nums dark:text-white">
-            {compact(m.receivable.value, cur)}
+            {money(m.receivable.value)}
           </p>
           <p className="mt-1 text-[10px] text-slate-400">{m.receivable.ledgers} customer ledgers open</p>
         </Link>
@@ -332,7 +319,7 @@ const Dashboard: React.FC = () => {
             <TrendPill val={m.payable.changePct} upIsGood={false} />
           </div>
           <p className="mt-1 font-mono text-lg font-bold tracking-tight text-slate-900 tabular-nums dark:text-white">
-            {compact(m.payable.value, cur)}
+            {money(m.payable.value)}
           </p>
           <p className="mt-1 text-[10px] text-slate-400">{m.payable.openBills} supplier bills open</p>
         </Link>
@@ -350,7 +337,7 @@ const Dashboard: React.FC = () => {
                   Income vs. Expense
                 </h2>
                 <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:bg-slate-900">
-                  {cur} ({unitLabel})
+                  {cur}
                 </span>
               </div>
 
@@ -371,7 +358,7 @@ const Dashboard: React.FC = () => {
                   }`}
                 >
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  Cash Overlay (M)
+                  Cash Overlay
                 </button>
               </div>
             </div>
@@ -381,21 +368,18 @@ const Dashboard: React.FC = () => {
                 <ComposedChart data={chartData} barGap={4} margin={{ top: 6, right: showCashLine ? -12 : 4, left: -18, bottom: 0 }}>
                   <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="#e2e8f0" opacity={0.6} />
                   <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 11 }} />
-                  <YAxis yAxisId="pnl" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 10 }} />
+                  <YAxis yAxisId="pnl" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 10 }} tickFormatter={chartMoney} />
                   {showCashLine && (
-                    <YAxis yAxisId="cash" orientation="right" axisLine={false} tickLine={false} tick={{ fill: '#10b981', fontSize: 10 }} />
+                    <YAxis yAxisId="cash" orientation="right" axisLine={false} tickLine={false} tick={{ fill: '#10b981', fontSize: 10 }} tickFormatter={chartMoney} />
                   )}
                   <Tooltip
                     contentStyle={{ borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 11, padding: '6px 10px' }}
-                    formatter={(v, name) => [
-                      name === 'Cash (M)' ? `${cur} ${Number(v).toLocaleString()}M` : `${cur} ${Number(v).toLocaleString()}${unitLabel}`,
-                      String(name),
-                    ]}
+                    formatter={(v, name) => [money(Number(v)), String(name)]}
                   />
                   <Bar yAxisId="pnl" dataKey="revenue" name="Revenue" fill="#2A4A97" radius={[3, 3, 0, 0]} maxBarSize={24} />
                   <Bar yAxisId="pnl" dataKey="expenses" name="Expenses" fill="#fb7185" radius={[3, 3, 0, 0]} maxBarSize={24} />
                   {showCashLine && (
-                    <Line yAxisId="cash" type="monotone" dataKey="cash" name="Cash (M)" stroke="#10b981" strokeWidth={2} dot={{ r: 3 }} />
+                    <Line yAxisId="cash" type="monotone" dataKey="cash" name="Cash" stroke="#10b981" strokeWidth={2} dot={{ r: 3 }} />
                   )}
                 </ComposedChart>
               </ResponsiveContainer>
@@ -411,7 +395,7 @@ const Dashboard: React.FC = () => {
                   <h2 className="text-xs font-bold uppercase tracking-wide text-slate-800 dark:text-slate-100">Payables Aging</h2>
                   {aging && (
                     <span className="font-mono text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                      {compact(aging.total, cur)} ({aging.openCount})
+                      {money(aging.total)} ({aging.openCount})
                     </span>
                   )}
                 </div>
@@ -435,7 +419,7 @@ const Dashboard: React.FC = () => {
                           {b.label}
                         </span>
                         <span className="font-mono font-semibold text-slate-800 tabular-nums dark:text-slate-200">
-                          {compact(b.amount)}
+                          {money(b.amount)}
                         </span>
                       </div>
                     ))}
@@ -458,7 +442,7 @@ const Dashboard: React.FC = () => {
                     <span className="flex items-center gap-1.5">
                       <BriefcaseBusiness className="h-3 w-3" /> Pending Pay ({att.pendingPayments.count})
                     </span>
-                    <span className="font-mono font-bold tabular-nums">{compact(att.pendingPayments.amount)}</span>
+                    <span className="font-mono font-bold tabular-nums">{money(att.pendingPayments.amount)}</span>
                   </Link>
                 )}
                 <Link
@@ -526,7 +510,7 @@ const Dashboard: React.FC = () => {
                       <p className={`font-mono text-xs font-bold tabular-nums ${
                         t.direction === 'in' ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-800 dark:text-slate-100'
                       }`}>
-                        {t.direction === 'in' ? '+' : t.direction === 'out' ? '−' : ''}{full(t.amount)}
+                        {t.direction === 'in' ? '+' : t.direction === 'out' ? '−' : ''}{money(t.amount)}
                       </p>
                       <span className={`inline-flex items-center gap-0.5 text-[10px] font-medium ${
                         t.status === 'Pending' ? 'text-amber-600' : 'text-emerald-600'

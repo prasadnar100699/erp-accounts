@@ -1,5 +1,6 @@
 import type { PurchaseExpense } from '../types/purchaseExpense.types';
-import { formatDate } from './formatters';
+import { formatCurrency } from '@/lib/currencyFormatting';
+import { formatAmount, formatDate } from './formatters';
 import { getReimbursementLabel, isForeignCurrency } from './purchaseExpense.utils';
 import { downloadBlob } from './download';
 
@@ -30,14 +31,17 @@ export function exportPurchaseExpensesCsv(rows: PurchaseExpense[]): void {
 
     const localDisplay =
       foreign && e.amountLocal != null
-        ? `${e.localCurrency} ${Number(e.amountLocal).toFixed(2)}`
+        ? formatAmount(e.amountLocal, e.localCurrency)
         : '';
 
     return [
       e.invoiceNumber || e.invoiceOrVoucherNumber || '',
       formatDate(e.date),
       e.supportingAccountName || '',
-      Number(e.amount ?? 0).toFixed(2),
+      formatCurrency(e.amount, {
+        currencyCode: e.currencyCode,
+        includeSymbol: false,
+      }),
       e.currencyCode || '',
       fxDisplay,
       localDisplay,

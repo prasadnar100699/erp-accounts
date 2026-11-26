@@ -16,6 +16,8 @@ import {
 } from '../api/employeeExpenseApi';
 import { useEmployeeLedger } from '../hooks/useEmployeeLedger';
 import { EmployeeLedgerBanner } from './EmployeeLedgerBanner';
+import { normalizePaymentMode } from '../utils/employeeExpense.utils';
+import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 
 const { Text, Title } = Typography;
 const { TextArea } = Input;
@@ -71,7 +73,7 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
   const employeeId = (adv ? adv.employeeId : clm?.employeeId) ?? null;
   const employeeName = (adv ? adv.employeeName : clm?.employeeName) ?? null;
   const expected = adv ? Number(adv.approvedAmount ?? 0) : Number(clm?.totalApprovedAmount ?? 0);
-  const currency = adv?.currency || 'BIF';
+  const currency = adv?.currency || getDefaultCurrencyCode();
   const { ledger: employeeLedger, loading: ledgerLoading, refresh: refreshLedger } =
     useEmployeeLedger(employeeId, open);
 
@@ -108,7 +110,7 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
   useEffect(() => {
     if (!open || !record) return;
     setDate(dayjs().format('YYYY-MM-DD'));
-    setMode('BANK_TRANSFER');
+    setMode(normalizePaymentMode(record.paymentMode) ?? 'BANK_TRANSFER');
     setReference('');
     setNarration(
       `${kind === 'advance' ? 'Employee advance' : 'Employee expense claim'} payment - ${refNo}${
@@ -172,7 +174,7 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
     if (currency.toUpperCase() !== 'BIF')
       return setError(`Only BIF payments are supported (record is ${currency}).`);
     if (!employeeLedger) return setError('Create the employee ledger first.');
-    if (!isBalanced) return setError(`Lines must balance and total ${expected.toFixed(2)}.`);
+    if (!isBalanced) return setError(`Lines must balance and total ${formatCurrency(expected, { currencyCode: currency })}.`);
     if (lines.some((l) => !l.accountId || Number(l.amount) <= 0))
       return setError('Every line needs a ledger and a positive amount.');
 
@@ -267,7 +269,7 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
             <Text strong>{employee || '—'}</Text>
             <Text type="secondary" style={{ marginLeft: 16 }}>Expected: </Text>
             <Text strong>
-              {currency} {expected.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(expected, { currencyCode: currency })}
             </Text>
           </div>
 
@@ -319,10 +321,10 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
               message="Out of balance"
               description={
                 <div>
-                  Debit: {totalDebit.toFixed(2)} · Credit: {totalCredit.toFixed(2)} · Diff:{' '}
-                  {Math.abs(difference).toFixed(2)}
+                  Debit: {formatCurrency(totalDebit, { currencyCode: currency })} · Credit: {formatCurrency(totalCredit, { currencyCode: currency })} · Diff:{' '}
+                  {formatCurrency(Math.abs(difference), { currencyCode: currency })}
                   <br />
-                  Expected total: {expected.toFixed(2)} {currency}
+                  Expected total: {formatCurrency(expected, { currencyCode: currency })}
                 </div>
               }
             />
@@ -446,9 +448,9 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
             }}
           >
             {[
-              ['Debit', totalDebit.toFixed(2), '#52c41a'],
-              ['Credit', totalCredit.toFixed(2), '#f5222d'],
-              ['Difference', difference.toFixed(2), Math.abs(difference) < 0.01 ? '#52c41a' : '#ff4d4f'],
+              ['Debit', formatCurrency(totalDebit, { currencyCode: currency }), '#52c41a'],
+              ['Credit', formatCurrency(totalCredit, { currencyCode: currency }), '#f5222d'],
+              ['Difference', formatCurrency(difference, { currencyCode: currency }), Math.abs(difference) < 0.01 ? '#52c41a' : '#ff4d4f'],
             ].map(([label, value, color]) => (
               <div key={label}>
                 <Text type="secondary" style={{ fontSize: 12 }}>{label}</Text>

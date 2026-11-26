@@ -7,7 +7,9 @@ export function useExpenseFilters() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<PaymentStatus | 'All'>('All');
   const [client, setClient] = useState<string | null>(null);
-  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
+  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
+    () => [dayjs(), dayjs()],
+  );
 
   const filters: Partial<ExpenseFilters> = useMemo(
     () => ({

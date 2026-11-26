@@ -44,6 +44,7 @@ import {
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import DailyRatesBulkModal from './components/DailyRatesBulkModal';
+import { formatCurrency, getCurrencySymbol, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 
 const { Text, Title } = Typography;
 const { RangePicker } = DatePicker;
@@ -137,12 +138,15 @@ interface PostResult {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const fmt = (n: number | undefined | null, decimals = 2) => {
-  const num = Number(n ?? 0);
-  return num.toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
+const fmt = (n: number | undefined | null, currencyCode?: string | null) =>
+  formatCurrency(n, { currencyCode });
+const fmtRate = (n: number | undefined | null, currencyCode?: string | null) => {
+  const rate = Number(n ?? 0).toLocaleString('en-US', {
+    minimumFractionDigits: 4,
+    maximumFractionDigits: 4,
   });
+  const symbol = currencyCode ? getCurrencySymbol(currencyCode) : undefined;
+  return symbol ? `${symbol} ${rate}` : rate;
 };
 
 /** NestJS returns { message } (string or string[]); older code used { detail }. */
@@ -162,7 +166,7 @@ const statusConfig: Record<InvoiceStatus, { color: string; label: string }> = {
 
 const completenessConfig: Record<RateCompleteness, { color: string; label: string }> = {
   COMPLETE: { color: '#52c41a', label: 'Complete' },
-  LOCAL_CURRENCY: { color: '#1677ff', label: 'Local (BIF)' },
+  LOCAL_CURRENCY: { color: '#1677ff', label: 'Local currency' },
   MISSING_INVOICE: { color: '#fa8c16', label: 'Missing Invoice Rate' },
   MISSING_PAYMENT: { color: '#fa8c16', label: 'Missing Payment Rate' },
   MISSING_BOTH: { color: '#f5222d', label: 'Missing Both Rates' },
@@ -232,7 +236,9 @@ const InvoiceFXTab: React.FC = () => {
   const [searchSupplier, setSearchSupplier] = useState('');
   const [currencyFilter, setCurrencyFilter] = useState<string | undefined>();
   const [statusFilter, setStatusFilter] = useState<InvoiceStatus | undefined>();
-  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
+  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
+    () => [dayjs(), dayjs()],
+  );
 
   const fetchInvoices = useCallback(
     async (page = pagination.current, pageSize = pagination.pageSize) => {
@@ -321,7 +327,7 @@ const InvoiceFXTab: React.FC = () => {
       dataIndex: 'invoice_amount',
       key: 'invoice_amount',
       align: 'right',
-      render: (v: number, row) => <Text style={{ fontFamily: 'monospace' }}>{row.currency} {fmt(v)}</Text>,
+      render: (v: number, row) => <Text style={{ fontFamily: 'monospace' }}>{fmt(v, row.currency)}</Text>,
     },
     {
       title: 'Paid',
@@ -330,7 +336,7 @@ const InvoiceFXTab: React.FC = () => {
       align: 'right',
       render: (v: number, row) =>
         v > 0 ? (
-          <Text style={{ fontFamily: 'monospace', color: '#389e0d' }}>{row.currency} {fmt(v)}</Text>
+          <Text style={{ fontFamily: 'monospace', color: '#389e0d' }}>{fmt(v, row.currency)}</Text>
         ) : (
           <Text type="secondary">—</Text>
         ),
@@ -342,7 +348,7 @@ const InvoiceFXTab: React.FC = () => {
       align: 'right',
       render: (v: number, row) =>
         v > 0 ? (
-          <Text strong style={{ fontFamily: 'monospace', color: '#cf1322' }}>{row.currency} {fmt(v)}</Text>
+          <Text strong style={{ fontFamily: 'monospace', color: '#cf1322' }}>{fmt(v, row.currency)}</Text>
         ) : (
           <Text type="secondary">—</Text>
         ),
@@ -360,7 +366,7 @@ const InvoiceFXTab: React.FC = () => {
       align: 'right',
       render: (v?: number) =>
         v ? (
-          <Text style={{ fontFamily: 'monospace' }}>{fmt(v, 4)}</Text>
+          <Text style={{ fontFamily: 'monospace' }}>{fmtRate(v, getDefaultCurrencyCode())}</Text>
         ) : (
           <Tag color="orange" style={{ margin: 0 }}>Missing</Tag>
         ),
@@ -374,7 +380,7 @@ const InvoiceFXTab: React.FC = () => {
         if (row.rate_completeness === 'LOCAL_CURRENCY') return <Tag color="blue" style={{ margin: 0 }}>No FX</Tag>;
         if (row.status === 'OPEN') return <Text type="secondary">N/A</Text>;
         return v ? (
-          <Text style={{ fontFamily: 'monospace' }}>{fmt(v, 4)}</Text>
+          <Text style={{ fontFamily: 'monospace' }}>{fmtRate(v, getDefaultCurrencyCode())}</Text>
         ) : (
           <Tag color="orange" style={{ margin: 0 }}>Missing</Tag>
         );
@@ -441,6 +447,7 @@ const InvoiceFXTab: React.FC = () => {
             <RangePicker
               size="small"
               format="DD-MMM-YY"
+              value={dateRange}
               onChange={(dates) => setDateRange(dates as [dayjs.Dayjs, dayjs.Dayjs] | null)}
               style={{ width: 220 }}
             />
@@ -503,7 +510,7 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
   const [total, setTotal] = useState(0);
   const [pagination, setPagination] = useState({ current: 1, pageSize: 20 });
   const [currencyFilter, setCurrencyFilter] = useState<string>();
-  const [dateFilter, setDateFilter] = useState<dayjs.Dayjs | null>(null);
+  const [dateFilter, setDateFilter] = useState<dayjs.Dayjs | null>(() => dayjs());
   const [dailyRatesModalOpen, setDailyRatesModalOpen] = useState(false);
 
   const fetchRates = useCallback(
@@ -581,7 +588,7 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
       render: (v: number | null, row) => {
         const val = v ?? row.rate;
         return val != null ? (
-          <Text strong style={{ fontFamily: 'monospace', color: '#1677ff' }}>{fmt(val, 4)}</Text>
+          <Text strong style={{ fontFamily: 'monospace', color: '#1677ff' }}>{fmtRate(val)}</Text>
         ) : (
           <Text type="secondary">—</Text>
         );
@@ -595,7 +602,7 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
       render: (v: number | null, row) => {
         const val = v ?? row.rate;
         return val != null ? (
-          <Text strong style={{ fontFamily: 'monospace', color: '#722ed1' }}>{fmt(val, 4)}</Text>
+          <Text strong style={{ fontFamily: 'monospace', color: '#722ed1' }}>{fmtRate(val)}</Text>
         ) : (
           <Text type="secondary">—</Text>
         );
@@ -748,7 +755,8 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
   const [reversing, setReversing] = useState(false);
   const [reversed, setReversed] = useState(false);
 
-  const baseCurrency = preview?.base_currency || 'BIF';
+  const baseCurrency = preview?.base_currency || getDefaultCurrencyCode();
+  const baseCurrencySymbol = getCurrencySymbol(baseCurrency) || '';
 
   const handlePreview = useCallback(async () => {
     setPreviewLoading(true);
@@ -872,7 +880,7 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
       key: 'invoice_amount',
       width: 130,
       align: 'right',
-      render: (v: number, row) => <Text style={{ fontFamily: 'monospace' }}>{row.currency} {fmt(v)}</Text>,
+      render: (v: number, row) => <Text style={{ fontFamily: 'monospace' }}>{fmt(v, row.currency)}</Text>,
     },
     {
       title: 'Paid',
@@ -881,7 +889,7 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
       width: 130,
       align: 'right',
       render: (v: number, row) => (
-        <Text style={{ fontFamily: 'monospace', color: '#389e0d' }}>{row.currency} {fmt(v)}</Text>
+        <Text style={{ fontFamily: 'monospace', color: '#389e0d' }}>{fmt(v, row.currency)}</Text>
       ),
     },
     {
@@ -890,7 +898,7 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
       key: 'invoice_fx_rate',
       width: 100,
       align: 'right',
-      render: (v: number) => <Text style={{ fontFamily: 'monospace' }}>{fmt(v, 4)}</Text>,
+      render: (v: number) => <Text style={{ fontFamily: 'monospace' }}>{fmtRate(v, baseCurrency)}</Text>,
     },
     {
       title: 'Pay Rate',
@@ -899,7 +907,7 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
       width: 100,
       align: 'right',
       render: (v?: number) =>
-        v ? <Text style={{ fontFamily: 'monospace' }}>{fmt(v, 4)}</Text> : <Text type="secondary">-</Text>,
+        v ? <Text style={{ fontFamily: 'monospace' }}>{fmtRate(v, baseCurrency)}</Text> : <Text type="secondary">-</Text>,
     },
     {
       title: 'Realized FX',
@@ -910,7 +918,7 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
       render: (v: number) =>
         v !== 0 ? (
           <Text style={{ fontFamily: 'monospace', color: v > 0 ? '#cf1322' : '#389e0d' }}>
-            {baseCurrency} {fmt(Math.abs(v))}
+            {fmt(Math.abs(v), baseCurrency)}
           </Text>
         ) : (
           <Text type="secondary">-</Text>
@@ -946,7 +954,7 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
       align: 'right',
       render: (v) =>
         v > 0 ? (
-          <Text style={{ color: '#cf1322', fontFamily: 'monospace' }}>{baseCurrency} {fmt(v)}</Text>
+          <Text style={{ color: '#cf1322', fontFamily: 'monospace' }}>{fmt(v, baseCurrency)}</Text>
         ) : (
           '-'
         ),
@@ -958,7 +966,7 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
       align: 'right',
       render: (v) =>
         v > 0 ? (
-          <Text style={{ color: '#389e0d', fontFamily: 'monospace' }}>{baseCurrency} {fmt(v)}</Text>
+          <Text style={{ color: '#389e0d', fontFamily: 'monospace' }}>{fmt(v, baseCurrency)}</Text>
         ) : (
           '-'
         ),
@@ -1010,7 +1018,7 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
                   <Col span={8}>
                     <Stat
                       label="Total Gain"
-                      value={<>{baseCurrency} {fmt(preview.summary.total_gain)}</>}
+                      value={fmt(preview.summary.total_gain, baseCurrency)}
                       color="#389e0d"
                       highlight={preview.summary.total_gain > 0 ? 'gain' : undefined}
                     />
@@ -1018,7 +1026,7 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
                   <Col span={8}>
                     <Stat
                       label="Total Loss"
-                      value={<>{baseCurrency} {fmt(preview.summary.total_loss)}</>}
+                      value={fmt(preview.summary.total_loss, baseCurrency)}
                       color="#cf1322"
                       highlight={preview.summary.total_loss > 0 ? 'loss' : undefined}
                     />
@@ -1026,7 +1034,7 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
                   <Col span={8}>
                     <Stat
                       label="Net Effect"
-                      value={<>{baseCurrency} {fmt(Math.abs(preview.summary.net_effect))}</>}
+                      value={fmt(Math.abs(preview.summary.net_effect), baseCurrency)}
                       color={isNetLoss ? '#cf1322' : '#389e0d'}
                       highlight={isNetLoss ? 'loss' : 'gain'}
                       badge={<Tag color={isNetLoss ? 'error' : 'success'} style={{ margin: 0 }}>{isNetLoss ? 'Net Loss' : 'Net Gain'}</Tag>}
@@ -1135,7 +1143,7 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
                 color: isNetLoss ? '#cf1322' : '#389e0d',
               }}
             >
-              {baseCurrency} {fmt(Math.abs(preview.summary.net_effect))}
+              {fmt(Math.abs(preview.summary.net_effect), baseCurrency)}
             </div>
             <Tag color={isNetLoss ? 'error' : 'success'} style={{ margin: 0 }}>
               {isNetLoss ? 'Net Loss' : 'Net Gain'}
@@ -1155,10 +1163,10 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
             />
             <Row gutter={12} style={{ marginTop: 10 }}>
               <Col span={12}>
-                <Statistic title="Total Debit" value={accountingTotals.debit} precision={2} prefix={baseCurrency} valueStyle={{ fontSize: 16 }} />
+                <Statistic title="Total Debit" value={accountingTotals.debit} precision={2} prefix={baseCurrencySymbol} valueStyle={{ fontSize: 16 }} />
               </Col>
               <Col span={12}>
-                <Statistic title="Total Credit" value={accountingTotals.credit} precision={2} prefix={baseCurrency} valueStyle={{ fontSize: 16 }} />
+                <Statistic title="Total Credit" value={accountingTotals.credit} precision={2} prefix={baseCurrencySymbol} valueStyle={{ fontSize: 16 }} />
               </Col>
             </Row>
             <Alert

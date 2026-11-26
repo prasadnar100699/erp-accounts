@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import dayjs, { Dayjs } from 'dayjs';
+import { getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 
 import {
   Modal,
@@ -69,7 +70,7 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
     base_currency?: string;
   } | null>(null);
 
-  const [localCurrency, setLocalCurrency] = useState('BIF');
+  const [localCurrency, setLocalCurrency] = useState(getDefaultCurrencyCode());
 
   /** Match currency_master codes (EURO → EUR) */
   const normalizeCode = (code: string) => {
@@ -311,7 +312,7 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
     },
     {
       title: (
-        <Tooltip title={`Live mid market rate (1 CCY = ${liveInfo?.base_currency || 'BIF'})`}>
+        <Tooltip title={`Live mid market rate (1 CCY = ${liveInfo?.base_currency || getDefaultCurrencyCode()})`}>
           Live Market
         </Tooltip>
       ),

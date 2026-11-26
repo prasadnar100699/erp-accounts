@@ -7,6 +7,7 @@ import type { SIExpense } from '../types/cashier.types';
 import { SOURCE_LABEL, type CashVoucherRow } from '../types/cashVoucher.types';
 import type { PurchaseCashExpense } from './purchaseCashExpenseApi';
 import type { CashDmc } from './dmcApi';
+import { getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 
 // NOTE: the backend has no "department" field yet. Until it does, department is
 // derived from the source type. Replace with the real field when available.
@@ -16,6 +17,8 @@ export const DEPARTMENT_BY_SOURCE = {
   DMC: 'Importation',
   PAYROLL: 'HR',
   CASH_SALES_INVOICE: 'Sales',
+  EMPLOYEE_ADVANCE: 'HR',
+  EMPLOYEE_CLAIM: 'HR',
 } as const;
 
 export const ALL_DEPARTMENTS = Array.from(new Set(Object.values(DEPARTMENT_BY_SOURCE)));
@@ -43,7 +46,7 @@ export function fromSiExpense(e: SIExpense): CashVoucherRow | null {
     voucherType: SOURCE_LABEL.SI_EXPENSE,
     department: DEPARTMENT_BY_SOURCE.SI_EXPENSE,
     amount: Number(e.expenseAmount ?? 0),
-    currency: 'BIF',
+    currency: getDefaultCurrencyCode(),
     party: e.client || '',
     status: paid ? 'PAID' : 'UNPAID',
     preparedBy: e.cashierName ?? null,
@@ -69,7 +72,7 @@ export function fromPurchaseExpense(r: PurchaseCashExpense): CashVoucherRow {
     voucherType: SOURCE_LABEL.PURCHASE_EXPENSE,
     department: DEPARTMENT_BY_SOURCE.PURCHASE_EXPENSE,
     amount,
-    currency: r.localCurrency || r.currencyCode || 'BIF',
+    currency: r.localCurrency || r.currencyCode || getDefaultCurrencyCode(),
     party: r.payeeName || r.accountName || r.narration || '',
     status: paid ? 'PAID' : 'UNPAID',
     preparedBy: paid ? currentUserName() || null : null,
@@ -109,7 +112,7 @@ export function fromDmc(d: CashDmc): CashVoucherRow {
     voucherType: SOURCE_LABEL.DMC,
     department: DEPARTMENT_BY_SOURCE.DMC,
     amount,
-    currency: 'BIF',
+    currency: getDefaultCurrencyCode(),
     party: d.paymentPurpose || 'DMC',
     status: paid ? 'PAID' : 'UNPAID',
     preparedBy: paid ? d.cashPaidByName || null : null,
@@ -163,7 +166,7 @@ export function fromCashSale(s: CashSalesReceiptApiItem): CashVoucherRow {
     voucherType: SOURCE_LABEL.CASH_SALES_INVOICE,
     department: s.department || DEPARTMENT_BY_SOURCE.CASH_SALES_INVOICE,
     amount: Number(s.amount ?? 0),
-    currency: s.currencyCode || 'BIF',
+    currency: s.currencyCode || getDefaultCurrencyCode(),
     party: s.clientName,
     status: s.received ? 'RECEIVED' : 'NOT_RECEIVED',
     preparedBy: s.preparedByName ?? null,

@@ -8,7 +8,15 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['Inter', 'sans-serif'],
+        sans: [
+          '"Segoe UI Variable"',
+          '"Segoe UI"',
+          'system-ui',
+          '-apple-system',
+          'BlinkMacSystemFont',
+          'Arial',
+          'sans-serif',
+        ],
         mono: ['JetBrains Mono', 'monospace'],
       },
       colors: {

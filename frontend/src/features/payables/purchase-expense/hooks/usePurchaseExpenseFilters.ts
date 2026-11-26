@@ -1,31 +1,36 @@
 import { useState, useCallback, useMemo } from 'react';
+import dayjs from 'dayjs';
 import type { PurchaseExpenseFilters } from '../types/purchaseExpense.types';
 
-const defaultFilters: PurchaseExpenseFilters = {
-  search: '',
-  dateFrom: null,
-  dateTo: null,
-  status: 'ALL',
-  paymentMethod: 'ALL',
-  transportMode: 'ALL',
-  isReimbursement: 'ALL',
-  type: 'ALL',
-  page: 1,
-  pageSize: 50,
+const createDefaultFilters = (): PurchaseExpenseFilters => {
+  const today = dayjs().format('YYYY-MM-DD');
+  return {
+    search: '',
+    dateFrom: today,
+    dateTo: today,
+    status: 'ALL',
+    paymentMethod: 'ALL',
+    transportMode: 'ALL',
+    isReimbursement: 'ALL',
+    type: 'ALL',
+    page: 1,
+    pageSize: 50,
+  };
 };
 
 export function usePurchaseExpenseFilters() {
-  const [filters, setFilters] = useState<PurchaseExpenseFilters>(defaultFilters);
+  const [filters, setFilters] = useState<PurchaseExpenseFilters>(createDefaultFilters);
 
   const resetFilters = useCallback(() => {
-    setFilters(defaultFilters);
+    setFilters(createDefaultFilters());
   }, []);
 
   const hasActiveFilters = useMemo(() => {
+    const today = dayjs().format('YYYY-MM-DD');
     return (
       filters.search !== '' ||
-      filters.dateFrom !== null ||
-      filters.dateTo !== null ||
+      filters.dateFrom !== today ||
+      filters.dateTo !== today ||
       filters.status !== 'ALL' ||
       filters.paymentMethod !== 'ALL' ||
       filters.transportMode !== 'ALL' ||

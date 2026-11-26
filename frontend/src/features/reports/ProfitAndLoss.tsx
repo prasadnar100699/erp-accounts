@@ -41,6 +41,7 @@ import dayjs from 'dayjs';
 import { useProfitLoss, useProfitLossRefresh } from '@/hooks/useProfitLoss';
 import { fetchProfitLossFilterOptions } from '@/services/profitLossApi';
 import type { PLData, PLNode, PLSection, PLGroupOption } from '@/services/profitLossApi';
+import { formatCurrency as formatCurrencyFromMaster } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
@@ -107,10 +108,7 @@ const SECTION_OPTIONS = [
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 const fmt = (v: number | string | null | undefined): string =>
-  Number(v || 0).toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  formatCurrencyFromMaster(Number(v || 0));
 
 const fmtNet = (v: number): string => (v < 0 ? `(${fmt(Math.abs(v))})` : fmt(v));
 
@@ -316,7 +314,12 @@ export const ProfitAndLoss: React.FC = () => {
   const screens = Grid.useBreakpoint();
   const compact = screens.md === false;
 
-  const [filters, setFilters] = useState<PLFilters>(DEFAULT_FILTERS);
+  const [filters, setFilters] = useState<PLFilters>(() => ({
+    ...DEFAULT_FILTERS,
+    fromDate: dayjs().format('YYYY-MM-DD'),
+    toDate: dayjs().format('YYYY-MM-DD'),
+    period: 'custom',
+  }));
   const [fiscalRange, setFiscalRange] = useState<{ from: string; to: string } | null>(null);
 
   const [collapsedSections, setCollapsedSections] = useState<Set<PLSection>>(new Set());

@@ -1,5 +1,5 @@
 // frontend/src/features/payroll/components/PayrollExpensePaymentModal.tsx
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Modal,
   Form,
@@ -25,6 +25,7 @@ import {
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import api from '@/lib/api';
+import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 import { payrollApi } from '../api/payrollApi';
 import type { BankPaymentPreview } from '../types/payroll.types';
 import CreateCoaAccountModal, {
@@ -50,11 +51,7 @@ const MONTH_NAMES = [
 ];
 
 const formatBalance = (balance: number, currency: string) => {
-  const absValue = Math.abs(balance);
-  return `${balance < 0 ? '-' : ''}${currency} ${absValue.toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  return formatCurrency(balance, { currencyCode: currency });
 };
 
 type JournalLine = {
@@ -121,7 +118,7 @@ export default function PayrollExpensePaymentModal({
   const [coaOpen, setCoaOpen] = useState(false);
   const [coaLineKey, setCoaLineKey] = useState<string | null>(null);
 
-  const localCurrency = 'BIF';
+  const localCurrency = getDefaultCurrencyCode();
 
   const totalDebit = lines.reduce(
     (sum, l) => sum + (l.drCr === 'Dr' ? Number(l.amount) : 0),
@@ -164,7 +161,7 @@ export default function PayrollExpensePaymentModal({
     } finally {
       setAccountsLoading(false);
     }
-  }, []);
+  }, [localCurrency]);
 
   useEffect(() => {
     if (!open) return;
@@ -563,10 +560,7 @@ export default function PayrollExpensePaymentModal({
             message="Bank salary Bank Payment Voucher"
             description={
               preview
-                ? `${preview.employeeCount} employees · Total ${expected.toLocaleString(
-                    'en-IN',
-                    { minimumFractionDigits: 2 },
-                  )} ${localCurrency}. Debits = employee salary payable; Credit = bank ledger.`
+                ? `${preview.employeeCount} employees · Total ${formatCurrency(expected)}. Debits = employee salary payable; Credit = bank ledger.`
                 : 'Loading preview…'
             }
           />
@@ -619,8 +613,8 @@ export default function PayrollExpensePaymentModal({
               message="Out of balance"
               description={
                 <div>
-                  Debit: {totalDebit.toFixed(2)} · Credit: {totalCredit.toFixed(2)} · Diff:{' '}
-                  {Math.abs(difference).toFixed(2)}
+                  Debit: {formatCurrency(totalDebit)} · Credit: {formatCurrency(totalCredit)} · Diff:{' '}
+                  {formatCurrency(Math.abs(difference))}
                 </div>
               }
             />
@@ -654,13 +648,13 @@ export default function PayrollExpensePaymentModal({
               <div>
                 <Text type="secondary">Debit</Text>
                 <div style={{ fontSize: 18, color: '#52c41a', fontWeight: 600 }}>
-                  {totalDebit.toFixed(2)}
+                  {formatCurrency(totalDebit)}
                 </div>
               </div>
               <div>
                 <Text type="secondary">Credit</Text>
                 <div style={{ fontSize: 18, color: '#f5222d', fontWeight: 600 }}>
-                  {totalCredit.toFixed(2)}
+                  {formatCurrency(totalCredit)}
                 </div>
               </div>
               <div>
@@ -672,7 +666,7 @@ export default function PayrollExpensePaymentModal({
                     color: Math.abs(difference) < 0.01 ? '#52c41a' : '#ff4d4f',
                   }}
                 >
-                  {difference.toFixed(2)}
+                  {formatCurrency(difference)}
                 </div>
               </div>
             </Space>

@@ -41,6 +41,16 @@ function resolveNature(fixedCount: number, variableCount: number): ExpenseNature
   return 'VARIABLE';
 }
 
+/** Rolls line payment modes up to the request: single mode, 'MIXED', or null (no lines/modes). */
+function resolvePaymentMode(modes: unknown): string | null {
+  const list = String(modes ?? '')
+    .split(',')
+    .map((m) => m.trim().toUpperCase())
+    .filter(Boolean);
+  if (list.length === 0) return null;
+  return list.length === 1 ? list[0] : 'MIXED';
+}
+
 /** Booking fields shared by advances and claims. */
 function mapBooking(acc?: any) {
   const expenseJournalEntryId =
@@ -139,6 +149,7 @@ export class EmployeeExpenseService {
       fixedAmount,
       variableAmount,
       expenseNature: resolveNature(num0(r.fixed_count), num0(r.variable_count)),
+      paymentMode: resolvePaymentMode(r.payment_modes),
       ...mapBooking(acc),
     };
   }
@@ -149,6 +160,7 @@ export class EmployeeExpenseService {
       expenseMasterId: num(l.expense_master_id),
       expenseName: l.expense_name ?? null,
       expenseType: up(l.expense_type) || null,
+      paymentMode: l.payment_mode ? up(l.payment_mode) : null,
       expenseDate: dateStr(l.expense_date),
       amount: num0(l.amount),
       currency: l.currency ?? null,
@@ -206,6 +218,7 @@ export class EmployeeExpenseService {
       fixedAmount,
       variableAmount,
       expenseNature: resolveNature(num0(r.fixed_count), num0(r.variable_count)),
+      paymentMode: resolvePaymentMode(r.payment_modes),
       ...mapBooking(acc),
     };
   }
@@ -216,6 +229,7 @@ export class EmployeeExpenseService {
       expenseMasterId: num(l.expense_master_id),
       expenseName: l.expense_name ?? null,
       expenseType: up(l.expense_type) || null,
+      paymentMode: l.payment_mode ? up(l.payment_mode) : null,
       expenseCategory: l.expense_category ?? null,
       expenseDate: dateStr(l.expense_date),
       description: l.description ?? null,

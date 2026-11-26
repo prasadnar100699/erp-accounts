@@ -1,6 +1,7 @@
 
 import React, { useState } from 'react';
 import { Download, Printer, ChevronRight, ChevronDown, Filter, Calendar, FileText } from 'lucide-react';
+import { formatCurrency as formatCurrencyFromMaster } from '@/lib/currencyFormatting';
 
 interface ReportProps {
   // Support Balance Sheet, Profit & Loss, and Cash Flow Statement
@@ -117,7 +118,7 @@ export const FinancialReports: React.FC<ReportProps> = ({ type }) => {
                   {item.name}
                 </span>
                 <span className={`text-right font-mono ${isHeader ? 'hidden' : ''} ${isFinal ? 'text-blue-700' : 'text-slate-900'}`}>
-                  {(item.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  {formatCurrencyFromMaster(item.amount || 0)}
                 </span>
               </div>
             );

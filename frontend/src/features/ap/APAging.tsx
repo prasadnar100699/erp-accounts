@@ -3,6 +3,8 @@ import { getSuppliers } from '@/lib/api';
 import api from '@/lib/api';
 import { Search, FileSpreadsheet, Calendar, AlertTriangle, TrendingUp } from 'lucide-react';
 import { APSupplierAgingModal } from '@/components/ap/APSupplierAgingModal';
+import { formatCurrency } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 
 
 interface AgingRecord {
@@ -27,7 +29,7 @@ export const APAging: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [agingData, setAgingData] = useState<AgingRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedDate, setSelectedDate] = useState<string>('');
+  const [selectedDate, setSelectedDate] = useState<string>(todayYmd);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [selectedSupplier, setSelectedSupplier] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
@@ -95,8 +97,8 @@ export const APAging: React.FC = () => {
   const overdue = totals.days31_60 + totals.days61_90 + totals.over90;
   const overduePercent = totals.total > 0 ? Math.round((overdue / totals.total) * 100) : 0;
 
-  const formatINR = (val: number) =>
-    `₹ ${val.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const formatINR = (val: number, currencyCode?: string) =>
+    formatCurrency(val, { currencyCode });
 
   const percent = (part: number) =>
     totals.total > 0 ? `(${Math.round((part / totals.total) * 100)}%)` : '(0%)';
@@ -352,19 +354,19 @@ export const APAging: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-4 py-2 text-right">
-                        <div className="font-medium text-green-700 text-xs">{formatINR(r.current)}</div>
+                        <div className="font-medium text-green-700 text-xs">{formatINR(r.current, r.currency)}</div>
                       </td>
                       <td className="px-4 py-2 text-right">
-                        <div className="font-medium text-orange-700 text-xs">{formatINR(r.days31_60)}</div>
+                        <div className="font-medium text-orange-700 text-xs">{formatINR(r.days31_60, r.currency)}</div>
                       </td>
                       <td className="px-4 py-2 text-right">
-                        <div className="font-medium text-amber-700 text-xs">{formatINR(r.days61_90)}</div>
+                        <div className="font-medium text-amber-700 text-xs">{formatINR(r.days61_90, r.currency)}</div>
                       </td>
                       <td className="px-4 py-2 text-right">
-                        <div className="font-bold text-red-700 text-xs">{formatINR(r.over90)}</div>
+                        <div className="font-bold text-red-700 text-xs">{formatINR(r.over90, r.currency)}</div>
                       </td>
                       <td className="px-4 py-2 text-right">
-                        <div className="font-bold text-neutral-900 text-sm">{formatINR(r.total)}</div>
+                        <div className="font-bold text-neutral-900 text-sm">{formatINR(r.total, r.currency)}</div>
                       </td>
                     </tr>
                   );

@@ -13,6 +13,7 @@ import { PrinterOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { amountInWords } from '../utils/numberToWords';
 import type { AccountingVoucherPrintData } from '../types/expenseJournal.types';
+import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 
 interface AccountingVoucherPrintProps {
   open: boolean;
@@ -31,7 +32,7 @@ const VoucherRow: React.FC<{ label: string; value: React.ReactNode }> = ({ label
 
 const AccountingVoucherPrint: React.FC<AccountingVoucherPrintProps> = ({ open, voucher, onClose }) => {
   if (!voucher) return null;
-  const currency = voucher.currency || 'BIF';
+  const currency = voucher.currency || getDefaultCurrencyCode();
 
   return (
     <Modal
@@ -57,7 +58,14 @@ const AccountingVoucherPrint: React.FC<AccountingVoucherPrintProps> = ({ open, v
         }
       `}</style>
 
-      <div id="voucher-print-area" style={{ border: '2px solid #000', fontFamily: 'Georgia, serif' }}>
+      <div
+        id="voucher-print-area"
+        style={{
+          border: '2px solid #000',
+          fontFamily:
+            '"Segoe UI Variable", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Arial, sans-serif',
+        }}
+      >
         <div style={{ textAlign: 'center', padding: '8px 0', borderBottom: '2px solid #000' }}>
           <strong style={{ fontSize: 18, letterSpacing: 1 }}>CASH PAYMENT VOUCHER</strong>
         </div>
@@ -81,10 +89,7 @@ const AccountingVoucherPrint: React.FC<AccountingVoucherPrintProps> = ({ open, v
         <VoucherRow label="Nature De La Dépense (Ledger Name)" value={voucher.ledgerName || '—'} />
         <VoucherRow
           label="Montant (Amount)"
-          value={`${currency} ${voucher.amount.toLocaleString('en-IN', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-          })}`}
+          value={formatCurrency(voucher.amount, { currencyCode: currency })}
         />
         <VoucherRow label="Nous Disons (In Words)" value={amountInWords(voucher.amount, currency)} />
         <VoucherRow label="Reçu Par (Received By)" value={voucher.receivedByName || '—'} />

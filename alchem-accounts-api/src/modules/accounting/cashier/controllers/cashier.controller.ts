@@ -17,7 +17,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../../../../common/guards/jwt.guard';
-
+import { CashEmployeeExpenseService } from '../services/cash-employee-expense.service';
 import { CashierService } from '../services/cashier.service';
 import { CashVoucherService } from '../services/cash-voucher.service';
 import { CashierQueryDto } from '../dto/cashier-query.dto';
@@ -40,6 +40,7 @@ export class CashierController {
     private readonly cashVoucherPrintService: CashVoucherPrintService,
     private readonly cashReceiveVoucherPrintService: CashReceiveVoucherPrintService,
     private readonly cashSalesReceiveService: CashSalesReceiveService,
+    private readonly cashEmployeeExpenseService: CashEmployeeExpenseService,
   ) {}
 
   // ── Unified Cash Desk ──────────────────────────────────────────
@@ -168,5 +169,23 @@ export class CashierController {
     @Headers('authorization') authorization?: string,
   ) {
     return this.cashSalesReceiveService.receive(invoiceId, dto, req.user, authorization);
+  }
+
+  @Post('employee-expenses/:kind/:recordId/confirm')
+  @HttpCode(HttpStatus.CREATED)
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async confirmEmployeeExpenseCash(
+    @Param('kind') kind: string,
+    @Param('recordId', ParseIntPipe) recordId: number,
+    @Body() dto: ConfirmPaymentDto,
+    @Req() req: UserRequest,
+  ) {
+    return this.cashEmployeeExpenseService.confirm(kind, recordId, dto, req.user);
+  }
+
+  @Get('cash-expenses')
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async getCashExpenses(@Query() query: CashVoucherQueryDto) {
+    return this.cashVoucherService.getCashEmployeeExpenses(query);
   }
 }

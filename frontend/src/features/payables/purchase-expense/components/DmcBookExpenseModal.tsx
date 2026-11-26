@@ -30,6 +30,7 @@ import CreateCoaAccountModal, {
   type CreatedCoaAccount,
 } from '@/components/coa/CreateCoaAccountModal';
 import { bookDmcExpense } from '../api/dmcApi';
+import { formatAmount } from '../utils/formatters';
 
 const { Title, Text } = Typography;
 
@@ -99,7 +100,6 @@ export default function DmcBookExpenseModal({
     mode === 'reimbursement'
       ? Number(dmc?.reimbursableAmount ?? 0)
       : Number(dmc?.totalAmount ?? 0);
-  const localCurrency = 'BIF';
 
   const journalVoucherLabel =
     mode === 'reimbursement'
@@ -141,7 +141,7 @@ export default function DmcBookExpenseModal({
             ...a,
             id: String(a.id),
             balance: Number(a.balance || 0),
-            currency: a.currency || localCurrency,
+            currency: a.currency,
           })),
       );
     } catch {
@@ -151,7 +151,7 @@ export default function DmcBookExpenseModal({
     } finally {
       setAccountsLoading(false);
     }
-  }, [localCurrency]);
+  }, []);
 
   useEffect(() => {
     if (!open || !dmc) return;
@@ -236,7 +236,7 @@ export default function DmcBookExpenseModal({
 
     if (!isBalanced) {
       message.error(
-        `Lines must balance and total ${expected.toFixed(2)} ${localCurrency}`,
+        `Lines must balance and total ${formatAmount(expected)}`,
       );
       return;
     }
@@ -453,12 +453,8 @@ export default function DmcBookExpenseModal({
             message={journalVoucherLabel}
             description={
               mode === 'reimbursement'
-                ? `Create the reimbursement journal voucher for the reimbursable amount. Total must equal ${expected.toFixed(
-                    2,
-                  )} ${localCurrency}.`
-                : `This DMC advance was already paid (cheque/cash). Book the actual expense now: debit expense ledger(s), credit the DMC advance / cheque account. Total must equal ${expected.toFixed(
-                    2,
-                  )} ${localCurrency}.`
+                ? `Create the reimbursement journal voucher for the reimbursable amount. Total must equal ${formatAmount(expected)}.`
+                : `This DMC advance was already paid (cheque/cash). Book the actual expense now: debit expense ledger(s), credit the DMC advance / cheque account. Total must equal ${formatAmount(expected)}.`
             }
           />
 
@@ -536,13 +532,13 @@ export default function DmcBookExpenseModal({
               <div>
                 <Text type="secondary">Debit</Text>
                 <div style={{ fontSize: 18, color: '#52c41a', fontWeight: 600 }}>
-                  {totalDebit.toFixed(2)}
+                  {formatAmount(totalDebit)}
                 </div>
               </div>
               <div>
                 <Text type="secondary">Credit</Text>
                 <div style={{ fontSize: 18, color: '#f5222d', fontWeight: 600 }}>
-                  {totalCredit.toFixed(2)}
+                  {formatAmount(totalCredit)}
                 </div>
               </div>
               <div>
@@ -555,7 +551,7 @@ export default function DmcBookExpenseModal({
                       Math.abs(difference) < 0.01 ? '#52c41a' : '#ff4d4f',
                   }}
                 >
-                  {difference.toFixed(2)}
+                  {formatAmount(difference)}
                 </div>
               </div>
             </Space>

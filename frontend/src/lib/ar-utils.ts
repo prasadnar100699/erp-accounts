@@ -7,26 +7,20 @@ import {
   AgingBucket,
   ARAgingData,
 } from '../types/ar.types';
+import { formatCurrency as formatCurrencyFromMaster } from './currencyFormatting';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Formatting Utilities
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Formats a number as Burundian Franc (FBu) with 2 decimal places.
+ * Formats a number using the company currency symbol from the backend currency master.
  * @param value The number to format
- * @param showSymbol Whether to include the FBu symbol (default: true)
- * @returns Formatted string like "FBu 1,23,456.78" or "1,23,456.78"
+ * @param showSymbol Kept for backwards compatibility; the backend symbol is always included.
+ * @returns Formatted string with standard 3-digit grouping.
  */
-export const formatCurrency = (value: number | null | undefined, showSymbol = true): string => {
-  if (value == null || isNaN(value)) return showSymbol ? 'FBu 0.00' : '0.00';
-
-  const formatted = new Intl.NumberFormat('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(value);
-
-  return showSymbol ? `FBu ${formatted}` : formatted;
+export const formatCurrency = (value: number | null | undefined, _showSymbol = true): string => {
+  return formatCurrencyFromMaster(value);
 };
 
 /**

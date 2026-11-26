@@ -6,18 +6,16 @@
 // duplicating it.
 
 import type { AccountOption, JournalLine, JournalTotals } from '../types/expenseJournal.types';
+import { formatCurrency as formatCurrencyFromMaster } from '@/lib/currencyFormatting';
 
 /** Same balance formatter used by NewJournalVoucher.tsx. */
 export const formatBalance = (balance: number, currency: string): string => {
   const absValue = Math.abs(balance);
-  return `${balance < 0 ? '-' : ''}${currency} ${absValue.toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  return `${balance < 0 ? '-' : ''}${formatCurrencyFromMaster(absValue, { currencyCode: currency })}`;
 };
 
 export const formatAmount = (value: number): string =>
-  value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  formatCurrencyFromMaster(value);
 
 /**
  * Only posting (leaf) accounts are selectable — group accounts are

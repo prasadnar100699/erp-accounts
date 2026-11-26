@@ -19,11 +19,11 @@ import AccountingVoucherPrint from './AccountingVoucherPrint';
 import { fetchVoucherPrint, useSTIExpenseDetail } from '../api/expenseApi';
 import type { SIExpense, SIExpenseAuditEntry } from '../types/expense.types';
 import type { AccountingVoucherPrintData } from '../types/expenseJournal.types';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Title, Text } = Typography;
 
-const currency = (v: number) =>
-  v.toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const currency = (v: number) => formatCurrency(v);
 
 interface ExpenseDetailsDrawerProps {
   open: boolean;

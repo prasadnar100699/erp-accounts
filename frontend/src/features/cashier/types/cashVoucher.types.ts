@@ -12,7 +12,9 @@ export type CashSourceType =
   | 'PURCHASE_EXPENSE'
   | 'DMC'
   | 'PAYROLL'
-  | 'CASH_SALES_INVOICE';
+  | 'CASH_SALES_INVOICE'
+  | 'EMPLOYEE_ADVANCE'
+  | 'EMPLOYEE_CLAIM';
 
 /** Payment tab: PAID / UNPAID. Receive tab: RECEIVED / NOT_RECEIVED. */
 export type CashStatus = 'PAID' | 'UNPAID' | 'RECEIVED' | 'NOT_RECEIVED';
@@ -66,6 +68,8 @@ export const SOURCE_LABEL: Record<CashSourceType, string> = {
   DMC: 'DMC',
   PAYROLL: 'Payroll',
   CASH_SALES_INVOICE: 'Cash Sales Invoice',
+  EMPLOYEE_ADVANCE: 'Employee Advance',
+  EMPLOYEE_CLAIM: 'Employee Claim',
 };
 
 export interface CashAttachment {

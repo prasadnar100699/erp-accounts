@@ -32,19 +32,20 @@ export class CashVoucherService {
 
   /**
    * Unified Cash Payments list for Cash Desk → Payment tab.
-   * Sources: SI_EXPENSE, PURCHASE_EXPENSE, DMC (+ PAYROLL when available).
+   * Sources: SI_EXPENSE, PURCHASE_EXPENSE, DMC, employee advances and claims (+ PAYROLL when available).
    */
   async getCashPayments(
     query: CashVoucherQueryDto,
   ): Promise<CashVoucherListResponseDto> {
     try {
-      const [si, pe, dmc] = await Promise.all([
+      const [si, pe, dmc, employeeExpenses] = await Promise.all([
         this.repo.findSiExpensePaymentRows(query.companyKey),
         this.repo.findPurchaseExpensePaymentRows(query.companyKey),
         this.repo.findDmcPaymentRows(query.companyKey),
+        this.repo.findEmployeeExpensePaymentRows(query.companyKey),
       ]);
 
-      let rows = [...si, ...pe, ...dmc];
+      let rows = [...si, ...pe, ...dmc, ...employeeExpenses];
 
       rows = this.applyFilters(rows, query, 'PAYMENT');
       rows.sort(
@@ -246,5 +247,55 @@ export class CashVoucherService {
       disposition: `attachment; filename="${encodeURIComponent(fileName)}"`,
       type: 'application/octet-stream',
     });
+  }
+
+  /** All Cash Expense page: employee advances + claims paid in cash only. */
+  async getCashEmployeeExpenses(
+    query: CashVoucherQueryDto,
+  ): Promise<CashVoucherListResponseDto> {
+    try {
+      const all = await this.repo.findEmployeeExpensePaymentRows(query.companyKey);
+
+      // Summary ignores the status filter so the KPI cards show both sides
+      let base = this.applyFilters(all, { ...query, status: undefined }, 'PAYMENT');
+      if (query.sourceType) base = base.filter((r) => r.sourceType === query.sourceType);
+      base.sort(
+        (a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime(),
+      );
+
+      const rows = query.status ? base.filter((r) => r.status === query.status) : base;
+
+      const sum = (rs: CashVoucherItemDto[]) => rs.reduce((s, r) => s + r.amount, 0);
+      const paid = base.filter((r) => r.status === 'PAID');
+      const unpaid = base.filter((r) => r.status !== 'PAID');
+
+      const page = query.page ?? 1;
+      const limit = query.limit ?? 200;
+
+      return new CashVoucherListResponseDto(
+        rows.slice((page - 1) * limit, page * limit),
+        page,
+        limit,
+        rows.length,
+        'Cash employee expenses fetched successfully',
+        {
+          totalCount: base.length,
+          totalAmount: sum(base),
+          receivedCount: paid.length,   // = paid
+          receivedAmount: sum(paid),
+          pendingCount: unpaid.length,  // = unpaid
+          pendingAmount: sum(unpaid),
+        },
+      );
+    } catch (error) {
+      this.logger.error(
+        `getCashEmployeeExpenses failed: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
+      throw new HttpException(
+        'Failed to fetch cash employee expenses',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
   }
 }

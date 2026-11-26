@@ -2,6 +2,7 @@ import type { FC } from 'react';
 import { Button, Descriptions, message, Modal, Space, Tag, Typography } from 'antd';
 import { PrinterOutlined } from '@ant-design/icons';
 import type { SIExpense } from '../types/cashier.types';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
@@ -29,10 +30,7 @@ function printReceipt(expense: SIExpense): void {
     return;
   }
 
-  const amount = Number(expense.expenseAmount ?? 0).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  const amount = formatCurrency(expense.expenseAmount);
   const rows = [
     ['Receipt No.', expense.receiptNo || '—'],
     ['Expense No.', expense.expenseNo || '—'],
@@ -119,10 +117,7 @@ const PaymentReceiptPrint: FC<Props> = ({ open, expense, onClose }) => (
         </Descriptions.Item>
         <Descriptions.Item label="Amount">
           <Text strong>
-            {Number(expense.expenseAmount ?? 0).toLocaleString('en-US', {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            })}
+            {formatCurrency(expense.expenseAmount)}
           </Text>
         </Descriptions.Item>
         <Descriptions.Item label="Status">

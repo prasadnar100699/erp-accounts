@@ -4,6 +4,8 @@ import { useParams, useNavigate } from 'react-router-dom';
 import api from '../../lib/api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { AppRoute } from '@/types/types';
+import { formatCurrency } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 
 interface SupplierPayment {
   id: number;
@@ -38,7 +40,7 @@ const AddPayment: React.FC = () => {
 
   // Form
   const [amount, setAmount] = useState<string>('');
-  const [date, setDate] = useState<string>('');
+  const [date, setDate] = useState<string>(todayYmd);
   const [method, setMethod] = useState<string>('Bank');
   const [bankAccount, setBankAccount] = useState<string>('');
   const [utr, setUtr] = useState<string>('');
@@ -87,7 +89,7 @@ const AddPayment: React.FC = () => {
     if (!payment) return;
     const sanctioned = (payment as any).sanctioned_amount ?? (payment.status === 'approved' ? payment.requested_payment_amount : 0);
     setAmount(String(sanctioned || payment.remaining_amount || payment.requested_payment_amount || ''));
-    setDate(payment.requested_at ? payment.requested_at.split('T')[0] : '');
+    setDate(todayYmd());
     // Auto-fetch default bank account (simulate API or use payment data)
     if (payment && payment.items && payment.items.length > 0) {
       // Example: use first item's bank if available, else fallback
@@ -201,9 +203,9 @@ const AddPayment: React.FC = () => {
         <div className="ml-auto flex items-center gap-3">
           <div className={`px-2 py-0.5 rounded-full text-xs font-semibold ${payment.status === 'approved' ? 'bg-green-100 text-green-700' : payment.status === 'paid' ? 'bg-slate-100 text-slate-700' : 'bg-amber-100 text-amber-700'}`}>{payment.status.charAt(0).toUpperCase() + payment.status.slice(1)}</div>
           <div className="text-xs text-slate-500">Approved</div>
-          <div className="font-mono font-bold">{Number((payment as any).sanctioned_amount ?? (payment.status === 'approved' ? payment.requested_payment_amount : 0)).toFixed(2)} {payment.currency}</div>
+          <div className="font-mono font-bold">{formatCurrency(Number((payment as any).sanctioned_amount ?? (payment.status === 'approved' ? payment.requested_payment_amount : 0)), { currencyCode: payment.currency })}</div>
           <div className="text-xs text-slate-500">Remaining</div>
-          <div className={`font-mono font-bold ${totals.remaining <= 0 ? 'text-red-600' : ''}`}>{Number(totals.remaining).toFixed(2)} {payment.currency}</div>
+          <div className={`font-mono font-bold ${totals.remaining <= 0 ? 'text-red-600' : ''}`}>{formatCurrency(Number(totals.remaining), { currencyCode: payment.currency })}</div>
         </div>
       </div>
 
@@ -238,10 +240,10 @@ const AddPayment: React.FC = () => {
                       <div className="grid grid-cols-7 gap-2 items-center">
                         <div className="font-semibold truncate">{it.invoice_number}</div>
                         <div className="text-xs text-slate-500">—</div>
-                        <div className="text-right font-mono text-xs">{Number(it.invoice_total).toFixed(2)}</div>
-                        <div className="text-right font-mono text-xs">{Number(it.allocated_amount || 0).toFixed(2)}</div>
+                        <div className="text-right font-mono text-xs">{formatCurrency(Number(it.invoice_total), { currencyCode: payment.currency })}</div>
+                        <div className="text-right font-mono text-xs">{formatCurrency(Number(it.allocated_amount || 0), { currencyCode: payment.currency })}</div>
                         <div className="text-right font-mono text-xs">0.00</div>
-                        <div className={`text-right font-mono text-xs ${rem <= 0 ? 'text-red-600' : ''}`}>{Number(rem).toFixed(2)}</div>
+                        <div className={`text-right font-mono text-xs ${rem <= 0 ? 'text-red-600' : ''}`}>{formatCurrency(Number(rem), { currencyCode: payment.currency })}</div>
                         <button onClick={() => toggleExpand(it.invoice_number)} className="text-xs px-2 py-0.5 rounded bg-slate-50 whitespace-nowrap">{isOpen ? 'Hide' : 'Details'}</button>
                       </div>
                       {isOpen && (
@@ -251,9 +253,9 @@ const AddPayment: React.FC = () => {
                           {inv && (
                             <div>
                               <div className="grid grid-cols-3 gap-2 mb-2">
-                                <div>Gross: {Number(inv.amounts?.gross_amount ?? inv.gross_amount ?? 0).toFixed(2)}</div>
-                                <div>Tax: {Number(inv.amounts?.tax_amount ?? inv.tax_amount ?? 0).toFixed(2)}</div>
-                                <div>Net: {Number(inv.amounts?.total_amount ?? inv.net_amount ?? 0).toFixed(2)}</div>
+                                <div>Gross: {formatCurrency(Number(inv.amounts?.gross_amount ?? inv.gross_amount ?? 0), { currencyCode: payment.currency })}</div>
+                                <div>Tax: {formatCurrency(Number(inv.amounts?.tax_amount ?? inv.tax_amount ?? 0), { currencyCode: payment.currency })}</div>
+                                <div>Net: {formatCurrency(Number(inv.amounts?.total_amount ?? inv.net_amount ?? 0), { currencyCode: payment.currency })}</div>
                               </div>
                               <div className="overflow-x-auto">
                                 <table className="w-full text-xs">
@@ -272,8 +274,8 @@ const AddPayment: React.FC = () => {
                                         <td className="p-1">{idx + 1}</td>
                                         <td className="p-1">{prod.product_name}</td>
                                         <td className="p-1 text-right">{prod.quantity}</td>
-                                        <td className="p-1 text-right">{Number(prod.unit_price ?? prod.price ?? 0).toFixed(2)}</td>
-                                        <td className="p-1 text-right">{Number(prod.net_amount ?? 0).toFixed(2)}</td>
+                                        <td className="p-1 text-right">{formatCurrency(Number(prod.unit_price ?? prod.price ?? 0), { currencyCode: payment.currency })}</td>
+                                        <td className="p-1 text-right">{formatCurrency(Number(prod.net_amount ?? 0), { currencyCode: payment.currency })}</td>
                                       </tr>
                                     ))}
                                   </tbody>

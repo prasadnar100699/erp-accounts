@@ -47,6 +47,7 @@ export class EmployeeExpenseRepository {
         (r.closed_flag + 0)                              AS closed_flag,
         (r.overdue_flag + 0)                             AS overdue_flag,
         COALESCE(l.line_count, 0)                        AS line_count,
+        l.payment_modes                                  AS payment_modes,
 
         /* Name: fixed -> master name, variable -> free text */
         CASE
@@ -87,13 +88,21 @@ export class EmployeeExpenseRepository {
             END
             ORDER BY li.id
             SEPARATOR ', '
-          ) AS line_expense_names
+          ) AS line_expense_names,
+          SUM(CASE WHEN UPPER(TRIM(COALESCE(li.payment_mode, ''))) = 'CASH' THEN 1 ELSE 0 END) AS cash_count,
+          SUM(CASE WHEN UPPER(TRIM(COALESCE(li.payment_mode, ''))) <> 'CASH' THEN 1 ELSE 0 END) AS non_cash_count,
+          GROUP_CONCAT(
+            DISTINCT NULLIF(UPPER(TRIM(li.payment_mode)), '')
+            ORDER BY NULLIF(UPPER(TRIM(li.payment_mode)), '')
+            SEPARATOR ','
+          ) AS payment_modes
         FROM ${db}.expense_advance_line_item li
         LEFT JOIN ${db}.expense_master m ON m.expense_id = li.expense_master_id
         GROUP BY li.expense_advance_id
       ) l ON l.expense_advance_id = r.id
       WHERE (r.is_delete IS NULL OR (r.is_delete + 0) = 0)
         AND UPPER(TRIM(r.approval_status)) = 'APPROVED'
+        AND (COALESCE(l.line_count, 0) = 0 OR COALESCE(l.non_cash_count, 0) > 0)
     `;
     const params: any[] = [];
     if (companyKey != null) {
@@ -124,6 +133,7 @@ export class EmployeeExpenseRepository {
         l.expense_date,
         l.amount,
         l.currency,
+        l.payment_mode,
         l.remark,
         l.attachment_name,
         l.attachment_path
@@ -156,6 +166,7 @@ export class EmployeeExpenseRepository {
         COALESCE(c.total_approved_amount, c.total_claim_amount, 0) AS total_approved_amount,
         c.date_of_creation,
         COALESCE(l.line_count, 0)                       AS line_count,
+        l.payment_modes                                 AS payment_modes,
         COALESCE(l.line_expense_names, c.purpose)       AS expense_name,
         COALESCE(l.fixed_count, 0)                      AS fixed_count,
         COALESCE(l.variable_count, 0)                   AS variable_count,
@@ -182,13 +193,21 @@ export class EmployeeExpenseRepository {
             END
             ORDER BY li.id
             SEPARATOR ', '
-          ) AS line_expense_names
+          ) AS line_expense_names,
+          SUM(CASE WHEN UPPER(TRIM(COALESCE(li.payment_mode, ''))) = 'CASH' THEN 1 ELSE 0 END) AS cash_count,
+          SUM(CASE WHEN UPPER(TRIM(COALESCE(li.payment_mode, ''))) <> 'CASH' THEN 1 ELSE 0 END) AS non_cash_count,
+          GROUP_CONCAT(
+            DISTINCT NULLIF(UPPER(TRIM(li.payment_mode)), '')
+            ORDER BY NULLIF(UPPER(TRIM(li.payment_mode)), '')
+            SEPARATOR ','
+          ) AS payment_modes
         FROM ${db}.expense_line_item li
         LEFT JOIN ${db}.expense_master m ON m.expense_id = li.expense_master_id
         GROUP BY li.expense_claim_id
       ) l ON l.expense_claim_id = c.id
       WHERE (c.is_delete IS NULL OR (c.is_delete + 0) = 0)
         AND UPPER(TRIM(c.status)) = 'APPROVED'
+        AND (COALESCE(l.line_count, 0) = 0 OR COALESCE(l.non_cash_count, 0) > 0)
     `;
     const params: any[] = [];
     if (companyKey != null) {

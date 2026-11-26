@@ -2,10 +2,13 @@ import { Table, Typography, Tooltip, Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { EyeOutlined, FileTextOutlined, PlusOutlined, FileDoneOutlined } from '@ant-design/icons';
 import type { ExpenseClaim } from '../types/employeeExpense.types';
-import { formatAmount, formatDate } from '@/features/payables/purchase-expense/utils/formatters';
+import { formatDate } from '@/features/payables/purchase-expense/utils/formatters';
+import { formatCurrency } from '@/lib/currencyFormatting';
 import {
   natureTagColor,
   paymentBlockedReason,
+  paymentModeLabel,
+  paymentModeTagColor,
   rowKeyOf,
 } from '../utils/employeeExpense.utils';
 import { EmployeePaymentCell } from './EmployeePaymentCell';
@@ -33,7 +36,7 @@ export function ExpenseClaimTable({
   const money = (v: number | null | undefined) =>
     v == null ? dash : (
       <span className="font-mono text-slate-800" style={{ fontSize: 12 }}>
-        {formatAmount(v)}
+        {formatCurrency(v)}
       </span>
     );
 
@@ -100,6 +103,20 @@ export function ExpenseClaimTable({
           {v}
         </Tag>
       ),
+    },
+    {
+      title: 'Payment Mode',
+      dataIndex: 'paymentMode',
+      width: 120,
+      align: 'center',
+      render: (v: string | null | undefined) =>
+        v ? (
+          <Tag color={paymentModeTagColor(v)} style={{ margin: 0, fontSize: 11 }}>
+            {paymentModeLabel(v)}
+          </Tag>
+        ) : (
+          dash
+        ),
     },
     // {
     //   title: 'Status',
@@ -255,7 +272,7 @@ export function ExpenseClaimTable({
       loading={loading}
       size="small"
       tableLayout="fixed"
-      scroll={{ y: 'calc(100vh - 340px)', x: 2000 }}
+      scroll={{ y: 'calc(100vh - 340px)', x: 2120 }}
       pagination={{
         pageSize: 50,
         showSizeChanger: true,

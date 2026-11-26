@@ -10,6 +10,8 @@ import {
 import api from '@/lib/api';
 import { bankPayrollApi } from '../api/bankPayrollApi';
 import type { BankPayrollRow, BankPaymentLine } from '../types/bankPayroll.types';
+import { formatCurrency } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 
 const { Title, Text } = Typography;
 
@@ -30,8 +32,7 @@ interface BankPaymentModalProps {
   onSuccess?: () => void;
 }
 
-const money = (v: number) =>
-  v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (v: number) => formatCurrency(v);
 
 const BankPaymentModal: React.FC<BankPaymentModalProps> = ({
   open,
@@ -81,7 +82,7 @@ const BankPaymentModal: React.FC<BankPaymentModalProps> = ({
     const narration = `Bank salary payment — ${row.employee_name} (${period})`;
 
     form.setFieldsValue({
-      date: new Date().toISOString().slice(0, 10),
+      date: todayYmd(),
       reference: `SALBANK-${row.employee_code}-${row.salary_month}-${row.salary_year}`,
       narration,
     });
@@ -442,7 +443,7 @@ const BankPaymentModal: React.FC<BankPaymentModalProps> = ({
             <Col span={6}>
               <Form.Item label="Bank Amount">
                 <Input
-                  value={`BIF ${money(row.bank_amount)}`}
+                  value={money(row.bank_amount)}
                   readOnly
                   style={{ background: '#fafafa', fontWeight: 600 }}
                 />

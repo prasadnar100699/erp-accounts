@@ -1,7 +1,8 @@
 import React from 'react';
-import { Card, Col, Row, Tag, Typography, Empty, Spin, Statistic } from 'antd';
+import { Card, Col, Row, Tag, Typography, Empty, Spin } from 'antd';
 import { RightOutlined, TeamOutlined } from '@ant-design/icons';
 import type { SalaryPeriodSummary } from '../types/payroll.types';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text, Title } = Typography;
 
@@ -60,7 +61,7 @@ const PeriodList: React.FC<Props> = ({ periods, loading, onSelect }) => {
                   Gross
                 </Text>
                 <Text style={{ fontSize: 13 }}>
-                  {(r.total_gross || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                  {formatCurrency(r.total_gross, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                 </Text>
               </div>
               <div style={{ textAlign: 'right' }}>
@@ -68,7 +69,7 @@ const PeriodList: React.FC<Props> = ({ periods, loading, onSelect }) => {
                   Net Payable
                 </Text>
                 <Text strong style={{ fontSize: 13 }}>
-                  {(r.total_net || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                  {formatCurrency(r.total_net, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                 </Text>
               </div>
             </div>

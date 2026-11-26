@@ -10,6 +10,7 @@ import type { ColumnsType, TablePaginationConfig } from 'antd/es/table';
 import type { SorterResult } from 'antd/es/table/interface';
 import dayjs, { Dayjs } from 'dayjs';
 import * as XLSX from 'xlsx';
+import { formatCurrency as formatCurrencyFromMaster } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 const { RangePicker } = DatePicker;
@@ -45,13 +46,15 @@ interface Q {
   paymentStatus?: string; approvalStatus?: string; createdBy?: number; minAmount?: number; search: string;
 }
 
-const monthRange = (): [string, string] =>
-  [dayjs().startOf('month').format('YYYY-MM-DD'), dayjs().endOf('month').format('YYYY-MM-DD')];
-const initialQ = (): Q => ({ range: monthRange(), sources: [], search: '' });
+const todayRange = (): [string, string] => {
+  const today = dayjs().format('YYYY-MM-DD');
+  return [today, today];
+};
+const initialQ = (): Q => ({ range: todayRange(), sources: [], search: '' });
 
 // ── formatting ───────────────────────────────────────────────────────────────
 const fmt = (v: number) =>
-  Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  formatCurrencyFromMaster(Number(v || 0));
 const money = (v: number) => (Math.abs(v) < 0.005 ? <span style={{ color: '#d9d9d9' }}>—</span> : fmt(v));
 const formatDate = (v?: string | null) => (v && dayjs(v).isValid() ? dayjs(v).format('DD-MM-YYYY') : v || '—');
 const pretty = (v?: string) => (v ? v.replace(/_/g, ' ') : '—');
@@ -190,7 +193,7 @@ export const ExpensePaymentReport: React.FC = () => {
   const activeCount = useMemo(() => {
     let n = 0;
     (Object.entries(q) as [keyof Q, any][]).forEach(([k, v]) => {
-      if (k === 'range') { if (!v || v[0] !== monthRange()[0] || v[1] !== monthRange()[1]) n += 1; return; }
+      if (k === 'range') { if (!v || v[0] !== todayRange()[0] || v[1] !== todayRange()[1]) n += 1; return; }
       if (Array.isArray(v) ? v.length : !!v) n += 1;
     });
     return n;

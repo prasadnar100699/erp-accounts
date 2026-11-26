@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 import { Modal, Descriptions, Table, Tag, Spin, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { getSalesCreditNoteDetail, SalesCreditNoteDetail, SalesCreditNoteLine } from '../../lib/salesCreditNoteApi';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
 function fmt(val: string | number | null | undefined): string {
   const n = Number(val ?? 0);
-  return isNaN(n) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return isNaN(n) ? '—' : formatCurrency(n);
 }
 
 function fmtDate(val: string | null | undefined): string {

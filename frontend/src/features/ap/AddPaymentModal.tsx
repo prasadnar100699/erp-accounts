@@ -20,6 +20,7 @@ import dayjs, { Dayjs } from 'dayjs';
 import { ArrowRightOutlined } from '@ant-design/icons';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 
 const { TextArea } = Input;
 const { Text } = Typography;
@@ -66,10 +67,12 @@ interface Props {
   paymentData: SupplierPaymentData | null;
 }
 
-const fmt = (n: number, decimals = 2) =>
-  Number(n || 0).toLocaleString(undefined, {
+const fmt = (n: number, decimals = 2, currencyCode?: string | null) =>
+  formatCurrency(n, {
+    currencyCode,
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
+    includeSymbol: decimals === 6 ? false : undefined,
   });
 
 const AddPaymentModal: React.FC<Props> = ({
@@ -98,7 +101,7 @@ const AddPaymentModal: React.FC<Props> = ({
 
   const fiscalPeriodId = paymentData?.fiscal_period_id ?? 1;
   const invoiceCurrency = (
-    paymentData?.currency || 'BIF'
+    paymentData?.currency || getDefaultCurrencyCode()
   )
     .toString()
     .split(',')[0]
@@ -129,7 +132,7 @@ const AddPaymentModal: React.FC<Props> = ({
     queryFn: async () => {
       // Resolve company local currency up front — needed for the
       // "same currency" short-circuit and as the fallback display currency.
-      let localCurrency = 'BIF';
+      let localCurrency = getDefaultCurrencyCode();
       try {
         const company = await api.get('/company/profile');
         if (company.data?.default_currency) {
@@ -203,7 +206,7 @@ const AddPaymentModal: React.FC<Props> = ({
   });
 
   const exchangeRate = fxInfo?.rate ?? null;
-  const localCurrency = (fxInfo?.localCurrency || 'BIF').toUpperCase();
+  const localCurrency = (fxInfo?.localCurrency || getDefaultCurrencyCode()).toUpperCase();
   const fxMissing =
     invoiceCurrency !== localCurrency &&
     (exchangeRate == null || exchangeRate <= 0);
@@ -301,7 +304,7 @@ const AddPaymentModal: React.FC<Props> = ({
     onSuccess: (data) => {
       const rateMsg =
         data?.exchange_rate != null
-          ? ` @ ${data.exchange_rate} → ${fmt(data.local_amount ?? 0)} ${data.local_currency || localCurrency}`
+          ? ` @ ${data.exchange_rate} → ${fmt(data.local_amount ?? 0, 2, data.local_currency || localCurrency)}`
           : '';
       message.success(
         `Payment Voucher ${data?.data?.voucherNumber || data?.voucher_number || ''} created${rateMsg}`,
@@ -544,9 +547,9 @@ const AddPaymentModal: React.FC<Props> = ({
               message="Local currency conversion"
               description={
                 <span>
-                  {fmt(foreignAmount)} {invoiceCurrency} × {fmt(exchangeRate!, 6)} ={' '}
+                  {fmt(foreignAmount, 2, invoiceCurrency)} × {fmt(exchangeRate!, 6)} ={' '}
                   <strong>
-                    {fmt(localAmount)} {localCurrency}
+                    {fmt(localAmount, 2, localCurrency)}
                   </strong>
                 </span>
               }
@@ -599,8 +602,8 @@ const AddPaymentModal: React.FC<Props> = ({
               <span>{paymentData.supplier_name}</span>
               <span>
                 {localAmount != null
-                  ? `${fmt(localAmount)} ${localCurrency}`
-                  : `${fmt(foreignAmount)} ${invoiceCurrency}`}
+                  ? fmt(localAmount, 2, localCurrency)
+                  : fmt(foreignAmount, 2, invoiceCurrency)}
               </span>
             </div>
 
@@ -621,8 +624,8 @@ const AddPaymentModal: React.FC<Props> = ({
               </span>
               <span>
                 {localAmount != null
-                  ? `${fmt(localAmount)} ${localCurrency}`
-                  : `${fmt(foreignAmount)} ${invoiceCurrency}`}
+                  ? fmt(localAmount, 2, localCurrency)
+                  : fmt(foreignAmount, 2, invoiceCurrency)}
               </span>
             </div>
 
@@ -637,7 +640,7 @@ const AddPaymentModal: React.FC<Props> = ({
               }}
             >
               <span>
-                Invoice: {fmt(foreignAmount)} {invoiceCurrency}
+                Invoice: {fmt(foreignAmount, 2, invoiceCurrency)}
               </span>
               <span>
                 Rate:{' '}
@@ -650,7 +653,7 @@ const AddPaymentModal: React.FC<Props> = ({
               <span>
                 Local:{' '}
                 {localAmount != null
-                  ? `${fmt(localAmount)} ${localCurrency}`
+                  ? fmt(localAmount, 2, localCurrency)
                   : '—'}
               </span>
             </div>

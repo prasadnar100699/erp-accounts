@@ -21,6 +21,7 @@ import SalaryPreviewDrawer from './SalaryPreviewDrawer';
 import DisburseSalaryModal from './DisburseSalaryModal';
 import SalaryVoucherPrint from './SalaryVoucherPrint';
 import { Modal } from 'antd';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const SalaryRegister: React.FC = () => {
   const queryClient = useQueryClient();
@@ -108,8 +109,7 @@ const SalaryRegister: React.FC = () => {
       key: 'gross_salary',
       align: 'right' as const,
       width: 130,
-      render: (v: number) =>
-        (v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 }),
+      render: (v: number) => formatCurrency(v),
     },
     {
       title: 'Net Payable',
@@ -119,7 +119,7 @@ const SalaryRegister: React.FC = () => {
       width: 130,
       render: (v: number) => (
         <span style={{ fontWeight: 600 }}>
-          {(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+          {formatCurrency(v)}
         </span>
       ),
     },

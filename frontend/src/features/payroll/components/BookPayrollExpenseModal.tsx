@@ -1,5 +1,5 @@
 // frontend/src/features/payroll/components/BookPayrollExpenseModal.tsx
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Modal,
   Form,
@@ -25,6 +25,7 @@ import {
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import api from '@/lib/api';
+import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 import { payrollApi } from '../api/payrollApi';
 import type { PeriodPreview } from '../types/payroll.types';
 import CreateCoaAccountModal, {
@@ -50,11 +51,7 @@ const MONTH_NAMES = [
 ];
 
 const formatBalance = (balance: number, currency: string) => {
-  const absValue = Math.abs(balance);
-  return `${balance < 0 ? '-' : ''}${currency} ${absValue.toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  return formatCurrency(balance, { currencyCode: currency });
 };
 
 type JournalLine = {
@@ -117,12 +114,10 @@ export default function BookPayrollExpenseModal({
   ]);
   const [expected, setExpected] = useState(0);
   const [preview, setPreview] = useState<PeriodPreview | null>(null);
-  const inputRefs = useRef<any[]>([]);
-
   const [coaOpen, setCoaOpen] = useState(false);
   const [coaLineKey, setCoaLineKey] = useState<string | null>(null);
 
-  const localCurrency = 'BIF';
+  const localCurrency = getDefaultCurrencyCode();
 
   const totalDebit = lines.reduce(
     (sum, l) => sum + (l.drCr === 'Dr' ? Number(l.amount) : 0),
@@ -166,7 +161,7 @@ export default function BookPayrollExpenseModal({
     } finally {
       setAccountsLoading(false);
     }
-  }, []);
+  }, [localCurrency]);
 
   // Load COA when open
   useEffect(() => {
@@ -328,7 +323,7 @@ export default function BookPayrollExpenseModal({
 
     if (!isBalanced) {
       message.error(
-        `Lines must balance${expected > 0 ? ` and total ${expected.toFixed(2)} ${localCurrency}` : ''}`,
+        `Lines must balance${expected > 0 ? ` and total ${formatCurrency(expected)}` : ''}`,
       );
       return;
     }
@@ -546,10 +541,7 @@ export default function BookPayrollExpenseModal({
             message="Salary book expense"
             description={
               preview
-                ? `${preview.employeeCount} employees · Total payable ${expected.toLocaleString(
-                    'en-IN',
-                    { minimumFractionDigits: 2 },
-                  )} ${localCurrency}. Edit lines if needed; post uses the period batch book-expense API.`
+                ? `${preview.employeeCount} employees · Total payable ${formatCurrency(expected)}. Edit lines if needed; post uses the period batch book-expense API.`
                 : 'Loading preview…'
             }
           /> */}
@@ -602,12 +594,12 @@ export default function BookPayrollExpenseModal({
               message="Out of balance"
               description={
                 <div>
-                  Debit: {totalDebit.toFixed(2)} · Credit: {totalCredit.toFixed(2)} · Diff:{' '}
-                  {Math.abs(difference).toFixed(2)}
+                  Debit: {formatCurrency(totalDebit)} · Credit: {formatCurrency(totalCredit)} · Diff:{' '}
+                  {formatCurrency(Math.abs(difference))}
                   {expected > 0 && (
                     <>
                       <br />
-                      Expected total: {expected.toFixed(2)} {localCurrency}
+                      Expected total: {formatCurrency(expected)}
                     </>
                   )}
                 </div>
@@ -643,13 +635,13 @@ export default function BookPayrollExpenseModal({
               <div>
                 <Text type="secondary">Debit</Text>
                 <div style={{ fontSize: 18, color: '#52c41a', fontWeight: 600 }}>
-                  {totalDebit.toFixed(2)}
+                  {formatCurrency(totalDebit)}
                 </div>
               </div>
               <div>
                 <Text type="secondary">Credit</Text>
                 <div style={{ fontSize: 18, color: '#f5222d', fontWeight: 600 }}>
-                  {totalCredit.toFixed(2)}
+                  {formatCurrency(totalCredit)}
                 </div>
               </div>
               <div>
@@ -661,7 +653,7 @@ export default function BookPayrollExpenseModal({
                     color: Math.abs(difference) < 0.01 ? '#52c41a' : '#ff4d4f',
                   }}
                 >
-                  {difference.toFixed(2)}
+                  {formatCurrency(difference)}
                 </div>
               </div>
             </Space>

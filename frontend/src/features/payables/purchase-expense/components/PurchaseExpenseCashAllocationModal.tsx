@@ -22,6 +22,7 @@ import type { PendingAllocation } from '../types/cashAllocation.types';
 import CreateCoaAccountModal, {
   type CreatedCoaAccount,
 } from '@/components/coa/CreateCoaAccountModal';
+import { formatAmount } from '../utils/formatters';
 
 export type { PendingAllocation };
 
@@ -79,6 +80,10 @@ export default function PurchaseExpenseCashAllocationModal({
   const [coaLineKey, setCoaLineKey] = useState<string | null>(null);
 
   const expected = Number(row?.localAmount ?? row?.amount ?? 0);
+  const expectedCurrencyCode =
+    row?.localAmount != null
+      ? row?.localCurrency
+      : row?.currencyCode || row?.localCurrency;
   const totalDebit = lines.reduce(
     (sum, line) => sum + (line.drCr === 'Dr' ? Number(line.amount) : 0),
     0,
@@ -196,7 +201,7 @@ export default function PurchaseExpenseCashAllocationModal({
     }
     if (!isBalanced) {
       setError(
-        `Lines must balance and total ${expected.toFixed(2)} ${row.localCurrency || ''}.`,
+        `Lines must balance and total ${formatAmount(expected, expectedCurrencyCode)}.`,
       );
       return;
     }
@@ -290,10 +295,7 @@ export default function PurchaseExpenseCashAllocationModal({
               Expected:{' '}
             </Text>
             <Text strong>
-              {row?.localCurrency || ''}{' '}
-              {expected.toLocaleString(undefined, {
-                minimumFractionDigits: 2,
-              })}
+              {formatAmount(expected, expectedCurrencyCode)}
             </Text>
           </div>
 
@@ -350,11 +352,11 @@ export default function PurchaseExpenseCashAllocationModal({
               message="Out of balance"
               description={
                 <div>
-                  Debit: {totalDebit.toFixed(2)} · Credit:{' '}
-                  {totalCredit.toFixed(2)} · Diff:{' '}
-                  {Math.abs(difference).toFixed(2)}
+                  Debit: {formatAmount(totalDebit, expectedCurrencyCode)} · Credit:{' '}
+                  {formatAmount(totalCredit, expectedCurrencyCode)} · Diff:{' '}
+                  {formatAmount(Math.abs(difference), expectedCurrencyCode)}
                   <br />
-                  Expected total: {expected.toFixed(2)} {row?.localCurrency || ''}
+                  Expected total: {formatAmount(expected, expectedCurrencyCode)}
                 </div>
               }
             />
@@ -502,7 +504,7 @@ export default function PurchaseExpenseCashAllocationModal({
                 Debit
               </Text>
               <div style={{ fontWeight: 600, color: '#52c41a' }}>
-                {totalDebit.toFixed(2)}
+                {formatAmount(totalDebit, expectedCurrencyCode)}
               </div>
             </div>
             <div>
@@ -510,7 +512,7 @@ export default function PurchaseExpenseCashAllocationModal({
                 Credit
               </Text>
               <div style={{ fontWeight: 600, color: '#f5222d' }}>
-                {totalCredit.toFixed(2)}
+                {formatAmount(totalCredit, expectedCurrencyCode)}
               </div>
             </div>
             <div>
@@ -524,7 +526,7 @@ export default function PurchaseExpenseCashAllocationModal({
                     Math.abs(difference) < 0.01 ? '#52c41a' : '#ff4d4f',
                 }}
               >
-                {difference.toFixed(2)}
+                {formatAmount(difference, expectedCurrencyCode)}
               </div>
             </div>
           </div>

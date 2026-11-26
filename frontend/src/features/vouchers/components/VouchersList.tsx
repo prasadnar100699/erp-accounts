@@ -1,4 +1,4 @@
-// src/features/general-ledger/VouchersList.tsx
+// frontend/src/features/vouchers/components/VouchersList.tsx
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
@@ -9,9 +9,10 @@ import {
   Space,
   Popconfirm,
   message,
-  Spin,
   Empty,
+  Card,
   Typography,
+  ConfigProvider,
   Dropdown,
   Input,
   DatePicker,
@@ -21,6 +22,7 @@ import {
   Row,
   Col,
   List,
+  Tooltip,
 } from 'antd';
 import {
   PlusOutlined,
@@ -29,10 +31,10 @@ import {
   EyeOutlined,
   EditOutlined,
   DeleteOutlined,
-  FilterOutlined,
   DownloadOutlined,
   RollbackOutlined,
   SyncOutlined,
+  CheckOutlined,
   CheckCircleOutlined,
   ExclamationCircleOutlined,
   WarningOutlined,
@@ -54,7 +56,10 @@ import NewCreditNoteVoucher from './NewCreditNoteVoucher';
 import NewDebitNoteVoucher from './NewDebitNoteVoucher';
 import { useVoucherViewDialog } from '../hooks/useVoucherViewDialog';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
+
+// Tighter rows than the antd default, so more vouchers fit on screen
+const TABLE_THEME = { components: { Table: { cellPaddingBlockSM: 4 } } };
 
 const VOUCHER_TYPE_COLOR: Record<string, string> = {
   // Coarse / legacy
@@ -63,6 +68,7 @@ const VOUCHER_TYPE_COLOR: Record<string, string> = {
   CONTRA: 'blue',
   JOURNAL: 'default',
   SALES: 'purple',
+  CASH_SALES: 'purple',
   PURCHASE: 'orange',
   CREDIT_NOTE: 'magenta',
   DEBIT_NOTE: 'volcano',
@@ -97,6 +103,37 @@ interface Voucher {
   status?: string;
 }
 
+const isReversedVoucher = (record: Voucher) =>
+  Boolean(
+    record.reference_number?.startsWith('REV-') ||
+      record.voucher_type === 'REVERSAL' ||
+      record.source === 'MANUAL_REVERSE' ||
+      record.status === 'reversed'
+  );
+
+// Same KPI card style as the FX Revaluation page
+const Stat: React.FC<{
+  label: string;
+  value: React.ReactNode;
+  color: string;
+  highlight?: 'warn';
+}> = ({ label, value, color, highlight }) => (
+  <Card
+    size="small"
+    style={{
+      height: '100%',
+      background: highlight ? '#fffbe6' : '#fafafa',
+      borderColor: highlight ? '#ffe58f' : undefined,
+    }}
+    bodyStyle={{ padding: '6px 10px' }}
+  >
+    <Text type="secondary" style={{ fontSize: 11, display: 'block', lineHeight: 1.3 }}>
+      {label}
+    </Text>
+    <span style={{ fontSize: 16, fontWeight: 700, fontFamily: 'monospace', color }}>{value}</span>
+  </Card>
+);
+
 const VouchersList: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
@@ -130,8 +167,8 @@ const VouchersList: React.FC = () => {
   const [search, setSearch] = useState('');
   const [voucherTypeFilter, setVoucherTypeFilter] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState<string | null>(null);
-  const [fromDate, setFromDate] = useState<dayjs.Dayjs | null>(null);
-  const [toDate, setToDate] = useState<dayjs.Dayjs | null>(null);
+  const [fromDate, setFromDate] = useState<dayjs.Dayjs | null>(() => dayjs());
+  const [toDate, setToDate] = useState<dayjs.Dayjs | null>(() => dayjs());
   const [statusFilter, setStatusFilter] = useState<'all' | 'draft' | 'posted'>('all');
 
   // Sync
@@ -150,7 +187,7 @@ const VouchersList: React.FC = () => {
   }, [search, voucherTypeFilter, sourceFilter, fromDate, toDate, statusFilter]);
 
   // Data Fetching
-  const { data: apiData, isLoading, refetch } = useQuery({
+  const { data: apiData, isLoading, isFetching, refetch } = useQuery({
     queryKey: [
       'journals',
       search,
@@ -190,6 +227,17 @@ const VouchersList: React.FC = () => {
 
   const vouchers = apiData?.data || [];
   const totalRecords = apiData?.total || 0;
+
+  // Status counts cover the rows on the current page; total comes from the API.
+  const pageCounts = vouchers.reduce(
+    (acc: { posted: number; draft: number; reversed: number }, v: Voucher) => {
+      if (isReversedVoucher(v)) acc.reversed += 1;
+      else if (v.is_posted) acc.posted += 1;
+      else acc.draft += 1;
+      return acc;
+    },
+    { posted: 0, draft: 0, reversed: 0 }
+  );
 
   // Handle Edit
   const handleEdit = async (id: number) => {
@@ -251,7 +299,7 @@ const VouchersList: React.FC = () => {
   // elsewhere in this file (e.g. `/journals/vouchers/manual`,
   // `/journals/${id}`) — please verify against your actual backend routes.
 
-    const handleReverse = async (id: number) => {
+  const handleReverse = async (id: number) => {
     setActionLoadingId(id);
     try {
       await api.post(`/journals/${id}/reverse-vouchers`);
@@ -277,16 +325,16 @@ const VouchersList: React.FC = () => {
     }
   };
 
-    const handlePost = async (voucherNumber: string) => {
+  const handlePost = async (voucherNumber: string) => {
     setActionLoadingId(voucherNumber);
     try {
       await api.post(`/journals/vouchers/${voucherNumber}/post`);
       message.success('Voucher posted successfully');
       await queryClient.refetchQueries({ queryKey: ['journals'], exact: false });
     } catch (err: any) {
-      const errorMsg = err.response?.data?.detail 
-                    || err.response?.data?.message 
-                    || err.message 
+      const errorMsg = err.response?.data?.detail
+                    || err.response?.data?.message
+                    || err.message
                     || 'Failed to post voucher';
       message.error(errorMsg);
     } finally {
@@ -341,6 +389,7 @@ const VouchersList: React.FC = () => {
     { key: 'BANK_PAYMENT',   label: 'Bank Payment' },
     { key: 'CASH_PAYMENT',   label: 'Cash Payment' },
     { key: 'SALES',          label: 'Sales' },
+    { key: 'CASH_SALES',     label: 'Cash Sales' },
     { key: 'PURCHASE',       label: 'Purchase' },
     { key: 'JOURNAL',        label: 'Journal' },
     { key: 'CONTRA',         label: 'Contra' },
@@ -348,10 +397,6 @@ const VouchersList: React.FC = () => {
     { key: 'DEBIT_NOTE',     label: 'Debit Note' },
     { key: 'REVERSAL',       label: 'Reversal' },
   ];
-
-  const handleTypeFilter = ({ key }: { key: string }) => {
-    setVoucherTypeFilter(key === 'all' ? null : key);
-  };
 
   const createItems = [
     { key: 'receipt',     label: 'Receipt Voucher'     },
@@ -376,8 +421,6 @@ const VouchersList: React.FC = () => {
     else message.info(`Create ${key} – coming soon`);
   };
 
-  const handleModalClose = () => navigate('/accounting/vouchers');
-
   // ── Table columns ─────────────────────────────────────────────────────────
 
   const columns: ColumnsType<Voucher> = [
@@ -385,15 +428,16 @@ const VouchersList: React.FC = () => {
       title: 'Date',
       dataIndex: 'date',
       key: 'date',
-      width: 110,
+      width: 120,
       sorter: (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
-      render: (date: string) => dayjs(date).format('DD-MMM-YYYY'),
+      render: (date: string) => <Text strong style={{ whiteSpace: 'nowrap' }}>{dayjs(date).format('DD-MMM-YYYY')}</Text>,
     },
     {
       title: 'Voucher No',
       dataIndex: 'voucher_number',
       key: 'voucher_number',
-      width: 145,
+      width: 170,
+      render: (v: string) => <Text code style={{ fontSize: 11, whiteSpace: 'nowrap' }}>{v}</Text>,
     },
     {
       title: 'Type',
@@ -401,7 +445,7 @@ const VouchersList: React.FC = () => {
       key: 'voucher_type',
       width: 140,
       render: (type: string) => (
-        <Tag color={VOUCHER_TYPE_COLOR[type?.toUpperCase()] || 'default'}>
+        <Tag color={VOUCHER_TYPE_COLOR[type?.toUpperCase()] || 'default'} style={{ margin: 0 }}>
           {formatVoucherType(type)}
         </Tag>
       ),
@@ -412,38 +456,17 @@ const VouchersList: React.FC = () => {
       key: 'particulars',
       ellipsis: true,
     },
-    // {
-    //   title: 'Amount',
-    //   dataIndex: 'amount',
-    //   key: 'amount',
-    //   width: 140,
-    //   align: 'right',
-    //   render: (amt: number) =>
-    //     (Number(amt) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
-    // },
-    // {
-    //   title: 'Source',
-    //   dataIndex: 'source',
-    //   key: 'source',
-    //   width: 160,
-    //   render: (src?: string) =>
-    //     src ? <Tag color="geekblue">{src.replace(/_/g, ' ')}</Tag> : '—',
-    // },
     {
       title: 'Status',
       dataIndex: 'is_posted',
       key: 'status',
-      width: 110,
+      width: 90,
       render: (_: any, record: Voucher) => {
-        const isReversal =
-          record.reference_number?.startsWith('REV-') ||
-          record.voucher_type === 'REVERSAL' ||
-          record.source === 'MANUAL_REVERSE' ||
-          record.status === 'reversed';
-
-        if (isReversal) return <Tag color="orange">Reversed</Tag>;
+        if (isReversedVoucher(record)) {
+          return <Tag color="volcano" style={{ margin: 0 }}>Reversed</Tag>;
+        }
         return (
-          <Tag color={record.is_posted ? 'success' : 'warning'}>
+          <Tag color={record.is_posted ? 'green' : 'orange'} style={{ margin: 0 }}>
             {record.is_posted ? 'Posted' : 'Draft'}
           </Tag>
         );
@@ -452,37 +475,43 @@ const VouchersList: React.FC = () => {
     {
       title: 'Actions',
       key: 'actions',
-      width: 300,
+      width: 160,
       align: 'center',
       fixed: 'right',
       render: (_, record) => {
-        const isAlreadyReversed =
-          record.reference_number?.startsWith('REV-') ||
-          record.voucher_type === 'REVERSAL' ||
-          record.source === 'MANUAL_REVERSE' ||
-          record.status === 'reversed';
+        const isAlreadyReversed = isReversedVoucher(record);
 
         const isRowBusy =
           actionLoadingId === record.id || actionLoadingId === record.voucher_number;
 
         return (
-          <Space size="small">
-            <Button
-              type="text"
-              icon={<EyeOutlined />}
-              onClick={() => setViewVoucher(record.id)}
-            />
-            <Button
-              type="text"
-              icon={<PrinterOutlined />}
-              title="Print voucher"
-              onClick={() => printVoucherPdf(record.id)}
-            />
+          <Space size={4}>
+            <Tooltip title="View">
+              <Button
+                size="small"
+                aria-label="View voucher"
+                icon={<EyeOutlined />}
+                onClick={() => setViewVoucher(record.id)}
+              />
+            </Tooltip>
+            <Tooltip title="Print">
+              <Button
+                size="small"
+                aria-label="Print voucher"
+                icon={<PrinterOutlined />}
+                onClick={() => printVoucherPdf(record.id)}
+              />
+            </Tooltip>
             {record.is_posted ? (
               isAlreadyReversed ? (
-                <Button icon={<RollbackOutlined />} size="small" disabled>
-                  Reverse
-                </Button>
+                <Tooltip title="Already reversed">
+                  <Button
+                    size="small"
+                    aria-label="Reverse voucher"
+                    icon={<RollbackOutlined />}
+                    disabled
+                  />
+                </Tooltip>
               ) : (
                 <Popconfirm
                   title="Reverse Voucher"
@@ -491,14 +520,26 @@ const VouchersList: React.FC = () => {
                   cancelText="Cancel"
                   onConfirm={() => handleReverse(record.id)}
                 >
-                  <Button icon={<RollbackOutlined />} size="small" loading={isRowBusy}>
-                    Reverse
-                  </Button>
+                  <Tooltip title="Reverse">
+                    <Button
+                      size="small"
+                      aria-label="Reverse voucher"
+                      icon={<RollbackOutlined />}
+                      loading={isRowBusy}
+                    />
+                  </Tooltip>
                 </Popconfirm>
               )
             ) : (
               <>
-                <Button type="text" icon={<EditOutlined />} onClick={() => handleEdit(record.id)} />
+                <Tooltip title="Edit">
+                  <Button
+                    size="small"
+                    aria-label="Edit voucher"
+                    icon={<EditOutlined />}
+                    onClick={() => handleEdit(record.id)}
+                  />
+                </Tooltip>
                 <Popconfirm
                   title="Post Voucher"
                   description="This will finalize and post to ledger. Continue?"
@@ -506,7 +547,15 @@ const VouchersList: React.FC = () => {
                   cancelText="Cancel"
                   onConfirm={() => handlePost(record.voucher_number)}
                 >
-                  <Button type="primary" size="small" loading={isRowBusy}>Post</Button>
+                  <Tooltip title="Post">
+                    <Button
+                      type="primary"
+                      size="small"
+                      aria-label="Post voucher"
+                      icon={<CheckOutlined />}
+                      loading={isRowBusy}
+                    />
+                  </Tooltip>
                 </Popconfirm>
                 <Popconfirm
                   title="Delete Draft"
@@ -516,7 +565,15 @@ const VouchersList: React.FC = () => {
                   cancelText="Cancel"
                   onConfirm={() => handleDelete(record.id)}
                 >
-                  <Button danger size="small" icon={<DeleteOutlined />} loading={isRowBusy} />
+                  <Tooltip title="Delete draft">
+                    <Button
+                      size="small"
+                      danger
+                      aria-label="Delete draft"
+                      icon={<DeleteOutlined />}
+                      loading={isRowBusy}
+                    />
+                  </Tooltip>
                 </Popconfirm>
               </>
             )}
@@ -570,7 +627,7 @@ const VouchersList: React.FC = () => {
 
       const csvContent = [
         headers.map(escapeCsvValue).join(','),
-        ...rows.map((row) => row.map(escapeCsvValue).join(',')),
+        ...rows.map((row: string[]) => row.map(escapeCsvValue).join(',')),
       ].join('\r\n');
 
       // Add BOM so Excel correctly detects UTF-8
@@ -596,147 +653,159 @@ const VouchersList: React.FC = () => {
       message.error('Failed to export vouchers');
     }
   };
+
   return (
-    <div className="flex flex-col h-full bg-white overflow-hidden">
-      {/* Header */}
-      <div className="border-b bg-slate-50 px-6 py-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 flex-shrink-0">
-        <div>
-          <Title level={5} style={{ margin: 0 }}>Vouchers</Title>
-          <Text type="secondary" className="text-sm">
-            All accounting vouchers including system-generated and manual entries
-          </Text>
-        </div>
-        <div className="flex flex-wrap gap-3">
-          <Button
-            icon={<ReloadOutlined />}
-            onClick={async () => {
-              try {
-                await refetch();
-                message.success('Vouchers refreshed');
-              } catch {
-                // react-query already surfaces the error state; optional extra toast:
-                message.error('Failed to refresh vouchers');
-              }
-            }}
-          >
-            Refresh
-          </Button>
-          <Button icon={<DownloadOutlined />} disabled={!vouchers.length} onClick={handleExport}>
-            Export
-          </Button>
-          <Dropdown menu={{ items: createItems, onClick: handleCreate }} trigger={['click']}>
-            <Button type="primary" icon={<PlusOutlined />}>Create Voucher</Button>
-          </Dropdown>
-        </div>
-      </div>
-
-      {/* Filters */}
-      <div className="border-b px-6 py-4 bg-white flex-shrink-0">
-        <div className="flex flex-wrap gap-4 items-end">
-          <Dropdown menu={{ items: typeFilterItems, onClick: handleTypeFilter }} trigger={['click']}>
-            <Button icon={<FilterOutlined />}>{voucherTypeFilter || 'All Types'}</Button>
-          </Dropdown>
-
-          {/* <Select
-            placeholder="Source"
-            allowClear
-            style={{ width: 180 }}
-            value={sourceFilter}
-            onChange={(val) => setSourceFilter(val as string | null)}
-            options={[
-              { value: '',                 label: 'All Sources' },
-              { value: 'CUSTOMER_PAYMENT', label: 'Customer Payment' },
-              { value: 'SUPPLIER_PAYMENT', label: 'Supplier Payment' },
-              { value: 'SALES_INVOICE',    label: 'Sales Invoice' },
-              { value: 'PURCHASE_INVOICE', label: 'Purchase Invoice' },
-              { value: 'MANUAL_RECEIPT',   label: 'Manual Receipt' },
-              { value: 'MANUAL_PAYMENT',   label: 'Manual Payment' },
-              { value: 'MANUAL_JOURNAL',   label: 'Manual Journal' },
-              { value: 'MANUAL_CONTRA',    label: 'Contra' },
-              { value: 'MANUAL_REVERSE',   label: 'Manual Reverse' },
-            ]}
-          /> */}
-
-          <DatePicker
-            value={fromDate}
-            onChange={(val) => {
-              if (val && toDate && val.isAfter(toDate, 'day')) {
-                message.warning('From date cannot be after To date');
-                setToDate(null);
-              }
-              setFromDate(val);
-            }}
-            format="DD-MMM-YYYY"
-            placeholder="From"
-            allowClear
-            style={{ width: 150 }}
-          />
-          <DatePicker
-            value={toDate}
-            onChange={(val) => {
-              if (val && fromDate && val.isBefore(fromDate, 'day')) {
-                message.warning('To date cannot be earlier than From date');
-                return;
-              }
-              setToDate(val);
-            }}
-            disabledDate={(current) =>
-              fromDate ? !!current && current.isBefore(fromDate, 'day') : false
-            }
-            format="DD-MMM-YYYY"
-            placeholder="To"
-            allowClear
-            style={{ width: 150 }}
-          />
-
-          <Select
-            placeholder="Status"
-            allowClear
-            style={{ width: 140 }}
-            value={statusFilter}
-            // onChange={(val) => setStatusFilter(val as any)}
-            onChange={(val) => setStatusFilter((val ?? 'all') as any)}
-            options={[
-              { value: 'all',    label: 'All'    },
-              { value: 'draft',  label: 'Draft'  },
-              { value: 'posted', label: 'Posted' },
-            ]}
-          />
-
-          <Input
-            placeholder="Search voucher no, particulars..."
-            prefix={<SearchOutlined />}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            allowClear
-            style={{ width: 240 }}
-          />
-        </div>
-      </div>
-
-      {/* Table Area */}
-      <div className="flex-1 flex flex-col overflow-hidden">
-        <Spin spinning={isLoading} className="flex-1">
-          {vouchers.length === 0 && !isLoading ? (
-            <Empty
-              className="flex items-center justify-center h-full"
-              description={
-                search || voucherTypeFilter || fromDate || toDate || statusFilter !== 'all'
-                  ? 'No vouchers match your filters'
-                  : 'No vouchers found. Create your first one.'
-              }
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: '#f5f5f5' }}>
+      <div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          overflow: 'auto',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+          // padding: '8px 12px',
+        }}
+      >
+        {/* Filters and actions */}
+        <Card size="small" style={{ flexShrink: 0 }} bodyStyle={{ padding: '6px 10px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+            <Input
+              size="small"
+              placeholder="Voucher no, particulars"
+              prefix={<SearchOutlined style={{ color: '#bfbfbf' }} />}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              allowClear
+              style={{ width: 220 }}
             />
-          ) : (
-            <Table
+            <Select
+              size="small"
+              style={{ width: 150 }}
+              value={voucherTypeFilter ?? 'all'}
+              onChange={(key: string) => setVoucherTypeFilter(key === 'all' ? null : key)}
+              options={typeFilterItems.map(({ key, label }) => ({ value: key, label }))}
+              popupMatchSelectWidth={false}
+            />
+            <Select
+              size="small"
+              placeholder="Status"
+              allowClear
+              style={{ width: 100 }}
+              value={statusFilter === 'all' ? undefined : statusFilter}
+              onChange={(val) => setStatusFilter(val ?? 'all')}
+              options={[
+                { value: 'draft',  label: 'Draft'  },
+                { value: 'posted', label: 'Posted' },
+              ]}
+            />
+            <DatePicker
+              size="small"
+              value={fromDate}
+              onChange={(val) => {
+                if (val && toDate && val.isAfter(toDate, 'day')) {
+                  message.warning('From date cannot be after To date');
+                  setToDate(null);
+                }
+                setFromDate(val);
+              }}
+              format="DD-MMM-YYYY"
+              placeholder="From"
+              allowClear
+              style={{ width: 130 }}
+            />
+            <DatePicker
+              size="small"
+              value={toDate}
+              onChange={(val) => {
+                if (val && fromDate && val.isBefore(fromDate, 'day')) {
+                  message.warning('To date cannot be earlier than From date');
+                  return;
+                }
+                setToDate(val);
+              }}
+              disabledDate={(current) =>
+                fromDate ? !!current && current.isBefore(fromDate, 'day') : false
+              }
+              format="DD-MMM-YYYY"
+              placeholder="To"
+              allowClear
+              style={{ width: 130 }}
+            />
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
+              <Button
+                size="small"
+                icon={<ReloadOutlined spin={isFetching} />}
+                onClick={async () => {
+                  const result = await refetch();
+                  if (result.isError) message.error('Failed to refresh vouchers');
+                  else message.success('Vouchers refreshed');
+                }}
+              >
+                Refresh
+              </Button>
+              <Button
+                size="small"
+                icon={<DownloadOutlined />}
+                disabled={!vouchers.length}
+                onClick={handleExport}
+              >
+                Export
+              </Button>
+              <Dropdown menu={{ items: createItems, onClick: handleCreate }} trigger={['click']}>
+                <Button size="small" type="primary" icon={<PlusOutlined />}>Create Voucher</Button>
+              </Dropdown>
+            </div>
+          </div>
+        </Card>
+
+        {/* Summary */}
+        <Row gutter={8} style={{ flexShrink: 0 }}>
+          <Col flex="1"><Stat label="Total Vouchers" value={totalRecords} color="#1677ff" /></Col>
+          <Col flex="1"><Stat label="Posted (page)" value={pageCounts.posted} color="#52c41a" /></Col>
+          <Col flex="1">
+            <Stat
+              label="Draft (page)"
+              value={pageCounts.draft}
+              color="#fa8c16"
+              highlight={pageCounts.draft > 0 ? 'warn' : undefined}
+            />
+          </Col>
+          <Col flex="1"><Stat label="Reversed (page)" value={pageCounts.reversed} color="#cf1322" /></Col>
+        </Row>
+
+        {/* Table */}
+        <Card size="small" style={{ flexShrink: 0 }} bodyStyle={{ padding: 0 }}>
+          <ConfigProvider theme={TABLE_THEME}>
+            <Table<Voucher>
               columns={columns}
               dataSource={vouchers}
               rowKey="id"
+              loading={isLoading}
+              size="small"
+              scroll={{ x: 900 }}
+              sticky={{ offsetHeader: -8 }} // cancels the 8px page padding
+              locale={{
+                emptyText: (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={
+                      search || voucherTypeFilter || fromDate || toDate || statusFilter !== 'all'
+                        ? 'No vouchers match your filters'
+                        : 'No vouchers found. Create your first one.'
+                    }
+                  />
+                ),
+              }}
               pagination={{
                 current: currentPage,
                 pageSize: pageSize,
                 total: totalRecords,
+                size: 'small',
                 showSizeChanger: true,
-                showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} items`,
+                pageSizeOptions: ['10', '20', '50', '100'],
+                showTotal: (total) => `${total} vouchers`,
                 onChange: (page, size) => {
                   setCurrentPage(page);
                   if (size && size !== pageSize) {
@@ -744,14 +813,11 @@ const VouchersList: React.FC = () => {
                     setCurrentPage(1);
                   }
                 },
-                position: ['bottomRight'],
+                style: { margin: '8px 12px' },
               }}
-              scroll={{ x: 1200, y: 'calc(100vh - 320px)' }}
-              size="middle"
-              sticky
             />
-          )}
-        </Spin>
+          </ConfigProvider>
+        </Card>
       </div>
 
       {/* Modals */}
@@ -863,11 +929,11 @@ const VouchersList: React.FC = () => {
           message="This will sync ALL approved sales invoices (AR) and GRN-DONE purchases (AP)"
           type="info"
           showIcon
-          className="mb-4"
+          className="mb-2"
         />
-        <div className="space-y-2 text-sm">
+        <div className="space-y-1 text-xs">
           <h4 className="font-semibold">This operation will:</h4>
-          <ul className="list-disc pl-5 space-y-1">
+          <ul className="list-disc pl-5">
             <li>Auto-create missing customer and supplier accounts</li>
             <li>Post GL entries for approved invoices</li>
             <li>Update AR and AP ledgers</li>
@@ -882,12 +948,12 @@ const VouchersList: React.FC = () => {
           <div className="flex items-center gap-2">
             {syncError ? (
               <>
-                <ExclamationCircleOutlined style={{ color: '#ff4d4f', fontSize: 18 }} />
+                <ExclamationCircleOutlined style={{ color: '#ff4d4f' }} />
                 Sync Failed
               </>
             ) : (
               <>
-                <CheckCircleOutlined style={{ color: '#52c41a', fontSize: 18 }} />
+                <CheckCircleOutlined style={{ color: '#52c41a' }} />
                 Sync Completed
               </>
             )}
@@ -900,10 +966,10 @@ const VouchersList: React.FC = () => {
         ]}
       >
         {syncError ? (
-          <Alert message="Sync Failed" description={syncError} type="error" showIcon className="mb-4" />
+          <Alert message="Sync Failed" description={syncError} type="error" showIcon />
         ) : syncResult ? (
-          <div className="space-y-4">
-            <Row gutter={16}>
+          <div className="space-y-2">
+            <Row gutter={8}>
               <Col xs={24} sm={8}>
                 <Statistic title="Invoices Processed" value={syncResult.total_invoices_synced || 0} prefix={<CheckCircleOutlined />} />
               </Col>
@@ -914,39 +980,39 @@ const VouchersList: React.FC = () => {
                 <Statistic title="GL Entries Posted" value={syncResult.total_gl_posted || 0} />
               </Col>
             </Row>
-            <div className="bg-slate-50 p-4 rounded border">
-              <h4 className="font-semibold mb-2">AR (Sales) Summary</h4>
-              <p className="text-sm text-slate-700">{syncResult.ar_summary || 'No changes'}</p>
+            <div className="bg-slate-50 p-2 rounded border">
+              <h4 className="font-semibold mb-1">AR (Sales) Summary</h4>
+              <p className="text-xs text-slate-700">{syncResult.ar_summary || 'No changes'}</p>
             </div>
-            <div className="bg-slate-50 p-4 rounded border">
-              <h4 className="font-semibold mb-2">AP (Purchases) Summary</h4>
-              <p className="text-sm text-slate-700">{syncResult.ap_summary || 'No changes'}</p>
+            <div className="bg-slate-50 p-2 rounded border">
+              <h4 className="font-semibold mb-1">AP (Purchases) Summary</h4>
+              <p className="text-xs text-slate-700">{syncResult.ap_summary || 'No changes'}</p>
             </div>
             {syncResult.new_customer_accounts?.length > 0 && (
-              <div className="bg-blue-50 p-4 rounded border border-blue-200">
-                <h4 className="font-semibold mb-2 text-blue-900">New Customer Accounts</h4>
+              <div className="bg-blue-50 p-2 rounded border border-blue-200">
+                <h4 className="font-semibold mb-1 text-blue-900">New Customer Accounts</h4>
                 <List
                   size="small"
                   dataSource={syncResult.new_customer_accounts}
                   renderItem={(account: any) => (
                     <List.Item>
-                      <span className="font-mono text-sm">{account.code}</span>
-                      <span className="text-sm">{account.name}</span>
+                      <span className="font-mono text-xs">{account.code}</span>
+                      <span className="text-xs">{account.name}</span>
                     </List.Item>
                   )}
                 />
               </div>
             )}
             {syncResult.new_supplier_accounts?.length > 0 && (
-              <div className="bg-purple-50 p-4 rounded border border-purple-200">
-                <h4 className="font-semibold mb-2 text-purple-900">New Supplier Accounts</h4>
+              <div className="bg-purple-50 p-2 rounded border border-purple-200">
+                <h4 className="font-semibold mb-1 text-purple-900">New Supplier Accounts</h4>
                 <List
                   size="small"
                   dataSource={syncResult.new_supplier_accounts}
                   renderItem={(account: any) => (
                     <List.Item>
-                      <span className="font-mono text-sm">{account.code}</span>
-                      <span className="text-sm">{account.name}</span>
+                      <span className="font-mono text-xs">{account.code}</span>
+                      <span className="text-xs">{account.name}</span>
                     </List.Item>
                   )}
                 />
@@ -956,7 +1022,7 @@ const VouchersList: React.FC = () => {
               <Alert
                 message={`${syncResult.errors.length} warnings or errors occurred`}
                 description={
-                  <ul className="list-disc pl-5 space-y-1">
+                  <ul className="list-disc pl-5">
                     {syncResult.errors.map((err: any, i: number) => {
                       const label =
                         typeof err === 'string'
@@ -965,7 +1031,7 @@ const VouchersList: React.FC = () => {
                               .filter(Boolean)
                               .join(' — ') || JSON.stringify(err);
                       return (
-                        <li key={i} className="text-sm">{label}</li>
+                        <li key={i} className="text-xs">{label}</li>
                       );
                     })}
                   </ul>

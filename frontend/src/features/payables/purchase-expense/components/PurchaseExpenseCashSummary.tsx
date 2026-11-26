@@ -21,17 +21,17 @@ export function PurchaseExpenseCashSummary({ data }: Props) {
       <span>
         <Tag style={{ margin: 0 }}>Cash not paid</Tag>{' '}
         <Text strong>{notPaid.length}</Text>{' '}
-        <Text type="secondary">({cur} {formatAmount(sum(notPaid))})</Text>
+        <Text type="secondary">({formatAmount(sum(notPaid), cur)})</Text>
       </span>
       <span>
         <Tag color="processing" style={{ margin: 0 }}>Allocation pending</Tag>{' '}
         <Text strong>{cashPaid.length}</Text>{' '}
-        <Text type="secondary">({cur} {formatAmount(sum(cashPaid))})</Text>
+        <Text type="secondary">({formatAmount(sum(cashPaid), cur)})</Text>
       </span>
       <span>
         <Tag color="success" style={{ margin: 0 }}>Allocated</Tag>{' '}
         <Text strong>{allocated.length}</Text>{' '}
-        <Text type="secondary">({cur} {formatAmount(sum(allocated))})</Text>
+        <Text type="secondary">({formatAmount(sum(allocated), cur)})</Text>
       </span>
     </div>
   );

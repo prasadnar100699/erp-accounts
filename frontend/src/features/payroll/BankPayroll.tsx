@@ -27,6 +27,7 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { formatCurrency } from '@/lib/currencyFormatting';
 import { bankPayrollApi } from './api/bankPayrollApi';
 import { payrollApi } from './api/payrollApi';
 import type { BankPayrollRow } from './types/bankPayroll.types';
@@ -58,8 +59,7 @@ const MONTH_NAMES = [
   'December',
 ];
 
-const money = (v?: number) =>
-  (v ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 });
+const money = (v?: number) => formatCurrency(v);
 
 const actionBtnStyle = (color: string): CSSProperties => ({ color });
 
@@ -406,8 +406,7 @@ const BankPayroll: React.FC = () => {
   }, [monthRows, status, search]);
 
   const n = (v?: number) => Number(v || 0);
-  const moneyCell = (v?: number) =>
-    n(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const moneyCell = (v?: number) => formatCurrency(n(v));
 
   const totalBank = filteredRows.reduce((s, r) => s + n(r.bank_amount), 0);
   const readyToPayCount = monthRows.filter(

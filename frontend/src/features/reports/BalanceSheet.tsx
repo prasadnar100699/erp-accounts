@@ -7,6 +7,8 @@ import React, {
   useRef,
 } from 'react';
 import axios from 'axios';
+import { formatCurrency as formatCurrencyFromMaster } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 import {
   Download,
   Printer,
@@ -75,10 +77,7 @@ export interface BSFilters {
 function fmt(v: number): string {
   if (v === 0) return '—';
   const abs = Math.abs(v);
-  const formatted = abs.toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  const formatted = formatCurrencyFromMaster(abs);
   return v < 0 ? `(${formatted})` : formatted;
 }
 
@@ -265,9 +264,9 @@ const SubtotalRow: React.FC<SubtotalRowProps> = ({ label, value, accent, isGrand
 
 export const BalanceSheet: React.FC = () => {
   // ── State ──────────────────────────────────────────────────────────────────
-  const [filters, setFilters] = useState<BSFilters>({
-    fromDate: '',
-    toDate: '',
+  const [filters, setFilters] = useState<BSFilters>(() => ({
+    fromDate: todayYmd(),
+    toDate: todayYmd(),
     fiscalPeriod: '',
     companyId: defaultCompanyId,
     companyLabel: defaultCompanyName,
@@ -275,7 +274,7 @@ export const BalanceSheet: React.FC = () => {
     includeZero: false,
     expandAll: true,
     category: 'all',
-  });
+  }));
 
   const [searchRaw, setSearchRaw] = useState('');
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);

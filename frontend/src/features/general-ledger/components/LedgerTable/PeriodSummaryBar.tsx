@@ -1,6 +1,7 @@
 // frontend/src/features/general-ledger/components/LedgerTable/PeriodSummaryBar.tsx
 import React from 'react';
 import type { ColPrefs } from '../../types';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 interface PeriodSummaryBarProps {
   footerRef: React.RefObject<HTMLDivElement>;
@@ -8,6 +9,7 @@ interface PeriodSummaryBarProps {
   openingBalance: number;
   totals: { totalDebit: number; totalCredit: number; closing: number };
   colPrefs: ColPrefs;
+  currencyCode?: string | null;
 }
 
 export const PeriodSummaryBar: React.FC<PeriodSummaryBarProps> = ({
@@ -16,8 +18,9 @@ export const PeriodSummaryBar: React.FC<PeriodSummaryBarProps> = ({
   openingBalance,
   totals,
   colPrefs,
+  currencyCode,
 }) => {
-  const fmt = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2 });
+  const fmt = (n: number) => formatCurrency(n, { currencyCode });
 
   return (
     <div

@@ -1,10 +1,16 @@
 import { Table, Typography, Tooltip, Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { AdvanceExpense } from '../types/employeeExpense.types';
-import { formatAmount, formatDate } from '@/features/payables/purchase-expense/utils/formatters';
-import { natureTagColor } from '../utils/employeeExpense.utils';
+import { formatDate } from '@/features/payables/purchase-expense/utils/formatters';
 import { EyeOutlined, FileTextOutlined, PlusOutlined, FileDoneOutlined } from '@ant-design/icons';
-import { paymentBlockedReason, rowKeyOf } from '../utils/employeeExpense.utils';
+import { formatCurrency } from '@/lib/currencyFormatting';
+import {
+  natureTagColor,
+  paymentBlockedReason,
+  paymentModeLabel,
+  paymentModeTagColor,
+  rowKeyOf,
+} from '../utils/employeeExpense.utils';
 import { EmployeePaymentCell } from './EmployeePaymentCell';
 
 const { Text } = Typography;
@@ -32,8 +38,7 @@ export function AdvanceExpenseTable({
       dash
     ) : (
       <span className="font-mono text-slate-800" style={{ fontSize: 12 }}>
-        {cur ? `${cur} ` : ''}
-        {formatAmount(v)}
+        {formatCurrency(v, { currencyCode: cur })}
       </span>
     );
 
@@ -97,6 +102,20 @@ export function AdvanceExpenseTable({
           {v}
         </Tag>
       ),
+    },
+    {
+      title: 'Payment Mode',
+      dataIndex: 'paymentMode',
+      width: 120,
+      align: 'center',
+      render: (v: string | null | undefined) =>
+        v ? (
+          <Tag color={paymentModeTagColor(v)} style={{ margin: 0, fontSize: 11 }}>
+            {paymentModeLabel(v)}
+          </Tag>
+        ) : (
+          dash
+        ),
     },
     {
       title: 'Approved Amount',
@@ -237,7 +256,7 @@ export function AdvanceExpenseTable({
       loading={loading}
       size="small"
       tableLayout="fixed"
-      scroll={{ y: 'calc(100vh - 340px)', x: 1600 }}
+      scroll={{ y: 'calc(100vh - 340px)', x: 1720 }}
       pagination={{
         pageSize: 50,
         showSizeChanger: true,

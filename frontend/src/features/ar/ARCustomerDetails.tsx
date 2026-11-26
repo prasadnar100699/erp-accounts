@@ -19,6 +19,7 @@ import api, { getCustomerDetail } from '../../lib/api';
 import { useFiscalPeriod } from '../../context/FiscalPeriodContext';
 import { ReceivePaymentModalFinal } from './ReceivePaymentModalFinal';
 import { useSalesDocumentPrint } from '@/components/common/pdf/useSalesDocumentPrint';
+import { todayYmd } from '@/lib/dateFormat';
 
 // ────────────────────────────────────────────────────────────────
 // Types
@@ -78,8 +79,7 @@ const parseErrorDetail = (err: any, fallback = 'An error occurred'): string => {
 };
 
 const num = (v: unknown) => Number(v ?? 0) || 0;
-const fmtNum = (v: number) =>
-  v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtNum = (v: number) => formatCurrency(v);
 
 // sales_head.sales_inv_id — the API sets invoice_state_id to this value
 const salesInvIdOf = (inv: Invoice) => Number(inv.invoice_state_id ?? inv.id);
@@ -183,10 +183,10 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
   // Filters
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [invoiceDateFrom, setInvoiceDateFrom] = useState('');
-  const [invoiceDateTo, setInvoiceDateTo] = useState('');
-  const [dueDateFrom, setDueDateFrom] = useState('');
-  const [dueDateTo, setDueDateTo] = useState('');
+  const [invoiceDateFrom, setInvoiceDateFrom] = useState(todayYmd);
+  const [invoiceDateTo, setInvoiceDateTo] = useState(todayYmd);
+  const [dueDateFrom, setDueDateFrom] = useState(todayYmd);
+  const [dueDateTo, setDueDateTo] = useState(todayYmd);
   const [minOutstanding, setMinOutstanding] = useState('');
   const [maxOutstanding, setMaxOutstanding] = useState('');
 

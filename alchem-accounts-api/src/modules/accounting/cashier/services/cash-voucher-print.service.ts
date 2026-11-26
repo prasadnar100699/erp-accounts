@@ -219,6 +219,34 @@ export class CashVoucherPrintService {
           approvedByName: null, // dmc has no approver column
         };
       }
+
+      if (sourceType === 'EMPLOYEE_ADVANCE' || sourceType === 'EMPLOYEE_CLAIM') {
+        const hrms = process.env.HRMS_DB_NAME?.trim() || 'alchem_hrms';
+        const userDb = process.env.USER_DB_NAME?.trim() || 'alchem_user_service';
+        const isAdv = sourceType === 'EMPLOYEE_ADVANCE';
+        const r = await this.inventoryDs.query(
+          isAdv
+            ? `SELECT r.advance_id AS ref_no, r.purpose,
+                      CONCAT_WS(' ', u.first_name, NULLIF(u.middle_name, ''), u.last_name) AS employee_name
+               FROM \`${hrms}\`.expense_advance_request r
+               LEFT JOIN \`${userDb}\`.users u ON u.user_key = r.employee_id
+               WHERE r.id = ? LIMIT 1`
+            : `SELECT c.claim_no AS ref_no, c.purpose,
+                      CONCAT_WS(' ', u.first_name, NULLIF(u.middle_name, ''), u.last_name) AS employee_name
+               FROM \`${hrms}\`.expense_claim c
+               LEFT JOIN \`${userDb}\`.users u ON u.user_key = c.employee_id
+               WHERE c.id = ? LIMIT 1`,
+          [sourceId],
+        );
+        const x = r?.[0];
+        return {
+          ledgerName: `${isAdv ? 'Employee Advance' : 'Expense Claim'}${x?.ref_no ? ` – ${x.ref_no}` : ''}`,
+          beneficiary: x?.employee_name || '',
+          createdByKey: null,
+          approvedByKey: null,
+          approvedByName: null,
+        };
+      }
     } catch (e) {
       this.logger.error(
         `Voucher context lookup failed (${sourceType}-${sourceId}): ${(e as Error).message}`,

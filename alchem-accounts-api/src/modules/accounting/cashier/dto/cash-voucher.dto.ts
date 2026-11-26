@@ -16,7 +16,9 @@ export type CashSourceType =
   | 'PURCHASE_EXPENSE'
   | 'DMC'
   | 'PAYROLL'
-  | 'CASH_SALES_INVOICE';
+  | 'CASH_SALES_INVOICE'
+  | 'EMPLOYEE_ADVANCE'
+  | 'EMPLOYEE_CLAIM';
 
 /** PAYMENT tab statuses vs RECEIVE tab statuses */
 export type CashStatus = 'PAID' | 'UNPAID' | 'RECEIVED' | 'NOT_RECEIVED';
@@ -29,6 +31,8 @@ export const DEPARTMENT_BY_SOURCE: Record<CashSourceType, string> = {
   DMC: 'Importation',
   PAYROLL: 'HR',
   CASH_SALES_INVOICE: 'Sales',
+  EMPLOYEE_ADVANCE: 'HR',
+  EMPLOYEE_CLAIM: 'HR',
 };
 
 export const SOURCE_LABEL: Record<CashSourceType, string> = {
@@ -37,6 +41,8 @@ export const SOURCE_LABEL: Record<CashSourceType, string> = {
   DMC: 'DMC',
   PAYROLL: 'Payroll',
   CASH_SALES_INVOICE: 'Cash Sales Invoice',
+  EMPLOYEE_ADVANCE: 'Employee Advance',
+  EMPLOYEE_CLAIM: 'Employee Claim',
 };
 
 export const PURCHASE_EXPENSE_DOC_CATEGORY = 'PURCHASE_EXPENSE_DOCUMENT';
@@ -107,6 +113,10 @@ export class CashVoucherQueryDto {
   @Min(1)
   @Max(500)
   limit?: number = 200;
+
+  @IsOptional()
+  @IsIn(['EMPLOYEE_ADVANCE', 'EMPLOYEE_CLAIM'])
+  sourceType?: CashSourceType;
 }
 
 /** One row in Cash Desk table — same shape the FE CashVoucherRow expects. */

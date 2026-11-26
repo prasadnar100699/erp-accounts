@@ -1,6 +1,7 @@
 // frontend/src/features/general-ledger/components/PrintRegion/PrintRegion.tsx
 import React from 'react';
 import type { ColPrefs, LedgerEntry, SelectedAccount } from '../../types';
+import { formatCurrency, getCurrencySymbol } from '@/lib/currencyFormatting';
 
 interface PrintRegionProps {
   selectedAccount: SelectedAccount | null;
@@ -87,10 +88,13 @@ export const PrintRegion: React.FC<PrintRegionProps> = ({
                   <>
                     <td className="text-right">
                       {entry.foreign_amount != null
-                        ? Number(entry.foreign_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })
+                        ? formatCurrency(entry.foreign_amount, {
+                            currencyCode: entry.foreign_currency,
+                            includeSymbol: false,
+                          })
                         : '—'}
                     </td>
-                    <td>{entry.foreign_currency || '—'}</td>
+                    <td>{entry.foreign_currency ? getCurrencySymbol(entry.foreign_currency) || '—' : '—'}</td>
                     <td className="text-right">
                       {entry.exchange_rate != null && entry.foreign_currency
                         ? Number(entry.exchange_rate).toLocaleString('en-IN', { maximumFractionDigits: 6 })
@@ -100,17 +104,21 @@ export const PrintRegion: React.FC<PrintRegionProps> = ({
                 )}
                 {colPrefs.showDebit && (
                   <td className="text-right">
-                    {Number(entry.debit) > 0 ? Number(entry.debit).toLocaleString('en-IN') : '—'}
+                    {Number(entry.debit) > 0
+                      ? formatCurrency(entry.debit, { currencyCode: selectedAccount.currency })
+                      : '—'}
                   </td>
                 )}
                 {colPrefs.showCredit && (
                   <td className="text-right">
-                    {Number(entry.credit) > 0 ? Number(entry.credit).toLocaleString('en-IN') : '—'}
+                    {Number(entry.credit) > 0
+                      ? formatCurrency(entry.credit, { currencyCode: selectedAccount.currency })
+                      : '—'}
                   </td>
                 )}
                 {colPrefs.showBalance && (
                   <td className={`text-right ${isNeg ? 'text-red' : 'text-green'}`}>
-                    {entry.balance ? Number(entry.balance).toLocaleString('en-IN') : '0.00'}
+                    {formatCurrency(entry.balance, { currencyCode: selectedAccount.currency })}
                   </td>
                 )}
               </tr>
@@ -124,25 +132,31 @@ export const PrintRegion: React.FC<PrintRegionProps> = ({
         <div style={{ display: 'flex', gap: '32px' }}>
           <div className="pf-cell">
             <div className="pf-label">Opening</div>
-            <div className="pf-value">{openingBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
+            <div className="pf-value">
+              {formatCurrency(openingBalance, { currencyCode: selectedAccount.currency })}
+            </div>
           </div>
           {colPrefs.showDebit && (
             <div className="pf-cell">
               <div className="pf-label">Debit</div>
-              <div className="pf-value">{totals.totalDebit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
+              <div className="pf-value">
+                {formatCurrency(totals.totalDebit, { currencyCode: selectedAccount.currency })}
+              </div>
             </div>
           )}
           {colPrefs.showCredit && (
             <div className="pf-cell">
               <div className="pf-label">Credit</div>
-              <div className="pf-value">{totals.totalCredit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
+              <div className="pf-value">
+                {formatCurrency(totals.totalCredit, { currencyCode: selectedAccount.currency })}
+              </div>
             </div>
           )}
           {colPrefs.showBalance && (
             <div className="pf-cell">
               <div className="pf-label">Closing</div>
               <div className={`pf-value ${totals.closing < 0 ? 'red' : 'green'}`}>
-                {totals.closing.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                {formatCurrency(totals.closing, { currencyCode: selectedAccount.currency })}
               </div>
             </div>
           )}

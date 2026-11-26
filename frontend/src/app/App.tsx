@@ -10,6 +10,7 @@ import { Layout } from '../components/layout/Layout';
 import { Login } from '../components/Login';
 import { Toaster } from 'react-hot-toast';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
+import { CurrencyFormattingProvider } from '../components/common/CurrencyFormattingProvider';
 
 // Context & Types
 import { useAuth } from '../context/AuthContext';
@@ -63,8 +64,10 @@ const SalesCreditNotes          = lazy(() => import('../features/sales-credit-no
 
 
 // ── NEW: Cashier ──
+// ── NEW: Cashier ──
 const CashDesk                 = lazy(() => import('../features/cashier/CashDesk'));
 const CashHistory              = lazy(() => import('../features/cashier/CashHistory'));
+const CashExpenses             = lazy(() => import('../features/cashier/CashExpenses'));
 
 
 const ARReceipts                = lazy(() => import('../features/ar/Receipts'));
@@ -139,7 +142,7 @@ const App: React.FC = () => {
           />
 
           {/* Protected routes – all wrapped in Layout */}
-          <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>
+          <Route element={<ProtectedRoute><CurrencyFormattingProvider><Layout /></CurrencyFormattingProvider></ProtectedRoute>}>
             {/* Dashboard */}
             <Route path={AppRoute.DASHBOARD} element={<Dashboard />} />
 
@@ -198,8 +201,9 @@ const App: React.FC = () => {
 
             {/* ── Cashier ─────────────────────────────────────────────────── */}
             <Route path="/cashier">
-              <Route path="cash-desk"      element={<CashDesk />} />        
-              <Route path="cash-history"   element={<CashHistory />} />     
+              <Route path="cash-desk"      element={<CashDesk />} />
+              <Route path="cash-expenses"  element={<CashExpenses />} />
+              <Route path="cash-history"   element={<CashHistory />} />
             </Route>
 
             {/* ── System ──────────────────────────────────────────────────── */}

@@ -16,6 +16,7 @@ import {
   PrinterOutlined, ReloadOutlined, SearchOutlined, FilePdfOutlined, 
 } from '@ant-design/icons';
 import { useSalesDocumentPrint } from '@/components/common/pdf/useSalesDocumentPrint';
+import { formatCurrency } from '@/lib/currencyFormatting';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -27,6 +28,7 @@ import {
   printCashSalesReceiveVoucherPdf,
   useMarkExpensePaid,
   receiveCashSalesInvoice,
+  confirmEmployeeCashPayment,
 } from './api/cashierApi';
 import { confirmCashPayment } from './api/purchaseCashExpenseApi';
 import { confirmDmcCashPayment } from './api/dmcApi';
@@ -42,8 +44,8 @@ const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
 
 const fmtDate = (v?: string | null) => (v && dayjs(v).isValid() ? dayjs(v).format('DD MMM YYYY') : '—');
-const fmtAmount = (n: number) =>
-  Number(n ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtAmount = (n: number, currencyCode?: string | null) =>
+  formatCurrency(n, { currencyCode });
 const todayStr = () => dayjs().format('YYYY-MM-DD');
 const TAG_STYLE: React.CSSProperties = { margin: 0, fontSize: 11, lineHeight: '18px', padding: '0 6px' };
 const ACTION_BTN_STYLE: React.CSSProperties = { height: 22, padding: '0 8px', fontSize: 12 };
@@ -71,7 +73,7 @@ const CashDesk: React.FC = () => {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [range, setRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
+  const [range, setRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(() => [dayjs(), dayjs()]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [payRow, setPayRow] = useState<CashVoucherRow | null>(null);
   const [form] = Form.useForm<{ receiverName: string; narration?: string }>();
@@ -121,6 +123,7 @@ const CashDesk: React.FC = () => {
 
   const peMutation = useMutation({ mutationFn: confirmCashPayment });
   const dmcMutation = useMutation({ mutationFn: confirmDmcCashPayment });
+  const empMutation = useMutation({ mutationFn: confirmEmployeeCashPayment });
 
   const paymentTypeOptions = useMemo(
     () =>
@@ -217,6 +220,14 @@ const CashDesk: React.FC = () => {
         receiver_name: receiverName,
         narration,
       }, done);
+    } else if (row.sourceType === 'EMPLOYEE_ADVANCE' || row.sourceType === 'EMPLOYEE_CLAIM') {
+      empMutation.mutate({
+        kind: row.sourceType === 'EMPLOYEE_ADVANCE' ? 'advance' : 'claim',
+        recordId: row.sourceId,
+        paymentDate: todayStr(),
+        receiverName,
+        narration,
+      }, done);
     } else {
       setBusyKey(null);
       message.error('Cash payment confirmation is not supported for this source');
@@ -292,10 +303,10 @@ const CashDesk: React.FC = () => {
       ...(direction === 'RECEIVE' ? ['Discount', 'Tax'] : []),
     ];
     const body = filtered.map((r) => [
-      r.voucherNo, fmtDate(r.date), r.voucherType, r.department, r.amount.toFixed(2),
+      r.voucherNo, fmtDate(r.date), r.voucherType, r.department, fmtAmount(r.amount, r.currency),
       r.party, STATUS_LABEL[r.status], r.preparedBy ?? '', r.approvedBy ?? '',
       ...(direction === 'RECEIVE'
-        ? [(r.discountAmount ?? 0).toFixed(2), (r.taxAmount ?? 0).toFixed(2)]
+        ? [fmtAmount(r.discountAmount ?? 0, r.currency), fmtAmount(r.taxAmount ?? 0, r.currency)]
         : []),
     ]);
     const csv = [head, ...body].map((l) => l.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
@@ -316,8 +327,7 @@ const CashDesk: React.FC = () => {
           title: 'Discount', dataIndex: 'discountAmount', width: 140, align: 'right',
           render: (v: number | null, r: CashVoucherRow) => v == null ? '—' : (
             <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
-              <Text type="secondary" style={{ fontSize: 11, marginRight: 4 }}>{r.currency}</Text>
-              {fmtAmount(v)}
+              {fmtAmount(v, r.currency)}
             </Text>
           ),
         },
@@ -325,8 +335,7 @@ const CashDesk: React.FC = () => {
           title: 'Tax', dataIndex: 'taxAmount', width: 140, align: 'right',
           render: (v: number | null, r: CashVoucherRow) => v == null ? '—' : (
             <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
-              <Text type="secondary" style={{ fontSize: 11, marginRight: 4 }}>{r.currency}</Text>
-              {fmtAmount(v)}
+              {fmtAmount(v, r.currency)}
             </Text>
           ),
         },
@@ -367,8 +376,7 @@ const CashDesk: React.FC = () => {
       sorter: (a, b) => a.amount - b.amount,
       render: (v: number, r) => (
         <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
-          <Text type="secondary" style={{ fontSize: 11, marginRight: 4 }}>{r.currency}</Text>
-          {fmtAmount(v)}
+          {fmtAmount(v, r.currency)}
         </Text>
       ),
     },
@@ -714,7 +722,7 @@ const CashDesk: React.FC = () => {
               <div style={{ flexShrink: 0, textAlign: 'right' }}>
                 <Text type="secondary" style={{ fontSize: 12 }}>Amount</Text>
                 <Title level={4} style={{ margin: '4px 0 0', whiteSpace: 'nowrap' }}>
-                  {payRow.currency} {fmtAmount(payRow.amount)}
+                  {fmtAmount(payRow.amount, payRow.currency)}
                 </Title>
               </div>
             </div>
@@ -758,14 +766,14 @@ const CashDesk: React.FC = () => {
               <div style={{ textAlign: 'right' }}>
                 {recvRow.subtotalAmount != null && (
                   <div style={{ fontSize: 12, color: '#667085', lineHeight: 1.7 }}>
-                    <div>Subtotal: {fmtAmount(recvRow.subtotalAmount)}</div>
-                    <div>Discount: − {fmtAmount(recvRow.discountAmount ?? 0)}</div>
-                    <div>Tax: + {fmtAmount(recvRow.taxAmount ?? 0)}</div>
+                    <div>Subtotal: {fmtAmount(recvRow.subtotalAmount, recvRow.currency)}</div>
+                    <div>Discount: − {fmtAmount(recvRow.discountAmount ?? 0, recvRow.currency)}</div>
+                    <div>Tax: + {fmtAmount(recvRow.taxAmount ?? 0, recvRow.currency)}</div>
                   </div>
                 )}
                 <Text type="secondary" style={{ fontSize: 12 }}>Total to collect</Text>
                 <Title level={4} style={{ margin: '4px 0 0', whiteSpace: 'nowrap' }}>
-                  {recvRow.currency} {fmtAmount(recvRow.amount)}
+                  {fmtAmount(recvRow.amount, recvRow.currency)}
                 </Title>
               </div>
             </div>

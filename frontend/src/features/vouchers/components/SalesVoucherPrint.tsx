@@ -3,6 +3,7 @@ import React, { useRef, useMemo } from 'react';
 import { Button, Space, message } from 'antd';
 import { PrinterOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 
 // Optional: reuse if the util exists
 // import { numberToWords } from '@/features/expenses/sti-expense/utils/numberToWords';
@@ -45,7 +46,7 @@ const SalesVoucherPrint: React.FC<SalesVoucherPrintProps> = ({
 }) => {
   const printRef = useRef<HTMLDivElement>(null);
 
-  const currency = voucher.currency || 'BIF';
+  const currency = voucher.currency || getDefaultCurrencyCode();
 
   const totals = useMemo(() => {
     const lines = voucher.lines || [];
@@ -57,7 +58,7 @@ const SalesVoucherPrint: React.FC<SalesVoucherPrintProps> = ({
 
   const amount = voucher.amount ?? Math.max(totals.debit, totals.credit);
 
-  const amountInWords = `${amount.toLocaleString('en-US')} ${currency} ONLY`;
+  const amountInWords = `${formatCurrency(amount, { currencyCode: currency })} ONLY`;
 
   const getVoucherTitle = () => {
     const type = (voucher.voucher_type || '').toUpperCase();
@@ -93,7 +94,7 @@ const SalesVoucherPrint: React.FC<SalesVoucherPrintProps> = ({
         <style>
           @page { size: A4; margin: 14mm; }
           * { box-sizing: border-box; margin: 0; padding: 0; }
-          body { font-family: 'Segoe UI', Arial, sans-serif; font-size: 12px; color: #111; }
+          body { font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Arial, sans-serif; font-size: 12px; color: #111; }
           .voucher { width: 100%; max-width: 190mm; margin: 0 auto; border: 1.5px solid #222; }
           .header {
             text-align: center;
@@ -250,8 +251,8 @@ const SalesVoucherPrint: React.FC<SalesVoucherPrintProps> = ({
               <tr>
                 <th style="width:48px">Dr/Cr</th>
                 <th>Particulars (Ledger)</th>
-                <th style="width:110px" class="text-right">Debit (${currency})</th>
-                <th style="width:110px" class="text-right">Credit (${currency})</th>
+                <th style="width:110px" class="text-right">Debit</th>
+                <th style="width:110px" class="text-right">Credit</th>
               </tr>
             </thead>
             <tbody>
@@ -267,12 +268,12 @@ const SalesVoucherPrint: React.FC<SalesVoucherPrintProps> = ({
                       </td>
                       <td class="text-right">${
                         isDr
-                          ? Number(line.debit).toLocaleString('en-IN', { minimumFractionDigits: 2 })
+                          ? formatCurrency(line.debit, { currencyCode: currency })
                           : '—'
                       }</td>
                       <td class="text-right">${
                         !isDr
-                          ? Number(line.credit).toLocaleString('en-IN', { minimumFractionDigits: 2 })
+                          ? formatCurrency(line.credit, { currencyCode: currency })
                           : '—'
                       }</td>
                     </tr>`;
@@ -280,8 +281,8 @@ const SalesVoucherPrint: React.FC<SalesVoucherPrintProps> = ({
                 .join('')}
               <tr class="totals">
                 <td colspan="2" class="text-right">Total</td>
-                <td class="text-right">${totals.debit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                <td class="text-right">${totals.credit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                <td class="text-right">${formatCurrency(totals.debit, { currencyCode: currency })}</td>
+                <td class="text-right">${formatCurrency(totals.credit, { currencyCode: currency })}</td>
               </tr>
             </tbody>
           </table>
@@ -377,8 +378,8 @@ const SalesVoucherPrint: React.FC<SalesVoucherPrintProps> = ({
             <tr style={{ background: '#f5f5f5' }}>
               <th style={{ padding: 8, textAlign: 'left', width: 50 }}>Dr/Cr</th>
               <th style={{ padding: 8, textAlign: 'left' }}>Particulars</th>
-              <th style={{ padding: 8, textAlign: 'right', width: 120 }}>Debit ({currency})</th>
-              <th style={{ padding: 8, textAlign: 'right', width: 120 }}>Credit ({currency})</th>
+              <th style={{ padding: 8, textAlign: 'right', width: 120 }}>Debit</th>
+              <th style={{ padding: 8, textAlign: 'right', width: 120 }}>Credit</th>
             </tr>
           </thead>
           <tbody>
@@ -396,10 +397,10 @@ const SalesVoucherPrint: React.FC<SalesVoucherPrintProps> = ({
                     )}
                   </td>
                   <td style={{ padding: 8, textAlign: 'right' }}>
-                    {isDr ? Number(line.debit).toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '—'}
+                    {isDr ? formatCurrency(line.debit, { currencyCode: currency }) : '—'}
                   </td>
                   <td style={{ padding: 8, textAlign: 'right' }}>
-                    {!isDr ? Number(line.credit).toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '—'}
+                    {!isDr ? formatCurrency(line.credit, { currencyCode: currency }) : '—'}
                   </td>
                 </tr>
               );
@@ -407,10 +408,10 @@ const SalesVoucherPrint: React.FC<SalesVoucherPrintProps> = ({
             <tr style={{ fontWeight: 700, background: '#fafafa' }}>
               <td colSpan={2} style={{ padding: 8, textAlign: 'right' }}>Total</td>
               <td style={{ padding: 8, textAlign: 'right' }}>
-                {totals.debit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                {formatCurrency(totals.debit, { currencyCode: currency })}
               </td>
               <td style={{ padding: 8, textAlign: 'right' }}>
-                {totals.credit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                {formatCurrency(totals.credit, { currencyCode: currency })}
               </td>
             </tr>
           </tbody>
