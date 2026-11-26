@@ -10,6 +10,7 @@ import { useSalesDocumentPrint } from '@/components/common/pdf/useSalesDocumentP
 import type { ColumnsType } from 'antd/es/table';
 import dayjs, { Dayjs } from 'dayjs';
 import * as XLSX from 'xlsx';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 const API = '/sales-reports/cash';
@@ -47,11 +48,20 @@ interface Q {
   invoiceDateRange: [string, string] | null;
 }
 
-const EMPTY_Q: Q = { departmentIds: [], clientIds: [], search: '', invoiceDateRange: null };
+const createDefaultQ = (): Q => {
+  const today = dayjs().format('YYYY-MM-DD');
+  return {
+    departmentIds: [],
+    clientIds: [],
+    search: '',
+    invoiceDateRange: [today, today],
+  };
+};
 
-const fmt = (v: number) =>
-  Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const money = (v: number) => (Math.abs(v) < 0.005 ? <span style={{ color: '#d9d9d9' }}>—</span> : fmt(v));
+const fmt = (v: number, currencyCode?: string) =>
+  formatCurrency(v, { currencyCode });
+const money = (v: number, currencyCode?: string) =>
+  Math.abs(v) < 0.005 ? <span style={{ color: '#d9d9d9' }}>—</span> : fmt(v, currencyCode);
 const formatDate = (v?: string | null) =>
   v && dayjs(v).isValid() ? dayjs(v).format('DD MM YYYY') : v || '—';
 
@@ -86,8 +96,8 @@ const KpiItem: React.FC<{ label: string; value: string; sub?: string; color?: st
 
 export const CashSalesReport: React.FC = () => {
   const { print: printSalesInvoice, printingId } = useSalesDocumentPrint();
-  const [q, setQ] = useState<Q>(EMPTY_Q);
-  const [applied, setApplied] = useState<Q>(EMPTY_Q);
+  const [q, setQ] = useState<Q>(createDefaultQ);
+  const [applied, setApplied] = useState<Q>(createDefaultQ);
   const [searchRaw, setSearchRaw] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -139,9 +149,22 @@ export const CashSalesReport: React.FC = () => {
       ? [dates[0].format('YYYY-MM-DD'), dates[1].format('YYYY-MM-DD')]
       : null);
 
-  const clear = () => { setQ(EMPTY_Q); setApplied(EMPTY_Q); setSearchRaw(''); setPage(1); };
-  const activeCount = useMemo(() => Object.entries(q).filter(([, v]) =>
-    Array.isArray(v) ? v.length : !!v).length, [q]);
+  const clear = () => {
+    const defaultQ = createDefaultQ();
+    setQ(defaultQ);
+    setApplied(defaultQ);
+    setSearchRaw('');
+    setPage(1);
+  };
+  const activeCount = useMemo(() => {
+    const today = dayjs().format('YYYY-MM-DD');
+    return (Object.entries(q) as [keyof Q, any][]).filter(([key, value]) => {
+      if (key === 'invoiceDateRange') {
+        return !Array.isArray(value) || value[0] !== today || value[1] !== today;
+      }
+      return Array.isArray(value) ? value.length > 0 : !!value;
+    }).length;
+  }, [q]);
 
   const doExport = async () => {
     setExporting(true);
@@ -236,22 +259,22 @@ export const CashSalesReport: React.FC = () => {
     { title: 'Type', dataIndex: 'customerType', width: 85 },
     { title: 'Department', dataIndex: 'department', width: 115, ellipsis: true },
     { title: 'Cur.', dataIndex: 'currency', width: 55 },
-    { title: 'Gross', dataIndex: 'grossAmount', width: 110, align: 'right', render: money },
-    { title: 'Discount', dataIndex: 'discountAmount', width: 100, align: 'right', render: money },
-    { title: 'Tax', dataIndex: 'taxAmount', width: 100, align: 'right', render: money },
-    { title: 'Net Sales', dataIndex: 'netSales', width: 110, align: 'right', render: money },
-    { title: 'Invoice Total', dataIndex: 'invoiceTotal', width: 120, align: 'right', render: (v: number) => <b>{fmt(v)}</b> },
+    { title: 'Gross', dataIndex: 'grossAmount', width: 110, align: 'right', render: (v, r) => money(v, r.currency) },
+    { title: 'Discount', dataIndex: 'discountAmount', width: 100, align: 'right', render: (v, r) => money(v, r.currency) },
+    { title: 'Tax', dataIndex: 'taxAmount', width: 100, align: 'right', render: (v, r) => money(v, r.currency) },
+    { title: 'Net Sales', dataIndex: 'netSales', width: 110, align: 'right', render: (v, r) => money(v, r.currency) },
+    { title: 'Invoice Total', dataIndex: 'invoiceTotal', width: 120, align: 'right', render: (v: number, r) => <b>{fmt(v, r.currency)}</b> },
     {
       title: 'Received', dataIndex: 'receivedAmount', width: 110, align: 'right',
-      render: (v: number) => <span style={{ color: v ? '#237804' : undefined }}>{money(v)}</span>,
+      render: (v: number, r) => <span style={{ color: v ? '#237804' : undefined }}>{money(v, r.currency)}</span>,
     },
     {
       title: 'Outstanding', dataIndex: 'outstandingAmount', width: 110, align: 'right',
-      render: (v: number) => <span style={{ color: v ? '#cf1322' : undefined }}>{money(v)}</span>,
+      render: (v: number, r) => <span style={{ color: v ? '#cf1322' : undefined }}>{money(v, r.currency)}</span>,
     },
     {
       title: 'Variance', dataIndex: 'variance', width: 95, align: 'right',
-      render: (v: number) => (Math.abs(v) < 0.005 ? <span style={{ color: '#d9d9d9' }}>—</span> : <Text type="danger">{fmt(v)}</Text>),
+      render: (v: number, r) => (Math.abs(v) < 0.005 ? <span style={{ color: '#d9d9d9' }}>—</span> : <Text type="danger">{fmt(v, r.currency)}</Text>),
     },
     {
       title: 'Collection', dataIndex: 'collectionStatus', width: 125,
@@ -367,14 +390,14 @@ export const CashSalesReport: React.FC = () => {
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             <Descriptions size="small" column={2} bordered>
               <Descriptions.Item label="Customer" span={2}>{track.invoice.customerName}</Descriptions.Item>
-              <Descriptions.Item label="Invoice Total">{track.invoice.currency} {fmt(track.invoice.invoiceTotal)}</Descriptions.Item>
-              <Descriptions.Item label="Received">{fmt(track.invoice.receivedAmount)}</Descriptions.Item>
+              <Descriptions.Item label="Invoice Total">{fmt(track.invoice.invoiceTotal, track.invoice.currency)}</Descriptions.Item>
+              <Descriptions.Item label="Received">{fmt(track.invoice.receivedAmount, track.invoice.currency)}</Descriptions.Item>
               <Descriptions.Item label="Collection">
                 <Tag color={STATUS_TAG[track.invoice.collectionStatus as Status].color}>
                   {STATUS_TAG[track.invoice.collectionStatus as Status].label}
                 </Tag>
               </Descriptions.Item>
-              <Descriptions.Item label="Variance">{fmt(track.invoice.variance)}</Descriptions.Item>
+              <Descriptions.Item label="Variance">{fmt(track.invoice.variance, track.invoice.currency)}</Descriptions.Item>
               <Descriptions.Item label="Cash Account" span={2}>{track.invoice.cashAccount || '—'}</Descriptions.Item>
             </Descriptions>
 

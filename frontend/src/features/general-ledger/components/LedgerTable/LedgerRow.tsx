@@ -1,15 +1,17 @@
 // frontend/src/features/general-ledger/components/LedgerTable/LedgerRow.tsx
 import React from 'react';
 import type { ColPrefs, LedgerEntry } from '../../types';
+import { formatCurrency, getCurrencySymbol } from '@/lib/currencyFormatting';
 
 interface LedgerRowProps {
   entry: LedgerEntry;
+  currencyCode?: string | null;
   colPrefs: ColPrefs;
   onOpenVoucher: (journalId: number) => void;
 }
 
 export const LedgerRow: React.FC<LedgerRowProps> = React.memo(
-  ({ entry, colPrefs, onOpenVoucher }) => {
+  ({ entry, currencyCode, colPrefs, onOpenVoucher }) => {
     const isNegative = entry.balance !== undefined && Number(entry.balance) < 0;
 
     return (
@@ -53,14 +55,17 @@ export const LedgerRow: React.FC<LedgerRowProps> = React.memo(
               className="px-3 py-1 text-right font-mono whitespace-nowrap text-[11px] text-blue-700"
             >
               {entry.foreign_amount != null
-                ? Number(entry.foreign_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })
+                ? formatCurrency(entry.foreign_amount, {
+                    currencyCode: entry.foreign_currency,
+                    includeSymbol: false,
+                  })
                 : '—'}
             </td>
             <td
               style={{ width: colPrefs.widths.foreignCurrency, minWidth: colPrefs.widths.foreignCurrency }}
               className="px-3 py-1 text-center font-mono whitespace-nowrap text-[11px] text-slate-700"
             >
-              {entry.foreign_currency || '—'}
+              {entry.foreign_currency ? getCurrencySymbol(entry.foreign_currency) || '—' : '—'}
             </td>
             <td
               style={{ width: colPrefs.widths.exchangeRate, minWidth: colPrefs.widths.exchangeRate }}
@@ -77,7 +82,7 @@ export const LedgerRow: React.FC<LedgerRowProps> = React.memo(
             style={{ width: colPrefs.widths.debit, minWidth: colPrefs.widths.debit }}
             className="px-3 py-1 text-right font-mono whitespace-nowrap text-[11px] text-slate-700"
           >
-            {Number(entry.debit) > 0 ? Number(entry.debit).toLocaleString('en-IN') : '—'}
+            {Number(entry.debit) > 0 ? formatCurrency(entry.debit, { currencyCode }) : '—'}
           </td>
         )}
         {colPrefs.showCredit && (
@@ -85,7 +90,7 @@ export const LedgerRow: React.FC<LedgerRowProps> = React.memo(
             style={{ width: colPrefs.widths.credit, minWidth: colPrefs.widths.credit }}
             className="px-3 py-1 text-right font-mono whitespace-nowrap text-[11px] text-slate-700"
           >
-            {Number(entry.credit) > 0 ? Number(entry.credit).toLocaleString('en-IN') : '—'}
+            {Number(entry.credit) > 0 ? formatCurrency(entry.credit, { currencyCode }) : '—'}
           </td>
         )}
         {colPrefs.showBalance && (
@@ -95,7 +100,7 @@ export const LedgerRow: React.FC<LedgerRowProps> = React.memo(
               isNegative ? 'text-red-600' : 'text-emerald-700'
             } text-[11px]`}
           >
-            {entry.balance ? Number(entry.balance).toLocaleString('en-IN') : '0.00'}
+            {formatCurrency(entry.balance, { currencyCode })}
           </td>
         )}
       </tr>

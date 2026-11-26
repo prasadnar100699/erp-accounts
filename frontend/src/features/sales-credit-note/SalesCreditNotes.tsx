@@ -1,10 +1,12 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { Table, Input, Button, Tag, Typography, Space, Tooltip } from 'antd';
+import { Table, Input, Button, Tag, Typography, Space, Tooltip, DatePicker } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { SearchOutlined, ReloadOutlined, DownloadOutlined, EyeOutlined, BookOutlined } from '@ant-design/icons';
+import dayjs from 'dayjs';
 import { getSalesCreditNotes, SalesCreditNote } from '../../lib/salesCreditNoteApi';
 import SalesCreditNoteDetailsModal from './SalesCreditNoteDetailsModal';
 import SalesCreditNoteAccountingModal from './SalesCreditNoteAccountingModal';
+import { formatCurrency as formatCurrencyFromMaster } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
@@ -20,14 +22,16 @@ function formatDate(val: string | null | undefined): string {
 }
 
 function formatAmount(val: string | number | null | undefined): string {
-  const n = Number(val ?? 0);
-  return isNaN(n) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return val == null || !Number.isFinite(Number(val)) ? '—' : formatCurrencyFromMaster(val);
 }
 
 const SalesCreditNotes: React.FC = () => {
   const [notes, setNotes] = useState<SalesCreditNote[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
+    () => [dayjs(), dayjs()],
+  );
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [selectedNo, setSelectedNo] = useState('');
@@ -38,7 +42,10 @@ const SalesCreditNotes: React.FC = () => {
   const fetchNotes = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await getSalesCreditNotes();
+      const data = await getSalesCreditNotes({
+        fromDate: dateRange?.[0].format('YYYY-MM-DD'),
+        toDate: dateRange?.[1].format('YYYY-MM-DD'),
+      });
       setNotes(data ?? []);
     } catch (err) {
       console.error('Failed to fetch sales credit notes:', err);
@@ -46,7 +53,7 @@ const SalesCreditNotes: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [dateRange]);
 
   useEffect(() => {
     fetchNotes();
@@ -241,6 +248,19 @@ const SalesCreditNotes: React.FC = () => {
           onChange={(e) => setSearch(e.target.value)}
           allowClear
           style={{ maxWidth: 340 }}
+        />
+        <DatePicker.RangePicker
+          value={dateRange}
+          onChange={(dates) =>
+            setDateRange(
+              dates?.[0] && dates[1]
+                ? [dates[0], dates[1]]
+                : null,
+            )
+          }
+          format="DD-MMM-YYYY"
+          placeholder={['From date', 'To date']}
+          style={{ width: 250 }}
         />
         <Button icon={<ReloadOutlined />} onClick={fetchNotes} loading={loading}>
           Refresh

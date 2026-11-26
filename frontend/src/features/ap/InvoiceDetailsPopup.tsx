@@ -27,6 +27,7 @@ import {
 } from '@ant-design/icons';
 import api from '@/lib/api';
 import { formatDateTimeUtc } from '../../lib/dateFormat';
+import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 
 const { Text, Title } = Typography;
 
@@ -40,10 +41,12 @@ interface InvoiceDetailsPopupProps {
 }
 
 // Standard grouping (1,234,567.89)
-const fmt = (n: number | null | undefined, d = 2) =>
-  (n ?? 0).toLocaleString('en-US', {
+const fmt = (n: number | null | undefined, d = 2, currencyCode?: string | null) =>
+  formatCurrency(n, {
+    currencyCode,
     minimumFractionDigits: d,
     maximumFractionDigits: d,
+    includeSymbol: d === 4 ? false : undefined,
   });
 
 // 'YYYY-MM-DD' -> 'DD/MM/YYYY'
@@ -166,9 +169,9 @@ export default function InvoiceDetailsPopup({
     popupData?.invoiceNumber || inv.invoice_number || 'N/A';
   const paymentStatus =
     popupData?.paymentStatus || inv.payment_status || pay.payment_status || 'N/A';
-  const currency = popupData?.currency || amounts.currency || '—';
+  const currency = popupData?.currency || amounts.currency || getDefaultCurrencyCode();
   const localCcy =
-    popupData?.localCurrency || amounts.local_currency || 'BIF';
+    popupData?.localCurrency || amounts.local_currency || getDefaultCurrencyCode();
   const fxRate =
     popupData?.exchangeRate ??
     popupData?.paymentFxRate ??
@@ -233,7 +236,7 @@ export default function InvoiceDetailsPopup({
         <LabelValue label="Currency Key" value={invDetails.currencyKey || inv.currency_key} />
         <LabelValue
           label="Tax Amount"
-          value={`${currency} ${fmt(invDetails.taxAmount ?? inv.tax_amount)}`}
+          value={fmt(invDetails.taxAmount ?? inv.tax_amount, 2, currency)}
         />
       </div>
 
@@ -255,7 +258,7 @@ export default function InvoiceDetailsPopup({
               Foreign Amount
             </div>
             <div className="mt-0.5 text-lg font-bold font-mono text-slate-900">
-              {currency} {fmt(foreignAmt)}
+              {fmt(foreignAmt, 2, currency)}
             </div>
           </div>
           <div className="text-right">
@@ -271,7 +274,7 @@ export default function InvoiceDetailsPopup({
               Local ({localCcy})
             </div>
             <div className="mt-0.5 text-base font-bold font-mono text-emerald-600">
-              {localAmt != null ? fmt(localAmt) : '—'}
+              {localAmt != null ? fmt(localAmt, 2, localCcy) : '—'}
             </div>
           </div>
         </div>
@@ -280,19 +283,19 @@ export default function InvoiceDetailsPopup({
           <div>
             <span className="text-slate-400">Partial Paid</span>
             <div className="font-medium">
-              {fmt(popupData?.partialPaidAmount ?? amounts.partial_paid_amount)}
+              {fmt(popupData?.partialPaidAmount ?? amounts.partial_paid_amount, 2, currency)}
             </div>
           </div>
           <div>
             <span className="text-slate-400">Credit</span>
             <div className="font-medium">
-              {fmt(popupData?.creditAmount ?? amounts.credit_amount)}
+              {fmt(popupData?.creditAmount ?? amounts.credit_amount, 2, currency)}
             </div>
           </div>
           <div>
             <span className="text-slate-400">Tax</span>
             <div className="font-medium">
-              {fmt(invDetails.taxAmount ?? amounts.tax_amount)}
+              {fmt(invDetails.taxAmount ?? amounts.tax_amount, 2, currency)}
             </div>
           </div>
           <div>
@@ -619,11 +622,11 @@ export default function InvoiceDetailsPopup({
                   Amount
                 </div>
                 <div className="text-base font-bold font-mono text-slate-900">
-                  {currency} {fmt(foreignAmt)}
+                  {fmt(foreignAmt, 2, currency)}
                 </div>
                 {localAmt != null && (
                   <div className="text-xs font-mono text-emerald-600">
-                    ≈ {localCcy} {fmt(localAmt)}
+                    ≈ {fmt(localAmt, 2, localCcy)}
                   </div>
                 )}
               </div>

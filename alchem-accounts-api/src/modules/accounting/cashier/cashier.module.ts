@@ -24,6 +24,8 @@ import { CashSalesRepository } from './repositories/cash-sales.repository';
 import { CashSalesReceiveService } from './services/cash-sales-receive.service';
 import { CashReceiveVoucherPrintService } from './services/cash-receive-voucher-print.service';
 import { StiTriggerService } from '../ar/services/sti-trigger.service';
+import { CashEmployeeExpenseService } from './services/cash-employee-expense.service';
+
 
 
 @Module({
@@ -47,6 +49,7 @@ import { StiTriggerService } from '../ar/services/sti-trigger.service';
     CashSalesRepository,
     CashSalesReceiveService,
     StiTriggerService,
+    CashEmployeeExpenseService,
   ],
   exports: [CashierService, CashTransactionRepository, CashVoucherService, CashVoucherPrintService, CashReceiveVoucherPrintService, CashSalesReceiveService],
 })

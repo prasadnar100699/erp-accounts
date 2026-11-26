@@ -4,6 +4,7 @@ import { X, AlertCircle, CheckCircle, Upload } from 'lucide-react';
 import api from '@/lib/api';
 import { parseApiError } from '@/lib/apiError';
 import { todayYmd } from '@/lib/dateFormat';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 /**
  * The /ap/payments/:id/complete DTO is unconfirmed for `payment_date`.
@@ -180,7 +181,7 @@ export const CompletePaymentModal: React.FC<CompletePaymentModalProps> = ({
 
   const invoice = payment.invoice_number || payment.ref || '—';
   const amount = payment.amount_need_to_pay ?? payment.requested_payment_amount ?? 0;
-  const amountStr = amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const amountStr = formatCurrency(amount, { currencyCode: payment.currency });
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
@@ -191,7 +192,7 @@ export const CompletePaymentModal: React.FC<CompletePaymentModalProps> = ({
             <h2 className="text-xl font-bold tracking-tight text-slate-900">Complete Payment</h2>
             <p className="text-xs text-slate-500 mt-1">
               <span className="font-mono font-semibold text-blue-700">{invoice}</span> •{' '}
-              <span className="font-semibold">{amountStr} {payment.currency}</span>
+              <span className="font-semibold">{amountStr}</span>
             </p>
           </div>
           <button

@@ -18,14 +18,14 @@ import { ALL_DEPARTMENTS, DEPARTMENT_BY_SOURCE } from './api/cashVoucherAdapters
 import PaymentReceiptPrint from './components/PaymentReceiptPrint';
 import { SOURCE_LABEL, type CashSourceType } from './types/cashVoucher.types';
 import type { PaymentHistoryRecord, SIExpense } from './types/cashier.types';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
 
 const fmtDateTime = (v?: string | null) =>
   v && dayjs(v).isValid() ? dayjs(v).format('DD MMM YYYY HH:mm') : '—';
-const fmtAmount = (n: number) =>
-  Number(n ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtAmount = (n: number) => formatCurrency(n);
 
 const departmentOf = (r: PaymentHistoryRecord) =>
   DEPARTMENT_BY_SOURCE[r.expenseType as CashSourceType] ?? '—';
@@ -57,7 +57,7 @@ const CashHistory: React.FC = () => {
   const [types, setTypes] = useState<string[]>([]);
   const [cashier, setCashier] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [range, setRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
+  const [range, setRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(() => [dayjs(), dayjs()]);
   const [receipt, setReceipt] = useState<SIExpense | null>(null);
 
   // Only search + dates go to the server. Department / type / cashier / direction
@@ -118,7 +118,7 @@ const CashHistory: React.FC = () => {
     const body = filtered.map((h) => [
       h.receiptNo, fmtDateTime(h.paidDate), typeLabel(h), departmentOf(h),
       h.direction === 'IN' ? 'Received' : 'Paid', h.expenseNo, h.client,
-      h.amount.toFixed(2), h.cashier, h.remarks ?? '',
+      fmtAmount(h.amount), h.cashier, h.remarks ?? '',
     ]);
     const csv = [head, ...body].map((l) => l.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));

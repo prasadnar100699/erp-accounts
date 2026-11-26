@@ -9,8 +9,13 @@ import {
   getAdvanceExpenseDetail,
   getExpenseClaimDetail,
 } from '../api/employeeExpenseApi';
-import { formatAmount, formatDate } from '@/features/payables/purchase-expense/utils/formatters';
-import { natureTagColor, statusTagColor } from '../utils/employeeExpense.utils';
+import { formatDate } from '@/features/payables/purchase-expense/utils/formatters';
+import { formatCurrency } from '@/lib/currencyFormatting';
+import {
+  natureTagColor,
+  paymentModeLabel,
+  statusTagColor,
+} from '../utils/employeeExpense.utils';
 
 const dash = '—';
 
@@ -52,17 +57,22 @@ export function EmployeeExpenseDetailsDrawer({ open, kind, recordId, onClose }: 
     ? [
         { key: 'id', label: 'Advance ID', children: advance.advanceId || dash },
         { key: 'nature', label: 'Nature', children: nature(advance.expenseNature) },
+        {
+          key: 'paymode',
+          label: 'Payment Mode',
+          children: paymentModeLabel(advance.paymentMode),
+        },
         { key: 'status', label: 'Status', children: <Tag color={statusTagColor(advance.advanceStatus)}>{advance.advanceStatus || dash}</Tag> },
         { key: 'approval', label: 'Approval', children: `${advance.approvalStatus || dash}${advance.approvalDate ? ` · ${formatDate(advance.approvalDate)}` : ''}` },
         { key: 'employee', label: 'Employee', children: advance.employeeName ? `${advance.employeeName} (#${advance.employeeId})` : advance.employeeId != null ? `#${advance.employeeId}` : dash },
         { key: 'expense', label: 'Expense', children: advance.expenseName || dash },
         { key: 'purpose', label: 'Purpose', children: advance.purpose || advance.description || dash },
         { key: 'category', label: 'Category', children: advance.expenseCategory || dash },
-        { key: 'approved', label: 'Approved Amount', children: `${advance.currency ?? ''} ${formatAmount(advance.approvedAmount)}` },
-        { key: 'fixed', label: 'Fixed', children: formatAmount(advance.fixedAmount) },
-        { key: 'variable', label: 'Variable', children: formatAmount(advance.variableAmount) },
-        { key: 'utilised', label: 'Utilised', children: formatAmount(advance.amountUtilised) },
-        { key: 'outstanding', label: 'Outstanding', children: formatAmount(advance.outstandingBalance) },
+        { key: 'approved', label: 'Approved Amount', children: formatCurrency(advance.approvedAmount, { currencyCode: advance.currency }) },
+        { key: 'fixed', label: 'Fixed', children: formatCurrency(advance.fixedAmount, { currencyCode: advance.currency }) },
+        { key: 'variable', label: 'Variable', children: formatCurrency(advance.variableAmount, { currencyCode: advance.currency }) },
+        { key: 'utilised', label: 'Utilised', children: formatCurrency(advance.amountUtilised, { currencyCode: advance.currency }) },
+        { key: 'outstanding', label: 'Outstanding', children: formatCurrency(advance.outstandingBalance, { currencyCode: advance.currency }) },
         { key: 'booking', label: 'Expense Voucher', children: advance.expenseVoucherNumber || 'Not booked' },
         { key: 'payment', label: 'Payment Voucher', children: advance.paymentVoucherNumber || 'Not paid' },
       ]
@@ -72,15 +82,20 @@ export function EmployeeExpenseDetailsDrawer({ open, kind, recordId, onClose }: 
     ? [
         { key: 'no', label: 'Claim No', children: claim.claimNo || dash },
         { key: 'nature', label: 'Nature', children: nature(claim.expenseNature) },
+        {
+          key: 'paymode',
+          label: 'Payment Mode',
+          children: paymentModeLabel(claim.paymentMode),
+        },
         { key: 'status', label: 'Status', children: <Tag color={statusTagColor(claim.status)}>{claim.status || dash}</Tag> },
         { key: 'date', label: 'Claim Date', children: formatDate(claim.claimDate) },
         { key: 'employee', label: 'Employee', children: claim.employeeName ? `${claim.employeeName} (#${claim.employeeId})` : claim.employeeId != null ? `#${claim.employeeId}` : dash },
         { key: 'expense', label: 'Expense', children: claim.expenseName || dash },
         { key: 'purpose', label: 'Purpose', children: claim.purpose || dash },
-        { key: 'total', label: 'Claim Total', children: formatAmount(claim.totalClaimAmount) },
-        { key: 'approved', label: 'Approved Total', children: formatAmount(claim.totalApprovedAmount) },
-        { key: 'fixed', label: 'Fixed (Approved)', children: formatAmount(claim.fixedAmount) },
-        { key: 'variable', label: 'Variable (Approved)', children: formatAmount(claim.variableAmount) },
+        { key: 'total', label: 'Claim Total', children: formatCurrency(claim.totalClaimAmount) },
+        { key: 'approved', label: 'Approved Total', children: formatCurrency(claim.totalApprovedAmount) },
+        { key: 'fixed', label: 'Fixed (Approved)', children: formatCurrency(claim.fixedAmount) },
+        { key: 'variable', label: 'Variable (Approved)', children: formatCurrency(claim.variableAmount) },
         { key: 'approvedOn', label: 'Approved On', children: formatDate(claim.approvedDate) },
         { key: 'booking', label: 'Expense Voucher', children: claim.expenseVoucherNumber || 'Not booked' },
         { key: 'payment', label: 'Payment Voucher', children: claim.paymentVoucherNumber || 'Not paid' },
@@ -127,8 +142,14 @@ export function EmployeeExpenseDetailsDrawer({ open, kind, recordId, onClose }: 
             columns={[
               { title: 'Expense', dataIndex: 'expenseName', ellipsis: true, render: (v) => v || dash },
               typeCol,
+              {
+                title: 'Mode',
+                dataIndex: 'paymentMode',
+                width: 110,
+                render: (v: string | null | undefined) => paymentModeLabel(v),
+              },
               { title: 'Date', dataIndex: 'expenseDate', width: 110, render: (v) => formatDate(v) },
-              { title: 'Amount', dataIndex: 'amount', align: 'right', width: 120, render: (v, r: any) => `${r.currency ?? ''} ${formatAmount(v)}` },
+              { title: 'Amount', dataIndex: 'amount', align: 'right', width: 120, render: (v, r: any) => formatCurrency(v, { currencyCode: r.currency }) },
             ]}
           />
         ) : (
@@ -140,9 +161,15 @@ export function EmployeeExpenseDetailsDrawer({ open, kind, recordId, onClose }: 
             columns={[
               { title: 'Expense', dataIndex: 'expenseName', ellipsis: true, render: (v) => v || dash },
               typeCol,
+              {
+                title: 'Mode',
+                dataIndex: 'paymentMode',
+                width: 110,
+                render: (v: string | null | undefined) => paymentModeLabel(v),
+              },
               { title: 'Date', dataIndex: 'expenseDate', width: 110, render: (v) => formatDate(v) },
-              { title: 'Amount (BIF)', dataIndex: 'amountBif', align: 'right', width: 120, render: (v) => formatAmount(v) },
-              { title: 'Approved', dataIndex: 'approvedAmountBif', align: 'right', width: 120, render: (v) => (v == null ? dash : formatAmount(v)) },
+              { title: 'Amount (BIF)', dataIndex: 'amountBif', align: 'right', width: 120, render: (v) => formatCurrency(v, { currencyCode: 'BIF' }) },
+              { title: 'Approved', dataIndex: 'approvedAmountBif', align: 'right', width: 120, render: (v) => (v == null ? dash : formatCurrency(v, { currencyCode: 'BIF' })) },
               { title: 'Receipt', dataIndex: 'receiptAttached', width: 80, align: 'center', render: (v) => (v ? <Tag color="green">Yes</Tag> : <Tag>No</Tag>) },
             ]}
           />

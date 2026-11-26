@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import { Button, Typography, Divider, Table } from 'antd';
 import { PrinterOutlined } from '@ant-design/icons';
+import { formatCurrency } from '@/lib/currencyFormatting';
 import type { SalaryAccountingPreview } from '../types/payroll.types';
 
 const { Title, Text } = Typography;
@@ -24,7 +25,7 @@ const SalaryVoucherPrint: React.FC<Props> = ({ data, voucherNumber, journalEntry
         <head>
           <title>Salary Voucher - ${data.salary.employee_name}</title>
           <style>
-            body { font-family: Arial, sans-serif; padding: 24px; color: #000; }
+            body { font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Arial, sans-serif; padding: 24px; color: #000; }
             .header { text-align: center; margin-bottom: 24px; }
             .meta { display: flex; justify-content: space-between; margin-bottom: 16px; }
             table { width: 100%; border-collapse: collapse; margin-top: 12px; }
@@ -67,7 +68,7 @@ const SalaryVoucherPrint: React.FC<Props> = ({ data, voucherNumber, journalEntry
       align: 'right' as const,
       render: (_: any, row: any) =>
         row.entry_type === 'DEBIT'
-          ? Number(row.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })
+          ? formatCurrency(row.amount)
           : '',
     },
     {
@@ -77,7 +78,7 @@ const SalaryVoucherPrint: React.FC<Props> = ({ data, voucherNumber, journalEntry
       align: 'right' as const,
       render: (_: any, row: any) =>
         row.entry_type === 'CREDIT'
-          ? Number(row.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })
+          ? formatCurrency(row.amount)
           : '',
     },
   ];
@@ -135,15 +136,11 @@ const SalaryVoucherPrint: React.FC<Props> = ({ data, voucherNumber, journalEntry
         <div className="totals" style={{ marginTop: 16 }}>
           <span>
             Total Debit:{' '}
-            {data.totals.totalDebit.toLocaleString('en-IN', {
-              minimumFractionDigits: 2,
-            })}
+            {formatCurrency(data.totals.totalDebit)}
           </span>
           <span>
             Total Credit:{' '}
-            {data.totals.totalCredit.toLocaleString('en-IN', {
-              minimumFractionDigits: 2,
-            })}
+            {formatCurrency(data.totals.totalCredit)}
           </span>
         </div>
 

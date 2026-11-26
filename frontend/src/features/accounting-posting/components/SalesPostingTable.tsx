@@ -7,11 +7,16 @@ import PostingToolbar from './PostingToolbar';
 import { fetchSalesInvoices, syncSalesInvoice } from '../api/accountingPostingApi';
 import { exportToCsv, postingStatusTag } from '../utils/postingUtils';
 import type { SalesInvoice, PostingStatus } from '../types/posting.types';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
-const fmt = (n: number | null | undefined, d = 2) =>
-  (n ?? 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt = (n: number | null | undefined, d = 2, currencyCode?: string | null) =>
+  formatCurrency(n, {
+    currencyCode,
+    minimumFractionDigits: d,
+    maximumFractionDigits: d,
+  });
 
 interface SalesPostingTableProps {
   onViewDetails: (invoiceId: number, type: 'SALES') => void;
@@ -50,7 +55,9 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
 
   const [searchInvoice, setSearchInvoice] = useState('');
   const [searchCustomer, setSearchCustomer] = useState('');
-  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
+  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
+    () => [dayjs(), dayjs()],
+  );
   const [amountTypes, setAmountTypes] = useState<AmountType[]>([]);
 
   const [postingId, setPostingId] = useState<number | null>(null);
@@ -193,7 +200,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         width: 150,
         render: (v: number, row: SalesInvoice) => (
           <Text strong style={{ fontFamily: 'monospace' }}>
-            {row.currency} {fmt(v)}
+            {fmt(v, 2, row.currency)}
           </Text>
         ),
       },
@@ -205,7 +212,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         width: 150,
         render: (v: number, row: SalesInvoice) => (
           <Text style={{ fontFamily: 'monospace', color: '#52c41a' }}>
-            {row.currency} {fmt(v)}
+            {fmt(v, 2, row.currency)}
           </Text>
         ),
       },
@@ -217,7 +224,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         width: 150,
         render: (v: number, row: SalesInvoice) => (
           <Text style={{ fontFamily: 'monospace', color: '#fa8c16' }}>
-            {row.currency} {fmt(v)}
+            {fmt(v, 2, row.currency)}
           </Text>
         ),
       },
@@ -229,7 +236,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         width: 140,
         render: (v: number, row: SalesInvoice) => (
           <Text style={{ fontFamily: 'monospace', color: '#fa8c16' }}>
-            {row.currency} {fmt(v)}
+            {fmt(v, 2, row.currency)}
           </Text>
         ),
       },

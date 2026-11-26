@@ -30,16 +30,12 @@ import { createExonerationPayment } from '../api/exonerationPaymentApi';
 import CreateCoaAccountModal, {
   type CreatedCoaAccount,
 } from '@/components/coa/CreateCoaAccountModal';
+import { formatAmount } from '../utils/formatters';
 
 const { Title, Text } = Typography;
 
-const formatBalance = (balance: number, currency: string) => {
-  const absValue = Math.abs(balance);
-  return `${balance < 0 ? '-' : ''}${currency} ${absValue.toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-};
+const formatBalance = (balance: number, currency?: string) =>
+  formatAmount(balance, currency);
 
 type JournalLine = {
   key: string;
@@ -106,7 +102,11 @@ export default function PurchaseExpenseBookPaymentModal({
       expense?.amount ??
       0,
   );
-  const localCurrency = expense?.localCurrency || 'BIF';
+  const localCurrency = expense?.localCurrency;
+  const expectedCurrencyCode =
+    expense?.outstandingAmountLocal != null || expense?.amountLocal != null
+      ? localCurrency
+      : expense?.currencyCode || localCurrency;
 
   /**
    * User-facing terminology:
@@ -261,7 +261,7 @@ export default function PurchaseExpenseBookPaymentModal({
 
     if (!isBalanced) {
       message.error(
-        `Lines must balance and total ${expected.toFixed(2)} ${localCurrency}`,
+        `Lines must balance and total ${formatAmount(expected, expectedCurrencyCode)}`,
       );
       return;
     }
@@ -557,10 +557,7 @@ export default function PurchaseExpenseBookPaymentModal({
               Expected:{' '}
             </Text>
             <Text strong>
-              {localCurrency}{' '}
-              {expected.toLocaleString(undefined, {
-                minimumFractionDigits: 2,
-              })}
+              {formatAmount(expected, expectedCurrencyCode)}
             </Text>
           </div>
 
@@ -613,11 +610,11 @@ export default function PurchaseExpenseBookPaymentModal({
               message="Out of balance"
               description={
                 <div>
-                  Debit: {totalDebit.toFixed(2)} · Credit:{' '}
-                  {totalCredit.toFixed(2)} · Diff:{' '}
-                  {Math.abs(difference).toFixed(2)}
+                  Debit: {formatAmount(totalDebit, expectedCurrencyCode)} · Credit:{' '}
+                  {formatAmount(totalCredit, expectedCurrencyCode)} · Diff:{' '}
+                  {formatAmount(Math.abs(difference), expectedCurrencyCode)}
                   <br />
-                  Expected total: {expected.toFixed(2)} {localCurrency}
+                  Expected total: {formatAmount(expected, expectedCurrencyCode)}
                 </div>
               }
             />
@@ -653,7 +650,7 @@ export default function PurchaseExpenseBookPaymentModal({
                 <div
                   style={{ fontSize: 18, color: '#52c41a', fontWeight: 600 }}
                 >
-                  {totalDebit.toFixed(2)}
+                  {formatAmount(totalDebit, expectedCurrencyCode)}
                 </div>
               </div>
               <div>
@@ -661,7 +658,7 @@ export default function PurchaseExpenseBookPaymentModal({
                 <div
                   style={{ fontSize: 18, color: '#f5222d', fontWeight: 600 }}
                 >
-                  {totalCredit.toFixed(2)}
+                  {formatAmount(totalCredit, expectedCurrencyCode)}
                 </div>
               </div>
               <div>
@@ -674,7 +671,7 @@ export default function PurchaseExpenseBookPaymentModal({
                       Math.abs(difference) < 0.01 ? '#52c41a' : '#ff4d4f',
                   }}
                 >
-                  {difference.toFixed(2)}
+                  {formatAmount(difference, expectedCurrencyCode)}
                 </div>
               </div>
             </Space>

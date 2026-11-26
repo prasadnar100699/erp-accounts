@@ -44,6 +44,36 @@ export const belongsToTab = (
 export const natureTagColor = (n: ExpenseNature): string =>
   n === 'FIXED' ? 'geekblue' : n === 'VARIABLE' ? 'cyan' : n === 'MIXED' ? 'purple' : 'default';
 
+export type PayModeValue = 'BANK_TRANSFER' | 'CHEQUE' | 'CASH';
+
+/** Maps whatever HRMS stores (e.g. "Bank Transfer", "BANK", "Cheque") to the payment modal's modes. */
+export function normalizePaymentMode(raw?: string | null): PayModeValue | null {
+  const s = String(raw ?? '').toUpperCase().replace(/[\s-]+/g, '_');
+  if (!s) return null;
+  if (s.includes('CHEQUE') || s.includes('CHECK')) return 'CHEQUE';
+  if (s.includes('CASH')) return 'CASH';
+  if (s.includes('BANK') || s.includes('TRANSFER') || s.includes('NEFT') || s.includes('RTGS'))
+    return 'BANK_TRANSFER';
+  return null;
+}
+
+export const paymentModeLabel = (raw?: string | null): string => {
+  if (!raw) return '—';
+  if (raw === 'MIXED') return 'Mixed';
+  return raw
+    .toLowerCase()
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+};
+
+export const paymentModeTagColor = (raw?: string | null): string => {
+  switch (normalizePaymentMode(raw)) {
+    case 'BANK_TRANSFER': return 'blue';
+    case 'CHEQUE': return 'gold';
+    default: return raw === 'MIXED' ? 'purple' : 'default';
+  }
+};
+
 export const statusTagColor = (status?: string | null): string => {
   const s = (status || '').toUpperCase();
   if (!s) return 'default';
@@ -101,14 +131,16 @@ export type ExpenseFilters = {
   to: string | null;
 };
 
+const todayYmd = () => dayjs().format('YYYY-MM-DD');
+
 export const defaultFilters: ExpenseFilters = {
   nature: 'ALL',
   accounting: 'ALL',
   payment: 'ALL',
   status: 'ALL',
   employeeId: null,
-  from: null,
-  to: null,
+  from: todayYmd(),
+  to: todayYmd(),
 };
 
 export const isDefaultFilters = (f: ExpenseFilters) =>

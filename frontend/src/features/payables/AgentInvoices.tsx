@@ -21,6 +21,7 @@ import { message, Modal } from 'antd';
 import AgentPaymentConfirmationModal from './AgentPaymentConfirmationModal';
 import api from '../../lib/api';
 import { openPdfPrintPreview } from '../../lib/pdfPrintPreview';
+import { formatCurrency as formatCurrencyFromMaster } from '../../lib/currencyFormatting';
 
 const { Text } = Typography;
 
@@ -37,9 +38,13 @@ function formatDate(val: string | null | undefined): string {
   } catch { return val; }
 }
 
-function formatAmount(val: string | number | null | undefined): string {
-  const n = Number(val ?? 0);
-  return isNaN(n) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function formatAmount(
+  val: string | number | null | undefined,
+  currencyCode?: string | null,
+): string {
+  return val == null || !Number.isFinite(Number(val))
+    ? '—'
+    : formatCurrencyFromMaster(val, { currencyCode });
 }
 
 const AgentInvoices: React.FC = () => {
@@ -234,7 +239,7 @@ const AgentInvoices: React.FC = () => {
       key: 'total_amount',
       align: 'right',
       sorter: (a, b) => Number(a.total_amount ?? 0) - Number(b.total_amount ?? 0),
-      render: (val) => <span className="font-mono text-slate-800" style={{ fontSize: 12 }}>{formatAmount(val)}</span>,
+      render: (val, record: AgentInvoice) => <span className="font-mono text-slate-800" style={{ fontSize: 12 }}>{formatAmount(val, record.currency_code)}</span>,
     },
     {
       title: 'Currency',
@@ -279,14 +284,9 @@ const AgentInvoices: React.FC = () => {
       align: 'right',
       render: (val: number | null, record: any) => {
         if (val == null) return <span style={{ fontSize: 12 }}>—</span>;
-        const cur = record.local_currency || '';
         return (
           <span className="font-mono text-slate-800" style={{ fontSize: 12 }}>
-            {cur ? `${cur} ` : ''}
-            {Number(val).toLocaleString('en-US', {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            })}
+            {formatAmount(val, record.local_currency)}
           </span>
         );
       },
@@ -297,11 +297,11 @@ const AgentInvoices: React.FC = () => {
       key: 'amount_need_to_pay',
       align: 'right',
       sorter: (a, b) => Number(a.amount_need_to_pay ?? 0) - Number(b.amount_need_to_pay ?? 0),
-      render: (val) => {
+      render: (val, record: AgentInvoice) => {
         const n = Number(val ?? 0);
         return (
           <span className="font-mono font-semibold" style={{ fontSize: 12, color: n > 0 ? '#f97316' : '#16a34a' }}>
-            {formatAmount(val)}
+            {formatAmount(val, record.currency_code)}
           </span>
         );
       },

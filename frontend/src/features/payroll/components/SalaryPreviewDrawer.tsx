@@ -1,6 +1,7 @@
 import React from 'react';
 import { Drawer, Typography, Tag, Divider, Spin, Empty } from 'antd';
 import type { SalaryAccountingPreview } from '../types/payroll.types';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text, Title } = Typography;
 
@@ -77,10 +78,7 @@ const SalaryPreviewDrawer: React.FC<Props> = ({
                   </span>
                 </span>
                 <strong style={{ whiteSpace: 'nowrap' }}>
-                  {Number(line.amount).toLocaleString('en-IN', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}
+                  {formatCurrency(line.amount)}
                 </strong>
               </div>
             ))}
@@ -97,15 +95,11 @@ const SalaryPreviewDrawer: React.FC<Props> = ({
           >
             <span>
               Total Debit:{' '}
-              {data.totals.totalDebit.toLocaleString('en-IN', {
-                minimumFractionDigits: 2,
-              })}
+              {formatCurrency(data.totals.totalDebit)}
             </span>
             <span>
               Total Credit:{' '}
-              {data.totals.totalCredit.toLocaleString('en-IN', {
-                minimumFractionDigits: 2,
-              })}
+              {formatCurrency(data.totals.totalCredit)}
             </span>
           </div>
         </>

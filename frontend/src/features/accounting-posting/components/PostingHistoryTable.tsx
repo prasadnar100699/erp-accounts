@@ -37,7 +37,9 @@ const PostingHistoryTable: React.FC<PostingHistoryTableProps> = ({
   const [loading, setLoading] = useState(false);
   const [total, setTotal] = useState(0);
   const [pagination, setPagination] = useState({ current: 1, pageSize: 20 });
-  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
+  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
+    () => [dayjs(), dayjs()],
+  );
   const [typeFilter, setTypeFilter] = useState<string | undefined>();
 
   const fetchData = useCallback(

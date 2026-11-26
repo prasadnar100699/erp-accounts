@@ -33,6 +33,7 @@ import {
   InboxOutlined,
 } from '@ant-design/icons';
 import api from '@/lib/api';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 const { Option } = Select;
@@ -234,17 +235,7 @@ if (typeof document !== 'undefined') {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 const fmt = (value: number | undefined | null, currency?: string) => {
-  const num = Number(value) || 0;
-  try {
-    return new Intl.NumberFormat('en-IN', {
-      style: currency ? 'currency' : 'decimal',
-      currency: currency || undefined,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(num);
-  } catch {
-    return Number(num).toFixed(2);
-  }
+  return formatCurrency(value, { currencyCode: currency });
 };
 
 const mapInvoice = (inv: RawInvoice): SupplierInvoice => ({
@@ -291,7 +282,7 @@ const LedgerPreview: React.FC<LedgerPreviewProps> = ({
   taxAmount,
   currency,
 }) => {
-  const fmtCurrency = (v: number) => fmt(v, currency || 'BIF');
+  const fmtCurrency = (v: number) => fmt(v, currency);
 
   const totalGL = parseFloat((adjustAmount + taxAmount).toFixed(2));
 

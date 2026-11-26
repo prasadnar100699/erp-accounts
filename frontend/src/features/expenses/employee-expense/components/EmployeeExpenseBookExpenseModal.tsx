@@ -32,6 +32,7 @@ import CreateCoaAccountModal, {
 import { bookEmployeeExpense, mapEmployeeLedger } from '../api/employeeExpenseApi';
 import { useEmployeeLedger } from '../hooks/useEmployeeLedger';
 import { EmployeeLedgerBanner } from './EmployeeLedgerBanner';
+import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 
 const { Title, Text } = Typography;
 
@@ -112,7 +113,7 @@ export function EmployeeExpenseBookExpenseModal({
   const { ledger: employeeLedger, loading: ledgerLoading, refresh: refreshLedger } =
     useEmployeeLedger(employeeId, open);
   const [empCoaOpen, setEmpCoaOpen] = useState(false);
-  const localCurrency = 'BIF';
+  const localCurrency = getDefaultCurrencyCode();
 
   const journalVoucherLabel =
     kind === 'advance'
@@ -278,7 +279,7 @@ export function EmployeeExpenseBookExpenseModal({
 
     if (!isBalanced) {
       message.error(
-        `Lines must balance and total ${expected.toFixed(2)} ${localCurrency}`,
+        `Lines must balance and total ${formatCurrency(expected, { currencyCode: localCurrency })}`,
       );
       return;
     }
@@ -498,9 +499,10 @@ export function EmployeeExpenseBookExpenseModal({
             message={journalVoucherLabel}
             description={`Book the approved ${
               kind === 'advance' ? 'advance' : 'expense claim'
-            }: debit expense ledger(s), credit the employee payable / advance account. Total must equal ${expected.toFixed(
-              2,
-            )} ${localCurrency}.`}
+            }: debit expense ledger(s), credit the employee payable / advance account. Total must equal ${formatCurrency(
+              expected,
+              { currencyCode: localCurrency },
+            )}.`}
           /> */}
 
           <EmployeeLedgerBanner
@@ -585,13 +587,13 @@ export function EmployeeExpenseBookExpenseModal({
               <div>
                 <Text type="secondary">Debit</Text>
                 <div style={{ fontSize: 18, color: '#52c41a', fontWeight: 600 }}>
-                  {totalDebit.toFixed(2)}
+                  {formatCurrency(totalDebit, { currencyCode: localCurrency })}
                 </div>
               </div>
               <div>
                 <Text type="secondary">Credit</Text>
                 <div style={{ fontSize: 18, color: '#f5222d', fontWeight: 600 }}>
-                  {totalCredit.toFixed(2)}
+                  {formatCurrency(totalCredit, { currencyCode: localCurrency })}
                 </div>
               </div>
               <div>
@@ -604,7 +606,7 @@ export function EmployeeExpenseBookExpenseModal({
                       Math.abs(difference) < 0.01 ? '#52c41a' : '#ff4d4f',
                   }}
                 >
-                  {difference.toFixed(2)}
+                  {formatCurrency(difference, { currencyCode: localCurrency })}
                 </div>
               </div>
             </Space>

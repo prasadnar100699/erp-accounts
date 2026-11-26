@@ -196,8 +196,7 @@ export function PurchaseExpenseCashAllocationTable({
       sorter: (a, b) => Number(a.amount ?? 0) - Number(b.amount ?? 0),
       render: (_, r) => (
         <span className="font-mono text-slate-800" style={{ fontSize: 12 }}>
-          {r.currencyCode ? `${r.currencyCode} ` : ''}
-          {formatAmount(r.amount)}
+          {formatAmount(r.amount, r.currencyCode)}
         </span>
       ),
     },
@@ -210,7 +209,7 @@ export function PurchaseExpenseCashAllocationTable({
       render: (_, r) => (
         <span className="font-mono text-slate-800" style={{ fontSize: 12 }}>
           {r.localAmount != null
-            ? `${r.localCurrency || ''} ${formatAmount(r.localAmount)}`
+            ? formatAmount(r.localAmount, r.localCurrency)
             : '—'}
         </span>
       ),

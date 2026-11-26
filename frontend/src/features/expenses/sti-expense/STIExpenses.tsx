@@ -16,11 +16,12 @@ import PaymentReceiptPrint from '../../cashier/components/PaymentReceiptPrint';
 import type { SIExpense } from './types/expense.types';
 import type { ExpenseJournalSourceExpense } from './types/expenseJournal.types';
 import type { SIExpense as CashierSIExpense } from '../../cashier/types/cashier.types';
+import { formatCurrency as formatCurrencyFromMaster } from '@/lib/currencyFormatting';
 
 const { Title, Text } = Typography;
 
 const currency = (v: number) =>
-  v.toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  formatCurrencyFromMaster(v);
 
 // PaymentReceiptPrint (reused from cashier) expects the cashier SIExpense
 // shape -- adapt this module's row into that shape for display only.

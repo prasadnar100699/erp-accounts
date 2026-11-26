@@ -6,10 +6,11 @@ import dayjs from 'dayjs';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 import { openPdfPrintPreview } from '@/lib/pdfPrintPreview';
+import { formatCurrency } from '@/lib/currencyFormatting';
 import type { EmployeePaymentVoucher } from '../types/employeeExpense.types';
 
-const amountFmt = (v?: number) =>
-  (v ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const amountFmt = (v?: number, currencyCode?: string | null) =>
+  formatCurrency(v, { currencyCode, minimumFractionDigits: 0 });
 
 function numberToWords(n: number, cur: string): string {
   if (!n) return `ZERO ${cur} ONLY`;
@@ -48,7 +49,7 @@ const EmployeePaymentVoucherPrint: React.FC<Props> = ({ open, voucher, onClose }
   const title = isCash ? 'CASH PAYMENT VOUCHER' : 'BANK PAYMENT VOUCHER';
   const kindLabel = voucher.kind === 'advance' ? 'Employee Advance' : 'Expense Claim';
   const date = voucher.paymentDate ? dayjs(voucher.paymentDate).format('DD/MM/YYYY') : dayjs().format('DD/MM/YYYY');
-  const cur = voucher.currency || 'BIF';
+  const cur = voucher.currency;
   const voucherNo = voucher.voucherNumber || `EMP-PAY-${voucher.paymentId}`;
 
   const labelStyle: React.CSSProperties = { fontWeight: 600, fontSize: 12, minWidth: 190, display: 'inline-block' };
@@ -123,7 +124,16 @@ const EmployeePaymentVoucherPrint: React.FC<Props> = ({ open, voucher, onClose }
         }
       `}</style>
 
-      <div ref={printAreaRef} id="emp-voucher-print-area" style={{ padding: 28, background: '#fff', fontFamily: 'Arial, sans-serif' }}>
+      <div
+        ref={printAreaRef}
+        id="emp-voucher-print-area"
+        style={{
+          padding: 28,
+          background: '#fff',
+          fontFamily:
+            '"Segoe UI Variable", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Arial, sans-serif',
+        }}
+      >
         <div style={{ textAlign: 'center', marginBottom: 6 }}>
           <div style={{ fontSize: 18, fontWeight: 700, letterSpacing: 1 }}>{title}</div>
         </div>
@@ -168,7 +178,7 @@ const EmployeePaymentVoucherPrint: React.FC<Props> = ({ open, voucher, onClose }
           </div>
           <div style={rowStyle}>
             <span style={labelStyle}>MONTANT / AMOUNT:</span>
-            <strong style={{ fontSize: 15 }}>{cur} {amountFmt(voucher.amount)}</strong>
+            <strong style={{ fontSize: 15 }}>{amountFmt(voucher.amount, cur)}</strong>
           </div>
           <div style={rowStyle}>
             <span style={labelStyle}>NOUS DISONS / IN WORDS:</span>
@@ -217,10 +227,10 @@ const EmployeePaymentVoucherPrint: React.FC<Props> = ({ open, voucher, onClose }
                     <td style={{ border: '1px solid #333', padding: '3px 6px' }}>{l.code || ''}</td>
                     <td style={{ border: '1px solid #333', padding: '3px 6px' }}>{l.name || ''}</td>
                     <td style={{ border: '1px solid #333', padding: '3px 6px', textAlign: 'right' }}>
-                      {l.debit ? amountFmt(l.debit) : ''}
+                      {l.debit ? amountFmt(l.debit, cur) : ''}
                     </td>
                     <td style={{ border: '1px solid #333', padding: '3px 6px', textAlign: 'right' }}>
-                      {l.credit ? amountFmt(l.credit) : ''}
+                      {l.credit ? amountFmt(l.credit, cur) : ''}
                     </td>
                   </tr>
                 ))}

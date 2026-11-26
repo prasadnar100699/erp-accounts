@@ -1,9 +1,9 @@
 import React from 'react';
 import { CheckCircle2, AlertTriangle } from 'lucide-react';
 import { VoucherDetails } from '../types/voucher';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
-const fmt = (n: number) =>
-  Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 });
+const fmt = (n: number) => formatCurrency(n);
 
 const VoucherSummary: React.FC<{ voucher: VoucherDetails }> = ({ voucher }) => {
   return (

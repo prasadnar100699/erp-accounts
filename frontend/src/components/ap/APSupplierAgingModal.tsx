@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, ChevronDown, Search, Download } from 'lucide-react';
 import api from '@/lib/api';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 interface Invoice {
   invoice_number: string;
@@ -65,8 +66,8 @@ const getBucketTextColor = (bucket: string): string => {
   }
 };
 
-const formatINR = (val: number) =>
-  val > 0 ? `₹ ${val.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-';
+const formatINR = (val: number, currencyCode?: string) =>
+  val > 0 ? formatCurrency(val, { currencyCode }) : '-';
 
 export const APSupplierAgingModal: React.FC<APSupplierAgingModalProps> = ({
   isOpen,
@@ -195,23 +196,23 @@ export const APSupplierAgingModal: React.FC<APSupplierAgingModalProps> = ({
             <div className="grid grid-cols-5 gap-3">
               <div className="bg-white rounded p-3 border border-green-200">
                 <div className="text-xs text-neutral-600 font-medium">Current (0-30)</div>
-                <div className="text-sm font-bold text-green-700 mt-1">{formatINR(supplierInfo.aging_summary['0-30'])}</div>
+                <div className="text-sm font-bold text-green-700 mt-1">{formatINR(supplierInfo.aging_summary['0-30'], supplierInfo.currency)}</div>
               </div>
               <div className="bg-white rounded p-3 border border-orange-200">
                 <div className="text-xs text-neutral-600 font-medium">31-60</div>
-                <div className="text-sm font-bold text-orange-700 mt-1">{formatINR(supplierInfo.aging_summary['31-60'])}</div>
+                <div className="text-sm font-bold text-orange-700 mt-1">{formatINR(supplierInfo.aging_summary['31-60'], supplierInfo.currency)}</div>
               </div>
               <div className="bg-white rounded p-3 border border-amber-200">
                 <div className="text-xs text-neutral-600 font-medium">61-90</div>
-                <div className="text-sm font-bold text-amber-700 mt-1">{formatINR(supplierInfo.aging_summary['61-90'])}</div>
+                <div className="text-sm font-bold text-amber-700 mt-1">{formatINR(supplierInfo.aging_summary['61-90'], supplierInfo.currency)}</div>
               </div>
               <div className="bg-white rounded p-3 border border-red-200">
                 <div className="text-xs text-neutral-600 font-medium">90+</div>
-                <div className="text-sm font-bold text-red-700 mt-1">{formatINR(supplierInfo.aging_summary['91+'])}</div>
+                <div className="text-sm font-bold text-red-700 mt-1">{formatINR(supplierInfo.aging_summary['91+'], supplierInfo.currency)}</div>
               </div>
               <div className="bg-white rounded p-3 border border-neutral-300">
                 <div className="text-xs text-neutral-600 font-medium">Total O/S</div>
-                <div className="text-sm font-bold text-neutral-900 mt-1">{formatINR(supplierInfo.aging_summary.total)}</div>
+                <div className="text-sm font-bold text-neutral-900 mt-1">{formatINR(supplierInfo.aging_summary.total, supplierInfo.currency)}</div>
               </div>
             </div>
           </div>
@@ -270,7 +271,7 @@ export const APSupplierAgingModal: React.FC<APSupplierAgingModalProps> = ({
                       </span>
                     </div>
                     <span className={`font-bold ${getBucketTextColor(bucket)}`}>
-                      {formatINR(bucketInvoices.reduce((sum, inv) => sum + inv.outstanding_amount, 0))}
+                      {formatINR(bucketInvoices.reduce((sum, inv) => sum + inv.outstanding_amount, 0), supplierInfo.currency)}
                     </span>
                   </button>
 
@@ -291,10 +292,10 @@ export const APSupplierAgingModal: React.FC<APSupplierAgingModalProps> = ({
                           <div className="text-right ml-4">
                             <div className="text-xs text-neutral-600 mb-1">Outstanding</div>
                             <div className="text-sm font-bold text-neutral-900">
-                              {formatINR(inv.outstanding_amount)}
+                              {formatINR(inv.outstanding_amount, inv.currency)}
                             </div>
                             <div className="text-xs text-neutral-500 mt-1">
-                              Paid: {formatINR(inv.paid_amount)} / Total: {formatINR(inv.total_amount)}
+                              Paid: {formatINR(inv.paid_amount, inv.currency)} / Total: {formatINR(inv.total_amount, inv.currency)}
                             </div>
                           </div>
                         </div>

@@ -24,6 +24,7 @@ import type {
   PeriodPreview,
 } from '../types/payroll.types';
 import PeriodPreviewDrawer from './PeriodPreviewDrawer';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text, Title } = Typography;
 const MONTH_NAMES = [
@@ -36,8 +37,7 @@ interface Props {
   onBack: () => void;
 }
 
-const money = (v?: number) =>
-  (v ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 });
+const money = (v?: number) => formatCurrency(v);
 
 const moneyOrDash = (v?: number) => {
   const n = Number(v ?? 0);
@@ -241,13 +241,13 @@ const SalaryMonthView: React.FC<Props> = ({ period, onBack }) => {
                 <Tag color="blue" style={{ margin: 0 }}>
                   Bank
                 </Tag>{' '}
-                {online.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                {formatCurrency(online, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
               </div>
               <div style={{ marginTop: 2 }}>
                 <Tag color="green" style={{ margin: 0 }}>
                   Cash
                 </Tag>{' '}
-                {cash.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                {formatCurrency(cash, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
               </div>
             </div>
           );

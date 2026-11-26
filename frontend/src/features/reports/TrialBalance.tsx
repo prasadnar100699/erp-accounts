@@ -42,6 +42,7 @@ import {
   type TBRow,
   type TBTotals,
 } from '@/services/trialBalanceApi';
+import { formatCurrency as formatCurrencyFromMaster } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
@@ -98,10 +99,7 @@ const FALLBACK_NATURE_OPTIONS = [
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 const fmt = (v: number | string | null | undefined): string =>
-  Number(v || 0).toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  formatCurrencyFromMaster(Number(v || 0));
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -281,7 +279,12 @@ const FormulaModal: React.FC<FormulaModalProps> = ({ open, onClose, fromDate, to
 // ─── Main Component ──────────────────────────────────────────────────────────
 
 export const TrialBalance: React.FC = () => {
-  const [filters, setFilters] = useState<TBFilters>(DEFAULT_FILTERS);
+  const [filters, setFilters] = useState<TBFilters>(() => ({
+    ...DEFAULT_FILTERS,
+    fromDate: dayjs().format('YYYY-MM-DD'),
+    toDate: dayjs().format('YYYY-MM-DD'),
+    period: 'custom',
+  }));
   const [fiscalRange, setFiscalRange] = useState<{ from: string; to: string } | null>(null);
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   const [searchRaw, setSearchRaw] = useState('');

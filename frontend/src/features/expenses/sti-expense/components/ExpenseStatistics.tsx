@@ -3,11 +3,12 @@ import React from 'react';
 import { Row, Col, Card, Space, Typography } from 'antd';
 import { CheckCircleOutlined, CalendarOutlined, DollarOutlined, ClockCircleOutlined } from '@ant-design/icons';
 import type { ExpenseStatistics as ExpenseStatisticsType } from '../types/expense.types';
+import { formatCurrency as formatCurrencyFromMaster } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
 const currency = (v: number) =>
-  v.toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  formatCurrencyFromMaster(v);
 
 interface ExpenseStatisticsProps {
   data?: ExpenseStatisticsType;
@@ -49,7 +50,7 @@ const ExpenseStatistics: React.FC<ExpenseStatisticsProps> = ({ data }) => (
       <StatCard
         icon={<DollarOutlined style={{ color: '#1677ff', fontSize: 16 }} />}
         label="Total Expense Amount"
-        value={` ${currency(data?.totalExpenseAmount ?? 0)}`}
+        value={currency(data?.totalExpenseAmount ?? 0)}
       />
     </Col>
     <Col span={6}>

@@ -23,6 +23,7 @@ import {
 } from '@ant-design/icons';
 import dayjs, { Dayjs } from 'dayjs';
 import { getARAgingCustomers, getARAgingCustomerInvoices } from '../../lib/api';
+import { formatCurrency } from '@/lib/ar-utils';
 
 const { Text } = Typography;
 
@@ -58,8 +59,7 @@ interface Invoice {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const fmtMoney = (n: number): string =>
-  `FBu ${(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const fmtMoney = (n: number): string => formatCurrency(n);
 
 const fmtDate = (iso: string): string =>
   iso
@@ -109,7 +109,7 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
   const [agingFilter, setAgingFilter] = useState<AgingBucket>('all');
   const [sortBy, setSortBy]           = useState<'outstanding' | 'name' | 'oldest'>('outstanding');
   const [sortOrder, setSortOrder]     = useState<'desc' | 'asc'>('desc');
-  const [asOfDate, setAsOfDate]       = useState<Dayjs | null>(null);
+  const [asOfDate, setAsOfDate]       = useState<Dayjs | null>(() => dayjs());
   const [minOutstanding, setMinOutstanding] = useState<number | undefined>(undefined);
 
   const [loading, setLoading] = useState(false);

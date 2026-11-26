@@ -3,6 +3,7 @@ import { Modal, Space, Typography, message, Alert } from 'antd';
 import { DollarOutlined } from '@ant-design/icons';
 import { payrollApi } from '../api/payrollApi';
 import type { PendingSalaryRow } from '../types/payroll.types';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
@@ -75,7 +76,7 @@ const DisburseSalaryModal: React.FC<Props> = ({ open, record, onClose, onSuccess
       <div style={{ marginBottom: 16 }}>
         <Text type="secondary">Net Payable</Text>
         <div style={{ fontSize: 22, fontWeight: 700 }}>
-          {net.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+          {formatCurrency(net)}
         </div>
       </div>
 

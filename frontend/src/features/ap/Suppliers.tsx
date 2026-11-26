@@ -24,6 +24,7 @@ import 'react-resizable/css/styles.css';
 import { InboxOutlined } from '@ant-design/icons';
 import api from '@/lib/api';
 import { useFiscalPeriod } from '../../context/FiscalPeriodContext';
+import { formatCurrency as formatCurrencyFromMaster } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
@@ -170,8 +171,14 @@ const normalizeSuppliers = (data: unknown): Supplier[] => {
   });
 };
 
-const formatAmount = (amount: number | null | undefined, decimals: number, showSeparator: boolean): string => {
-  return numericValue(amount).toLocaleString(undefined, {
+const formatAmount = (
+  amount: number | null | undefined,
+  decimals: number,
+  showSeparator: boolean,
+  currencyCode?: string,
+): string => {
+  return formatCurrencyFromMaster(numericValue(amount), {
+    currencyCode,
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
     useGrouping: showSeparator,
@@ -428,13 +435,13 @@ export const Suppliers: React.FC = () => {
         width: colWidths.outstanding,
         onResize: handleResize('outstanding'),
       }),
-      render: (amt: number) => (
+      render: (amt: number, record: Supplier) => (
         <span
           className={`font-mono font-semibold text-xs ${
             numericValue(amt) > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-400'
           }`}
         >
-          {formatAmount(amt, decimals, showSeparator)}
+          {formatAmount(amt, decimals, showSeparator, record.currency)}
         </span>
       ),
     },

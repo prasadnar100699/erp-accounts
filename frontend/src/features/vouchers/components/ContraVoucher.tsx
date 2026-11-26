@@ -28,16 +28,13 @@ import dayjs from 'dayjs';
 import { useAuth } from '@/context/AuthContext';
 import api from '@/lib/api';
 import { useCompanyCurrency } from '@/hooks/useCompanyCurrency';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Title, Text } = Typography;
 
 // ── Reused from NewJournalVoucher.tsx: balance formatting helper ──
 const formatBalance = (balance: number, currency: string) => {
-  const absValue = Math.abs(balance);
-  return `${balance < 0 ? '-' : ''}${currency} ${absValue.toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  return `${balance < 0 ? '-' : ''}${formatCurrency(Math.abs(balance), { currencyCode: currency })}`;
 };
 
 interface ContraLine {
@@ -569,6 +566,7 @@ const ContraVoucher: React.FC<ContraVoucherProps> = ({ open, onClose, onSuccess 
           layout="vertical"
           initialValues={{
             date: dayjs(),
+            instrumentDate: dayjs(),
             mode: 'Cash',
           }}
         >
@@ -638,11 +636,13 @@ const ContraVoucher: React.FC<ContraVoucherProps> = ({ open, onClose, onSuccess 
               message="Voucher is out of balance"
               description={
                 <div>
-                  Total Debit: {companyCurrency} {totalDebit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  Total Debit: {formatCurrency(totalDebit, { currencyCode: companyCurrency })}
                   <br />
-                  Total Credit: {companyCurrency} {totalCredit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  Total Credit: {formatCurrency(totalCredit, { currencyCode: companyCurrency })}
                   <br />
-                  <strong>Difference: {companyCurrency} {Math.abs(totalDebit - totalCredit).toLocaleString('en-IN')}</strong>
+                  <strong>
+                    Difference: {formatCurrency(Math.abs(totalDebit - totalCredit), { currencyCode: companyCurrency })}
+                  </strong>
                 </div>
               }
               type="error"
@@ -680,13 +680,13 @@ const ContraVoucher: React.FC<ContraVoucherProps> = ({ open, onClose, onSuccess 
               <div>
                 <Text strong>Total Debit</Text>
                 <div style={{ fontSize: 22, color: '#52c41a', fontWeight: 600 }}>
-                  {companyCurrency} {totalDebit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  {formatCurrency(totalDebit, { currencyCode: companyCurrency })}
                 </div>
               </div>
               <div>
                 <Text strong>Total Credit</Text>
                 <div style={{ fontSize: 22, color: '#f5222d', fontWeight: 600 }}>
-                  {companyCurrency} {totalCredit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  {formatCurrency(totalCredit, { currencyCode: companyCurrency })}
                 </div>
               </div>
             </Space>

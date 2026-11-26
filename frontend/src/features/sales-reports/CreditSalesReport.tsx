@@ -13,6 +13,7 @@ import type { ColumnsType, TablePaginationConfig } from 'antd/es/table';
 import type { SorterResult } from 'antd/es/table/interface';
 import dayjs, { Dayjs } from 'dayjs';
 import * as XLSX from 'xlsx';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 const { RangePicker } = DatePicker;
@@ -58,15 +59,25 @@ interface Q {
   invRange: [string, string] | null; dueRange: [string, string] | null; asOfDate: string | null;
 }
 
-const EMPTY_Q: Q = {
-  departmentIds: [], clientIds: [], approvalStatus: 'APPROVED', agingBucket: 'ALL', search: '',
-  invRange: null, dueRange: null, asOfDate: null,
+const createDefaultQ = (): Q => {
+  const today = dayjs().format('YYYY-MM-DD');
+  return {
+    departmentIds: [],
+    clientIds: [],
+    approvalStatus: 'APPROVED',
+    agingBucket: 'ALL',
+    search: '',
+    invRange: [today, today],
+    dueRange: [today, today],
+    asOfDate: today,
+  };
 };
 
 // ── formatting ───────────────────────────────────────────────────────────────
-const fmt = (v: number) =>
-  Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const money = (v: number) => (Math.abs(v) < 0.005 ? <span style={{ color: '#d9d9d9' }}>—</span> : fmt(v));
+const fmt = (v: number, currencyCode?: string) =>
+  formatCurrency(v, { currencyCode });
+const money = (v: number, currencyCode?: string) =>
+  Math.abs(v) < 0.005 ? <span style={{ color: '#d9d9d9' }}>—</span> : fmt(v, currencyCode);
 const formatDate = (v?: string | null) =>
   v && dayjs(v).isValid() ? dayjs(v).format('DD MM YYYY') : v || '—';
 
@@ -185,8 +196,8 @@ const AgingBar: React.FC<{ s: Summary; active: string; onPick: (v: string) => vo
 // ── page ─────────────────────────────────────────────────────────────────────
 export const CreditSalesReport: React.FC = () => {
   const { print: printSalesInvoice, printingId } = useSalesDocumentPrint();
-  const [q, setQ] = useState<Q>(EMPTY_Q);
-  const [applied, setApplied] = useState<Q>(EMPTY_Q);
+  const [q, setQ] = useState<Q>(createDefaultQ);
+  const [applied, setApplied] = useState<Q>(createDefaultQ);
   const [searchRaw, setSearchRaw] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -237,15 +248,26 @@ export const CreditSalesReport: React.FC = () => {
   };
 
   const clear = () => {
-    setQ(EMPTY_Q); setApplied(EMPTY_Q); setSearchRaw(''); setPage(1); setSort(DEFAULT_SORT);
+    const defaultQ = createDefaultQ();
+    setQ(defaultQ);
+    setApplied(defaultQ);
+    setSearchRaw('');
+    setPage(1);
+    setSort(DEFAULT_SORT);
   };
 
-  // approvalStatus=APPROVED and agingBucket=ALL are the defaults, so they don't count as "active"
+  // Default values (including today's dates) are not active filters.
   const activeCount = useMemo(() => {
     let n = 0;
+    const today = dayjs().format('YYYY-MM-DD');
     (Object.entries(q) as [keyof Q, any][]).forEach(([k, v]) => {
       if (k === 'approvalStatus') { if (v !== 'APPROVED') n += 1; return; }
       if (k === 'agingBucket') { if (v !== 'ALL') n += 1; return; }
+      if (k === 'invRange' || k === 'dueRange') {
+        if (!Array.isArray(v) || v[0] !== today || v[1] !== today) n += 1;
+        return;
+      }
+      if (k === 'asOfDate') { if (v !== today) n += 1; return; }
       if (Array.isArray(v) ? v.length : !!v) n += 1;
     });
     return n;
@@ -359,28 +381,28 @@ export const CreditSalesReport: React.FC = () => {
       title: 'Due Date', dataIndex: 'dueDate', width: 100, render: formatDate,
       sorter: true, sortOrder: sortOrder('DUE_DATE'),
     },
-    { title: 'Gross', dataIndex: 'grossAmount', width: 110, align: 'right', render: money },
-    { title: 'Discount', dataIndex: 'discountAmount', width: 100, align: 'right', render: money },
-    { title: 'Tax', dataIndex: 'taxAmount', width: 100, align: 'right', render: money },
+    { title: 'Gross', dataIndex: 'grossAmount', width: 110, align: 'right', render: (v, r) => money(v, r.currency) },
+    { title: 'Discount', dataIndex: 'discountAmount', width: 100, align: 'right', render: (v, r) => money(v, r.currency) },
+    { title: 'Tax', dataIndex: 'taxAmount', width: 100, align: 'right', render: (v, r) => money(v, r.currency) },
     {
       title: 'Net Invoice', dataIndex: 'netAmount', width: 120, align: 'right',
-      render: (v: number) => <b>{fmt(v)}</b>, sorter: true, sortOrder: sortOrder('NET'),
+      render: (v: number, r) => <b>{fmt(v, r.currency)}</b>, sorter: true, sortOrder: sortOrder('NET'),
     },
     {
       title: <Tooltip title="Customer's open balance on earlier invoices">Prev. Outstanding</Tooltip>,
-      dataIndex: 'previousOutstanding', width: 125, align: 'right', render: money,
+      dataIndex: 'previousOutstanding', width: 125, align: 'right', render: (v, r) => money(v, r.currency),
     },
     {
       title: 'Collected', dataIndex: 'collectedAmount', width: 110, align: 'right',
-      render: (v: number) => <span style={{ color: v ? '#237804' : undefined }}>{money(v)}</span>,
+      render: (v: number, r) => <span style={{ color: v ? '#237804' : undefined }}>{money(v, r.currency)}</span>,
     },
     {
       title: 'Credit Note', dataIndex: 'creditNoteAmount', width: 100, align: 'right',
-      render: (v: number) => <span style={{ color: v ? '#531dab' : undefined }}>{money(v)}</span>,
+      render: (v: number, r) => <span style={{ color: v ? '#531dab' : undefined }}>{money(v, r.currency)}</span>,
     },
     {
       title: 'Outstanding', dataIndex: 'outstandingAmount', width: 120, align: 'right',
-      render: (v: number) => <span style={{ color: v ? '#cf1322' : undefined, fontWeight: v ? 600 : 400 }}>{money(v)}</span>,
+      render: (v: number, r) => <span style={{ color: v ? '#cf1322' : undefined, fontWeight: v ? 600 : 400 }}>{money(v, r.currency)}</span>,
       sorter: true, sortOrder: sortOrder('OUTSTANDING'),
     },
     {
@@ -400,8 +422,8 @@ export const CreditSalesReport: React.FC = () => {
       title: 'Credit Limit', dataIndex: 'creditLimit', width: 130, align: 'right',
       render: (v: number, r) => v > 0 ? (
         <div>
-          <div className="tabular-nums" style={{ lineHeight: 1.2 }}>{fmt(v)}</div>
-          <Tooltip title={`Customer outstanding ${fmt(r.customerOutstanding)} (${r.creditUtilisation ?? 0}% of limit)`}>
+          <div className="tabular-nums" style={{ lineHeight: 1.2 }}>{fmt(v, r.currency)}</div>
+          <Tooltip title={`Customer outstanding ${fmt(r.customerOutstanding, r.currency)} (${r.creditUtilisation ?? 0}% of limit)`}>
             <Progress percent={Math.min(100, r.creditUtilisation ?? 0)} size={[100, 4]} showInfo={false}
               status={r.creditLimitStatus === 'EXCEEDED' ? 'exception' : 'normal'}
               strokeColor={r.creditLimitStatus === 'NEAR_LIMIT' ? '#fa8c16' : undefined} />
@@ -575,11 +597,11 @@ export const CreditSalesReport: React.FC = () => {
               <Descriptions.Item label="Customer" span={2}>{track.invoice.customerName}</Descriptions.Item>
               <Descriptions.Item label="Terms">{track.invoice.paymentTerms}</Descriptions.Item>
               <Descriptions.Item label="Due">{formatDate(track.invoice.dueDate)}</Descriptions.Item>
-              <Descriptions.Item label="Net Invoice">{track.invoice.currency} {fmt(track.invoice.netAmount)}</Descriptions.Item>
-              <Descriptions.Item label="Collected">{fmt(track.invoice.collectedAmount)}</Descriptions.Item>
-              <Descriptions.Item label="Credit Note">{fmt(track.invoice.creditNoteAmount)}</Descriptions.Item>
+              <Descriptions.Item label="Net Invoice">{fmt(track.invoice.netAmount, track.invoice.currency)}</Descriptions.Item>
+              <Descriptions.Item label="Collected">{fmt(track.invoice.collectedAmount, track.invoice.currency)}</Descriptions.Item>
+              <Descriptions.Item label="Credit Note">{fmt(track.invoice.creditNoteAmount, track.invoice.currency)}</Descriptions.Item>
               <Descriptions.Item label="Outstanding">
-                <Text type={track.invoice.outstandingAmount ? 'danger' : undefined} strong>{fmt(track.invoice.outstandingAmount)}</Text>
+                <Text type={track.invoice.outstandingAmount ? 'danger' : undefined} strong>{fmt(track.invoice.outstandingAmount, track.invoice.currency)}</Text>
               </Descriptions.Item>
               <Descriptions.Item label="Aging">
                 <Tag color={AGING_META[track.invoice.agingCategory as Aging]?.color}>
@@ -594,7 +616,7 @@ export const CreditSalesReport: React.FC = () => {
               </Descriptions.Item>
               <Descriptions.Item label="Credit Limit" span={2}>
                 {track.invoice.creditLimit > 0
-                  ? `${fmt(track.invoice.customerOutstanding)} of ${fmt(track.invoice.creditLimit)} used (${track.invoice.creditUtilisation}%)`
+                  ? `${fmt(track.invoice.customerOutstanding, track.invoice.currency)} of ${fmt(track.invoice.creditLimit, track.invoice.currency)} used (${track.invoice.creditUtilisation}%)`
                   : 'No limit set'}
                 {' '}
                 <Tag color={LIMIT_META[track.invoice.creditLimitStatus as LimitStatus].color}>

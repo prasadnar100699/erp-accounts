@@ -5,6 +5,7 @@ export interface AdvanceExpenseLine {
   expenseMasterId?: number | null;
   expenseName: string | null;
   expenseType: string | null;
+  paymentMode?: string | null;
   expenseDate: string | null;
   amount: number;
   currency: string | null;
@@ -39,6 +40,7 @@ export interface AdvanceExpense {
   fixedAmount: number;
   variableAmount: number;
   expenseNature: 'FIXED' | 'VARIABLE' | 'MIXED' | 'UNKNOWN';
+  paymentMode?: string | null;
   lines?: AdvanceExpenseLine[];
   expenseBooked?: boolean;
   expenseVoucherNumber?: string | null;
@@ -56,6 +58,7 @@ export interface ExpenseClaimLine {
   expenseMasterId?: number | null;
   expenseName: string | null;
   expenseType: string | null;
+  paymentMode?: string | null;
   expenseCategory: string | null;
   expenseDate: string | null;
   description: string | null;
@@ -90,6 +93,7 @@ export interface ExpenseClaim {
   fixedAmount: number;
   variableAmount: number;
   expenseNature: ExpenseNature;
+  paymentMode?: string | null;
   lines?: ExpenseClaimLine[];
   expenseBooked?: boolean;
   expenseVoucherNumber?: string | null;

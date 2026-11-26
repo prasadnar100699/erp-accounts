@@ -22,11 +22,13 @@ import {
 } from '../api/accountingPostingApi';
 import { postingStatusTag } from '../utils/postingUtils';
 import type { ReferenceType } from '../types/posting.types';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
-const fmt = (n: number | null | undefined, d = 2) =>
-  (n ?? 0).toLocaleString('en-US', {
+const fmt = (n: number | null | undefined, d = 2, currencyCode?: string | null) =>
+  formatCurrency(n, {
+    currencyCode,
     minimumFractionDigits: d,
     maximumFractionDigits: d,
   });
@@ -323,18 +325,17 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
 
               <Descriptions.Item label="Grand total (invoice)">
                 <Text strong style={{ fontFamily: 'monospace' }}>
-                  {currencyCode ? `${currencyCode} ` : ''}
-                  {fmt(grossSource)}
+                  {fmt(grossSource, 2, currencyCode)}
                 </Text>
               </Descriptions.Item>
               <Descriptions.Item label="Net (invoice)">
                 <Text style={{ fontFamily: 'monospace', color: '#52c41a' }}>
-                  {fmt(netSource)}
+                  {fmt(netSource, 2, currencyCode)}
                 </Text>
               </Descriptions.Item>
               <Descriptions.Item label="Tax (invoice)">
                 <Text style={{ fontFamily: 'monospace', color: '#fa8c16' }}>
-                  {fmt(taxSource)}
+                  {fmt(taxSource, 2, currencyCode)}
                 </Text>
               </Descriptions.Item>
 
@@ -342,25 +343,24 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
                 <>
                   <Descriptions.Item label="Grand total (local)">
                     <Text strong style={{ fontFamily: 'monospace', color: '#1677ff' }}>
-                      {localCurrency ? `${localCurrency} ` : ''}
-                      {fmt(grossLocal)}
+                      {fmt(grossLocal, 2, localCurrency)}
                     </Text>
                   </Descriptions.Item>
                   <Descriptions.Item label="Net (local)">
                     <Text style={{ fontFamily: 'monospace', color: '#1677ff' }}>
-                      {fmt(netLocal)}
+                      {fmt(netLocal, 2, localCurrency)}
                     </Text>
                   </Descriptions.Item>
                   <Descriptions.Item label="Tax (local)">
                     <Text style={{ fontFamily: 'monospace', color: '#1677ff' }}>
-                      {fmt(taxLocal)}
+                      {fmt(taxLocal, 2, localCurrency)}
                     </Text>
                   </Descriptions.Item>
                   {invoiceFxRate != null && (
                     <Descriptions.Item label="Formula" span={3}>
                       <Text type="secondary" style={{ fontSize: 12, fontFamily: 'monospace' }}>
-                        {fmt(grossSource)} × {Number(invoiceFxRate).toLocaleString()} ={' '}
-                        {fmt(grossLocal)} {localCurrency}
+                        {fmt(grossSource, 2, currencyCode)} × {Number(invoiceFxRate).toLocaleString()} ={' '}
+                        {fmt(grossLocal, 2, localCurrency)}
                       </Text>
                     </Descriptions.Item>
                   )}
@@ -370,7 +370,7 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
               {discountAmount > 0 && (
                 <Descriptions.Item label="Discount" span={3}>
                   <Text style={{ fontFamily: 'monospace', color: '#f5222d' }}>
-                    {fmt(discountAmount)}
+                    {fmt(discountAmount, 2, localCurrency)}
                   </Text>
                 </Descriptions.Item>
               )}
@@ -378,7 +378,7 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
               {cogsAmount > 0 && (
                 <Descriptions.Item label="COGS (local)" span={3}>
                   <Text style={{ fontFamily: 'monospace', color: '#722ed1' }}>
-                    {fmt(cogsAmount)}
+                    {fmt(cogsAmount, 2, localCurrency)}
                   </Text>
                 </Descriptions.Item>
               )}
@@ -437,7 +437,7 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
                           {localCurrency ? ` (${localCurrency})` : ''}
                         </Text>
                         <Text type="secondary" style={{ fontSize: 12 }}>
-                          Dr {fmt(totals.totalDebit)} · Cr {fmt(totals.totalCredit)}
+                          Dr {fmt(totals.totalDebit, 2, localCurrency)} · Cr {fmt(totals.totalCredit, 2, localCurrency)}
                         </Text>
                       </Space>
                     </Table.Summary.Cell>
@@ -447,7 +447,7 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
                           Math.max(
                             Number(totals.totalDebit ?? 0),
                             Number(totals.totalCredit ?? 0),
-                          ),
+                          ), 2, localCurrency,
                         )}
                       </Text>
                     </Table.Summary.Cell>

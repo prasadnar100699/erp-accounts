@@ -141,6 +141,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
             <LedgerRow
               key={`${entry.journal_id}-${entry.voucher_no}`}
               entry={entry}
+              currencyCode={selectedAccount.currency}
               colPrefs={colPrefs}
               onOpenVoucher={onOpenVoucher}
             />

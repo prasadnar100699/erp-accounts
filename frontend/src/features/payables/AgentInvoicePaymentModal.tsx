@@ -18,6 +18,7 @@ import { ArrowRightOutlined } from '@ant-design/icons';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { openPdfPrintPreview } from '@/lib/pdfPrintPreview';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { TextArea } = Input;
 
@@ -25,17 +26,7 @@ const formatBalance = (
   balance: number,
   currency: string
 ) => {
-  const absValue = Math.abs(balance);
-
-  return `${
-    balance < 0 ? '-' : ''
-  }${currency} ${absValue.toLocaleString(
-    'en-IN',
-    {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }
-  )}`;
+  return `${balance < 0 ? '-' : ''}${formatCurrency(Math.abs(balance), { currencyCode: currency })}`;
 };
 
 interface Ledger {

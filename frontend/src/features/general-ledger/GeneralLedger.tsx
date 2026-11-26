@@ -43,7 +43,11 @@ export const GeneralLedger: React.FC = () => {
   );
 
   /* ── Filters ────────────────────────────────────────────────────────── */
-  const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
+  const [filters, setFilters] = useState<FilterState>(() => ({
+    ...DEFAULT_FILTERS,
+    from: dayjs().format('YYYY-MM-DD'),
+    to: dayjs().format('YYYY-MM-DD'),
+  }));
   const filtersRef = useRef(filters);
   useEffect(() => {
     filtersRef.current = filters;
@@ -182,12 +186,12 @@ export const GeneralLedger: React.FC = () => {
   /* ════ Derived values ═══════════════════════════════════════════════════ */
 
   const dialogDefaultFrom = useMemo(
-    () => currentFiscalPeriod?.start_date ?? dayjs().startOf('year').format('YYYY-MM-DD'),
-    [currentFiscalPeriod],
+    () => dayjs().format('YYYY-MM-DD'),
+    [],
   );
   const dialogDefaultTo = useMemo(
-    () => currentFiscalPeriod?.end_date ?? dayjs().format('YYYY-MM-DD'),
-    [currentFiscalPeriod],
+    () => dayjs().format('YYYY-MM-DD'),
+    [],
   );
 
   const openingBalance = useMemo(() => Number(summary.opening_balance) || 0, [summary.opening_balance]);
@@ -360,6 +364,7 @@ export const GeneralLedger: React.FC = () => {
                 openingBalance={openingBalance}
                 totals={totals}
                 colPrefs={colPrefs}
+                currencyCode={selectedAccount.currency}
               />
             )}
           </div>

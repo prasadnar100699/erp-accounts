@@ -42,6 +42,8 @@ export class CashVoucherRepository {
     process.env.INVENTORY_DB_NAME?.trim() || 'alchem_inventory';
   private readonly userDb =
     process.env.USER_DB_NAME?.trim() || 'alchem_user_service';
+  private readonly hrmsDb =
+    process.env.HRMS_DB_NAME?.trim() || 'alchem_hrms';
 
   constructor(
     @InjectDataSource() private readonly accountsDs: DataSource,
@@ -242,7 +244,8 @@ export class CashVoucherRepository {
       LEFT JOIN \`${userDb}\`.currency_master cm
         ON cm.currency_key = pe.currency_key
        AND CAST(IFNULL(cm.delete_flag, 0) AS UNSIGNED) = 0
-      WHERE UPPER(TRIM(IFNULL(pe.payment_method, ''))) = 'CASH'
+      WHERE CAST(IFNULL(pe.reflect_in_account, 0) AS UNSIGNED) = 1
+        AND UPPER(TRIM(IFNULL(pe.payment_method, ''))) = 'CASH'
         AND (pe.active = 1 OR pe.active IS NULL)
     `;
     const params: any[] = [];
@@ -549,6 +552,184 @@ export class CashVoucherRepository {
         remarks: cash?.narration || d.payment_purpose || null,
       });
     });
+  }
+
+
+    // ─────────────────────────────────────────────────────────────
+  // EMPLOYEE EXPENSES paid in cash (all lines payment_mode = CASH)
+  // ─────────────────────────────────────────────────────────────
+
+  private employeeCashSql(kind: 'ADVANCE' | 'CLAIM', companyKey?: number, id?: number) {
+    const h = `\`${this.hrmsDb}\``;
+    const u = `\`${this.userDb}\``;
+    const params: any[] = [];
+
+    let sql: string;
+    if (kind === 'ADVANCE') {
+      sql = `
+        SELECT
+          r.id AS source_id,
+          r.advance_id AS ref_no,
+          r.date_of_creation AS doc_date,
+          COALESCE(r.approved_amount, r.advance_amount, 0) AS amount,
+          UPPER(COALESCE(NULLIF(TRIM(r.currency), ''), 'BIF')) AS currency_code,
+          r.company_key,
+          r.employee_id,
+          CONCAT_WS(' ', u.first_name, NULLIF(u.middle_name, ''), u.last_name) AS employee_name,
+          l.expense_names,
+          r.purpose
+        FROM ${h}.expense_advance_request r
+        JOIN (
+          SELECT
+            li.expense_advance_id,
+            GROUP_CONCAT(DISTINCT
+              CASE WHEN m.expense_id IS NOT NULL THEN m.expense_name
+                   ELSE NULLIF(TRIM(li.expense_name), '') END
+              ORDER BY li.id SEPARATOR ', ') AS expense_names
+          FROM ${h}.expense_advance_line_item li
+          LEFT JOIN ${h}.expense_master m ON m.expense_id = li.expense_master_id
+          GROUP BY li.expense_advance_id
+          HAVING SUM(CASE WHEN UPPER(TRIM(COALESCE(li.payment_mode, ''))) = 'CASH' THEN 0 ELSE 1 END) = 0
+        ) l ON l.expense_advance_id = r.id
+        LEFT JOIN ${u}.users u ON u.user_key = r.employee_id
+        WHERE (r.is_delete IS NULL OR (r.is_delete + 0) = 0)
+          AND UPPER(TRIM(r.approval_status)) = 'APPROVED'
+      `;
+      if (companyKey != null) { sql += ` AND r.company_key = ?`; params.push(companyKey); }
+      if (id != null) { sql += ` AND r.id = ?`; params.push(id); }
+      sql += ` ORDER BY r.date_of_creation DESC, r.id DESC`;
+    } else {
+      sql = `
+        SELECT
+          c.id AS source_id,
+          c.claim_no AS ref_no,
+          c.claim_date AS doc_date,
+          COALESCE(c.total_approved_amount, c.total_claim_amount, 0) AS amount,
+          'BIF' AS currency_code,
+          c.company_key,
+          c.employee_id,
+          CONCAT_WS(' ', u.first_name, NULLIF(u.middle_name, ''), u.last_name) AS employee_name,
+          COALESCE(l.expense_names, c.purpose) AS expense_names,
+          c.purpose
+        FROM ${h}.expense_claim c
+        JOIN (
+          SELECT
+            li.expense_claim_id,
+            GROUP_CONCAT(DISTINCT
+              CASE WHEN m.expense_id IS NOT NULL THEN m.expense_name
+                   ELSE COALESCE(NULLIF(TRIM(li.expense_name), ''),
+                                 NULLIF(TRIM(li.expense_category), ''),
+                                 NULLIF(TRIM(li.description), '')) END
+              ORDER BY li.id SEPARATOR ', ') AS expense_names
+          FROM ${h}.expense_line_item li
+          LEFT JOIN ${h}.expense_master m ON m.expense_id = li.expense_master_id
+          GROUP BY li.expense_claim_id
+          HAVING SUM(CASE WHEN UPPER(TRIM(COALESCE(li.payment_mode, ''))) = 'CASH' THEN 0 ELSE 1 END) = 0
+        ) l ON l.expense_claim_id = c.id
+        LEFT JOIN ${u}.users u ON u.user_key = c.employee_id
+        WHERE (c.is_delete IS NULL OR (c.is_delete + 0) = 0)
+          AND UPPER(TRIM(c.status)) = 'APPROVED'
+      `;
+      if (companyKey != null) { sql += ` AND c.company_key = ?`; params.push(companyKey); }
+      if (id != null) { sql += ` AND c.id = ?`; params.push(id); }
+      sql += ` ORDER BY c.claim_date DESC, c.id DESC`;
+    }
+    return { sql, params };
+  }
+
+  /** One cash-only employee expense, for the confirm step. Null if not eligible. */
+  async findEmployeeCashSource(kind: 'ADVANCE' | 'CLAIM', id: number) {
+    const { sql, params } = this.employeeCashSql(kind, undefined, id);
+    const rows = await this.inventoryDs.query(sql, params);
+    const r = rows?.[0];
+    if (!r) return null;
+    return {
+      id: Number(r.source_id),
+      refNo: String(r.ref_no ?? ''),
+      amount: Number(r.amount ?? 0),
+      currency: String(r.currency_code || 'BIF').toUpperCase(),
+      companyKey: r.company_key != null ? Number(r.company_key) : null,
+    };
+  }
+
+  /** Cash employee advances + claims, merged with the cash book (PAID when a cash row exists). */
+  async findEmployeeExpensePaymentRows(companyKey?: number): Promise<CashVoucherItemDto[]> {
+    const out: CashVoucherItemDto[] = [];
+
+    for (const kind of ['ADVANCE', 'CLAIM'] as const) {
+      const sourceType: CashSourceType = kind === 'ADVANCE' ? 'EMPLOYEE_ADVANCE' : 'EMPLOYEE_CLAIM';
+
+      // 1) HRMS only
+      let docs: any[] = [];
+      try {
+        const { sql, params } = this.employeeCashSql(kind, companyKey);
+        docs = await this.inventoryDs.query(sql, params);
+      } catch (e) {
+        this.logger.error(`Employee ${kind} cash fetch failed: ${(e as Error).message}`, (e as Error).stack);
+        continue;
+      }
+      if (!docs.length) continue;
+
+      // 2) Accounts DB only
+      const ids = docs.map((d) => Number(d.source_id));
+      let cashRows: any[] = [];
+      try {
+        cashRows = await this.accountsDs.query(
+          `
+          SELECT id, source_id, payment_date, paid_by, narration, receiver_name
+          FROM cash_transactions
+          WHERE source_type = ?
+            AND source_id IN (${ids.map(() => '?').join(',')})
+            AND IFNULL(status, '') <> 'CANCELLED'
+          ORDER BY id DESC
+          `,
+          [sourceType, ...ids],
+        );
+      } catch (e) {
+        this.logger.error(`Employee ${kind} cash book fetch failed: ${(e as Error).message}`);
+      }
+      const cashMap = new Map<number, any>();
+      for (const c of cashRows) {
+        const k = Number(c.source_id);
+        if (!cashMap.has(k)) cashMap.set(k, c); // newest wins
+      }
+
+      // 3) Users DB only: cashier names
+      const payerKeys = [...new Set(cashRows.map((c) => Number(c.paid_by)).filter((n) => Number.isSafeInteger(n) && n > 0))];
+      const names = await fetchUserNames(this.usersDs, payerKeys);
+
+      // 4) Merge
+      for (const d of docs) {
+        const id = Number(d.source_id);
+        const cash = cashMap.get(id);
+        const paid = !!cash;
+        const party = [d.employee_name, d.expense_names]
+          .map((v) => String(v ?? '').trim())
+          .filter(Boolean)
+          .join(' | ');
+        const paidBy = Number(cash?.paid_by);
+
+        out.push(
+          this.baseItem({
+            sourceType,
+            sourceId: id,
+            direction: 'PAYMENT',
+            voucherNo: String(d.ref_no || (kind === 'ADVANCE' ? `ADV-${id}` : `CLM-${id}`)),
+            date: this.toYmd(paid ? cash.payment_date : d.doc_date),
+            amount: Number(d.amount ?? 0),
+            currency: String(d.currency_code || 'BIF').toUpperCase(),
+            party,
+            status: paid ? 'PAID' : 'UNPAID',
+            preparedBy: paid && Number.isSafeInteger(paidBy) && paidBy > 0
+              ? names.get(paidBy) ?? `User #${paidBy}` : null,
+            approvedBy: null,
+            cashTransactionId: cash?.id != null ? Number(cash.id) : null,
+            remarks: cash?.narration || d.purpose || null,
+          }),
+        );
+      }
+    }
+    return out;
   }
 
   // ─────────────────────────────────────────────────────────────

@@ -18,6 +18,7 @@ import {
   Breadcrumb,
 } from "antd";
 import { InboxOutlined, HomeOutlined } from "@ant-design/icons";
+import { formatCurrency as formatCurrencyFromMaster } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
@@ -85,8 +86,14 @@ const formatDate = (iso: string): string => {
   }
 };
 
-const formatAmount = (amount: number, decimals: number, showSeparator: boolean): string =>
-  amount.toLocaleString(undefined, {
+const formatAmount = (
+  amount: number,
+  decimals: number,
+  showSeparator: boolean,
+  currencyCode?: string,
+): string =>
+  formatCurrencyFromMaster(amount, {
+    currencyCode,
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
     useGrouping: showSeparator,
@@ -412,7 +419,7 @@ export default function SupplierDetailPage() {
       align: "right" as const,
       render: (amt: number) => (
         <span className="font-mono font-bold text-xs text-slate-900 dark:text-slate-100">
-          {formatAmount(amt, decimals, showSeparator)}
+          {formatAmount(amt, decimals, showSeparator, data?.supplier.currency)}
         </span>
       ),
     },
@@ -620,7 +627,7 @@ export default function SupplierDetailPage() {
           <div className="shrink-0 px-5 py-2 border-b bg-white dark:bg-slate-900 text-sm flex flex-wrap items-center gap-x-6">
             <Text>
               Total Payable:{" "}
-              <Text strong>{formatAmount(totalPayable, decimals, showSeparator)}</Text>
+              <Text strong>{formatAmount(totalPayable, decimals, showSeparator, data?.supplier.currency)}</Text>
             </Text>
             <Text>
               Invoices: <Text strong>{processedInvoices.length}</Text>
@@ -787,7 +794,7 @@ export default function SupplierDetailPage() {
                 Credit Limit
               </p>
               <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                {formatAmount(supplier.credit_limit, 2, true)}
+                {formatAmount(supplier.credit_limit, 2, true, supplier.currency)}
               </p>
             </div>
 
@@ -845,6 +852,7 @@ export default function SupplierDetailPage() {
                     data.invoices.reduce((s, i) => s + i.total_amount, 0),
                     2,
                     true,
+                    data.supplier.currency,
                   )}
                 </span>
               </div>

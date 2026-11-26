@@ -28,18 +28,20 @@ import {
   DeleteOutlined,
 } from '@ant-design/icons';
 import api from '../../lib/api';
+import { todayYmd } from '@/lib/dateFormat';
 import {
   getCreditNoteAccountingPreview,
   postCreditNoteToAccounting,
   CreditNoteAccountingPreview,
   InvoiceVoucherLine,
 } from '../../lib/salesCreditNoteApi';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
 function fmt(val: number | null | undefined): string {
   const n = Number(val ?? 0);
-  return isNaN(n) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return isNaN(n) ? '—' : formatCurrency(n);
 }
 
 function fmtDate(val: string | null | undefined): string {
@@ -146,7 +148,7 @@ const SalesCreditNoteAccountingModal: React.FC<Props> = ({ creditNoteId, onClose
   const [lines, setLines] = useState<JVLine[]>([]);
   const [reference, setReference] = useState('');
   const [narration, setNarration] = useState('');
-  const [date, setDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState<string>(todayYmd);
 
   const inputRefs = useRef<any[]>([]);
   const initializedRef = useRef(false);
@@ -238,7 +240,7 @@ const SalesCreditNoteAccountingModal: React.FC<Props> = ({ creditNoteId, onClose
     setDate(
       data.credit_note.credit_note_date
         ? String(data.credit_note.credit_note_date).slice(0, 10)
-        : new Date().toISOString().slice(0, 10),
+        : todayYmd(),
     );
 
     initializedRef.current = true;

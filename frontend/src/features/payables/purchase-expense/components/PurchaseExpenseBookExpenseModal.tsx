@@ -32,20 +32,12 @@ import CreateCoaAccountModal, {
   type CreatedCoaAccount,
 } from '@/components/coa/CreateCoaAccountModal';
 import { bookExonerationExpense } from '../api/exonerationPaymentApi';
+import { formatAmount } from '../utils/formatters';
 
 const { Title, Text } = Typography;
 
-const formatBalance = (balance: number, currency: string) => {
-  const absValue = Math.abs(balance);
-
-  return `${balance < 0 ? '-' : ''}${currency} ${absValue.toLocaleString(
-    'en-IN',
-    {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    },
-  )}`;
-};
+const formatBalance = (balance: number, currency?: string) =>
+  formatAmount(balance, currency);
 
 type JournalLine = {
   key: string;
@@ -121,7 +113,11 @@ export default function PurchaseExpenseBookExpenseModal({
       0,
   );
 
-  const localCurrency = expense?.localCurrency || 'BIF';
+  const localCurrency = expense?.localCurrency;
+  const expectedCurrencyCode =
+    expense?.outstandingAmountLocal != null || expense?.amountLocal != null
+      ? localCurrency
+      : expense?.currencyCode || localCurrency;
 
   const isCash =
     (expense?.paymentMethod || '').toUpperCase() === 'CASH';
@@ -335,9 +331,7 @@ export default function PurchaseExpenseBookExpenseModal({
 
     if (!isBalanced) {
       message.error(
-        `Lines must balance and total ${expected.toFixed(
-          2,
-        )} ${localCurrency}`,
+        `Lines must balance and total ${formatAmount(expected, expectedCurrencyCode)}`,
       );
 
       return;
@@ -734,12 +728,8 @@ export default function PurchaseExpenseBookExpenseModal({
             message={journalVoucherLabel}
             description={
               isCash
-                ? `Create the ${journalVoucherLabel} by debiting the expense ledger(s) and crediting the payee. After cash is paid, use Cash Allocation to move it from the payee to the cash ledger. Total must equal ${expected.toFixed(
-                    2,
-                  )} ${localCurrency}.`
-                : `Create the ${journalVoucherLabel} by debiting the expense ledger(s) and crediting the supporting account / creditor. Total must equal ${expected.toFixed(
-                    2,
-                  )} ${localCurrency}.`
+                ? `Create the ${journalVoucherLabel} by debiting the expense ledger(s) and crediting the payee. After cash is paid, use Cash Allocation to move it from the payee to the cash ledger. Total must equal ${formatAmount(expected, expectedCurrencyCode)}.`
+                : `Create the ${journalVoucherLabel} by debiting the expense ledger(s) and crediting the supporting account / creditor. Total must equal ${formatAmount(expected, expectedCurrencyCode)}.`
             }
           /> */}
 
@@ -872,7 +862,7 @@ export default function PurchaseExpenseBookExpenseModal({
                     fontWeight: 600,
                   }}
                 >
-                  {totalDebit.toFixed(2)}
+                  {formatAmount(totalDebit, expectedCurrencyCode)}
                 </div>
               </div>
 
@@ -888,7 +878,7 @@ export default function PurchaseExpenseBookExpenseModal({
                     fontWeight: 600,
                   }}
                 >
-                  {totalCredit.toFixed(2)}
+                  {formatAmount(totalCredit, expectedCurrencyCode)}
                 </div>
               </div>
 
@@ -909,7 +899,7 @@ export default function PurchaseExpenseBookExpenseModal({
                         : '#ff4d4f',
                   }}
                 >
-                  {difference.toFixed(2)}
+                  {formatAmount(difference, expectedCurrencyCode)}
                 </div>
               </div>
             </Space>

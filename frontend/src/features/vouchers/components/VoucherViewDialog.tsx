@@ -18,6 +18,7 @@ import dayjs from 'dayjs';
 import { isAxiosError } from 'axios';
 import api from '@/lib/api';
 import { printVoucherPdf } from '../utils/printVoucherPdf';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text, Title } = Typography;
 
@@ -268,12 +269,12 @@ const VoucherViewDialog: React.FC<VoucherViewDialogProps> = ({
                     </td>
                     <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 500, color: '#216e39' }}>
                       {Number(line.debit) > 0
-                        ? Number(line.debit).toLocaleString('en-IN', { minimumFractionDigits: 2 })
+                        ? formatCurrency(line.debit, { currencyCode: data.currency })
                         : '—'}
                     </td>
                     <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 500, color: '#d32f2f' }}>
                       {Number(line.credit) > 0
-                        ? Number(line.credit).toLocaleString('en-IN', { minimumFractionDigits: 2 })
+                        ? formatCurrency(line.credit, { currencyCode: data.currency })
                         : '—'}
                     </td>
                   </tr>
@@ -285,13 +286,13 @@ const VoucherViewDialog: React.FC<VoucherViewDialogProps> = ({
               <div>
                 <Text type="secondary">Total Debit</Text>
                 <div style={{ color: '#216e39', fontSize: 16 }}>
-                  {totals.debit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  {formatCurrency(totals.debit, { currencyCode: data.currency })}
                 </div>
               </div>
               <div>
                 <Text type="secondary">Total Credit</Text>
                 <div style={{ color: '#d32f2f', fontSize: 16 }}>
-                  {totals.credit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  {formatCurrency(totals.credit, { currencyCode: data.currency })}
                 </div>
               </div>
             </div>

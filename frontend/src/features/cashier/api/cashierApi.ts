@@ -221,6 +221,18 @@ export async function receiveCashSalesInvoice({ invoiceId, ...body }: ReceiveCas
   return data;
 }
 
+export async function confirmEmployeeCashPayment(payload: {
+  kind: 'advance' | 'claim';
+  recordId: number;
+  paymentDate: string;
+  receiverName: string;
+  narration?: string;
+}) {
+  const { kind, recordId, ...body } = payload;
+  const { data } = await api.post(`/cashier/employee-expenses/${kind}/${recordId}/confirm`, body);
+  return data;
+}
+
 export async function printCashSalesReceiveVoucherPdf(cashTransactionId: number): Promise<void> {
   const printWindow = window.open('', '_blank');
   if (!printWindow) throw new Error('Allow pop-ups to open the cash receipt voucher');

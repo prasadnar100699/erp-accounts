@@ -170,6 +170,30 @@ export class CashTransactionRepository {
       }
     }
 
+    const empAdv = idsOf('EMPLOYEE_ADVANCE');
+    const empClm = idsOf('EMPLOYEE_CLAIM');
+    const hrms = process.env.HRMS_DB_NAME?.trim() || 'alchem_hrms';
+    const userDb = process.env.USER_DB_NAME?.trim() || 'alchem_user_service';
+
+    for (const [type, ids, table] of [
+      ['EMPLOYEE_ADVANCE', empAdv, 'expense_advance_request'],
+      ['EMPLOYEE_CLAIM', empClm, 'expense_claim'],
+    ] as const) {
+      if (!ids.length) continue;
+      try {
+        const r = await this.inventoryDs.query(
+          `SELECT t.id, CONCAT_WS(' ', u.first_name, NULLIF(u.middle_name, ''), u.last_name) AS employee_name
+           FROM \`${hrms}\`.${table} t
+           LEFT JOIN \`${userDb}\`.users u ON u.user_key = t.employee_id
+           WHERE t.id IN (${ph(ids)})`,
+          ids,
+        );
+        for (const x of r) out.set(`${type}-${x.id}`, x.employee_name ?? '');
+      } catch (e) {
+        this.logger.error(`${type} party lookup failed: ${(e as Error).message}`);
+      }
+    }
+
     return out;
   }
 

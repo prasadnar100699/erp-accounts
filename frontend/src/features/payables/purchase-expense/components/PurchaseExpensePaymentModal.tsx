@@ -5,7 +5,6 @@ import {
   DatePicker,
   Select,
   Input,
-  InputNumber,
   message,
   Spin,
   Row,
@@ -16,23 +15,19 @@ import { ArrowRightOutlined } from '@ant-design/icons';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { openPdfPrintPreview } from '@/lib/pdfPrintPreview';
+import { formatAmount } from '../utils/formatters';
 
 const { TextArea } = Input;
 
-const formatBalance = (balance: number, currency: string) => {
-  const absValue = Math.abs(balance);
-  return `${balance < 0 ? '-' : ''}${currency} ${absValue.toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-};
+const formatBalance = (balance: number, currency?: string) =>
+  formatAmount(balance, currency);
 
 interface Ledger {
   id: number;
   code: string;
   name: string;
   type: string;
-  currency: string;
+  currency?: string;
   balance: number;
   allow_posting: boolean;
   is_group: boolean;
@@ -69,7 +64,7 @@ const PurchaseExpensePaymentModal: React.FC<Props> = ({
         code: String(item.code || ''),
         name: String(item.name || ''),
         type: String(item.type || item.account_type || ''),
-        currency: String(item.currency || 'BIF'),
+        currency: item.currency ? String(item.currency) : undefined,
         balance: Number(item.balance || 0),
         allow_posting: Boolean(item.allow_posting),
         is_group: Boolean(item.is_group),
@@ -323,8 +318,14 @@ const PurchaseExpensePaymentModal: React.FC<Props> = ({
 
           <Row gutter={16}>
             <Col span={12}>
-              <Form.Item name="amount" label="Amount" rules={[{ required: true }]}>
-                <InputNumber style={{ width: '100%' }} disabled />
+              <Form.Item label="Amount">
+                <Input
+                  value={formatAmount(
+                    paymentData.outstandingAmount ?? paymentData.amount,
+                    paymentData.currencyCode || paymentData.localCurrency,
+                  )}
+                  disabled
+                />
               </Form.Item>
             </Col>
           </Row>

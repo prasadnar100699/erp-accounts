@@ -18,6 +18,7 @@
 
 import axios, { AxiosInstance } from 'axios';
 import { getApiBaseUrl } from './apiConfig';
+import { formatCurrency } from './currencyFormatting';
 
 // ========================================
 // 1. API SERVICE LAYER
@@ -703,7 +704,7 @@ export function ARAgingReport({ client_id }: { client_id: number }) {
             <tr key={bucket.bucket_name}>
               <td>{bucket.bucket_name} days</td>
               <td>{bucket.count}</td>
-              <td>${bucket.total_amount.toFixed(2)}</td>
+              <td>${formatCurrency(bucket.total_amount)}</td>
               <td>
                 {(
                   (bucket.total_amount / aging.total_outstanding) * 100

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { useCompany } from '@/context/CompanyContext';
 import type { CashVoucherRow } from '../types/cashVoucher.types';
+import { getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 
 export function mapApiRow(item: any): CashVoucherRow {
   return {
@@ -14,7 +15,7 @@ export function mapApiRow(item: any): CashVoucherRow {
     voucherType: item.voucherType,
     department: item.department,
     amount: Number(item.amount ?? 0),
-    currency: item.currency || 'BIF',
+    currency: item.currency || getDefaultCurrencyCode(),
     party: item.party ?? '',
     status: item.status,
     preparedBy: item.preparedBy ?? null,

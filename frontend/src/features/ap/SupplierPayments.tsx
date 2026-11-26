@@ -40,6 +40,7 @@ import InvoiceDetailsPopup from './InvoiceDetailsPopup';
 import { useFiscalPeriod } from '../../context/FiscalPeriodContext';
 import { useAuth } from '../../context/AuthContext';
 import { formatDateTimeUtc } from '../../lib/dateFormat';
+import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
@@ -109,6 +110,14 @@ const fmtNum = (n: number | null | undefined, decimals = 2): string =>
   (n ?? 0).toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
+  });
+
+const fmtRate = (rate: number, currencyCode?: string): string =>
+  formatCurrency(rate, {
+    currencyCode,
+    minimumFractionDigits: 4,
+    maximumFractionDigits: 6,
+    includeSymbol: Boolean(currencyCode),
   });
 
 const normalizeStatus = (status?: string): string => {
@@ -201,7 +210,7 @@ export const SupplierPayments: React.FC = () => {
           supplier_name: p.supplier_name || 'Unknown',
           bank_name: p.bank_name || 'N/A',
           payment_mode: p.payment_mode || 'N/A',
-          currency: p.currency || 'BIF',
+          currency: p.currency || getDefaultCurrencyCode(),
           requested_payment_amount: foreignAmount,
           total_invoice_amount: foreignAmount,
           remaining_amount: Number(p.remaining_amount || 0),
@@ -224,7 +233,7 @@ export const SupplierPayments: React.FC = () => {
           payment_fx_rate: fxRate,
           invoice_fx_rate:
             p.invoice_fx_rate != null ? Number(p.invoice_fx_rate) : null,
-          local_currency: p.local_currency || 'BIF',
+          local_currency: p.local_currency || getDefaultCurrencyCode(),
           local_amount: localAmount,
           bank_status: p.bank_status || 'PENDING',
           ovp_sent: Boolean(p.ovp_sent),
@@ -287,7 +296,7 @@ export const SupplierPayments: React.FC = () => {
     foreignCurrencies.length === 1 ? foreignCurrencies[0] : null;
   const totalForeign = filteredPayments.reduce((s, p) => s + p.foreign_amount, 0);
   const totalLocal = filteredPayments.reduce((s, p) => s + (p.local_amount ?? 0), 0);
-  const footerLocalCurrency = filteredPayments[0]?.local_currency ?? 'BIF';
+  const footerLocalCurrency = filteredPayments[0]?.local_currency ?? getDefaultCurrencyCode();
 
   // ─── CSV Export ───────────────────────────────────────────────────────────
 
@@ -315,7 +324,11 @@ export const SupplierPayments: React.FC = () => {
       p.payment_mode,
       fmtNum(p.foreign_amount),
       p.currency,
-      p.exchange_rate != null ? fmtNum(p.exchange_rate, 4) : '—',
+      p.currency === p.local_currency
+        ? fmtRate(1)
+        : p.exchange_rate != null
+          ? fmtRate(p.exchange_rate)
+          : '—',
       p.local_amount != null ? fmtNum(p.local_amount) : '—',
       p.local_currency,
       p.status,
@@ -679,7 +692,7 @@ export const SupplierPayments: React.FC = () => {
             fontSize: 12,
           }}
         >
-          {row.currency} {fmtNum(v)}
+          {formatCurrency(v, { currencyCode: row.currency })}
         </span>
       ),
     },
@@ -695,11 +708,15 @@ export const SupplierPayments: React.FC = () => {
       align: 'right',
       render: (v: number | null, row: PaymentRecord) => {
         if (row.currency === row.local_currency) {
-          return <Tag color="blue" style={{ margin: 0 }}>1.00</Tag>;
+          return (
+            <Tag color="blue" style={{ margin: 0 }}>
+              {fmtRate(1, row.local_currency)}
+            </Tag>
+          );
         }
         return v != null ? (
           <span style={{ fontFamily: 'monospace', fontSize: 12, color: '#1677ff' }}>
-            {fmtNum(v, 4)}
+            {fmtRate(v, row.local_currency)}
           </span>
         ) : (
           <Tag color="orange" style={{ margin: 0 }}>Missing</Tag>
@@ -723,7 +740,7 @@ export const SupplierPayments: React.FC = () => {
               fontSize: 12,
             }}
           >
-            {row.local_currency} {fmtNum(v)}
+            {formatCurrency(v, { currencyCode: row.local_currency })}
           </span>
         ) : (
           <Text type="secondary">—</Text>
@@ -1217,7 +1234,7 @@ export const SupplierPayments: React.FC = () => {
             Foreign:{' '}
             <Text strong style={{ fontFamily: 'monospace', color: '#0f172a' }}>
               {singleForeignCurrency
-                ? `${singleForeignCurrency} ${fmtNum(totalForeign)}`
+                ? formatCurrency(totalForeign, { currencyCode: singleForeignCurrency })
                 : foreignCurrencies.length > 1
                   ? 'Mixed currencies'
                   : '—'}
@@ -1226,7 +1243,7 @@ export const SupplierPayments: React.FC = () => {
           <Text style={{ fontSize: 12 }}>
             Local:{' '}
             <Text strong style={{ fontFamily: 'monospace', color: '#059669' }}>
-              {footerLocalCurrency} {fmtNum(totalLocal)}
+              {formatCurrency(totalLocal, { currencyCode: footerLocalCurrency })}
             </Text>
           </Text>
         </div>
@@ -1382,8 +1399,10 @@ export const SupplierPayments: React.FC = () => {
               <strong>Bank:</strong> {sendToBankPayment.bank_name}
             </div>
             <div>
-              <strong>Amount:</strong> {sendToBankPayment.currency}{' '}
-              {fmtNum(sendToBankPayment.foreign_amount)}
+              <strong>Amount:</strong>{' '}
+              {formatCurrency(sendToBankPayment.foreign_amount, {
+                currencyCode: sendToBankPayment.currency,
+              })}
             </div>
           </div>
         )}

@@ -46,9 +46,10 @@ export function PurchaseExpenseDetailsDrawer({ open, expense, onClose }: Props) 
 
   const localValue =
     foreign && (expense.amountLocal != null || expense.outstandingAmountLocal != null)
-      ? `${expense.localCurrency} ${formatAmount(
+      ? formatAmount(
           expense.amountLocal ?? expense.outstandingAmountLocal,
-        )}`
+          expense.localCurrency,
+        )
       : dash;
 
   const commonItems = [
@@ -76,9 +77,10 @@ export function PurchaseExpenseDetailsDrawer({ open, expense, onClose }: Props) 
     {
       key: 'amount',
       label: 'Amount',
-      children: `${expense.currencyCode ? `${expense.currencyCode} ` : ''}${formatAmount(
+      children: formatAmount(
         expense.amount,
-      )}`,
+        expense.currencyCode,
+      ),
     },
   ];
 
@@ -93,7 +95,7 @@ export function PurchaseExpenseDetailsDrawer({ open, expense, onClose }: Props) 
     {
       key: 'outstanding',
       label: 'Outstanding',
-      children: formatAmount(expense.outstandingAmount ?? expense.amount),
+      children: formatAmount(expense.outstandingAmount ?? expense.amount, expense.localCurrency),
     },
     {
       key: 'method',
@@ -109,7 +111,7 @@ export function PurchaseExpenseDetailsDrawer({ open, expense, onClose }: Props) 
       key: 'chequeAmount',
       label: 'Cheque Amount',
       children:
-        expense.chequeAmount != null ? formatAmount(expense.chequeAmount) : dash,
+        expense.chequeAmount != null ? formatAmount(expense.chequeAmount, expense.localCurrency) : dash,
     },
     {
       key: 'transport',
@@ -148,8 +150,8 @@ export function PurchaseExpenseDetailsDrawer({ open, expense, onClose }: Props) 
       label: 'Exoneration Amount',
       children:
         expense.exonerationAmount != null
-          ? formatAmount(expense.exonerationAmount)
-          : formatAmount(expense.amount),
+          ? formatAmount(expense.exonerationAmount, expense.localCurrency)
+          : formatAmount(expense.amount, expense.localCurrency),
     },
     {
       key: 'penalty',
@@ -157,7 +159,7 @@ export function PurchaseExpenseDetailsDrawer({ open, expense, onClose }: Props) 
       children:
         expense.exonerationPenaltyAmount != null &&
         Number(expense.exonerationPenaltyAmount) > 0
-          ? formatAmount(expense.exonerationPenaltyAmount)
+          ? formatAmount(expense.exonerationPenaltyAmount, expense.localCurrency)
           : dash,
     },
     {

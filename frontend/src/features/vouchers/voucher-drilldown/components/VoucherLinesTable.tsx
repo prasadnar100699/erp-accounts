@@ -1,5 +1,6 @@
 import React from 'react';
 import { VoucherLine } from '../types/voucher';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 interface Props {
   lines: VoucherLine[];
@@ -10,8 +11,7 @@ interface Props {
 const hasAnyOf = (lines: VoucherLine[], key: keyof VoucherLine) =>
   lines.some((l) => l[key]);
 
-const fmt = (n: number) =>
-  n ? Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '—';
+const fmt = (n: number) => (n ? formatCurrency(n) : '—');
 
 const VoucherLinesTable: React.FC<Props> = ({
   lines,

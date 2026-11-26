@@ -8,11 +8,13 @@ import PostingToolbar from './PostingToolbar';
 import { fetchAgentInvoices, syncAgentInvoice } from '../api/accountingPostingApi';
 import { exportToCsv, postingStatusTag } from '../utils/postingUtils';
 import type { AgentInvoice, PostingStatus } from '../types/posting.types';
+import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
-const fmt = (n: number | null | undefined, d = 2) =>
-  (n ?? 0).toLocaleString('en-US', {
+const fmt = (n: number | null | undefined, d = 2, currencyCode?: string | null) =>
+  formatCurrency(n, {
+    currencyCode,
     minimumFractionDigits: d,
     maximumFractionDigits: d,
   });
@@ -35,7 +37,9 @@ const AgentInvoicePostingTable: React.FC<AgentInvoicePostingTableProps> = ({
   const [searchInvoice, setSearchInvoice] = useState('');
   const [searchSupplier, setSearchSupplier] = useState('');
   const [statusFilter, setStatusFilter] = useState<string | undefined>();
-  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
+  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
+    () => [dayjs(), dayjs()],
+  );
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -98,7 +102,7 @@ const AgentInvoicePostingTable: React.FC<AgentInvoicePostingTableProps> = ({
           : '';
       const local =
         result?.total_amount_local != null
-          ? ` → ${result.local_currency ?? ''} ${Number(result.total_amount_local).toLocaleString()}`
+          ? ` → ${fmt(result.total_amount_local, 2, result.local_currency)}`
           : '';
       message.success(`Invoice posted successfully${rate}${local}`);
       fetchData();
@@ -220,8 +224,7 @@ const AgentInvoicePostingTable: React.FC<AgentInvoicePostingTableProps> = ({
         width: 140,
         render: (v: any, row: AgentInvoice) => (
           <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>
-            {row.currencyCode ? `${row.currencyCode} ` : ''}
-            {fmt(Number(v || 0))}
+            {fmt(Number(v || 0), 2, row.currencyCode)}
           </span>
         ),
       },
@@ -238,10 +241,9 @@ const AgentInvoicePostingTable: React.FC<AgentInvoicePostingTableProps> = ({
           }
           const local = gross * Number(rate);
           return (
-            <Tooltip title={`${fmt(gross)} × ${Number(rate).toLocaleString()}`}>
+            <Tooltip title={`${fmt(gross, 2, row.currencyCode)} × ${Number(rate).toLocaleString()}`}>
               <Text strong style={{ fontFamily: 'monospace', color: '#1677ff' }}>
-                {row.localCurrency ? `${row.localCurrency} ` : ''}
-                {fmt(local)}
+                {fmt(local, 2, row.localCurrency)}
               </Text>
             </Tooltip>
           );

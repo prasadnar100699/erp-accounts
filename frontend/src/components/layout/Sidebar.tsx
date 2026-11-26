@@ -114,6 +114,7 @@ const SECTIONS: NavSectionConfig[] = [
     icon: <Wallet className={sic} />,
     items: [
       { to: AppRoute.CASH_DESK, icon: <DollarSign className={ic} />, label: 'Cash Desk' },
+      { to: '/cashier/cash-expenses', icon: <Banknote className={ic} />, label: 'All Cash Expense' },
       { to: AppRoute.CASH_HISTORY, icon: <History className={ic} />, label: 'Cash History' },
     ],
   },
@@ -235,7 +236,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed = false }) => {
 
   return (
     <aside
-      className={`h-screen bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 flex flex-col shrink-0 overflow-hidden transition-all duration-200 ${
+      className={`h-screen font-sans bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 flex flex-col shrink-0 overflow-hidden transition-all duration-200 ${
         collapsed ? 'w-0 border-r-0' : 'w-56'
       }`}
       aria-hidden={collapsed}

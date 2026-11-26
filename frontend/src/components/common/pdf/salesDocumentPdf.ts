@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import { toWords } from 'number-to-words';
 import { createPdfKit, loadImageAsDataUrl, wrapText } from './pdfKit';
+import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 
 export type SalesDocType = 'PI' | 'DN' | 'SI' | 'CN';
 
@@ -33,6 +34,12 @@ const DEFAULT_BANKS = [
 const num = (v: any) => Number(String(v ?? 0).replace(/,/g, '')) || 0;
 const n0 = (v: number) =>
   Number(v).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+const money0 = (v: number, currencyCode: string) =>
+  formatCurrency(v, {
+    currencyCode,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  });
 const yesNo = (v: any) => {
   if (v === true || String(v).trim().toUpperCase() === 'YES' || String(v) === '1') return 'YES';
   if (v === false || String(v).trim().toUpperCase() === 'NO' || String(v) === '0') return 'NO';
@@ -87,7 +94,7 @@ export async function buildSalesDocumentPdf(
   docType: SalesDocType,
   opts: SalesPdfOptions = {},
 ): Promise<jsPDF> {
-  const currency = opts.currency || 'BIF';
+  const currency = opts.currency || getDefaultCurrencyCode();
   const base = opts.baseUrl ?? import.meta.env.BASE_URL ?? '/';
   const doc = new jsPDF();
   const pw = doc.internal.pageSize.getWidth();
@@ -210,7 +217,7 @@ export async function buildSalesDocumentPdf(
   font('normal', 7, DARK);
   rows.forEach((r) => {
     const c = calcRow(r);
-    [String(c.qty), n0(c.price), n0(c.discPct), n0(c.netUnit), n0(c.tvaPct), n0(c.puTTC), n0(c.ptTTC)]
+    [String(c.qty), money0(c.price, currency), n0(c.discPct), money0(c.netUnit, currency), n0(c.tvaPct), money0(c.puTTC, currency), money0(c.ptTTC, currency)]
       .forEach((v, i) => {
         const need = doc.getTextWidth(v) + 6;
         if (need > dynWidths[i]) dynWidths[i] = Math.ceil(need);
@@ -254,7 +261,7 @@ export async function buildSalesDocumentPdf(
 
     const exp = r.expiry_date ? new Date(r.expiry_date).toLocaleDateString('en-GB') : '';
     const cells = [String(idx + 1), r.product_code || '', '', r.batch_name || '', exp,
-      String(c.qty), n0(c.price), n0(c.discPct), n0(c.netUnit), n0(c.tvaPct), n0(c.puTTC), n0(c.ptTTC)];
+      String(c.qty), money0(c.price, currency), n0(c.discPct), money0(c.netUnit, currency), n0(c.tvaPct), money0(c.puTTC, currency), money0(c.ptTTC, currency)];
     const midY = rowY + rowH / 2 + 1.5;
     cells.forEach((v, ci) => {
       const x = colPos[ci];
@@ -288,15 +295,15 @@ export async function buildSalesDocumentPdf(
   font('bold', 6, DARK);
   doc.text('TOTAL', 14, rowY + 5.2);
   doc.text(String(t.qty), colPos[5] + colWidths[5] / 2, rowY + 5.2, { align: 'center' });
-  doc.text(n0(t.pay), 194, rowY + 5.2, { align: 'right' });
+  doc.text(money0(t.pay, currency), 194, rowY + 5.2, { align: 'right' });
   rowY += 10;
 
   const sx = 125, sw = 75;
   const sRows = [
-    { lbl: `Sub Total (${currency})`, val: n0(t.net) },
-    { lbl: `Discount (${currency})`, val: n0(t.disc) },
-    { lbl: `TVA (${currency})`, val: n0(t.tva) },
-    { lbl: `RECEIVABLE AMOUNT (${currency})`, val: n0(t.pay) },
+    { lbl: 'Sub Total', val: money0(t.net, currency) },
+    { lbl: 'Discount', val: money0(t.disc, currency) },
+    { lbl: 'TVA', val: money0(t.tva, currency) },
+    { lbl: 'RECEIVABLE AMOUNT', val: money0(t.pay, currency) },
   ];
   const sy = rowY;
   stroke(BORDER, 0.3); doc.rect(sx, sy, sw, sRows.length * 7 + 1);
