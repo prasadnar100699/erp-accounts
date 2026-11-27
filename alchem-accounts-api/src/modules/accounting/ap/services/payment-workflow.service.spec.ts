@@ -71,6 +71,7 @@ const makeService = (
   return {
     service,
     payment,
+    paymentRepository,
     paymentQuery,
     workflow,
     queryRunner,
@@ -79,6 +80,28 @@ const makeService = (
     auditRepo,
   };
 };
+
+describe('PaymentWorkflowService.markOvpSent', () => {
+  it('updates the Accounts payment status and projects OVP_SENT', async () => {
+    const ctx = makeService({ payment_status: 'BANK_SLIP_CREATED' });
+
+    const result = await ctx.service.markOvpSent(
+      8,
+      { sent_date: '2026-01-05', reference_number: 'OVP-123' },
+      { user_key: 13 },
+    );
+
+    expect(ctx.payment.payment_status).toBe('OVP_SENT');
+    expect(ctx.paymentRepository.save).toHaveBeenCalledWith(ctx.payment);
+    expect(ctx.workflow.bank_status).toBe(BankStatus.OVP_SENT);
+    expect(result.bank.status).toBe(BankStatus.OVP_SENT);
+    expect(ctx.inventoryDs.query).toHaveBeenCalledWith(
+      expect.stringContaining('sent_to_bank'),
+      expect.arrayContaining(['YES', 'OVP_SENT']),
+    );
+    expect(ctx.queryRunner.commitTransaction).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('PaymentWorkflowService.rejectPayment', () => {
   it('records a bank rejection after OVP submission and projects both statuses', async () => {

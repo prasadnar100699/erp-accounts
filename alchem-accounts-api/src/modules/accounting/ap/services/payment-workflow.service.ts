@@ -65,6 +65,9 @@ export class PaymentWorkflowService {
       wf.ovp_updated_at = new Date();
       await this.workflowRepo.save(wf, m);
 
+      payment.payment_status = 'OVP_SENT';
+      await m.getRepository(ApPayment).save(payment);
+
       await this.auditRepo.logEvent(
         {
           paymentId,
@@ -115,6 +118,9 @@ export class PaymentWorkflowService {
       wf.ovp_updated_by = uid;
       wf.ovp_updated_at = new Date();
       await this.workflowRepo.save(wf, m);
+
+      payment.payment_status = 'BANK_SLIP_CREATED';
+      await m.getRepository(ApPayment).save(payment);
 
       await this.auditRepo.logEvent(
         {
@@ -328,38 +334,69 @@ export class PaymentWorkflowService {
    * Projection to the Purchase DB runs after the Accounts commit; the Accounts row
    * remains authoritative if downstream synchronization fails.
    */
+  /**
+   * Projection to the Purchase DB runs after the Accounts commit; the Accounts row
+   * remains authoritative if downstream synchronization fails.
+   */
   private async project(
     wf: ApPaymentWorkflow,
     paymentStatus?: string | null,
   ): Promise<void> {
+    const sentToBankValue = wf.ovp_sent ? 'YES' : 'NO';
+    const effectivePaymentStatus =
+      paymentStatus ?? (wf.ovp_sent ? 'OVP_SENT' : 'BANK_SLIP_CREATED');
+
     try {
-      const projection = [
-          wf.ovp_sent ? 1 : 0,
+      await this.inventoryDs.query(
+        `UPDATE payment_waiting_list
+            SET sent_to_bank          = ?,
+                payment_status        = ?,
+                ovp_sent_date         = ?,
+                bank_status           = ?,
+                bank_rejection_reason = ?,
+                bank_rejected_at      = ?,
+                bank_rejected_by      = ?,
+                updated_at            = NOW()
+          WHERE payment_waiting_id    = ?`,
+        [
+          sentToBankValue,
+          effectivePaymentStatus,
           wf.ovp_sent_date ?? null,
           wf.bank_status,
           wf.bank_rejection_reason ?? null,
           wf.bank_rejected_at ?? null,
           wf.bank_rejected_by ?? null,
-        ];
-      if (paymentStatus != null) {
-        await this.inventoryDs.query(
-          `UPDATE payment_waiting_list
-              SET ovp_sent_to_bank = ?, ovp_sent_date = ?, bank_status = ?,
-                  bank_rejection_reason = ?, bank_rejected_at = ?, bank_rejected_by = ?,
-                  payment_status = ?
-            WHERE payment_waiting_id = ?`,
-          [...projection, paymentStatus, wf.source_payment_waiting_id],
-        );
-      } else {
-        await this.inventoryDs.query(
-          `UPDATE payment_waiting_list
-              SET ovp_sent_to_bank = ?, ovp_sent_date = ?, bank_status = ?,
-                  bank_rejection_reason = ?, bank_rejected_at = ?, bank_rejected_by = ?
-            WHERE payment_waiting_id = ?`,
-          [...projection, wf.source_payment_waiting_id],
-        );
-      }
+          wf.source_payment_waiting_id,
+        ],
+      );
     } catch (e: any) {
+      // Fallback if optional workflow columns (ovp_sent_date, bank_status, etc.) do not exist on payment_waiting_list
+      if (e?.code === 'ER_BAD_FIELD_ERROR' || e?.errno === 1054) {
+        this.logger.warn(
+          `[PaymentWorkflowService] Extra workflow columns missing on payment_waiting_list – updating core columns only: ${e.sqlMessage}`,
+        );
+        try {
+          await this.inventoryDs.query(
+            `UPDATE payment_waiting_list
+                SET sent_to_bank       = ?,
+                    payment_status     = ?,
+                    updated_at         = NOW()
+              WHERE payment_waiting_id = ?`,
+            [
+              sentToBankValue,
+              effectivePaymentStatus,
+              wf.source_payment_waiting_id,
+            ],
+          );
+          return;
+        } catch (fallbackErr: any) {
+          this.logger.error(
+            `Fallback projection to payment_waiting_list failed for waiting_id=${wf.source_payment_waiting_id}: ${fallbackErr?.message}`,
+          );
+          return;
+        }
+      }
+
       this.logger.error(
         `Projection to payment_waiting_list failed for waiting_id=${wf.source_payment_waiting_id}; Accounts DB remains authoritative: ${e?.message}`,
       );
