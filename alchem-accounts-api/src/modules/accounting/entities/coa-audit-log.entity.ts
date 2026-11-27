@@ -5,6 +5,7 @@ import {
   Entity,
   Index,
   PrimaryGeneratedColumn,
+  ValueTransformer,
 } from 'typeorm';
 
 export type CoaAuditAction =
@@ -17,6 +18,12 @@ export type CoaAuditAction =
   | 'IMPORT_CREATE'
   | 'IMPORT_UPDATE'
   | 'SYSTEM_SYNC';
+
+const jsonLongTextTransformer: ValueTransformer = {
+  to: (value: unknown) => (value == null ? null : JSON.stringify(value)),
+  from: (value: string | null) =>
+    value == null ? null : typeof value === 'string' ? JSON.parse(value) : value,
+};
 
 /**
  * Append-only audit trail for the Chart of Accounts.
@@ -43,14 +50,14 @@ export class CoaAuditLog {
   @Column({ type: 'varchar', length: 30 })
   action: CoaAuditAction;
 
-  @Column({ type: 'simple-json', nullable: true })
+  @Column({ type: 'longtext', nullable: true, transformer: jsonLongTextTransformer })
   old_values: Record<string, any> | null;
 
-  @Column({ type: 'simple-json', nullable: true })
+  @Column({ type: 'longtext', nullable: true, transformer: jsonLongTextTransformer })
   new_values: Record<string, any> | null;
 
   /** Names of the fields whose value actually changed. */
-  @Column({ type: 'simple-json', nullable: true })
+  @Column({ type: 'longtext', nullable: true, transformer: jsonLongTextTransformer })
   changed_fields: string[] | null;
 
   @Column({ type: 'varchar', length: 500, nullable: true })

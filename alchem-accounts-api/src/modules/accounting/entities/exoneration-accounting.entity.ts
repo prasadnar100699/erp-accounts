@@ -16,13 +16,13 @@ export class ExonerationAccounting {
   @PrimaryGeneratedColumn({ type: 'bigint', unsigned: true })
   id: number;
 
-  @Column({ type: 'bigint', unsigned: true })
+  @Column({ type: 'bigint' })
   exoneration_id: number;
 
   @Column({ type: 'int', nullable: true })
   company_key: number | null;
 
-  @Column({ type: 'bigint', unsigned: true, nullable: true })
+  @Column({ type: 'bigint', nullable: true })
   expense_journal_entry_id: number | null;
 
   @Column({ type: 'varchar', length: 50, nullable: true })
@@ -31,10 +31,10 @@ export class ExonerationAccounting {
   @Column({ type: 'datetime', nullable: true })
   expense_booked_at: Date | null;
 
-  @Column({ type: 'bigint', unsigned: true, nullable: true })
+  @Column({ type: 'bigint', nullable: true })
   payment_id: number | null;
 
-  @Column({ type: 'bigint', unsigned: true, nullable: true })
+  @Column({ type: 'bigint', nullable: true })
   payment_journal_entry_id: number | null;
 
   @Column({ type: 'varchar', length: 50, nullable: true })
@@ -43,9 +43,16 @@ export class ExonerationAccounting {
   @Column({ type: 'datetime', nullable: true })
   payment_booked_at: Date | null;
 
-  @CreateDateColumn({ type: 'datetime' })
+  @CreateDateColumn({
+    type: 'datetime',
+    default: () => 'CURRENT_TIMESTAMP',
+  })
   created_at: Date;
 
-  @UpdateDateColumn({ type: 'datetime' })
+  @UpdateDateColumn({
+    type: 'datetime',
+    default: () => 'CURRENT_TIMESTAMP',
+    onUpdate: 'CURRENT_TIMESTAMP',
+  })
   updated_at: Date;
 }

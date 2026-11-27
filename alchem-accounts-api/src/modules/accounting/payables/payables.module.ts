@@ -39,6 +39,7 @@ import { PurchaseExpensePayment } from '../entities/purchase-expense-payment.ent
 import { ExonerationAccounting } from '../entities/exoneration-accounting.entity';
 import { ExonerationPayment } from '../entities/exoneration-payment.entity';
 import { DmcAccounting } from '../entities/dmc-accounting.entity';
+import { PurchaseExpenseAccounting } from '../entities/purchase-expense-accounting.entity';
 import { JwtAuthGuard } from '../../../common/guards/jwt.guard';
 
 @Module({
@@ -49,6 +50,7 @@ import { JwtAuthGuard } from '../../../common/guards/jwt.guard';
       ApInvoiceState,
       AgentPayment,
       PurchaseExpensePayment,
+      PurchaseExpenseAccounting,
       ExonerationAccounting,
       ExonerationPayment,
       DmcAccounting,

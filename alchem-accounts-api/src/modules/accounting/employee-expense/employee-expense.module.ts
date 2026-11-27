@@ -5,9 +5,15 @@ import { EmployeeExpenseService } from './services/employee-expense.service';
 import { EmployeeExpenseRepository } from './repositories/employee-expense.repository';
 import { VoucherModule } from '../voucher/voucher.module';
 import { FiscalPeriodModule } from '../fiscal-period/fiscal-period.module';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { EmployeeExpenseAccounting } from '../entities/employee-expense-accounting.entity';
 
 @Module({
-  imports: [VoucherModule, FiscalPeriodModule],
+  imports: [
+    TypeOrmModule.forFeature([EmployeeExpenseAccounting]),
+    VoucherModule,
+    FiscalPeriodModule,
+  ],
   controllers: [EmployeeExpenseController],
   providers: [EmployeeExpenseService, EmployeeExpenseRepository],
   exports: [EmployeeExpenseService, EmployeeExpenseRepository],

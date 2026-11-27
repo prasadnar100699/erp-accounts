@@ -2,16 +2,19 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
 
 @Entity('dmc_accounting')
+@Index('uq_dmc_accounting_dmc_id', ['dmcId'], { unique: true })
+@Index('idx_dmc_accounting_company', ['companyKey'])
 export class DmcAccounting {
-  @PrimaryGeneratedColumn({ type: 'bigint' })
+  @PrimaryGeneratedColumn({ type: 'bigint', unsigned: true })
   id: number;
 
-  @Column({ name: 'dmc_id', type: 'bigint', unique: true })
+  @Column({ name: 'dmc_id', type: 'bigint' })
   dmcId: number;
 
   @Column({ name: 'company_key', type: 'int', nullable: true })
@@ -78,6 +81,7 @@ export class DmcAccounting {
   @CreateDateColumn({
     name: 'created_at',
     type: 'timestamp',
+    precision: 6,
     default: () => 'CURRENT_TIMESTAMP(6)',
   })
   createdAt: Date;
@@ -85,6 +89,7 @@ export class DmcAccounting {
   @UpdateDateColumn({
     name: 'updated_at',
     type: 'timestamp',
+    precision: 6,
     default: () => 'CURRENT_TIMESTAMP(6)',
     onUpdate: 'CURRENT_TIMESTAMP(6)',
   })
