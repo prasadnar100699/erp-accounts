@@ -40,53 +40,71 @@ const ExpenseToolbar: React.FC<ExpenseToolbarProps> = ({
   refreshing,
   exportDisabled,
 }) => (
-  <Card size="small" style={{ marginBottom: 8, borderRadius: 8 }}>
-    <Space wrap size={8}>
-      <Input
-        placeholder="Search expense no, invoice, client..."
-        prefix={<SearchOutlined />}
-        value={search}
-        onChange={(e) => onSearchChange(e.target.value)}
-        allowClear
-        style={{ width: 260 }}
-      />
-      <Select
-        value={status}
-        onChange={onStatusChange}
-        style={{ width: 140 }}
-        options={[
-          { value: 'All', label: 'All Status' },
-          { value: 'PAID', label: 'Paid' },
-          { value: 'PENDING', label: 'Pending' },
-          { value: 'CANCELLED', label: 'Cancelled' },
-        ]}
-      />
-      <RangePicker
-        value={dateRange}
-        onChange={(vals) => onDateRangeChange(vals && vals[0] && vals[1] ? [vals[0], vals[1]] : null)}
-        format="DD-MMM-YYYY"
-        style={{ width: 240 }}
-      />
-      <Select
-        placeholder="Client"
-        allowClear
-        value={client}
-        onChange={onClientChange}
-        style={{ width: 200 }}
-        options={clientOptions}
-      />
-      <Tooltip title={bookExpenseDisabled ? 'Select an expense row first' : 'Book Expense'}>
-        <Button icon={<FileTextOutlined />} onClick={onBookExpense} disabled={bookExpenseDisabled}>
-          Book Expense
+  <Card
+    size="small"
+    style={{ marginBottom: 4, borderRadius: 8 }}
+    styles={{ body: { padding: '8px 10px' } }}
+  >
+    <div style={{ width: '100%', overflowX: 'auto' }}>
+      <Space wrap={false} size={6} style={{ width: 'max-content', minWidth: '100%' }}>
+        <Input
+          size="small"
+          placeholder="Search expense no, invoice, client…"
+          prefix={<SearchOutlined />}
+          value={search}
+          onChange={(e) => onSearchChange(e.target.value)}
+          allowClear
+          style={{ width: 220 }}
+        />
+        <Select
+          size="small"
+          value={status}
+          onChange={onStatusChange}
+          style={{ width: 120 }}
+          options={[
+            { value: 'All', label: 'All Status' },
+            { value: 'PAID', label: 'Paid' },
+            { value: 'PENDING', label: 'Pending' },
+            { value: 'CANCELLED', label: 'Cancelled' },
+          ]}
+        />
+        <RangePicker
+          size="small"
+          value={dateRange}
+          onChange={(vals) => onDateRangeChange(vals && vals[0] && vals[1] ? [vals[0], vals[1]] : null)}
+          format="DD-MMM-YYYY"
+          style={{ width: 220 }}
+        />
+        <Select
+          size="small"
+          placeholder="Client (all)"
+          allowClear
+          showSearch
+          optionFilterProp="label"
+          value={client}
+          onChange={onClientChange}
+          style={{ width: 190 }}
+          options={clientOptions}
+        />
+        <Tooltip title={bookExpenseDisabled ? 'Select an expense row first' : 'Book Expense'}>
+          <Button
+            size="small"
+            type="primary"
+            icon={<FileTextOutlined />}
+            onClick={onBookExpense}
+            disabled={bookExpenseDisabled}
+          >
+            Book Expense
+          </Button>
+        </Tooltip>
+        <Button size="small" icon={<ReloadOutlined />} onClick={onRefresh} loading={refreshing}>
+          Refresh
         </Button>
-      </Tooltip>
-      <Button icon={<ReloadOutlined />} onClick={onRefresh} loading={refreshing}>
-        Refresh
-      </Button>
-      <Button icon={<DownloadOutlined />} disabled={exportDisabled}>
-        Export
-      </Button>
-    </Space>
+        <Button size="small" icon={<DownloadOutlined />} disabled={exportDisabled}>
+          Export
+        </Button>
+      </Space>
+    </div>
   </Card>
 );
 

@@ -20,6 +20,7 @@ export interface AdvanceExpense {
   advanceStatus: string | null;
   approvalStatus: string | null;
   approvalDate: string | null;
+  requestedAmount: number | null;
   approvedAmount: number;
   amountUtilised: number;
   outstandingBalance: number;
@@ -51,6 +52,11 @@ export interface AdvanceExpense {
   paymentPosted?: boolean;
   paymentVoucherNumber?: string | null;
   paymentJournalEntryId?: number | null;
+  cashPaid?: boolean;
+  cashTransactionId?: number | null;
+  cashPaidAt?: string | null;
+  cashPaidAmount?: number | null;
+  cashPaidBy?: number | null;
 }
 
 export interface ExpenseClaimLine {
@@ -104,6 +110,11 @@ export interface ExpenseClaim {
   paymentPosted?: boolean;
   paymentVoucherNumber?: string | null;
   paymentJournalEntryId?: number | null;
+  cashPaid?: boolean;
+  cashTransactionId?: number | null;
+  cashPaidAt?: string | null;
+  cashPaidAmount?: number | null;
+  cashPaidBy?: number | null;
 }
 
 export interface EmployeePaymentVoucher {

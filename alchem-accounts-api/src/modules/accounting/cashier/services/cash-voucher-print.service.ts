@@ -84,6 +84,18 @@ export class CashVoucherPrintService {
     }
 
     const ctx = await this.loadContext(row.source_type, Number(row.source_id));
+    if (row.source_type === 'SI_EXPENSE') {
+      const groups = await this.accountsDs.query(
+        `SELECT group_no, client_name, expense_count FROM sti_payment_groups
+         WHERE cash_transaction_id = ? LIMIT 1`,
+        [row.id],
+      );
+      const group = groups?.[0];
+      if (group) {
+        ctx.ledgerName = `Client Commission – ${group.expense_count} STI merged`;
+        ctx.beneficiary = group.client_name || ctx.beneficiary;
+      }
+    }
 
     // Resolve all user names in one lookup
     const keys = [row.paid_by, ctx.createdByKey, ctx.approvedByKey].filter(

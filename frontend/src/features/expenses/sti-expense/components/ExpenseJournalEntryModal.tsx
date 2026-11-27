@@ -80,6 +80,8 @@ const ExpenseJournalEntryModal: React.FC<ExpenseJournalEntryModalProps> = ({
   expense,
   onClose,
   onSuccess,
+  bookFn = bookExpense,
+  requireFullAmount = false,
 }) => {
   const [form] = Form.useForm<{ voucherDate: string; narration: string; receivedByName: string; }>();
 
@@ -263,6 +265,13 @@ const ExpenseJournalEntryModal: React.FC<ExpenseJournalEntryModalProps> = ({
       message.error('Expense amount exceeded.');
       return false;
     }
+    if (
+      requireFullAmount &&
+      Math.abs(totalDebit - expenseAmount) > 0.01
+    ) {
+      message.error('Debit total must equal the merged payment amount.');
+      return false;
+    }
     return true;
   };
 
@@ -307,7 +316,7 @@ const ExpenseJournalEntryModal: React.FC<ExpenseJournalEntryModalProps> = ({
         })),
       };
 
-      const result = await bookExpense(Number(expense!.id), payload);
+      const result = await bookFn(Number(expense!.id), payload);
 
       message.success(result.message ?? 'Expense booked successfully.');
 
@@ -328,7 +337,7 @@ const ExpenseJournalEntryModal: React.FC<ExpenseJournalEntryModalProps> = ({
     !accountsError &&
     lines.length >= 2 &&
     isBalanced &&
-    !overExpenseAmount &&
+    (!requireFullAmount || Math.abs(totalDebit - expenseAmount) <= 0.01) &&
     lines.every((l) => l.accountId && l.amount > 0);
 
   const columns = [

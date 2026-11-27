@@ -64,6 +64,11 @@ export interface ExpenseJournalEntryModalProps {
   open: boolean;
   expense: ExpenseJournalSourceExpense | null;
   onClose: () => void;
+  bookFn?: (
+    id: number,
+    payload: import('../api/expenseApi').BookExpenseRequest,
+  ) => Promise<import('../api/expenseApi').BookExpenseResponse>;
+  requireFullAmount?: boolean;
   /**
    * Called after a successful Save Draft / Post Voucher action.
    * Current phase is UI-only (no backend call), so this simply lets the

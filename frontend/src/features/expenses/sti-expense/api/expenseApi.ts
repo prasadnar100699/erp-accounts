@@ -114,6 +114,13 @@ function mapAccountingStatus(
 }
 
 function mapExpense(item: PaidExpenseApiItem): SIExpense {
+  const expenseAmount = Number(item.expenseAmount ?? 0);
+  const postedAmount = Number(item.postedAmount ?? 0);
+  const remainingAmount =
+    item.remainingAmount != null
+      ? Number(item.remainingAmount)
+      : Math.max(expenseAmount - postedAmount, 0);
+
   return {
     id: Number(item.id),
     expenseId: Number(item.id),
@@ -123,11 +130,12 @@ function mapExpense(item: PaidExpenseApiItem): SIExpense {
     clientId: item.clientId != null ? Number(item.clientId) : null,
     clientName: item.clientName ?? '',
     contactPerson: item.contactPerson ?? '',
-    expenseAmount: Number(item.expenseAmount ?? 0),
+    expenseAmount,
+    postedAmount,
+    remainingAmount,
     expenseType: item.expenseType ?? '',
     expenseStatus: item.status ?? '',
 
-    // prefer the real fields the backend now returns
     paymentDate: item.paymentDate ?? item.invoiceDate ?? null,
     remarks: item.remarks ?? item.r1 ?? null,
     receiptNo: item.receiptNo ?? null,
@@ -153,17 +161,16 @@ async function fetchExpenses(
 ): Promise<SIExpense[]> {
   const params: Record<string, string | number> = {
     page: 1,
-    limit: 100, // or implement real server-side pagination later
+    limit: 100,
   };
 
   if (filters.search) params.search = filters.search;
-  if (filters.client) params.clientId = filters.client; // backend expects clientId
+  if (filters.client) params.clientId = filters.client;
   if (filters.dateRange?.[0]) params.fromDate = filters.dateRange[0];
   if (filters.dateRange?.[1]) params.toDate = filters.dateRange[1];
 
-  // NOTE: status filter is not needed – this endpoint only returns PAID
-  const { data } = await api.get<PaidExpenseListApiResponse>(
-    '/cashier/si-expenses/paid',
+  const { data } = await api.get<{ data?: PaidExpenseApiItem[] }>(
+    '/accounting/sti/single-paid',
     { params },
   );
 
@@ -243,6 +250,61 @@ export interface BookExpenseResponse {
   };
 }
 
+export interface MergedStiGroupDetail {
+  id: number;
+  groupNo: string;
+  clientId: number | null;
+  clientName: string;
+  cashTransactionId: number;
+  receiptNo: string;
+  paymentDate: string;
+  count: number;
+  totalAmount: number;
+  postedAmount: number;
+  remainingAmount: number;
+  currency: string;
+  receiverName: string;
+  narration: string;
+  paidByName: string;
+  paymentStatus: string;
+  accountingStatus: 'PENDING' | 'PARTIAL' | 'POSTED';
+  voucherNumber: string | null;
+  postedByName: string | null;
+  postedAt: string | null;
+  createdAt: string | null;
+  items: Array<{
+    id: number;
+    expenseId: number;
+    expenseNo: string;
+    salesInvoiceNo: string;
+    contactPerson: string;
+    expenseType: string;
+    amount: number;
+    postedAmount: number;
+    remainingAmount: number;
+    accountingStatus: string;
+    voucherNumber: string | null;
+    r1: string | null;
+    r2: string | null;
+    remarks: string | null;
+  }>;
+  auditEntries: Array<{
+    id: number;
+    journalEntryId: number;
+    voucherNumber: string;
+    voucherDate: string;
+    fiscalPeriodId: number;
+    bookedAmount: number;
+    remainingAmount: number;
+    narration: string | null;
+    entryStatus: string;
+    accountingStatus: string;
+    postedByName: string | null;
+    receivedByName: string | null;
+    createdAt: string;
+  }>;
+}
+
 export async function bookExpense(
   expenseId: number,
   payload: BookExpenseRequest,
@@ -252,6 +314,73 @@ export async function bookExpense(
     payload,
   );
 
+  return data;
+}
+
+export interface MergedStiGroup {
+  id: number;
+  groupNo: string;
+  clientName: string;
+  cashTransactionId: number;
+  paymentDate: string;
+  count: number;
+  totalAmount: number;
+  postedAmount: number;
+  remainingAmount: number;
+  receiverName: string;
+  paidByName: string;
+  expenseNos: string;
+  accountingStatus: 'PENDING' | 'PARTIAL' | 'POSTED';
+}
+
+export function useMergedStiGroups(p: {
+  search: string;
+  fromDate?: string;
+  toDate?: string;
+}) {
+  return useQuery({
+    queryKey: ['expense', 'sti-merged', p],
+    staleTime: 0,
+    queryFn: async () => {
+      const { data } = await api.get('/accounting/sti/groups', {
+        params: { ...p, page: 1, limit: 100 },
+      });
+      return (data.data ?? []).map((r: any) => {
+        const totalAmount = Number(r.totalAmount ?? 0);
+        const remainingAmount = Number(r.remainingAmount ?? 0);
+        const postedAmount =
+          r.postedAmount != null
+            ? Number(r.postedAmount)
+            : Math.max(totalAmount - remainingAmount, 0);
+
+        return {
+          id: Number(r.id),
+          groupNo: r.groupNo,
+          clientName: r.clientName,
+          cashTransactionId: Number(r.cashTransactionId),
+          paymentDate: r.paymentDate,
+          count: Number(r.count),
+          totalAmount,
+          postedAmount,
+          remainingAmount,
+          receiverName: r.receiverName,
+          paidByName: r.paidByName,
+          expenseNos: r.expenseNos ?? '',
+          accountingStatus: r.accountingStatus ?? 'PENDING',
+        };
+      }) as MergedStiGroup[];
+    },
+  });
+}
+
+export async function bookStiGroup(
+  groupId: number,
+  payload: BookExpenseRequest,
+) {
+  const { data } = await api.post<BookExpenseResponse>(
+    `/accounting/sti/groups/${groupId}/book`,
+    payload,
+  );
   return data;
 }
 
@@ -352,4 +481,25 @@ export async function fetchVoucherPrint(
     `/cashier/si-expenses/paid/${expenseId}/vouchers/${auditId}/print`,
   );
   return data.data;
+}
+
+export function useMergedStiGroupDetail(groupId: number | null) {
+  return useQuery({
+    queryKey: ['expense', 'sti-merged', 'detail', groupId],
+    enabled: groupId != null,
+    staleTime: 20_000,
+    queryFn: async () => {
+      const { data } = await api.get<{ success: boolean; data: MergedStiGroupDetail }>(
+        `/accounting/sti/groups/${groupId}`,
+      );
+      return data.data;
+    },
+  });
+}
+
+export async function fetchMergedItems(groupId: number) {
+  const { data } = await api.get<{ success: boolean; data: MergedStiGroupDetail }>(
+    `/accounting/sti/groups/${groupId}`,
+  );
+  return data.data?.items ?? [];
 }

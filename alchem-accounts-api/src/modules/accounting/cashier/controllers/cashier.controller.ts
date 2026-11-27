@@ -27,6 +27,7 @@ import { CashVoucherPrintService } from '../services/cash-voucher-print.service'
 import { CashSalesReceiveService } from '../services/cash-sales-receive.service';
 import { ReceiveCashInvoiceDto } from '../dto/receive-cash-invoice.dto';
 import { CashReceiveVoucherPrintService } from '../services/cash-receive-voucher-print.service';
+import { MergeConfirmPaymentDto } from '../dto/merge-confirm-payment.dto';
 
 
 type UserRequest = Request & { user?: any };
@@ -187,5 +188,44 @@ export class CashierController {
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
   async getCashExpenses(@Query() query: CashVoucherQueryDto) {
     return this.cashVoucherService.getCashEmployeeExpenses(query);
+  }
+
+  @Get('sti-cash/history')
+  async getStiCashHistory(
+    @Query('search') search?: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+    @Query('clientId') clientId?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.cashierService.getStiCashHistory({
+      search,
+      fromDate,
+      toDate,
+      clientId: clientId ? Number(clientId) : undefined,
+      page: page ? Number(page) : 1,
+      limit: limit ? Number(limit) : 20,
+    });
+  }
+
+  @Get('sti-cash/history/:groupId/items')
+  async getStiCashHistoryItems(
+    @Param('groupId', ParseIntPipe) groupId: number,
+  ) {
+    return {
+      success: true,
+      data: await this.cashierService.getStiCashHistoryItems(groupId),
+    };
+  }
+
+  @Post('si-expenses/merge-confirm')
+  @HttpCode(HttpStatus.CREATED)
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async confirmMergedPayment(
+    @Body() dto: MergeConfirmPaymentDto,
+    @Req() req: UserRequest,
+  ) {
+    return this.cashierService.confirmMergedPayment(dto, req.user);
   }
 }

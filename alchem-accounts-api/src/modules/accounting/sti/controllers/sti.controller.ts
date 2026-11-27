@@ -9,11 +9,13 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
   ParseIntPipe,
   Post,
+  Query,
   Req,
   UsePipes,
   ValidationPipe,
@@ -40,6 +42,21 @@ export class ExpenseController {
     return this.expenseAccountingService.bookExpense(expenseId, dto, currentUser);
   }
 
+  @Post('groups/:groupId/book')
+  @HttpCode(HttpStatus.OK)
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async bookGroup(
+    @Param('groupId', ParseIntPipe) groupId: number,
+    @Body() dto: BookExpenseDto,
+    @Req() req: Request,
+  ) {
+    return this.expenseAccountingService.bookGroup(
+      groupId,
+      dto,
+      this.extractCurrentUser(req),
+    );
+  }
+
   private extractCurrentUser(req: Request): CurrentUser {
     const user = (
       req as Request & { user?: { id?: number; userId?: number; name?: string; fullName?: string } }
@@ -49,5 +66,48 @@ export class ExpenseController {
       id: user?.id ?? user?.userId ?? 0,
       name: user?.name ?? user?.fullName ?? 'Unknown',
     };
+  }
+
+  @Get('single-paid')
+  async getSinglePaidExpenses(
+    @Query('search') search?: string,
+    @Query('clientId') clientId?: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.expenseAccountingService.getSinglePaidExpenses({
+      search,
+      clientId,
+      fromDate,
+      toDate,
+      page: page ? Number(page) : 1,
+      limit: limit ? Number(limit) : 100,
+    });
+  }
+
+  @Get('groups')
+  async getMergedStiGroups(
+    @Query('search') search?: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.expenseAccountingService.getMergedStiGroups({
+      search,
+      fromDate,
+      toDate,
+      page: page ? Number(page) : 1,
+      limit: limit ? Number(limit) : 100,
+    });
+  }
+
+  @Get('groups/:groupId')
+  async getMergedStiGroupDetail(
+    @Param('groupId', ParseIntPipe) groupId: number,
+  ) {
+    return this.expenseAccountingService.getMergedStiGroupDetail(groupId);
   }
 }

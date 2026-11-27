@@ -116,6 +116,7 @@ const SECTIONS: NavSectionConfig[] = [
       { to: AppRoute.CASH_DESK, icon: <DollarSign className={ic} />, label: 'Cash Desk' },
       { to: '/cashier/cash-expenses', icon: <Banknote className={ic} />, label: 'All Cash Expense' },
       { to: AppRoute.CASH_HISTORY, icon: <History className={ic} />, label: 'Cash History' },
+      { to: AppRoute.STI_CASH, icon: <Wallet className={ic} />, label: 'STI Cash' },
     ],
   },
 ];

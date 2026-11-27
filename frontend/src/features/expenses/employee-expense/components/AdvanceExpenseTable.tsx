@@ -44,9 +44,9 @@ export function AdvanceExpenseTable({
 
   const columns: ColumnsType<AdvanceExpense> = [
     {
-      title: 'Advance ID',
+      title: 'Entry No.',
       key: 'advanceId',
-      width: 140,
+      width: 150,
       fixed: 'left',
       sorter: (a, b) => (a.advanceId || '').localeCompare(b.advanceId || ''),
       render: (_, r) => (
@@ -56,9 +56,9 @@ export function AdvanceExpenseTable({
       ),
     },
     {
-      title: 'Created',
+      title: 'Date',
       dataIndex: 'createdOn',
-      width: 110,
+      width: 115,
       sorter: (a, b) =>
         new Date(a.createdOn ?? 0).getTime() - new Date(b.createdOn ?? 0).getTime(),
       render: (v) => <span style={{ fontSize: 12 }}>{formatDate(v)}</span>,
@@ -66,7 +66,7 @@ export function AdvanceExpenseTable({
     {
       title: 'Employee',
       dataIndex: 'employeeName',
-      width: 170,
+      width: 160,
       ellipsis: true,
       render: (v, r) =>
         v ? (
@@ -82,20 +82,23 @@ export function AdvanceExpenseTable({
     {
       title: 'Expense Description',
       dataIndex: 'expenseName',
-      width: 160,
+      width: 240,
       ellipsis: true,
-      render: (v) => (
-        <Tooltip title={v || ''}>
-          <span className="font-medium text-slate-800" style={{ fontSize: 12 }}>
-            {v || dash}
-          </span>
-        </Tooltip>
-      ),
+      render: (v, r) => {
+        const description = v || r.purpose || r.description || dash;
+        return (
+          <Tooltip title={v || r.purpose || r.description || ''}>
+            <span className="font-medium text-slate-800" style={{ fontSize: 12 }}>
+              {description}
+            </span>
+          </Tooltip>
+        );
+      },
     },
     {
       title: 'Nature',
       dataIndex: 'expenseNature',
-      width: 95,
+      width: 100,
       align: 'center',
       render: (v) => (
         <Tag color={natureTagColor(v)} style={{ margin: 0, fontSize: 11 }}>
@@ -118,40 +121,25 @@ export function AdvanceExpenseTable({
         ),
     },
     {
+      title: 'Lines',
+      dataIndex: 'lineCount',
+      align: 'center',
+      width: 70,
+    },
+    {
+      title: 'Requested Amount',
+      dataIndex: 'requestedAmount',
+      align: 'right',
+      width: 140,
+      sorter: (a, b) => Number(a.requestedAmount ?? 0) - Number(b.requestedAmount ?? 0),
+      render: (v, r) => money(v, r.currency),
+    },
+    {
       title: 'Approved Amount',
       dataIndex: 'approvedAmount',
       align: 'right',
       width: 140,
-      sorter: (a, b) => Number(a.approvedAmount ?? 0) - Number(b.approvedAmount ?? 0),
       render: (v, r) => money(v, r.currency),
-    },
-    {
-      title: 'Utilised',
-      dataIndex: 'amountUtilised',
-      align: 'right',
-      width: 120,
-      render: (v, r) => money(v, r.currency),
-    },
-    {
-      title: 'Outstanding',
-      dataIndex: 'outstandingBalance',
-      align: 'right',
-      width: 130,
-      render: (v, r) => money(v, r.currency),
-    },
-    {
-      title: 'Status',
-      key: 'status',
-      width: 100,
-      align: 'center',
-      render: (_, r) =>
-        r.closed ? (
-          <Tag color="green" style={{ margin: 0, fontSize: 11 }}>Closed</Tag>
-        ) : r.overdue ? (
-          <Tag color="red" style={{ margin: 0, fontSize: 11 }}>Overdue</Tag>
-        ) : (
-          <Tag color="blue" style={{ margin: 0, fontSize: 11 }}>Open</Tag>
-        ),
     },
     {
       title: 'Accounting',
@@ -178,6 +166,7 @@ export function AdvanceExpenseTable({
           <EmployeePaymentCell
             paymentPosted={r.paymentPosted}
             paymentVoucherNumber={r.paymentVoucherNumber}
+            cashPaid={r.cashPaid}
           />
         ),
     },
@@ -256,7 +245,7 @@ export function AdvanceExpenseTable({
       loading={loading}
       size="small"
       tableLayout="fixed"
-      scroll={{ y: 'calc(100vh - 340px)', x: 1720 }}
+      scroll={{ y: 'calc(100vh - 340px)', x: 1685 }}
       pagination={{
         pageSize: 50,
         showSizeChanger: true,

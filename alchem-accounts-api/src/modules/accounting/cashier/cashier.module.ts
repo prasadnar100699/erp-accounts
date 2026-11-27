@@ -25,8 +25,7 @@ import { CashSalesReceiveService } from './services/cash-sales-receive.service';
 import { CashReceiveVoucherPrintService } from './services/cash-receive-voucher-print.service';
 import { StiTriggerService } from '../ar/services/sti-trigger.service';
 import { CashEmployeeExpenseService } from './services/cash-employee-expense.service';
-
-
+import { CompanyModule } from '../company/company.module';
 
 @Module({
   imports: [
@@ -35,6 +34,7 @@ import { CashEmployeeExpenseService } from './services/cash-employee-expense.ser
     forwardRef(() => PostingModule),   // EventPostingService
     forwardRef(() => SyncModule),
     forwardRef(() => DocumentsModule),
+    CompanyModule,
   ],
   controllers: [CashierController],
   providers: [

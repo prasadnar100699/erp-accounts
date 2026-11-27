@@ -16,6 +16,8 @@ export interface SIExpense {
   clientName: string;
   contactPerson: string;
   expenseAmount: number;
+  postedAmount: number;
+  remainingAmount: number;
   expenseType: string;
   expenseStatus: string;
   paymentDate: string | null;
@@ -28,7 +30,7 @@ export interface SIExpense {
   createdAt: string;
   updatedAt: string;
   r2?: string | null;
-  accountingStatus: 'PENDING' | 'POSTED';
+  accountingStatus: AccountingStatus;
   journalEntryId?: number | null;
   voucherNumber?: string | null;
 }
