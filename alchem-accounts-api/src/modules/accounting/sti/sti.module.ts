@@ -10,10 +10,12 @@ import { StiExpenseDetails } from '../entities/sti_expense_details.entity';
 import { StiExpenseEntriesAudit } from '../entities/sti_expense_entries_audit.entity';
 import { StiInvoice } from '../integration/entities/sti-invoice.entity';
 import { VoucherModule } from '../voucher/voucher.module';
+import { StiPaymentGroupItem } from '../entities/sti-payment-group-item.entity';
+import { StiPaymentGroup } from '../entities/sti-payment-group.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([StiExpenseDetails, StiExpenseEntriesAudit]),
+    TypeOrmModule.forFeature([StiExpenseDetails, StiExpenseEntriesAudit, StiPaymentGroup, StiPaymentGroupItem]),
     TypeOrmModule.forFeature([StiInvoice], 'sales'),
     VoucherModule,
   ],
