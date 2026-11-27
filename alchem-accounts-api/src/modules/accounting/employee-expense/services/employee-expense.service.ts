@@ -65,6 +65,12 @@ function mapBooking(acc?: any) {
     paymentId: acc?.payment_id != null ? Number(acc.payment_id) : null,
     paymentVoucherNumber: acc?.payment_voucher_number ?? null,
     paymentPosted,
+    cashPaid: acc?.cash_transaction_id != null,
+    cashTransactionId:
+      acc?.cash_transaction_id != null ? Number(acc.cash_transaction_id) : null,
+    cashPaidAt: dateStr(acc?.cash_paid_at),
+    cashPaidAmount: num(acc?.cash_paid_amount),
+    cashPaidBy: num(acc?.cash_paid_by),
     accountingStatus: paymentPosted ? 'PAID' : expenseBooked ? 'EXPENSE_BOOKED' : 'NOT_BOOKED',
   };
 }
@@ -86,12 +92,30 @@ export class EmployeeExpenseService {
   ) {}
 
   private async accountingMap(kind: EmployeeExpenseKindDb, ids: number[]) {
-    const rows = await this.repo
-      .findAccountingByIds(kind, ids)
-      .catch(() => []);
-    return new Map<number, any>(
-      (rows as any[]).map((a) => [Number(a.record_id), a]),
+    const [accountingRows, cashRows] = await Promise.all([
+      this.repo.findAccountingByIds(kind, ids),
+      this.repo.findCashPaymentsByIds(kind, ids),
+    ]);
+    const result = new Map<number, any>(
+      accountingRows.map((row: any) => [Number(row.record_id), row]),
     );
+
+    for (const cashRow of cashRows) {
+      const recordId = Number(cashRow.record_id);
+      if (!result.get(recordId)?.cash_transaction_id) {
+        result.set(recordId, { ...result.get(recordId), ...cashRow });
+      }
+    }
+
+    return result;
+  }
+
+  private async accountingRecord(kind: EmployeeExpenseKindDb, recordId: number) {
+    const [accounting, cashPayment] = await Promise.all([
+      this.repo.findAccounting(kind, recordId),
+      this.repo.findCashPaymentByRecord(kind, recordId),
+    ]);
+    return { ...accounting, ...cashPayment };
   }
 
   // ───────────────────────────── Advances ─────────────────────────────
@@ -102,7 +126,13 @@ export class EmployeeExpenseService {
       'ADVANCE',
       rows.map((r) => Number(r.id)),
     );
-    return rows.map((r) => this.mapAdvance(r, accMap.get(Number(r.id))));
+    return rows
+      .filter((r) =>
+        Number(r.line_count) === 0 ||
+        Number(r.non_cash_count) > 0 ||
+        accMap.get(Number(r.id))?.cash_transaction_id != null,
+      )
+      .map((r) => this.mapAdvance(r, accMap.get(Number(r.id))));
   }
 
   async getAdvanceDetail(id: number) {
@@ -111,7 +141,7 @@ export class EmployeeExpenseService {
 
     const [lines, acc] = await Promise.all([
       this.repo.findAdvanceLines(id),
-      this.repo.findAccounting('ADVANCE', id).catch(() => null),
+      this.accountingRecord('ADVANCE', id),
     ]);
     return {
       ...this.mapAdvance(row, acc),
@@ -129,6 +159,7 @@ export class EmployeeExpenseService {
       advanceStatus: r.advance_status ?? null,
       approvalStatus: r.approval_status ?? null,
       approvalDate: dateStr(r.approval_date),
+      requestedAmount: num(r.requested_amount),
       approvedAmount: num0(r.approved_amount),
       amountUtilised: num0(r.amount_utilised),
       outstandingBalance: num0(r.outstanding_balance),
@@ -178,7 +209,13 @@ export class EmployeeExpenseService {
       'CLAIM',
       rows.map((r) => Number(r.id)),
     );
-    return rows.map((r) => this.mapClaim(r, accMap.get(Number(r.id))));
+    return rows
+      .filter((r) =>
+        Number(r.line_count) === 0 ||
+        Number(r.non_cash_count) > 0 ||
+        accMap.get(Number(r.id))?.cash_transaction_id != null,
+      )
+      .map((r) => this.mapClaim(r, accMap.get(Number(r.id))));
   }
 
   async getClaimDetail(id: number) {
@@ -187,7 +224,7 @@ export class EmployeeExpenseService {
 
     const [lines, acc] = await Promise.all([
       this.repo.findClaimLines(id),
-      this.repo.findAccounting('CLAIM', id).catch(() => null),
+      this.accountingRecord('CLAIM', id),
     ]);
     return {
       ...this.mapClaim(row, acc),
@@ -359,6 +396,40 @@ export class EmployeeExpenseService {
       return { success: false, already_exists: true, payment_id: existing.id,
               voucher_number: existing.voucher_number,
               message: 'Payment already exists for this record' };
+    }
+
+    const cashPayment = await this.repo.findCashPaymentByRecord(
+      kind,
+      dto.record_id,
+    );
+    if (cashPayment) {
+      const cashInHandLedger = await this.repo.findCashInHandLedger();
+      if (!cashInHandLedger) {
+        throw new BadRequestException(
+          'A posting Cash in Hand ledger is not configured.',
+        );
+      }
+
+      const cashLedgerId = Number(cashInHandLedger.id);
+      const creditLines = dto.lines.filter(
+        (line) => Number(line.credit || 0) > 0,
+      );
+      if (
+        up(dto.payment_mode) !== 'CASH' ||
+        Number(dto.ledger_account_id) !== cashLedgerId ||
+        creditLines.length === 0 ||
+        creditLines.some((line) => Number(line.account_id) !== cashLedgerId)
+      ) {
+        throw new BadRequestException(
+          `This expense was already paid in cash. Use the Cash in Hand ledger (${cashInHandLedger.name}) as the only credit ledger.`,
+        );
+      }
+
+      if (Math.abs(Number(cashPayment.cash_paid_amount) - src.expected) > 0.01) {
+        throw new BadRequestException(
+          'Cash-paid amount does not match the approved employee expense amount.',
+        );
+      }
     }
 
     // A claim creates a payable (Cr) that the payment clears (Dr), so it must be booked first.

@@ -51,4 +51,16 @@ export class StiInvoice {
 
   @Column({ type: 'varchar', length: 255, name: 'r2', nullable: true })
   r2: string | null;
+
+  @Column({ name: 'paid_by', type: 'bigint', nullable: true })
+  paidBy: number | null;
+
+  @Column({ name: 'payment_date', type: 'datetime', nullable: true })
+  paymentDate: Date | string | null;
+
+  @Column({ name: 'sti_invoice_payment_date', type: 'datetime', nullable: true })
+  stiInvoicePaymentDate: Date | string | null;
+
+  @Column({ name: 'sti_invoice_payment_status', type: 'varchar', length: 255, nullable: true })
+  stiInvoicePaymentStatus: string | null;
 }

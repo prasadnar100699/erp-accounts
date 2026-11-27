@@ -74,7 +74,8 @@ export function EmployeeExpenseDetailsDrawer({ open, kind, recordId, onClose }: 
         { key: 'utilised', label: 'Utilised', children: formatCurrency(advance.amountUtilised, { currencyCode: advance.currency }) },
         { key: 'outstanding', label: 'Outstanding', children: formatCurrency(advance.outstandingBalance, { currencyCode: advance.currency }) },
         { key: 'booking', label: 'Expense Voucher', children: advance.expenseVoucherNumber || 'Not booked' },
-        { key: 'payment', label: 'Payment Voucher', children: advance.paymentVoucherNumber || 'Not paid' },
+        { key: 'cashPayment', label: 'Cashier Payment', children: advance.cashPaid ? `Cash paid${advance.cashPaidAt ? ` · ${formatDate(advance.cashPaidAt)}` : ''}` : 'Not paid by Cashier' },
+        { key: 'payment', label: 'Payment Voucher', children: advance.paymentVoucherNumber || (advance.cashPaid ? 'Cash paid · accounting voucher pending' : 'Not paid') },
       ]
     : [];
 
@@ -98,7 +99,8 @@ export function EmployeeExpenseDetailsDrawer({ open, kind, recordId, onClose }: 
         { key: 'variable', label: 'Variable (Approved)', children: formatCurrency(claim.variableAmount) },
         { key: 'approvedOn', label: 'Approved On', children: formatDate(claim.approvedDate) },
         { key: 'booking', label: 'Expense Voucher', children: claim.expenseVoucherNumber || 'Not booked' },
-        { key: 'payment', label: 'Payment Voucher', children: claim.paymentVoucherNumber || 'Not paid' },
+        { key: 'cashPayment', label: 'Cashier Payment', children: claim.cashPaid ? `Cash paid${claim.cashPaidAt ? ` · ${formatDate(claim.cashPaidAt)}` : ''}` : 'Not paid by Cashier' },
+        { key: 'payment', label: 'Payment Voucher', children: claim.paymentVoucherNumber || (claim.cashPaid ? 'Cash paid · accounting voucher pending' : 'Not paid') },
       ]
     : [];
 

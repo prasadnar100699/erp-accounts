@@ -30,6 +30,7 @@ export class EmployeeExpenseRepository {
         r.advance_status,
         r.approval_status,
         r.approval_date,
+        r.advance_amount                                 AS requested_amount,
         COALESCE(r.approved_amount, r.advance_amount, 0) AS approved_amount,
         COALESCE(r.amount_utilised, 0)                   AS amount_utilised,
         COALESCE(r.outstanding_balance, 0)               AS outstanding_balance,
@@ -47,6 +48,8 @@ export class EmployeeExpenseRepository {
         (r.closed_flag + 0)                              AS closed_flag,
         (r.overdue_flag + 0)                             AS overdue_flag,
         COALESCE(l.line_count, 0)                        AS line_count,
+        COALESCE(l.cash_count, 0)                        AS cash_count,
+        COALESCE(l.non_cash_count, 0)                    AS non_cash_count,
         l.payment_modes                                  AS payment_modes,
 
         /* Name: fixed -> master name, variable -> free text */
@@ -102,7 +105,6 @@ export class EmployeeExpenseRepository {
       ) l ON l.expense_advance_id = r.id
       WHERE (r.is_delete IS NULL OR (r.is_delete + 0) = 0)
         AND UPPER(TRIM(r.approval_status)) = 'APPROVED'
-        AND (COALESCE(l.line_count, 0) = 0 OR COALESCE(l.non_cash_count, 0) > 0)
     `;
     const params: any[] = [];
     if (companyKey != null) {
@@ -166,6 +168,8 @@ export class EmployeeExpenseRepository {
         COALESCE(c.total_approved_amount, c.total_claim_amount, 0) AS total_approved_amount,
         c.date_of_creation,
         COALESCE(l.line_count, 0)                       AS line_count,
+        COALESCE(l.cash_count, 0)                       AS cash_count,
+        COALESCE(l.non_cash_count, 0)                   AS non_cash_count,
         l.payment_modes                                 AS payment_modes,
         COALESCE(l.line_expense_names, c.purpose)       AS expense_name,
         COALESCE(l.fixed_count, 0)                      AS fixed_count,
@@ -207,7 +211,6 @@ export class EmployeeExpenseRepository {
       ) l ON l.expense_claim_id = c.id
       WHERE (c.is_delete IS NULL OR (c.is_delete + 0) = 0)
         AND UPPER(TRIM(c.status)) = 'APPROVED'
-        AND (COALESCE(l.line_count, 0) = 0 OR COALESCE(l.non_cash_count, 0) > 0)
     `;
     const params: any[] = [];
     if (companyKey != null) {
@@ -272,6 +275,56 @@ export class EmployeeExpenseRepository {
       `SELECT * FROM employee_expense_accounting WHERE expense_kind = ? AND record_id IN (${placeholders})`,
       [kind, ...ids],
     );
+  }
+
+  async findCashPaymentsByIds(kind: EmployeeExpenseKindDb, ids: number[]) {
+    if (!ids.length) return [];
+    const placeholders = ids.map(() => '?').join(',');
+    const sourceType =
+      kind === 'ADVANCE' ? 'EMPLOYEE_ADVANCE' : 'EMPLOYEE_CLAIM';
+    return this.accountsDataSource.query(
+      `SELECT
+         id AS cash_transaction_id,
+         source_id AS record_id,
+         payment_date AS cash_paid_at,
+         amount AS cash_paid_amount,
+         narration AS cash_narration,
+         receiver_name AS cash_receiver_name,
+         paid_by AS cash_paid_by
+       FROM cash_transactions
+       WHERE source_type = ?
+         AND direction = 'OUT'
+         AND source_id IN (${placeholders})
+         AND IFNULL(status, '') <> 'CANCELLED'
+       ORDER BY id DESC`,
+      [sourceType, ...ids],
+    );
+  }
+
+  async findCashPaymentByRecord(kind: EmployeeExpenseKindDb, recordId: number) {
+    const rows = await this.findCashPaymentsByIds(kind, [recordId]);
+    return rows[0] ?? null;
+  }
+
+  async findCashInHandLedger() {
+    const rows = await this.accountsDataSource.query(
+      `SELECT id, code, name
+       FROM chart_of_accounts
+       WHERE is_active = 1
+         AND allow_posting = 1
+         AND is_group = 0
+         AND LOWER(name) LIKE '%cash%'
+       ORDER BY
+         CASE
+           WHEN LOWER(REPLACE(REPLACE(name, '-', ' '), '_', ' ')) LIKE '%cash in hand%' THEN 0
+           WHEN is_default_control = 1 THEN 1
+           ELSE 2
+         END,
+         is_default_control DESC,
+         id ASC
+       LIMIT 1`,
+    );
+    return rows[0] ?? null;
   }
 
   async upsertExpenseBooking(

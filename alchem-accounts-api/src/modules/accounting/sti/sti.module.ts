@@ -1,4 +1,4 @@
-// src/modules/accounting/expense/expense.module.ts
+// src/modules/accounting/sti/sti.module.ts
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
@@ -8,14 +8,13 @@ import { ExpenseAccountingRepository } from './repositories/sti-accounting.repos
 
 import { StiExpenseDetails } from '../entities/sti_expense_details.entity';
 import { StiExpenseEntriesAudit } from '../entities/sti_expense_entries_audit.entity';
-
-// VoucherModule already exports VoucherService AND PostingService —
-// importing it is all that's needed to reuse both engines.
+import { StiInvoice } from '../integration/entities/sti-invoice.entity';
 import { VoucherModule } from '../voucher/voucher.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([StiExpenseDetails, StiExpenseEntriesAudit]),
+    TypeOrmModule.forFeature([StiInvoice], 'sales'),
     VoucherModule,
   ],
   controllers: [ExpenseController],

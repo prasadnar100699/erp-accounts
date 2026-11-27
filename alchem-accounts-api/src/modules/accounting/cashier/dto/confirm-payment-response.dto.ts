@@ -3,6 +3,7 @@ export class ConfirmPaymentDataDto {
   expenseId: number;
   expenseNo: string;
   paymentStatus: string;
+  cashTransactionId: number;
 }
 
 export class ConfirmPaymentResponseDto {

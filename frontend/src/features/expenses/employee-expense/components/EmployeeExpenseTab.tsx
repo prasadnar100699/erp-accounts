@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Button, DatePicker, Input, Popover, Segmented, Select, Typography } from 'antd';
+import { Button, Card, ConfigProvider, DatePicker, Input, Popover, Select, Space, Typography } from 'antd';
 import {
   ClearOutlined,
   InfoCircleOutlined,
@@ -92,14 +92,14 @@ export function EmployeeExpenseTab({
         ['Approved', sum(r, (x) => x.approvedAmount)],
         ['Utilised', sum(r, (x) => x.amountUtilised)],
         ['Outstanding', sum(r, (x) => x.outstandingBalance)],
-        ['Paid', sum(r.filter((x) => x.paymentPosted), (x) => x.approvedAmount)],
+        ['Paid', sum(r.filter((x) => x.paymentPosted || x.cashPaid), (x) => x.approvedAmount)],
       ] as const;
     }
     const r = rows as ExpenseClaim[];
     return [
       ['Claimed', sum(r, (x) => x.totalClaimAmount)],
       ['Approved', sum(r, (x) => x.totalApprovedAmount)],
-      ['Paid', sum(r.filter((x) => x.paymentPosted), (x) => x.totalApprovedAmount)],
+      ['Paid', sum(r.filter((x) => x.paymentPosted || x.cashPaid), (x) => x.totalApprovedAmount)],
     ] as const;
   }, [rows, kind]);
 
@@ -139,12 +139,13 @@ export function EmployeeExpenseTab({
           allowClear
           style={{ width: 230 }}
         />
-        <Segmented
+        <Select
           size="small"
+          style={{ width: 135 }}
           value={filters.nature}
           onChange={(v) => set({ nature: v as ExpenseFilters['nature'] })}
           options={[
-            { value: 'ALL', label: `All (${baseRows.length})` },
+            { value: 'ALL', label: `Nature: All (${baseRows.length})` },
             { value: 'FIXED', label: `Fixed (${fixedCount})` },
             { value: 'VARIABLE', label: `Variable (${variableCount})` },
           ]}

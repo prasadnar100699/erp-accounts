@@ -35,6 +35,7 @@ type AccountOption = {
   code?: string;
   is_group?: boolean;
   allow_posting?: boolean;
+  is_default_control?: boolean;
 };
 type PaymentMode = 'BANK_TRANSFER' | 'CHEQUE' | 'CASH';
 
@@ -49,6 +50,23 @@ interface Props {
 const emptyLine = (key: string, drCr: 'Dr' | 'Cr', amount = 0): Row_ => ({
   key, accountId: '', drCr, amount,
 });
+
+function findCashInHandLedger(accounts: AccountOption[]) {
+  const postingLedgers = accounts.filter(
+    (account) => account.allow_posting !== false && !account.is_group,
+  );
+  const normalizedName = (account: AccountOption) =>
+    account.name.toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+  return (
+    postingLedgers.find((account) => normalizedName(account).includes('cash in hand')) ??
+    postingLedgers.find(
+      (account) => account.is_default_control && normalizedName(account).includes('cash'),
+    ) ??
+    postingLedgers.find((account) => normalizedName(account).includes('cash')) ??
+    null
+  );
+}
 
 export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuccess }: Props) {
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
@@ -74,10 +92,12 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
   const employeeName = (adv ? adv.employeeName : clm?.employeeName) ?? null;
   const expected = adv ? Number(adv.approvedAmount ?? 0) : Number(clm?.totalApprovedAmount ?? 0);
   const currency = adv?.currency || getDefaultCurrencyCode();
+  const cashPaid = !!record?.cashPaid;
+  const cashInHandLedger = useMemo(() => findCashInHandLedger(accounts), [accounts]);
   const { ledger: employeeLedger, loading: ledgerLoading, refresh: refreshLedger } =
     useEmployeeLedger(employeeId, open);
 
-  const isCash = mode === 'CASH';
+  const isCash = cashPaid || mode === 'CASH';
   const voucherSeries = isCash ? 'CP' : 'BP';
   const voucherTypeLabel = isCash ? 'Cash Payment' : 'Bank Payment';
   const title = `${kind === 'advance' ? 'Advance' : 'Expense Claim'} ${voucherTypeLabel} Voucher`;
@@ -110,7 +130,7 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
   useEffect(() => {
     if (!open || !record) return;
     setDate(dayjs().format('YYYY-MM-DD'));
-    setMode(normalizePaymentMode(record.paymentMode) ?? 'BANK_TRANSFER');
+    setMode(cashPaid ? 'CASH' : normalizePaymentMode(record.paymentMode) ?? 'BANK_TRANSFER');
     setReference('');
     setNarration(
       `${kind === 'advance' ? 'Employee advance' : 'Employee expense claim'} payment - ${refNo}${
@@ -120,7 +140,7 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
     setLines([emptyLine('1', 'Dr', expected), emptyLine('2', 'Cr', expected)]);
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, record]);
+  }, [open, record, cashPaid]);
 
   useEffect(() => {
     if (!open || !employeeLedger) return;
@@ -132,6 +152,23 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
       ),
     );
   }, [open, employeeLedger, record]);
+
+  useEffect(() => {
+    if (!open || !cashPaid) return;
+    setMode('CASH');
+    setLines((cur) =>
+      cur.map((line) =>
+        line.key === '2'
+          ? {
+              ...line,
+              drCr: 'Cr',
+              accountId: cashInHandLedger?.id ?? '',
+              locked: true,
+            }
+          : line,
+      ),
+    );
+  }, [open, cashPaid, cashInHandLedger, record]);
 
   useEffect(() => {
     if (open) loadAccounts();
@@ -174,6 +211,8 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
     if (currency.toUpperCase() !== 'BIF')
       return setError(`Only BIF payments are supported (record is ${currency}).`);
     if (!employeeLedger) return setError('Create the employee ledger first.');
+    if (cashPaid && !cashInHandLedger)
+      return setError('A posting Cash in Hand ledger is not configured.');
     if (!isBalanced) return setError(`Lines must balance and total ${formatCurrency(expected, { currencyCode: currency })}.`);
     if (lines.some((l) => !l.accountId || Number(l.amount) <= 0))
       return setError('Every line needs a ledger and a positive amount.');
@@ -181,6 +220,12 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
     // The cash/bank ledger is the first credit line (backend checks it is a Cr line)
     const creditLine = lines.find((l) => l.drCr === 'Cr');
     if (!creditLine) return setError('Add a credit line for the cash / bank ledger.');
+    if (
+      cashPaid &&
+      (lines.length !== 2 || creditLine.accountId !== cashInHandLedger?.id)
+    ) {
+      return setError('Cash-paid expenses must use Cash in Hand as the only credit ledger.');
+    }
 
     setSaving(true);
     setError(null);
@@ -188,7 +233,7 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
       const res = await createEmployeePayment({
         kind,
         record_id: Number(record.id),
-        payment_mode: mode,
+        payment_mode: cashPaid ? 'CASH' : mode,
         ledger_account_id: Number(creditLine.accountId),
         date,
         fiscal_period_id: fiscalPeriodId,
@@ -243,7 +288,13 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
             key="save"
             type="primary"
             loading={saving}
-            disabled={!isBalanced || accountsLoading || !narration.trim() || !employeeLedger}
+            disabled={
+              !isBalanced ||
+              accountsLoading ||
+              !narration.trim() ||
+              !employeeLedger ||
+              (cashPaid && !cashInHandLedger)
+            }
             onClick={handleSave}
           >
             Create {voucherTypeLabel} Voucher
@@ -254,6 +305,19 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
           <Alert type="warning" showIcon message="No fiscal period is selected." style={{ marginBottom: 12 }} />
         )}
         {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}
+        {cashPaid && (
+          <Alert
+            type="info"
+            showIcon
+            message="Cash was already paid by Cashier."
+            description={
+              cashInHandLedger
+                ? `Cash in Hand (${cashInHandLedger.name}) is locked as the credit ledger.`
+                : 'A posting Cash in Hand ledger must be configured before this voucher can be created.'
+            }
+            style={{ marginBottom: 12 }}
+          />
+        )}
 
         <EmployeeLedgerBanner
           employeeName={employeeName}
@@ -282,8 +346,9 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
               <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>Payment Mode</Text>
               <Select
                 style={{ width: '100%' }}
-                value={mode}
+                value={cashPaid ? 'CASH' : mode}
                 onChange={(v) => setMode(v)}
+                disabled={cashPaid}
                 options={[
                   { value: 'BANK_TRANSFER', label: 'Bank Transfer' },
                   { value: 'CHEQUE', label: 'Cheque' },
@@ -297,12 +362,12 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
             </Col>
             <Col span={6}>
               <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>
-                {mode === 'CHEQUE' ? 'Cheque No' : 'Reference'}
+                {mode === 'CHEQUE' && !cashPaid ? 'Cheque No' : 'Reference'}
               </Text>
               <Input
                 value={reference}
                 onChange={(e) => setReference(e.target.value)}
-                placeholder={mode === 'CHEQUE' ? 'Cheque number' : 'Txn / reference'}
+                placeholder={mode === 'CHEQUE' && !cashPaid ? 'Cheque number' : 'Txn / reference'}
               />
             </Col>
           </Row>
@@ -431,12 +496,14 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
             />
           )}
 
-          <Button
-            icon={<PlusOutlined />}
-            onClick={() => setLines((cur) => [...cur, emptyLine(String(Date.now()), 'Dr')])}
-          >
-            Add line
-          </Button>
+          {!cashPaid && (
+            <Button
+              icon={<PlusOutlined />}
+              onClick={() => setLines((cur) => [...cur, emptyLine(String(Date.now()), 'Dr')])}
+            >
+              Add line
+            </Button>
+          )}
 
           <div
             style={{

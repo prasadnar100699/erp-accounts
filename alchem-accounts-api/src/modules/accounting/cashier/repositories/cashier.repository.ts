@@ -333,7 +333,14 @@ export class CashierRepository {
 
     const qb = this.stiExpenseDetailsRepository
       .createQueryBuilder('sed')
-      .where('sed.paymentStatus = :paymentStatus', { paymentStatus: 'PAID' });
+      .where('sed.paymentStatus = :paymentStatus', { paymentStatus: 'PAID' })
+      .andWhere(
+        `NOT EXISTS (
+          SELECT 1
+          FROM sti_payment_group_items spgi
+          WHERE spgi.expense_id = sed.expense_id
+        )`,
+      );
 
     // Optional filters
     if (query.search) {
@@ -382,7 +389,7 @@ export class CashierRepository {
           'sed.journalEntryId AS journalEntryId',
           'sed.postedAt AS postedAt',
           'sed.createdAt AS createdDate',
-          'sed.paymentDate AS invoiceDate',   // used as paymentDate
+          'sed.paymentDate AS invoiceDate', // used as paymentDate
           'sed.paidByName AS paidByName',
           'sed.receiptNo AS receiptNo',
           'sed.remarks AS remarks',
@@ -403,7 +410,6 @@ export class CashierRepository {
       throw error;
     }
   }
-
   async findExpenseDetailById(expenseId: number): Promise<SiExpenseDetailRaw | null> {
     try {
       const raw = await this.stiExpenseDetailsRepository
@@ -584,6 +590,179 @@ export class CashierRepository {
     } catch (error) {
       this.logger.error(
         `Failed to fetch voucher print data expense=${expenseId} audit=${auditId}: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
+      throw error;
+    }
+  }
+
+  /** Same projection as findExpenseById, for many ids (Sales DB). */
+  async findExpensesByIds(ids: number[]): Promise<ExpenseForConfirmationRaw[]> {
+    if (!ids.length) return [];
+    return this.stiInvoiceRepository
+      .createQueryBuilder('sti')
+      .innerJoin(SalesHead, 'sh', 'sh.salesInvId = sti.salesInvId')
+      .leftJoin(ClientMaster, 'cm', 'cm.clientId = sti.clientId')
+      .leftJoin(ClientContactDetails, 'ccd', 'ccd.contactId = sti.contactPersonId')
+      .where('sti.id IN (:...ids)', { ids })
+      .select([
+        'sti.id AS id',
+        'sti.stiInvNo AS expenseNo',
+        'sh.salesInvId AS salesInvoiceId',
+        'sh.salesInvNo AS salesInvoiceNo',
+        'sti.companyKey AS companyKey',
+        'sti.clientId AS clientId',
+        'cm.clientName AS clientName',
+        'sti.contactPersonId AS contactPersonId',
+        'ccd.contactName AS contactPersonName',
+        'sti.commissionAmt AS expenseAmount',
+        'sti.invoiceType AS expenseType',
+        'sti.invoiceStatus AS invoiceStatus',
+        'sh.approvalStatus AS approvalStatus',
+        'sti.r1 AS r1',
+        'sti.r2 AS r2',
+      ])
+      .getRawMany<ExpenseForConfirmationRaw>();
+  }
+
+async createMergedPayments(
+  payloads: CreateStiExpenseDetailsPayload[],
+  header: {
+    companyKey: number | null; clientId: number | null; clientName: string;
+    paymentDate: string; total: number; currency: string;
+    receiverName: string; narration: string; paidBy: number; paidByName: string;
+  },
+  insertCash: (manager: EntityManager) => Promise<number>,
+): Promise<{ cashTransactionId: number; groupId: number; groupNo: string; saved: StiExpenseDetails[] }> {
+  return this.dataSource.transaction(async (manager) => {
+    const repo = manager.getRepository(StiExpenseDetails);
+
+    const dupes = await repo
+      .createQueryBuilder('sed')
+      .where('sed.expenseId IN (:...ids)', { ids: payloads.map((p) => p.expenseId) })
+      .getCount();
+    if (dupes > 0) {
+      throw new ConflictException(
+        'One or more of the selected expenses were already confirmed. Refresh and try again.',
+      );
+    }
+
+    const cashTransactionId = await insertCash(manager);
+
+    const saved: StiExpenseDetails[] = [];
+    for (const p of payloads) {
+      const entity = Object.assign(new StiExpenseDetails(), p, {
+        receiptNo: `CT-${cashTransactionId}`,
+      });
+      saved.push(await repo.save(entity));
+    }
+
+    // history header
+    const ins = await manager.query(
+      `INSERT INTO sti_payment_groups
+       (company_key, client_id, client_name, cash_transaction_id, payment_date,
+        expense_count, total_amount, currency_code, receiver_name, narration,
+        paid_by, paid_by_name, status)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'PAID')`,
+      [
+        header.companyKey, header.clientId, header.clientName, cashTransactionId,
+        header.paymentDate, payloads.length, header.total, header.currency,
+        header.receiverName, header.narration, header.paidBy, header.paidByName,
+      ],
+    );
+    const groupId = Number(ins.insertId);
+    const groupNo = `STIP-${String(groupId).padStart(6, '0')}-${new Date().getFullYear()}`;
+    await manager.query(`UPDATE sti_payment_groups SET group_no = ? WHERE id = ?`, [groupNo, groupId]);
+
+    // history lines
+    for (const s of saved) {
+      await manager.query(
+        `INSERT INTO sti_payment_group_items
+         (group_id, expense_id, sti_expense_details_id, expense_no, sales_invoice_no,
+          contact_person_name, expense_type, amount)
+         VALUES (?,?,?,?,?,?,?,?)`,
+        [groupId, s.expenseId, s.id, s.expenseNo, s.salesInvoiceNo,
+         s.contactPersonName, s.expenseType, s.expenseAmount],
+      );
+    }
+
+    return { cashTransactionId, groupId, groupNo, saved };
+  });
+}
+
+  /** History list (one row per merged payment) */
+  async findStiPaymentGroups(q: {
+    search?: string; fromDate?: string; toDate?: string; clientId?: number;
+    page: number; limit: number;
+  }) {
+    const where: string[] = [`1=1`];
+    const params: any[] = [];
+    if (q.clientId) { where.push(`g.client_id = ?`); params.push(q.clientId); }
+    if (q.fromDate) { where.push(`DATE(g.payment_date) >= ?`); params.push(q.fromDate); }
+    if (q.toDate)   { where.push(`DATE(g.payment_date) <= ?`); params.push(q.toDate); }
+    if (q.search?.trim()) {
+      where.push(`(g.group_no LIKE ? OR g.client_name LIKE ? OR g.receiver_name LIKE ?
+        OR EXISTS (SELECT 1 FROM sti_payment_group_items i
+                  WHERE i.group_id = g.id AND i.expense_no LIKE ?))`);
+      const s = `%${q.search.trim()}%`;
+      params.push(s, s, s, s);
+    }
+    const w = where.join(' AND ');
+    const total = Number(
+      (await this.dataSource.query(`SELECT COUNT(*) c FROM sti_payment_groups g WHERE ${w}`, params))[0]?.c ?? 0,
+    );
+    const rows = await this.dataSource.query(
+      `SELECT g.*,
+        (SELECT GROUP_CONCAT(i.expense_no ORDER BY i.id SEPARATOR ', ')
+            FROM sti_payment_group_items i WHERE i.group_id = g.id) AS expense_nos,
+        (SELECT COALESCE(SUM(sed.expense_amount - COALESCE(sed.posted_amount,0)),0)
+            FROM sti_payment_group_items i
+            JOIN sti_expense_details sed ON sed.expense_id = i.expense_id
+           WHERE i.group_id = g.id) AS remaining_amount,
+        (SELECT COUNT(*) FROM sti_payment_group_items i
+            JOIN sti_expense_details sed ON sed.expense_id = i.expense_id
+           WHERE i.group_id = g.id AND sed.accounting_status = 'POSTED') AS posted_count
+      FROM sti_payment_groups g WHERE ${w}
+      ORDER BY g.payment_date DESC, g.id DESC LIMIT ? OFFSET ?`,
+      [...params, q.limit, (q.page - 1) * q.limit],
+    );
+    return { rows, total };
+  }
+
+  async findStiPaymentGroupItems(groupId: number) {
+    return this.dataSource.query(
+      `SELECT * FROM sti_payment_group_items WHERE group_id = ? ORDER BY id`,
+      [groupId],
+    );
+  }
+
+
+  async markSalesStiInvoicesPaid(
+    expenseIds: number[],
+    payload: {
+      paidBy: number;
+      paymentDate: string;
+    },
+  ): Promise<void> {
+    if (!expenseIds.length) return;
+    const paymentDate = String(payload.paymentDate).slice(0, 10);
+
+    try {
+      await this.stiInvoiceRepository
+        .createQueryBuilder()
+        .update(StiInvoice)
+        .set({
+          invoiceStatus: 'PAID',
+          stiInvoicePaymentStatus: 'PAID',
+          stiInvoicePaymentDate: paymentDate,
+          paymentDate,
+          paidBy: payload.paidBy,
+        })
+        .where('id IN (:...ids)', { ids: expenseIds })
+        .execute();
+    } catch (error) {
+      this.logger.error(
+        `Failed to update sti_invoice payment fields in Sales DB for ids [${expenseIds.join(', ')}]: ${(error as Error).message}`,
         (error as Error).stack,
       );
       throw error;

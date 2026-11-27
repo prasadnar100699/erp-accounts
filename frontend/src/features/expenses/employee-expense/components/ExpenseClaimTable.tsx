@@ -42,7 +42,7 @@ export function ExpenseClaimTable({
 
   const columns: ColumnsType<ExpenseClaim> = [
     {
-      title: 'Claim No',
+      title: 'Entry No.',
       key: 'claimNo',
       width: 150,
       fixed: 'left',
@@ -54,7 +54,7 @@ export function ExpenseClaimTable({
       ),
     },
     {
-      title: 'Claim Date',
+      title: 'Date',
       dataIndex: 'claimDate',
       width: 115,
       sorter: (a, b) =>
@@ -118,16 +118,6 @@ export function ExpenseClaimTable({
           dash
         ),
     },
-    // {
-    //   title: 'Status',
-    //   dataIndex: 'status',
-    //   width: 140,
-    //   render: (v) => (
-    //     <Tag color={statusTagColor(v)} style={{ margin: 0, fontSize: 11 }}>
-    //       {v || '—'}
-    //     </Tag>
-    //   ),
-    // },
     {
       title: 'Lines',
       dataIndex: 'lineCount',
@@ -135,21 +125,7 @@ export function ExpenseClaimTable({
       width: 70,
     },
     {
-      title: 'Fixed (Approved)',
-      dataIndex: 'fixedAmount',
-      align: 'right',
-      width: 150,
-      render: (v) => money(v),
-    },
-    {
-      title: 'Variable (Approved)',
-      dataIndex: 'variableAmount',
-      align: 'right',
-      width: 160,
-      render: (v) => money(v),
-    },
-    {
-      title: 'Claim Total',
+      title: 'Requested Amount',
       dataIndex: 'totalClaimAmount',
       align: 'right',
       width: 140,
@@ -157,17 +133,11 @@ export function ExpenseClaimTable({
       render: (v) => money(v),
     },
     {
-      title: 'Approved Total',
+      title: 'Approved Amount',
       dataIndex: 'totalApprovedAmount',
       align: 'right',
       width: 140,
       render: (v) => money(v),
-    },
-    {
-      title: 'Approved On',
-      dataIndex: 'approvedDate',
-      width: 115,
-      render: (v) => <span style={{ fontSize: 12 }}>{formatDate(v)}</span>,
     },
     {
       title: 'Accounting',
@@ -194,6 +164,7 @@ export function ExpenseClaimTable({
           <EmployeePaymentCell
             paymentPosted={r.paymentPosted}
             paymentVoucherNumber={r.paymentVoucherNumber}
+            cashPaid={r.cashPaid}
           />
         ),
     },
@@ -272,7 +243,7 @@ export function ExpenseClaimTable({
       loading={loading}
       size="small"
       tableLayout="fixed"
-      scroll={{ y: 'calc(100vh - 340px)', x: 2120 }}
+      scroll={{ y: 'calc(100vh - 340px)', x: 1685 }}
       pagination={{
         pageSize: 50,
         showSizeChanger: true,

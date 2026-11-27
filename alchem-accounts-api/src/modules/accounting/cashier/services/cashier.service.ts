@@ -27,6 +27,8 @@ import { CashTransactionRepository } from '../../cashier/repositories/cash-trans
 import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { fetchUserNames } from '../../../../common/utils/user-key.util';
+import { MergeConfirmPaymentDto } from '../dto/merge-confirm-payment.dto';
+import { CompanyService } from '../../company/company.service';
 
 export interface CurrentUser {
   id: number;
@@ -40,6 +42,7 @@ export class CashierService {
   constructor(
     private readonly cashierRepository: CashierRepository,
     private readonly cashTxRepo: CashTransactionRepository,
+    private readonly companyService: CompanyService,
     @InjectDataSource('users') private readonly usersDs: DataSource,
   ) {}
 
@@ -153,9 +156,11 @@ export class CashierService {
       };
 
       const amount = Number(expense.expenseAmount ?? 0);
-      const saved = await this.cashierRepository.createPayment(payload, (manager, row) =>
-        this.cashTxRepo
-          .insert(
+      let cashTransactionId = 0;
+      const saved = await this.cashierRepository.createPayment(
+        payload,
+        async (manager, row) => {
+          cashTransactionId = await this.cashTxRepo.insert(
             {
               source_type: 'SI_EXPENSE',
               direction: 'OUT',
@@ -174,15 +179,21 @@ export class CashierService {
               sti_expense_details_id: row.id,
             },
             manager,
-          )
-          .then(() => undefined),
+          );
+        },
       );
+
+      await this.cashierRepository.markSalesStiInvoicesPaid([expense.id], {
+        paidBy: currentUser.id,
+        paymentDate: dto.paymentDate,
+      });
 
       return new ConfirmPaymentResponseDto(
         {
           expenseId: saved.expenseId,
           expenseNo: saved.expenseNo,
           paymentStatus: saved.paymentStatus,
+          cashTransactionId,
         },
         'Payment confirmed successfully.',
       );
@@ -435,5 +446,193 @@ export class CashierService {
         pages: Math.ceil(total / (query.limit ?? 50)) || 0,
       },
     };
+  }
+
+    /**
+   * Merge several pending STI expenses of ONE client into a single cash payment.
+   */
+  async confirmMergedPayment(dto: MergeConfirmPaymentDto, user: any) {
+    try {
+      const actor = await this.resolveActor(user);
+      const ids = [...new Set(dto.expenseIds)];
+
+      const expenses = await this.cashierRepository.findExpensesByIds(ids);
+      if (expenses.length !== ids.length) {
+        throw new NotFoundException('One or more expenses were not found.');
+      }
+
+      for (const e of expenses) {
+        if (e.approvalStatus !== 'APPROVED') {
+          throw new BadRequestException(`Expense ${e.expenseNo} is not approved.`);
+        }
+        if (e.invoiceStatus === 'PAID') {
+          throw new BadRequestException(`Expense ${e.expenseNo} is already paid.`);
+        }
+      }
+
+      const first = expenses[0];
+      if (expenses.some((e) => Number(e.clientId) !== Number(first.clientId))) {
+        throw new BadRequestException('All merged expenses must belong to the same client.');
+      }
+      if (expenses.some((e) => String(e.companyKey ?? '') !== String(first.companyKey ?? ''))) {
+        throw new BadRequestException('All merged expenses must belong to the same company.');
+      }
+
+      const total = expenses.reduce((s, e) => s + Number(e.expenseAmount ?? 0), 0);
+      if (total <= 0) throw new BadRequestException('Total amount must be greater than zero.');
+
+      const clientName = first.clientName ?? '';
+      const narration =
+        dto.narration?.trim() ||
+        `Cash paid - ${expenses.length} STI expenses merged${clientName ? ` - ${clientName}` : ''}`;
+      let currency = 'BIF';
+      try {
+        currency = await this.companyService.getDefaultCurrency(
+          first.companyKey ?? undefined,
+        );
+      } catch {
+        // Keep the existing BIF fallback if the company currency is unavailable.
+      }
+
+      const payloads: CreateStiExpenseDetailsPayload[] = expenses.map((e) => ({
+        expenseId: e.id,
+        expenseNo: e.expenseNo ?? '',
+        salesInvoiceId: e.salesInvoiceId,
+        salesInvoiceNo: e.salesInvoiceNo ?? '',
+        companyKey: e.companyKey ?? '',
+        clientId: e.clientId,
+        clientName: e.clientName ?? '',
+        contactPersonId: e.contactPersonId,
+        contactPersonName: e.contactPersonName ?? '',
+        expenseAmount: Number(e.expenseAmount ?? 0),
+        expenseType: e.expenseType ?? '',
+        expenseStatus: e.invoiceStatus ?? '',
+        paymentDate: dto.paymentDate,
+        remarks: narration,
+        receiptNo: null, // set to CT-<id> inside the repository
+        paidBy: actor.id,
+        paidByName: actor.name,
+        paymentStatus: 'PAID',
+        sourceSystem: 'SALES',
+        sourceExpenseId: e.id,
+        r1: e.r1 ?? null,
+        r2: e.r2 ?? null,
+      }));
+
+      const { cashTransactionId, groupNo } = await this.cashierRepository.createMergedPayments(
+        payloads,
+        {
+          companyKey: first.companyKey != null ? Number(first.companyKey) : null,
+          clientId: first.clientId,
+          clientName,
+          paymentDate: dto.paymentDate,
+          total,
+          currency,
+          receiverName: dto.receiverName.trim(),
+          narration,
+          paidBy: actor.id,
+          paidByName: actor.name,
+        },
+        (manager) =>
+          this.cashTxRepo.insert(
+            {
+              source_type: 'SI_EXPENSE',
+              direction: 'OUT',
+              source_id: first.id, // anchor = first expense; all are linked via receipt_no
+              source_ref: expenses.map((e) => e.expenseNo).join(', ').slice(0, 100),
+              company_key: first.companyKey != null ? Number(first.companyKey) : null,
+              payment_date: dto.paymentDate,
+              amount: total,
+              currency_code: currency,
+              local_currency: currency,
+              exchange_rate: 1,
+              local_amount: total,
+              narration,
+              receiver_name: dto.receiverName.trim(),
+              paid_by: actor.id,
+            },
+            manager,
+          ),
+      );
+
+      await this.cashierRepository.markSalesStiInvoicesPaid(ids, {
+        paidBy: actor.id,
+        paymentDate: dto.paymentDate,
+      });
+
+      return {
+        success: true,
+        message: `${expenses.length} STI expenses paid in one payment.`,
+        data: {
+          cashTransactionId,
+          expenseIds: ids,
+          groupNo,
+          count: expenses.length,
+          totalAmount: total,
+          clientName,
+        },
+      };
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      this.logger.error(
+        `confirmMergedPayment failed: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
+      throw new HttpException('Internal server error', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  async getStiCashHistory(q: {
+    search?: string;
+    fromDate?: string;
+    toDate?: string;
+    clientId?: number;
+    page: number;
+    limit: number;
+  }) {
+    const { rows, total } = await this.cashierRepository.findStiPaymentGroups(q);
+    return {
+      success: true,
+      data: rows.map((r: any) => ({
+        id: Number(r.id),
+        groupNo: r.group_no,
+        clientId: r.client_id,
+        clientName: r.client_name,
+        cashTransactionId: Number(r.cash_transaction_id),
+        paymentDate: r.payment_date,
+        count: Number(r.expense_count),
+        totalAmount: Number(r.total_amount),
+        currency: r.currency_code,
+        receiverName: r.receiver_name,
+        narration: r.narration,
+        paidByName: r.paid_by_name,
+        status: r.status,
+        expenseNos: r.expense_nos ?? '',
+        remainingAmount: Number(r.remaining_amount ?? 0),
+        postedCount: Number(r.posted_count ?? 0),
+        accountingStatus:
+          Number(r.remaining_amount) <= 0.01 ? 'POSTED'
+          : Number(r.posted_count) > 0 || Number(r.remaining_amount) < Number(r.total_amount) ? 'PARTIAL'
+          : 'PENDING',
+      })),
+      pagination: {
+        page: q.page,
+        limit: q.limit,
+        total,
+        pages: Math.ceil(total / q.limit) || 0,
+      },
+    };
+  }
+
+  async getStiCashHistoryItems(groupId: number) {
+    const rows = await this.cashierRepository.findStiPaymentGroupItems(groupId);
+    return rows.map((i: any) => ({
+      id: Number(i.id),
+      expenseNo: i.expense_no,
+      salesInvoiceNo: i.sales_invoice_no,
+      contactPerson: i.contact_person_name,
+      expenseType: i.expense_type,
+      amount: Number(i.amount),
+    }));
   }
 }

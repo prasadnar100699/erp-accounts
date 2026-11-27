@@ -157,8 +157,9 @@ export function applyBaseFilters(
   return rows.filter((r) => {
     if (f.accounting === 'BOOKED' && !r.expenseBooked) return false;
     if (f.accounting === 'NOT_BOOKED' && r.expenseBooked) return false;
-    if (f.payment === 'PAID' && !r.paymentPosted) return false;
-    if (f.payment === 'UNPAID' && r.paymentPosted) return false;
+    const paid = r.paymentPosted || r.cashPaid;
+    if (f.payment === 'PAID' && !paid) return false;
+    if (f.payment === 'UNPAID' && paid) return false;
     if (f.employeeId != null && Number(r.employeeId) !== f.employeeId) return false;
     if (kind === 'advance' && f.status !== 'ALL') {
       const s = r.closed ? 'CLOSED' : r.overdue ? 'OVERDUE' : 'OPEN';
