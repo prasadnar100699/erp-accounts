@@ -49,16 +49,17 @@ type Col = {
   cat: string; led: string;
 };
 
+const N = 'NULL';
+const text = (expr: string) => `CONVERT(${expr} USING utf8mb4) COLLATE utf8mb4_unicode_ci`;
+
 /** Every source MUST go through this helper so the UNION column order is identical. */
 const sel = (c: Col) => `SELECT
-  ${c.source} AS source, ${c.id} AS source_id, ${c.created} AS created_at, ${c.voucher} AS voucher_number,
+  ${text(c.source)} AS source, ${c.id} AS source_id, ${c.created} AS created_at, ${text(c.voucher)} AS voucher_number,
   ${c.journal} AS journal_id, ${c.expJournal} AS expense_journal_id, ${c.ledger} AS ledger_account_id,
-  ${c.payeeType} AS payee_type, ${c.payeeKey} AS payee_key, ${c.payeeName} AS payee_name,
-  ${c.cur} AS currency, ${c.orig} AS orig_amount, ${c.amt} AS amount, ${c.mode} AS payment_mode,
-  ${c.status} AS status_raw, ${c.posted} AS is_posted, ${c.by} AS created_by, ${c.byName} AS created_by_name,
-  ${c.ref} AS reference_no, ${c.cat} AS fixed_category, ${c.led} AS fixed_ledger`;
-
-const N = 'NULL';
+  ${text(c.payeeType)} AS payee_type, ${text(c.payeeKey)} AS payee_key, ${text(c.payeeName)} AS payee_name,
+  ${text(c.cur)} AS currency, ${c.orig} AS orig_amount, ${c.amt} AS amount, ${text(c.mode)} AS payment_mode,
+  ${text(c.status)} AS status_raw, ${c.posted} AS is_posted, ${c.by} AS created_by, ${text(c.byName)} AS created_by_name,
+  ${text(c.ref)} AS reference_no, ${text(c.cat)} AS fixed_category, ${text(c.led)} AS fixed_ledger`;
 
 // ── schema-aware source builder ──────────────────────────────────────────────
 type Schema = Map<string, Set<string>>;

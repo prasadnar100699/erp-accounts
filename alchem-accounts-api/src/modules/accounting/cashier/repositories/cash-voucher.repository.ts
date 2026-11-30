@@ -219,12 +219,31 @@ export class CashVoucherRepository {
     const userDb = this.userDb;
 
     // 1) Inventory DB only
+    // 1) Inventory DB only: resolve container_no from pe.container_no first,
+    //    fallback to shipment_details matched by ci_keys or supplier_invoice_number
     let sql = `
       SELECT
         pe.expense_id AS source_id,
         pe.user_id AS created_by,
-        COALESCE(NULLIF(pe.invoice_number, ''), NULLIF(pe.invoice_or_voucher_number, ''),
-                 CONCAT('PE-', pe.expense_id)) AS fallback_voucher_no,
+        COALESCE(
+          NULLIF(TRIM(sd.container_number), ''),
+          (
+            SELECT GROUP_CONCAT(DISTINCT TRIM(sd2.container_number) SEPARATOR ', ')
+            FROM ${inv}.shipment_details sd2
+            WHERE IFNULL(sd2.is_delete, 0) = 0
+              AND TRIM(IFNULL(sd2.container_number, '')) <> ''
+              AND TRIM(IFNULL(pe.invoice_number, '')) <> ''
+              AND EXISTS (
+                SELECT 1
+                FROM ${inv}.commercial_invoice ci
+                WHERE FIND_IN_SET(ci.commercial_invoice_key, REPLACE(pe.invoice_number, ' ', ''))
+                  AND FIND_IN_SET(ci.commercial_invoice_key, REPLACE(sd2.ci_keys, ' ', ''))
+              )
+          ),
+          NULLIF(TRIM(pe.container_no), '')
+        ) AS container_no,
+        pe.invoice_number AS raw_invoice_numbers,
+        COALESCE(NULLIF(pe.invoice_or_voucher_number, ''), CONCAT('PE-', pe.expense_id)) AS fallback_voucher_no,
         pe.date AS invoice_date,
         pe.amount AS amount,
         COALESCE(cm.currency_code, 'BIF') AS currency_code,
@@ -239,6 +258,9 @@ export class CashVoucherRepository {
         pe.remarks AS pe_remarks,
         pe.company_key
       FROM ${inv}.purchase_expense pe
+      LEFT JOIN ${inv}.shipment_details sd
+        ON sd.shipment_details_key = CAST(NULLIF(TRIM(pe.container_no), '') AS UNSIGNED)
+       AND IFNULL(sd.is_delete, 0) = 0
       LEFT JOIN ${inv}.supporting_accounts sa
         ON sa.supporting_accounts_key = pe.supporting_accounts_key
       LEFT JOIN \`${userDb}\`.currency_master cm
@@ -358,7 +380,11 @@ export class CashVoucherRepository {
       const createdBy = Number(e.created_by);
 
       // Accounting voucher no first, then invoice no, then PE-<id>
-      const voucherNo = voucherMap.get(id) || String(e.fallback_voucher_no ?? `PE-${id}`);
+      const containerNo = e.container_no ? String(e.container_no).trim() : null;
+      const voucherNo =
+        containerNo ||
+        voucherMap.get(id) ||
+        String(e.fallback_voucher_no ?? `PE-${id}`);
 
       const attachments = attachmentMap.get(id) ?? [];
 
@@ -367,6 +393,7 @@ export class CashVoucherRepository {
         sourceId: id,
         direction: 'PAYMENT',
         voucherNo,
+        containerNo,
         date: this.toYmd(
           paid
             ? p.cash_payment_date || p.paid_at || e.invoice_date
@@ -454,6 +481,7 @@ export class CashVoucherRepository {
     const inv = this.inventoryDb;
 
     // 1) Inventory DB only
+    // 1) Inventory DB only
     let sql = `
       SELECT
         dmc.dmcid AS source_id,
@@ -462,7 +490,15 @@ export class CashVoucherRepository {
         dmc.total_amount AS amount,
         dmc.payment_purpose,
         dmc.voucher_number AS inventory_voucher,
-        dmc.company_key
+        dmc.company_key,
+        (
+          SELECT GROUP_CONCAT(DISTINCT TRIM(sd.container_number) SEPARATOR ', ')
+          FROM ${inv}.shipment_details sd
+          WHERE IFNULL(sd.is_delete, 0) = 0
+            AND TRIM(IFNULL(sd.container_number, '')) <> ''
+            AND dmc.invoice_key IS NOT NULL
+            AND FIND_IN_SET(dmc.invoice_key, REPLACE(sd.ci_keys, ' ', ''))
+        ) AS container_no
       FROM ${inv}.dmc dmc
       WHERE UPPER(TRIM(IFNULL(dmc.mode_of_payment, ''))) = 'CASH'
     `;
@@ -534,12 +570,14 @@ export class CashVoucherRepository {
       const cash = cashMap.get(id);
       const paid =
         !!cash || acc?.payment_id != null || acc?.allocation_journal_entry_id != null;
+      const containerNo = d.container_no ? String(d.container_no).trim() : null;
 
       return this.baseItem({
         sourceType: 'DMC',
         sourceId: id,
         direction: 'PAYMENT',
-        voucherNo: String(d.voucher_no || d.inventory_voucher || `DMC-${id}`),
+        voucherNo: containerNo || String(d.voucher_no || d.inventory_voucher || `DMC-${id}`),
+        containerNo,
         date: this.toYmd(paid ? cash?.payment_date || d.dmc_date : d.dmc_date),
         amount: Number(d.amount ?? 0),
         currency: 'BIF',
@@ -875,6 +913,7 @@ export class CashVoucherRepository {
     remarks?: string | null;
     salesInvoiceNo?: string | null;
     contactPerson?: string | null;
+    containerNo?: string | null;
     attachmentUrl?: string | null;
     attachments?: CashVoucherAttachmentDto[];
     subtotalAmount?: number | null;
@@ -905,6 +944,7 @@ export class CashVoucherRepository {
       remarks: partial.remarks ?? null,
       salesInvoiceNo: partial.salesInvoiceNo ?? null,
       contactPerson: partial.contactPerson ?? null,
+      containerNo: partial.containerNo ?? null,
       subtotalAmount: partial.subtotalAmount ?? null,
       discountAmount: partial.discountAmount ?? null,
       netAmount: partial.netAmount ?? null,
@@ -1049,5 +1089,526 @@ export class CashVoucherRepository {
     });
 
     return { items, total, summary };
+  }
+
+  /**
+   * Complete detail payload for Purchase Expense or DMC (Cash mode) View popup.
+   * Respects single-DB-per-query rule and merges in JS.
+   */
+  async findImportationCashDetail(
+    sourceType: 'PURCHASE_EXPENSE' | 'DMC',
+    sourceId: number,
+    cashTransactionId?: number,
+  ) {
+    const inv = this.inventoryDb;
+    const userDb = this.userDb;
+
+    if (sourceType === 'PURCHASE_EXPENSE') {
+      // 1) Inventory DB: Purchase Expense + Supporting Account + Payee Bank + Parameters
+      const peRows = await this.inventoryDs.query(
+        `
+        SELECT
+          pe.*,
+          sa.name AS supplier_name,
+          sa.account_type AS supplier_account_type,
+          sa.supporting_account_type AS supplier_sub_type,
+          sa.address AS supplier_address,
+          sa.zip_code AS supplier_zip_code,
+          sa.transport_mode AS supplier_transport_mode,
+          bd.account_holder_name AS payee_account_holder,
+          bd.account_number AS payee_account_number,
+          bd.bank_branch_name AS payee_bank_branch,
+          bd.swift_code AS payee_swift_code,
+          bd.iban_code AS payee_iban_code,
+          bd.bank_currency AS payee_bank_currency,
+          bd.bank_key AS payee_bank_key,
+          (
+            SELECT GROUP_CONCAT(lp.parameter_details ORDER BY lp.landing_price_key SEPARATOR ', ')
+            FROM ${inv}.landing_price_param lp
+            WHERE FIND_IN_SET(lp.landing_price_key, REPLACE(pe.parameter_keys, ' ', ''))
+          ) AS parameter_names
+        FROM ${inv}.purchase_expense pe
+        LEFT JOIN ${inv}.supporting_accounts sa
+          ON sa.supporting_accounts_key = pe.supporting_accounts_key
+        LEFT JOIN ${inv}.bank_details bd
+          ON bd.bank_details_key = (
+            SELECT bd2.bank_details_key
+            FROM ${inv}.bank_details bd2
+            WHERE bd2.module_key = sa.supporting_accounts_key
+              AND bd2.module_name = 'SUPPORTING-ACCOUNTS'
+              AND CAST(IFNULL(bd2.active_status, 1) AS UNSIGNED) = 1
+            ORDER BY CAST(IFNULL(bd2.is_primary, 0) AS UNSIGNED) DESC, bd2.bank_details_key DESC
+            LIMIT 1
+          )
+        WHERE pe.expense_id = ?
+        LIMIT 1
+        `,
+        [sourceId],
+      );
+
+      const pe = peRows?.[0];
+      if (!pe) return null;
+
+      // 1b) Inventory DB: Commercial Invoices (supports comma-separated keys like "23,24,25,26" OR invoice numbers)
+      const invRef = String(pe.invoice_number ?? '').trim();
+      const commercialInvoices = invRef
+        ? await this.inventoryDs
+            .query(
+              `
+              SELECT
+                ci.commercial_invoice_key,
+                COALESCE(ci.commercial_invoice_number, ci.invoice_number) AS commercial_invoice_no,
+                ci.invoice_number,
+                ci.invoice_date,
+                ci.gross_amount,
+                ci.total_amount,
+                ci.shipment_status,
+                ci.cartons,
+                ci.pallets,
+                ci.weight,
+                ci.volume,
+                sm.supplier_name AS ci_supplier_name,
+                sm.address AS ci_supplier_address
+              FROM ${inv}.commercial_invoice ci
+              LEFT JOIN ${inv}.supplier_master sm
+                ON sm.supplier_key = ci.supplier_key
+              WHERE FIND_IN_SET(ci.commercial_invoice_key, REPLACE(?, ' ', ''))
+                 OR TRIM(ci.invoice_number) = ?
+                 OR TRIM(ci.commercial_invoice_number) = ?
+              ORDER BY ci.commercial_invoice_key ASC
+              `,
+              [invRef, invRef, invRef],
+            )
+            .catch(() => [])
+        : [];
+
+      const ciKeys = (commercialInvoices as any[])
+        .map((c) => Number(c.commercial_invoice_key))
+        .filter((k) => Number.isFinite(k) && k > 0);
+
+     // 1c) Inventory DB: Shipment & Container details
+      const rawContainerKey = String(pe.container_no ?? '').trim();
+      const conds: string[] = [];
+      const sParams: any[] = [];
+
+      if (rawContainerKey) {
+        if (/^\d+$/.test(rawContainerKey)) {
+          conds.push(`sd.shipment_details_key = ?`);
+          sParams.push(Number(rawContainerKey));
+        }
+        conds.push(`TRIM(sd.container_number) = ?`);
+        sParams.push(rawContainerKey);
+      }
+      for (const k of ciKeys) {
+        conds.push(`FIND_IN_SET(?, REPLACE(sd.ci_keys, ' ', ''))`);
+        sParams.push(k);
+      }
+
+      const shipments = conds.length
+        ? await this.inventoryDs
+            .query(
+              `
+              SELECT
+                sd.shipment_details_key,
+                sd.shipment_number,
+                sd.container_number,
+                sd.bl_number,
+                sd.shipment_date,
+                sd.etd,
+                sd.eta_destination,
+                sd.vessel_sailed_date,
+                sd.vehicle_name,
+                sd.total_weight,
+                sd.total_volume,
+                sd.supplier_invoice_number,
+                sd.ci_keys
+              FROM ${inv}.shipment_details sd
+              WHERE IFNULL(sd.is_delete, 0) = 0
+                AND (${conds.join(' OR ')})
+              ORDER BY sd.shipment_details_key DESC
+              `,
+              sParams,
+            )
+            .catch(() => [])
+        : [];
+
+      const resolvedContainers = [
+        ...new Set(
+          (shipments as any[])
+            .map((s) => String(s.container_number ?? '').trim())
+            .filter(Boolean),
+        ),
+      ];
+
+      const containerDisplay =
+        resolvedContainers.join(', ') ||
+        (!/^\d+$/.test(rawContainerKey) ? rawContainerKey : '') ||
+        null;
+
+      // 1d) Inventory DB: Exonerations matching any resolved container
+      const exonerations = resolvedContainers.length
+        ? await this.inventoryDs
+            .query(
+              `
+              SELECT
+                exonaration_id, container_number, date, check_no,
+                amount, penalty_amount, penalty_check_no, penalty_date,
+                exoneration_expiry_date, is_active
+              FROM ${inv}.exonaration
+              WHERE TRIM(container_number) IN (${resolvedContainers.map(() => '?').join(',')})
+                AND (is_active = 1 OR is_active IS NULL)
+              ORDER BY date DESC, exonaration_id DESC
+              `,
+              resolvedContainers,
+            )
+            .catch(() => [])
+        : [];
+
+      // 2) Users DB: Currency, Bank names, Creator name, Attachments
+      const [currencyRows, bankRows, userNames, attachmentsMap] = await Promise.all([
+        pe.currency_key
+          ? this.usersDs.query(
+              `SELECT currency_code, currency_name FROM \`${userDb}\`.currency_master WHERE currency_key = ? LIMIT 1`,
+              [pe.currency_key],
+            ).catch(() => [])
+          : Promise.resolve([]),
+        [pe.bank_key, pe.payee_bank_key].filter(Boolean).length
+          ? this.usersDs.query(
+              `SELECT bank_key, bank_name FROM \`${userDb}\`.bank_master WHERE bank_key IN (?)`,
+              [[pe.bank_key, pe.payee_bank_key].filter(Boolean)],
+            ).catch(() => [])
+          : Promise.resolve([]),
+        fetchUserNames(this.usersDs, [pe.user_id]),
+        this.findPurchaseExpenseAttachments([sourceId]),
+      ]);
+
+      const bankMap = new Map<number, string>(
+        (bankRows as any[]).map((b) => [Number(b.bank_key), String(b.bank_name ?? '')]),
+      );
+
+      // 3) Accounts DB: Accounting, Payment & Cash Transaction
+      const [accRows, payRows, cashRows] = await Promise.all([
+        this.accountsDs.query(
+          `SELECT * FROM purchase_expense_accounting WHERE expense_id = ? LIMIT 1`,
+          [sourceId],
+        ).catch(() => []),
+        this.accountsDs.query(
+          `SELECT * FROM purchase_expense_payments WHERE expense_id = ? ORDER BY id DESC LIMIT 1`,
+          [sourceId],
+        ).catch(() => []),
+        cashTransactionId
+          ? this.accountsDs.query(
+              `SELECT * FROM cash_transactions WHERE id = ? AND status <> 'CANCELLED' LIMIT 1`,
+              [cashTransactionId],
+            ).catch(() => [])
+          : this.accountsDs.query(
+              `SELECT * FROM cash_transactions
+               WHERE source_type = 'PURCHASE_EXPENSE' AND source_id = ? AND status <> 'CANCELLED'
+               ORDER BY id DESC LIMIT 1`,
+              [sourceId],
+            ).catch(() => []),
+      ]);
+
+      const cash = cashRows?.[0] ?? null;
+      const cashierNames = cash?.paid_by
+        ? await fetchUserNames(this.usersDs, [cash.paid_by])
+        : new Map<number, string>();
+
+      const acc = accRows?.[0] ?? null;
+      const pay = payRows?.[0] ?? null;
+      const currencyCode = String(currencyRows?.[0]?.currency_code || 'BIF').toUpperCase();
+
+      return {
+        sourceType: 'PURCHASE_EXPENSE' as const,
+        sourceId,
+        header: {
+          referenceNo: pe.invoice_number || pe.invoice_or_voucher_number || `PE-${sourceId}`,
+          invoiceNumber: pe.invoice_number ?? null,
+          voucherNumber: acc?.expense_voucher_number || pe.invoice_or_voucher_number || null,
+          date: this.toYmd(pe.date),
+          accountType: pe.account_type ?? null,
+          parameterNames: pe.parameter_names ?? null,
+          transportMode: pe.transport_mode ?? null,
+          paymentMethod: pe.payment_method ?? 'CASH',
+          chequeNumber: pe.cheque_number ?? null,
+          chequeAmount: pe.cheque_amount != null ? Number(pe.cheque_amount) : null,
+          isReimbursementClaim: !!pe.is_reimbursement_claim,
+          amount: Number(pe.amount ?? 0),
+          currencyCode,
+          localAmount: pay?.local_amount != null ? Number(pay.local_amount) : null,
+          localCurrency: pay?.local_currency ?? 'BIF',
+          exchangeRate: pay?.exchange_rate != null ? Number(pay.exchange_rate) : null,
+          remarks: pe.remarks ?? null,
+          createdBy: pe.user_id ? userNames.get(Number(pe.user_id)) ?? `User #${pe.user_id}` : null,
+          status: pay || cash ? 'PAID' : 'UNPAID',
+        },
+        shipmentAndInvoices: {
+          containerNo: resolvedContainers.join(', ') || null,
+          transportMode: pe.transport_mode ?? null,
+          shipments: (shipments as any[]).map((s) => ({
+            shipmentDetailsKey: Number(s.shipment_details_key),
+            shipmentNumber: s.shipment_number ?? null,
+            containerNumber: s.container_number ?? null,
+            blNumber: s.bl_number ?? null,
+            shipmentDate: this.toYmd(s.shipment_date),
+            etd: this.toYmd(s.etd),
+            etaDestination: this.toYmd(s.eta_destination),
+            vesselSailedDate: this.toYmd(s.vessel_sailed_date),
+            vehicleName: s.vehicle_name ?? null,
+            totalWeight: s.total_weight ?? null,
+            totalVolume: s.total_volume ?? null,
+          })),
+          exonerations: (exonerations as any[]).map((ex) => ({
+            exonerationId: Number(ex.exonaration_id),
+            containerNumber: ex.container_number ?? null,
+            date: this.toYmd(ex.date),
+            checkNo: ex.check_no ?? null,
+            amount: ex.amount != null ? Number(ex.amount) : 0,
+            penaltyAmount: ex.penalty_amount != null ? Number(ex.penalty_amount) : 0,
+            penaltyCheckNo: ex.penalty_check_no ?? null,
+            expiryDate: this.toYmd(ex.exoneration_expiry_date),
+          })),
+        },
+        partyDetails: {
+          supportingAccountsKey: pe.supporting_accounts_key ?? null,
+          name: pe.supplier_name ?? null,
+          accountType: pe.supplier_account_type ?? null,
+          subType: pe.supplier_sub_type ?? null,
+          address: pe.supplier_address ?? null,
+          zipCode: pe.supplier_zip_code ?? null,
+          bankName: pe.payee_bank_key
+            ? bankMap.get(Number(pe.payee_bank_key)) ?? null
+            : pe.bank_key
+              ? bankMap.get(Number(pe.bank_key)) ?? null
+              : null,
+          accountHolder: pe.payee_account_holder ?? null,
+          accountNumber: pe.payee_account_number ?? null,
+          branchName: pe.payee_bank_branch ?? null,
+          swiftCode: pe.payee_swift_code ?? null,
+          ibanCode: pe.payee_iban_code ?? null,
+        },
+        lineItems: [],
+        accounting: {
+          expenseBooked: !!acc?.expense_journal_entry_id,
+          expenseVoucherNumber: acc?.expense_voucher_number ?? null,
+          expenseBookedAt: acc?.expense_booked_at ?? null,
+          paymentId: pay?.id != null ? Number(pay.id) : null,
+          paymentVoucherNumber: pay?.voucher_number ?? null,
+          paymentStatus: pay?.payment_status ?? null,
+          isPosted: Number(pay?.is_posted ?? 0) === 1,
+        },
+        cashTransaction: cash
+          ? {
+              id: Number(cash.id),
+              receiptNo: cash.voucher_number || `CT-${cash.id}`,
+              paymentDate: cash.payment_date,
+              amount: Number(cash.local_amount ?? cash.amount ?? 0),
+              currency: cash.local_currency || cash.currency_code || 'BIF',
+              receiverName: cash.receiver_name ?? null,
+              paidByName: cash.paid_by
+                ? cashierNames.get(Number(cash.paid_by)) ?? `User #${cash.paid_by}`
+                : null,
+              narration: cash.narration ?? null,
+              status: cash.status,
+            }
+          : null,
+        attachments: attachmentsMap.get(sourceId) ?? [],
+      };
+    }
+
+    // ── DMC ──────────────────────────────────────────────────────
+    const dmcRows = await this.inventoryDs.query(
+      `SELECT * FROM ${inv}.dmc WHERE dmcid = ? LIMIT 1`,
+      [sourceId],
+    );
+    const dmc = dmcRows?.[0];
+    if (!dmc) return null;
+
+    const [dmcDetails, ciRows] = await Promise.all([
+      this.inventoryDs.query(
+        `SELECT * FROM ${inv}.dmcdetails WHERE dmc_id = ? ORDER BY dmctax_detail_id ASC`,
+        [sourceId],
+      ).catch(() => []),
+      dmc.invoice_key
+        ? this.inventoryDs.query(
+            `
+            SELECT
+              ci.commercial_invoice_key,
+              COALESCE(ci.commercial_invoice_number, ci.invoice_number) AS commercial_invoice_no,
+              ci.invoice_number,
+              ci.invoice_date,
+              ci.gross_amount,
+              ci.total_amount,
+              ci.shipment_status,
+              ci.cartons,
+              ci.pallets,
+              ci.weight,
+              ci.volume,
+              sm.supplier_name,
+              sm.address AS supplier_address
+            FROM ${inv}.commercial_invoice ci
+            LEFT JOIN ${inv}.supplier_master sm
+              ON sm.supplier_key = ci.supplier_key
+            WHERE ci.commercial_invoice_key = ?
+            LIMIT 1
+            `,
+            [dmc.invoice_key],
+          ).catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    const ci = ciRows?.[0] ?? null;
+
+    // Try resolving container number(s) from purchase_expense matching this invoice or DMC voucher
+    const containerRows = await this.inventoryDs.query(
+      `
+      SELECT DISTINCT TRIM(container_no) AS container_no
+      FROM ${inv}.purchase_expense
+      WHERE TRIM(IFNULL(container_no, '')) <> ''
+        AND (
+          (? <> '' AND TRIM(invoice_number) = ?)
+          OR (? <> '' AND TRIM(invoice_or_voucher_number) = ?)
+        )
+      `,
+      [
+        String(ci?.invoice_number ?? '').trim(),
+        String(ci?.invoice_number ?? '').trim(),
+        String(dmc.dmc_number ?? '').trim(),
+        String(dmc.dmc_number ?? '').trim(),
+      ],
+    ).catch(() => []);
+
+    const [bankRows, userNames] = await Promise.all([
+      [dmc.bank_key, dmc.bank_return].filter(Boolean).length
+        ? this.usersDs.query(
+            `SELECT bank_key, bank_name FROM \`${userDb}\`.bank_master WHERE bank_key IN (?)`,
+            [[dmc.bank_key, dmc.bank_return].filter(Boolean)],
+          ).catch(() => [])
+        : Promise.resolve([]),
+      fetchUserNames(this.usersDs, [dmc.user_id]),
+    ]);
+    const bankMap = new Map<number, string>(
+      (bankRows as any[]).map((b) => [Number(b.bank_key), String(b.bank_name ?? '')]),
+    );
+
+    const [accRows, cashRows] = await Promise.all([
+      this.accountsDs.query(
+        `SELECT * FROM dmc_accounting WHERE dmc_id = ? LIMIT 1`,
+        [sourceId],
+      ).catch(() => []),
+      cashTransactionId
+        ? this.accountsDs.query(
+            `SELECT * FROM cash_transactions WHERE id = ? AND status <> 'CANCELLED' LIMIT 1`,
+            [cashTransactionId],
+          ).catch(() => [])
+        : this.accountsDs.query(
+            `SELECT * FROM cash_transactions
+             WHERE source_type = 'DMC' AND source_id = ? AND status <> 'CANCELLED'
+             ORDER BY id DESC LIMIT 1`,
+            [sourceId],
+          ).catch(() => []),
+    ]);
+
+    const acc = accRows?.[0] ?? null;
+    const cash = cashRows?.[0] ?? null;
+    const cashierNames = cash?.paid_by
+      ? await fetchUserNames(this.usersDs, [cash.paid_by])
+      : new Map<number, string>();
+
+    const reimbursableAmount =
+      Number(dmc.total_reimbursable) === 1
+        ? Number(dmc.total_amount ?? 0)
+        : (dmcDetails as any[]).reduce(
+            (s, d) => s + (Number(d.reimbursable) === 1 ? Number(d.amount ?? 0) : 0),
+            0,
+          );
+
+    return {
+      sourceType: 'DMC' as const,
+      sourceId,
+      header: {
+        referenceNo: dmc.dmc_number || dmc.voucher_number || `DMC-${sourceId}`,
+        dmcNumber: dmc.dmc_number ?? null,
+        voucherNumber: dmc.voucher_number ?? null,
+        date: this.toYmd(dmc.dmc_date || dmc.entry_date),
+        entryDate: this.toYmd(dmc.entry_date),
+        paymentPurpose: dmc.payment_purpose ?? null,
+        paymentMethod: dmc.mode_of_payment ?? 'CASH',
+        chequeNumber: dmc.cheque_number ?? null,
+        chequeDate: this.toYmd(dmc.cheque_date),
+        amount: Number(dmc.total_amount ?? 0),
+        supplementDmcAmount:
+          dmc.supplement_dmc_amount != null ? Number(dmc.supplement_dmc_amount) : null,
+        reimbursableAmount,
+        globalReimbursable: Number(dmc.total_reimbursable) === 1,
+        amountReturnDate: this.toYmd(dmc.amount_return_date),
+        bankReturnName: dmc.bank_return ? bankMap.get(Number(dmc.bank_return)) ?? null : null,
+        currencyCode: 'BIF',
+        localAmount: Number(dmc.total_amount ?? 0),
+        localCurrency: 'BIF',
+        createdBy: dmc.user_id ? userNames.get(Number(dmc.user_id)) ?? `User #${dmc.user_id}` : null,
+        status: cash || acc?.allocation_journal_entry_id ? 'PAID' : 'UNPAID',
+      },
+      shipmentAndInvoices: {
+        containerNo:
+          (containerRows as any[]).map((c) => c.container_no).filter(Boolean).join(', ') || null,
+        commercialInvoices: ci
+          ? [
+              {
+                commercialInvoiceKey: Number(ci.commercial_invoice_key),
+                commercialInvoiceNo: ci.commercial_invoice_no ?? ci.invoice_number,
+                invoiceDate: this.toYmd(ci.invoice_date),
+                supplierName: ci.supplier_name ?? null,
+                grossAmount: ci.gross_amount != null ? Number(ci.gross_amount) : null,
+                totalAmount: ci.total_amount != null ? Number(ci.total_amount) : null,
+                shipmentStatus: ci.shipment_status ?? null,
+                cartons: ci.cartons ?? null,
+                pallets: ci.pallets ?? null,
+                weight: ci.weight ?? null,
+                volume: ci.volume ?? null,
+              },
+            ]
+          : [],
+        exonerations: [],
+      },
+      partyDetails: {
+        name: ci?.supplier_name ?? dmc.payment_purpose ?? null,
+        address: ci?.supplier_address ?? null,
+        bankName: dmc.bank_key ? bankMap.get(Number(dmc.bank_key)) ?? null : null,
+      },
+      lineItems: (dmcDetails as any[]).map((d) => ({
+        id: Number(d.dmctax_detail_id),
+        dmcTaxId: d.dmc_tax_id != null ? Number(d.dmc_tax_id) : null,
+        amount: Number(d.amount ?? 0),
+        reimbursable: Number(d.reimbursable) === 1,
+      })),
+      accounting: {
+        expenseBooked: !!acc?.expense_journal_entry_id,
+        expenseVoucherNumber: acc?.expense_voucher_number ?? null,
+        expenseBookedAt: acc?.expense_booked_at ?? null,
+        allocationBooked: !!acc?.allocation_journal_entry_id,
+        allocationVoucherNumber: acc?.allocation_voucher_number ?? null,
+        reimbursementBooked: !!acc?.reimbursement_journal_entry_id,
+        reimbursementVoucherNumber: acc?.reimbursement_voucher_number ?? null,
+        reimbursementAmount:
+          acc?.reimbursement_amount != null ? Number(acc.reimbursement_amount) : null,
+      },
+      cashTransaction: cash
+        ? {
+            id: Number(cash.id),
+            receiptNo: cash.voucher_number || `CT-${cash.id}`,
+            paymentDate: cash.payment_date,
+            amount: Number(cash.local_amount ?? cash.amount ?? 0),
+            currency: cash.local_currency || cash.currency_code || 'BIF',
+            receiverName: cash.receiver_name ?? null,
+            paidByName: cash.paid_by
+              ? cashierNames.get(Number(cash.paid_by)) ?? `User #${cash.paid_by}`
+              : null,
+            narration: cash.narration ?? null,
+            status: cash.status,
+          }
+        : null,
+      attachments: [],
+    };
   }
 }

@@ -34,6 +34,9 @@ export interface CashVoucherRow {
   sourceType: CashSourceType;
   sourceId: number;
   direction: CashDirection;
+  salesInvoiceNo?: string | null;
+  contactPerson?: string | null;
+  containerNo?: string | null;
 
   voucherNo: string;
   date: string; // ISO / YYYY-MM-DD

@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { CashierController } from './controllers/cashier.controller';
 import { CashierService } from './services/cashier.service';
+import { CashHistoryDetailService } from './services/cash-history-detail.service';
 import { CashVoucherService } from './services/cash-voucher.service';
 import { CashierRepository } from './repositories/cashier.repository';
 import { CashTransactionRepository } from './repositories/cash-transaction.repository';
@@ -39,6 +40,7 @@ import { CompanyModule } from '../company/company.module';
   controllers: [CashierController],
   providers: [
     CashierService,
+    CashHistoryDetailService,
     CashVoucherService,
     CashierRepository,
     CashTransactionRepository,

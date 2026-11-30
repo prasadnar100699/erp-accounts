@@ -56,7 +56,7 @@ interface Q {
   paymentStatus?: string; creditLimitStatus?: string; agingBucket: string;
   obrStatus?: string; createdBy?: number; approvedBy?: number;
   minOutstanding?: number; search: string;
-  invRange: [string, string] | null; dueRange: [string, string] | null; asOfDate: string | null;
+  invRange: [string, string] | null; asOfDate: string | null;
 }
 
 const createDefaultQ = (): Q => {
@@ -68,7 +68,6 @@ const createDefaultQ = (): Q => {
     agingBucket: 'ALL',
     search: '',
     invRange: [today, today],
-    dueRange: [today, today],
     asOfDate: today,
   };
 };
@@ -132,7 +131,6 @@ function toParams(q: Q) {
   if (q.agingBucket !== 'ALL') p.agingBucket = q.agingBucket;
   if (q.search.trim()) p.search = q.search.trim();
   if (q.invRange) { p.fromDate = q.invRange[0]; p.toDate = q.invRange[1]; }
-  if (q.dueRange) { p.dueFromDate = q.dueRange[0]; p.dueToDate = q.dueRange[1]; }
   if (q.asOfDate) p.asOfDate = q.asOfDate;
   return p;
 }
@@ -241,6 +239,24 @@ export const CreditSalesReport: React.FC = () => {
     setApplied((p) => ({ ...p, [k]: v }));
   };
 
+  const pickAging = (bucket: string) => {
+    const today = dayjs().format('YYYY-MM-DD');
+    const isDefaultToday =
+      Array.isArray(q.invRange) && q.invRange[0] === today && q.invRange[1] === today;
+
+    setQ((p) => ({
+      ...p,
+      agingBucket: bucket,
+      invRange: bucket !== 'ALL' && isDefaultToday ? null : p.invRange,
+    }));
+    setApplied((p) => ({
+      ...p,
+      agingBucket: bucket,
+      invRange: bucket !== 'ALL' && isDefaultToday ? null : p.invRange,
+    }));
+    setPage(1);
+  };
+
   const onSearch = (e: React.ChangeEvent<HTMLInputElement>) => {
     const v = e.target.value; setSearchRaw(v);
     if (timer.current) clearTimeout(timer.current);
@@ -256,27 +272,30 @@ export const CreditSalesReport: React.FC = () => {
     setSort(DEFAULT_SORT);
   };
 
-  // Default values (including today's dates) are not active filters.
   const activeCount = useMemo(() => {
     let n = 0;
     const today = dayjs().format('YYYY-MM-DD');
     (Object.entries(q) as [keyof Q, any][]).forEach(([k, v]) => {
       if (k === 'approvalStatus') { if (v !== 'APPROVED') n += 1; return; }
       if (k === 'agingBucket') { if (v !== 'ALL') n += 1; return; }
-      if (k === 'invRange' || k === 'dueRange') {
+      if (k === 'invRange') {
         if (!Array.isArray(v) || v[0] !== today || v[1] !== today) n += 1;
         return;
       }
-      if (k === 'asOfDate') { if (v !== today) n += 1; return; }
+      if (k === 'asOfDate') { if (v && v !== today) n += 1; return; }
       if (Array.isArray(v) ? v.length : !!v) n += 1;
     });
     return n;
   }, [q]);
 
-  const rangeVal = (r: [string, string] | null): [Dayjs, Dayjs] | null =>
-    r ? [dayjs(r[0]), dayjs(r[1])] : null;
-  const rangeSet = (k: 'invRange' | 'dueRange') => (d: null | (Dayjs | null)[]) =>
-    set(k, d && d[0] && d[1] ? [d[0].format('YYYY-MM-DD'), d[1].format('YYYY-MM-DD')] : null);
+  const invRangeVal = useMemo<[Dayjs, Dayjs] | null>(
+    () => (q.invRange ? [dayjs(q.invRange[0]), dayjs(q.invRange[1])] : null),
+    [q.invRange],
+  );
+
+  const onDateRangeChange = (d: null | (Dayjs | null)[]) => {
+    set('invRange', d && d[0] && d[1] ? [d[0].format('YYYY-MM-DD'), d[1].format('YYYY-MM-DD')] : null);
+  };
 
   // ── export (paged, same approach as the cash report) ──
   const doExport = async () => {
@@ -331,7 +350,9 @@ export const CreditSalesReport: React.FC = () => {
   const openTrack = async (id: number) => {
     setTrack({ loading: true }); setTrackLoading(true);
     try {
-      setTrack((await api.get(`${API}/${id}/track`, { params: applied.asOfDate ? { asOfDate: applied.asOfDate } : {} })).data.data);
+      setTrack((await api.get(`${API}/${id}/track`, {
+        params: applied.asOfDate ? { asOfDate: applied.asOfDate } : {},
+      })).data.data);
     } catch { message.error('Failed to load invoice tracking'); setTrack(null); }
     finally { setTrackLoading(false); }
   };
@@ -481,13 +502,15 @@ export const CreditSalesReport: React.FC = () => {
 
         {/* Filters */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <RangePicker size="small" style={{ width: 215 }} format="DD-MM-YYYY" placeholder={['Invoice from', 'Invoice to']}
-            value={rangeVal(q.invRange)} onChange={rangeSet('invRange')} />
-          <RangePicker size="small" style={{ width: 215 }} format="DD-MM-YYYY" placeholder={['Due from', 'Due to']}
-            value={rangeVal(q.dueRange)} onChange={rangeSet('dueRange')} />
-          <DatePicker size="small" style={{ width: 125 }} format="DD-MM-YYYY" placeholder="Aging as of"
-            value={q.asOfDate ? dayjs(q.asOfDate) : null}
-            onChange={(d) => set('asOfDate', d ? d.format('YYYY-MM-DD') : null)} />
+          <RangePicker
+            size="small"
+            allowClear
+            style={{ width: 215 }}
+            format="DD-MM-YYYY"
+            placeholder={['From date', 'To date']}
+            value={invRangeVal}
+            onChange={onDateRangeChange}
+          />
           <Select size="small" mode="multiple" maxTagCount={1} allowClear placeholder="Department" style={{ width: 150 }}
             value={q.departmentIds} onChange={(v) => set('departmentIds', v)} options={opts(filters?.departments)} optionFilterProp="label" />
           <Select size="small" mode="multiple" maxTagCount={1} allowClear showSearch placeholder="Customer" style={{ width: 175 }}
@@ -533,7 +556,7 @@ export const CreditSalesReport: React.FC = () => {
       {/* Insight strip: aging bar + KPIs */}
       {s && (
         <div className="flex-shrink-0 border-b flex flex-wrap gap-1.5" style={{ padding: '6px 10px', background: '#fafafa' }}>
-          <AgingBar s={s} active={q.agingBucket} onPick={(v) => set('agingBucket', v)} />
+          <AgingBar s={s} active={q.agingBucket} onPick={pickAging} />
           <Kpi label="Net Invoiced" value={fmt(s.netAmount)} sub={`${s.invoiceCount} inv · ${s.customerCount} cust`} accent="#1677ff" />
           <Kpi label="Collected" value={fmt(s.collectedAmount)} color="#237804" accent="#52c41a"
             sub={`${s.collectionRate}% of billed`} />
@@ -550,7 +573,7 @@ export const CreditSalesReport: React.FC = () => {
       <div className="flex-shrink-0 border-b flex items-center gap-2" style={{ padding: '4px 10px' }}>
         <Text type="secondary" style={{ fontSize: 11 }}>Aging</Text>
         <Segmented size="small" value={q.agingBucket} options={AGING_QUICK}
-          onChange={(v) => set('agingBucket', String(v))} />
+          onChange={(v) => pickAging(String(v))} />
         <div style={{ flex: 1 }} />
         <Text type="secondary" style={{ fontSize: 11 }}>
           Outstanding = Net − Collected − Credit Notes · Due = Invoice date + customer credit period
@@ -560,9 +583,15 @@ export const CreditSalesReport: React.FC = () => {
       {/* Table */}
       <div className="flex-1 min-h-0 overflow-hidden">
         <Table<Row>
-          size="small" bordered sticky loading={loading} rowKey="invoiceId"
-          columns={columns} dataSource={rows}
-          scroll={{ x: 3105, y: 'calc(100vh - 335px)' }}
+          size="small"
+          bordered
+          sticky
+          tableLayout="fixed"
+          loading={loading}
+          rowKey="invoiceId"
+          columns={columns}
+          dataSource={rows}
+          scroll={{ x: 2745, y: 'calc(100vh - 335px)' }}
           onChange={onTableChange as any}
           pagination={{
             current: page, pageSize: limit, total, size: 'small', showSizeChanger: true,
@@ -572,16 +601,17 @@ export const CreditSalesReport: React.FC = () => {
           summary={() => s ? (
             <Table.Summary fixed>
               <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 600 }}>
-                <Table.Summary.Cell index={0} colSpan={11}>Total (all filtered invoices)</Table.Summary.Cell>
-                <Table.Summary.Cell index={11} align="right">{fmt(s.grossAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={12} align="right">{fmt(s.discountAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={13} align="right">{fmt(s.taxAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={14} align="right">{fmt(s.netAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={15} align="right">—</Table.Summary.Cell>
-                <Table.Summary.Cell index={16} align="right">{fmt(s.collectedAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={17} align="right">{fmt(s.creditNoteAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={18} align="right">{fmt(s.outstandingAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={19} colSpan={8} />
+                <Table.Summary.Cell index={0} colSpan={3}>Total (filtered)</Table.Summary.Cell>
+                <Table.Summary.Cell index={3} colSpan={6} />
+                <Table.Summary.Cell index={9} align="right">{fmt(s.grossAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={10} align="right">{fmt(s.discountAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={11} align="right">{fmt(s.taxAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={12} align="right">{fmt(s.netAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={13} align="right">—</Table.Summary.Cell>
+                <Table.Summary.Cell index={14} align="right">{fmt(s.collectedAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={15} align="right">{fmt(s.creditNoteAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={16} align="right">{fmt(s.outstandingAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={17} colSpan={8} />
               </Table.Summary.Row>
             </Table.Summary>
           ) : null}

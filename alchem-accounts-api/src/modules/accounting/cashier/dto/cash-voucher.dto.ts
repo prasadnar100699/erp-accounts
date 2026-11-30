@@ -115,7 +115,7 @@ export class CashVoucherQueryDto {
   limit?: number = 200;
 
   @IsOptional()
-  @IsIn(['EMPLOYEE_ADVANCE', 'EMPLOYEE_CLAIM'])
+  @IsIn(['EMPLOYEE_ADVANCE', 'EMPLOYEE_CLAIM', 'PURCHASE_EXPENSE', 'DMC'])
   sourceType?: CashSourceType;
 }
 
@@ -125,6 +125,8 @@ export class CashVoucherItemDto {
   sourceType: CashSourceType;
   sourceId: number;
   direction: CashDirection;
+
+  containerNo?: string | null;
 
   voucherNo: string;
   date: string;

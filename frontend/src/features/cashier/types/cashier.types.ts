@@ -20,6 +20,7 @@ export interface SIExpense {
 
 export interface PaymentHistoryRecord {
   id: number;
+  sourceId: number;
   receiptNo: string;
   expenseNo: string;
   salesInvoice: string;
