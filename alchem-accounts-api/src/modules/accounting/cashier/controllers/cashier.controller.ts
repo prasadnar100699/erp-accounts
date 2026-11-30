@@ -18,6 +18,10 @@ import {
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../../../../common/guards/jwt.guard';
 import { CashEmployeeExpenseService } from '../services/cash-employee-expense.service';
+import {
+  CashHistoryDetailService,
+  type CashHistoryDetailResponse,
+} from '../services/cash-history-detail.service';
 import { CashierService } from '../services/cashier.service';
 import { CashVoucherService } from '../services/cash-voucher.service';
 import { CashierQueryDto } from '../dto/cashier-query.dto';
@@ -42,6 +46,7 @@ export class CashierController {
     private readonly cashReceiveVoucherPrintService: CashReceiveVoucherPrintService,
     private readonly cashSalesReceiveService: CashSalesReceiveService,
     private readonly cashEmployeeExpenseService: CashEmployeeExpenseService,
+    private readonly cashHistoryDetailService: CashHistoryDetailService,
   ) {}
 
   // ── Unified Cash Desk ──────────────────────────────────────────
@@ -136,6 +141,13 @@ export class CashierController {
     });
   }
 
+  @Get('transactions/:cashTransactionId/detail')
+  async getCashTransactionDetail(
+    @Param('cashTransactionId', ParseIntPipe) cashTransactionId: number,
+  ): Promise<CashHistoryDetailResponse> {
+    return this.cashHistoryDetailService.getDetail(cashTransactionId);
+  }
+
   @Get('cash-payments/:cashTransactionId/voucher/pdf')
   async getCashPaymentVoucherPdf(
     @Param('cashTransactionId', ParseIntPipe) cashTransactionId: number,
@@ -227,5 +239,34 @@ export class CashierController {
     @Req() req: UserRequest,
   ) {
     return this.cashierService.confirmMergedPayment(dto, req.user);
+  }
+
+  @Get('voucher-details/:sourceType/:sourceId')
+  async getCashVoucherDetails(
+    @Param('sourceType') sourceType: string,
+    @Param('sourceId', ParseIntPipe) sourceId: number,
+    @Query('cashTransactionId', new ParseIntPipe({ optional: true })) cashTransactionId?: number,
+  ) {
+    return this.cashVoucherService.getCashVoucherDetails(sourceType, sourceId, cashTransactionId);
+  }
+
+  @Get('cash-importation-expenses')
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async getCashImportationExpenses(@Query() query: CashVoucherQueryDto) {
+    return this.cashVoucherService.getCashImportationExpenses(query);
+  }
+
+  @Get('cash-importation-expenses/:sourceType/:sourceId')
+  async getCashImportationExpenseDetail(
+    @Param('sourceType') sourceType: 'PURCHASE_EXPENSE' | 'DMC',
+    @Param('sourceId', ParseIntPipe) sourceId: number,
+    @Query('cashTransactionId', new ParseIntPipe({ optional: true }))
+    cashTransactionId?: number,
+  ) {
+    return this.cashVoucherService.getImportationCashDetail(
+      sourceType,
+      sourceId,
+      cashTransactionId,
+    );
   }
 }

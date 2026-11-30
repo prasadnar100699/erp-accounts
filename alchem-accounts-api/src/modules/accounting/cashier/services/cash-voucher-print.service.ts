@@ -294,7 +294,6 @@ export class CashVoucherPrintService {
       const L = 20;
       const R = 575;
       const W = R - L;
-      const CX = (L + R) / 2; // horizontal centre of the box
       const TOP = 32;
       const BOTTOM = 404;
 
@@ -307,13 +306,12 @@ export class CashVoucherPrintService {
       });
       doc.rect(L, TOP, W, BOTTOM - TOP).stroke();
 
-      // ── Header: centred logo ──
+      // ── Header: left-aligned logo ──
       if (fs.existsSync(COMPANY.logoPath)) {
         const boxW = 220;
         const boxH = 56;
-        doc.image(COMPANY.logoPath, CX - boxW / 2, TOP + 4, {
+        doc.image(COMPANY.logoPath, L + 8, TOP + 4, {
           fit: [boxW, boxH],
-          align: 'center',
           valign: 'center',
         });
       } else {

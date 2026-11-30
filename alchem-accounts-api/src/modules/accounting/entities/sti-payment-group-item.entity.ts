@@ -43,7 +43,9 @@ export class StiPaymentGroupItem {
   @CreateDateColumn({ name: 'created_at', nullable: true })
   createdAt: Date | null;
 
-  @ManyToOne(() => StiPaymentGroup, (group) => group.items, { onDelete: 'CASCADE' })
+  @ManyToOne(() => StiPaymentGroup, (group) => group.items, {
+    createForeignKeyConstraints: false,
+  })
   @JoinColumn({ name: 'group_id' })
   group: StiPaymentGroup;
 }

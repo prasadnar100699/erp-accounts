@@ -298,4 +298,101 @@ export class CashVoucherService {
       );
     }
   }
+
+  /**
+   * Cashier page: Purchase / Importation & DMC expenses with CASH payment mode only.
+   */
+  async getCashImportationExpenses(
+    query: CashVoucherQueryDto,
+  ): Promise<CashVoucherListResponseDto> {
+    try {
+      const [pe, dmc] = await Promise.all([
+        query.sourceType === 'DMC'
+          ? Promise.resolve([])
+          : this.repo.findPurchaseExpensePaymentRows(query.companyKey),
+        query.sourceType === 'PURCHASE_EXPENSE'
+          ? Promise.resolve([])
+          : this.repo.findDmcPaymentRows(query.companyKey),
+      ]);
+
+      const all = [...pe, ...dmc];
+
+      // Summary ignores status filter so KPI cards show Paid vs Unpaid totals
+      let base = this.applyFilters(all, { ...query, status: undefined }, 'PAYMENT');
+      if (query.sourceType) {
+        base = base.filter((r) => r.sourceType === query.sourceType);
+      }
+      base.sort(
+        (a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime(),
+      );
+
+      const rows = query.status ? base.filter((r) => r.status === query.status) : base;
+
+      const sum = (rs: CashVoucherItemDto[]) => rs.reduce((s, r) => s + r.amount, 0);
+      const paid = base.filter((r) => r.status === 'PAID');
+      const unpaid = base.filter((r) => r.status !== 'PAID');
+
+      const page = query.page ?? 1;
+      const limit = query.limit ?? 200;
+
+      return new CashVoucherListResponseDto(
+        rows.slice((page - 1) * limit, page * limit),
+        page,
+        limit,
+        rows.length,
+        'Cash importation & DMC expenses fetched successfully',
+        {
+          totalCount: base.length,
+          totalAmount: sum(base),
+          receivedCount: paid.length,
+          receivedAmount: sum(paid),
+          pendingCount: unpaid.length,
+          pendingAmount: sum(unpaid),
+        },
+      );
+    } catch (error) {
+      this.logger.error(
+        `getCashImportationExpenses failed: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
+      throw new HttpException(
+        'Failed to fetch cash importation & DMC expenses',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+  }
+
+  async getImportationCashDetail(
+    sourceType: 'PURCHASE_EXPENSE' | 'DMC',
+    sourceId: number,
+    cashTransactionId?: number,
+  ) {
+    if (sourceType !== 'PURCHASE_EXPENSE' && sourceType !== 'DMC') {
+      throw new BadRequestException("sourceType must be 'PURCHASE_EXPENSE' or 'DMC'");
+    }
+    const data = await this.repo.findImportationCashDetail(
+      sourceType,
+      sourceId,
+      cashTransactionId,
+    );
+    if (!data) {
+      throw new NotFoundException(`${sourceType} #${sourceId} not found`);
+    }
+    return {
+      success: true,
+      message: 'Expense detail fetched successfully',
+      data,
+    };
+  }
+
+  async getCashVoucherDetails(
+    sourceType: string,
+    sourceId: number,
+    cashTransactionId?: number,
+  ) {
+    if (sourceType !== 'PURCHASE_EXPENSE' && sourceType !== 'DMC') {
+      throw new BadRequestException("sourceType must be 'PURCHASE_EXPENSE' or 'DMC'");
+    }
+    return this.getImportationCashDetail(sourceType, sourceId, cashTransactionId);
+  }
 }

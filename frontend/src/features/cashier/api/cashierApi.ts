@@ -57,6 +57,7 @@ interface SiExpenseApiItem {
 
 interface PaymentHistoryApiItem {
   id: number;
+  sourceId: number;
   receiptNo: string;
   expenseNo: string;
   salesInvoice?: string;
@@ -142,6 +143,7 @@ async function fetchPaymentHistory(
 
   return (data.data ?? []).map((item) => ({
     id: Number(item.id),
+    sourceId: Number(item.sourceId),
     receiptNo: item.receiptNo,
     expenseNo: item.expenseNo,
     salesInvoice: item.salesInvoice || item.expenseType || '',

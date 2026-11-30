@@ -409,6 +409,7 @@ export class SupplierPaymentService {
         'PAYMENT_CREATED',
         'BANK_SLIP_CREATED',
         'BANK_SLIP_GENERATED',
+        'OVP_SENT',
         'IN_PROCESS',
       ];
       if (!allowedStatuses.includes(payment.payment_status ?? '')) {

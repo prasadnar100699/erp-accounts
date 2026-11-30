@@ -1,5 +1,6 @@
 // src/modules/accounting/voucher/dto/voucher-query.dto.ts
 import {
+  IsIn,
   IsOptional,
   IsString,
   IsBoolean,
@@ -8,6 +9,7 @@ import {
   Max,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
+import type { CashSourceType } from '../../cashier/dto/cash-voucher.dto';
 
 export class VoucherQueryDto {
   @IsOptional()
@@ -100,4 +102,8 @@ export class VoucherQueryDto {
   @Type(() => Number)
   @IsInt()
   fiscal_period_id?: number;
+
+  @IsOptional()
+  @IsIn(['EMPLOYEE_ADVANCE', 'EMPLOYEE_CLAIM', 'PURCHASE_EXPENSE', 'DMC'])
+  sourceType?: CashSourceType;
 }

@@ -45,12 +45,14 @@ export class ExonerationAccounting {
 
   @CreateDateColumn({
     type: 'datetime',
+    precision: 0,
     default: () => 'CURRENT_TIMESTAMP',
   })
   created_at: Date;
 
   @UpdateDateColumn({
     type: 'datetime',
+    precision: 0,
     default: () => 'CURRENT_TIMESTAMP',
     onUpdate: 'CURRENT_TIMESTAMP',
   })

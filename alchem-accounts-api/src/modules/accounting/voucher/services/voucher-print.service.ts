@@ -313,9 +313,8 @@ export class VoucherPrintService {
         doc.rect(L, TOP, W, BOTTOM - TOP).stroke();
 
         if (fs.existsSync(COMPANY.logoPath)) {
-          doc.image(COMPANY.logoPath, CX - 110, TOP + 4, {
+          doc.image(COMPANY.logoPath, L + 8, TOP + 4, {
             fit: [220, 56],
-            align: 'center',
             valign: 'center',
           });
         } else {

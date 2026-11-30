@@ -148,11 +148,16 @@ export class CreditSalesReportRepository {
     const COLLECTED = `COALESCE(${a}.received_amount, 0)`;
     const CN = this.cnSql(ctx, a);
     const BAL = `(${NET} - ${COLLECTED} - ${CN})`;
-    const OUT = `(CASE WHEN ${IS_APPROVED} AND ${BAL} > 0.01 THEN ${BAL} ELSE 0 END)`;
+    const OUT = `(CASE WHEN ${IS_APPROVED} AND ${BAL} > 0.005 THEN ${BAL} ELSE 0 END)`;
 
-    // client_master.credit_period is free text ("30", "30 Days"...). Leading number, default 30.
-    const DAYS = `(CASE WHEN TRIM(COALESCE(cm.credit_period, '')) REGEXP '^[0-9]+'
-                        THEN CAST(TRIM(cm.credit_period) AS UNSIGNED) ELSE 30 END)`;
+    // client_master.credit_period: leading digits -> N days; immediate terms -> 0; blank -> 30.
+    const DAYS = `(CASE
+      WHEN TRIM(COALESCE(cm.credit_period, '')) REGEXP '^[0-9]+'
+        THEN CAST(TRIM(cm.credit_period) AS UNSIGNED)
+      WHEN UPPER(TRIM(COALESCE(cm.credit_period, ''))) IN ('IMMEDIATE', 'COD', 'CASH', 'DUE ON RECEIPT')
+        THEN 0
+      ELSE 30
+    END)`;
     const DUE = `DATE_ADD(DATE(${INV_DATE}), INTERVAL ${DAYS} DAY)`;
     const DIFF = `DATEDIFF('${ctx.asOf}', ${DUE})`;
     const DAYS_OVERDUE = `(CASE WHEN ${OUT} > 0 THEN GREATEST(${DIFF}, 0) ELSE 0 END)`;

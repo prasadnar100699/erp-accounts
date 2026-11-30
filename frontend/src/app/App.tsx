@@ -69,6 +69,8 @@ const CashDesk                 = lazy(() => import('../features/cashier/CashDesk
 const CashHistory              = lazy(() => import('../features/cashier/CashHistory'));
 const CashExpenses             = lazy(() => import('../features/cashier/CashExpenses'));
 const StiCash                  = lazy(() => import('../features/cashier/StiCash'));
+const CashImportationExpenses  = lazy(() => import('../features/cashier/CashImportationExpenses'));
+
 
 const ARReceipts                = lazy(() => import('../features/ar/Receipts'));
 const ARClientsPage             = lazy(() => import('../features/ar/ARClientsPage'));
@@ -205,6 +207,7 @@ const App: React.FC = () => {
               <Route path="cash-expenses"  element={<CashExpenses />} />
               <Route path="cash-history"   element={<CashHistory />} />
               <Route path="sti-cash"       element={<StiCash />} />
+              <Route path="cash-importation-expenses" element={<CashImportationExpenses />} />
             </Route>
 
             {/* ── System ──────────────────────────────────────────────────── */}
