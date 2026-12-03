@@ -23,6 +23,32 @@ export class PaymentMode {
   name: string;
 
   @Column({
+    type: 'varchar',
+    length: 30,
+    nullable: true,
+  })
+  code?: string;
+
+  @Column({
+    type: 'enum',
+    enum: ['CASH', 'BANK', 'CHEQUE', 'WALLET'],
+    default: 'BANK',
+  })
+  category: 'CASH' | 'BANK' | 'CHEQUE' | 'WALLET';
+
+  @Column({ name: 'auto_post', type: 'tinyint', default: 1 })
+  autoPost: boolean;
+
+  @Column({ name: 'allow_cash_client', type: 'tinyint', default: 1 })
+  allowCashClient: boolean;
+
+  @Column({ name: 'allow_credit_client', type: 'tinyint', default: 1 })
+  allowCreditClient: boolean;
+
+  @Column({ name: 'show_in_cashier', type: 'tinyint', default: 1 })
+  showInCashier: boolean;
+
+  @Column({
     type: 'text',
     nullable: true,
   })

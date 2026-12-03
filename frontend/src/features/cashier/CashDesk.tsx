@@ -5,7 +5,6 @@ import {
   Card,
   Col,
   ConfigProvider,
-  DatePicker,
   Form,
   Input,
   message,
@@ -41,9 +40,9 @@ import {
   type CashStatus,
   type CashVoucherRow,
 } from './types/cashVoucher.types';
+import { CashierDateRangeFilter, todayDateRange } from './components/CashierDateRangeFilter';
 
 const { Title, Text } = Typography;
-const { RangePicker } = DatePicker;
 
 const fmtDate = (v?: string | null) =>
   v && dayjs(v).isValid() ? dayjs(v).format('DD MMM YYYY') : '—';
@@ -75,10 +74,7 @@ const CashDesk: React.FC = () => {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [range, setRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(() => [
-    dayjs(),
-    dayjs(),
-  ]);
+  const [range, setRange] = useState<[string, string]>(todayDateRange);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [recvRow, setRecvRow] = useState<CashVoucherRow | null>(null);
   const [recvForm] = Form.useForm<{ receivedFrom: string; narration?: string }>();
@@ -94,9 +90,7 @@ const CashDesk: React.FC = () => {
     clientIds,
     status,
     search: debouncedSearch,
-    dateRange: range
-      ? [range[0].format('YYYY-MM-DD'), range[1].format('YYYY-MM-DD')]
-      : null,
+    dateRange: range,
     page,
     pageSize,
   });
@@ -386,15 +380,7 @@ const CashDesk: React.FC = () => {
               style={{ width: 130 }}
               options={STATUS_OPTIONS}
             />
-            <RangePicker
-              size="small"
-              value={range}
-              onChange={(value) =>
-                setRange(value && value[0] && value[1] ? [value[0], value[1]] : null)
-              }
-              format="DD-MMM-YYYY"
-              style={{ width: 220 }}
-            />
+            <CashierDateRangeFilter value={range} onChange={setRange} />
             <Input
               size="small"
               placeholder="Invoice no or client…"

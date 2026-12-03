@@ -1,7 +1,7 @@
 // STI Cash: pay single STI expenses or merge multiple pending STI expenses of ONE client into a single cash payment.
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Button, Card, Col, ConfigProvider, DatePicker, Form, Input, message, Modal, Row, Select, Space, Table, Tabs, Tag, Typography,
+  Alert, Button, Card, Col, ConfigProvider, Form, Input, message, Modal, Row, Select, Space, Table, Tabs, Tag, Typography,
 } from 'antd';
 import { DollarOutlined, PrinterOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
@@ -18,6 +18,7 @@ import {
   type StiPaymentGroup,
   type StiPaymentGroupItem,
 } from './api/stiCashApi';
+import { CashierDateRangeFilter, todayDateRange } from './components/CashierDateRangeFilter';
 
 const { Text, Title } = Typography;
 const fmt = (n: number) => formatCurrency(n);
@@ -57,13 +58,13 @@ const StiGroupItems: React.FC<{ groupId: number }> = ({ groupId }) => {
 
 const StiCashHistory: React.FC = () => {
   const [search, setSearch] = useState('');
-  const [range, setRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
+  const [range, setRange] = useState<[string, string]>(todayDateRange);
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
   const history = useStiCashHistory({
     search: search.trim(),
-    fromDate: range?.[0].format('YYYY-MM-DD'),
-    toDate: range?.[1].format('YYYY-MM-DD'),
+    fromDate: range[0],
+    toDate: range[1],
     page,
     limit,
   });
@@ -130,15 +131,9 @@ const StiCashHistory: React.FC = () => {
             allowClear
             style={{ width: 260 }}
           />
-          <DatePicker.RangePicker
-            size="small"
+          <CashierDateRangeFilter
             value={range}
-            onChange={(value) => {
-              setRange(value && value[0] && value[1] ? [value[0], value[1]] : null);
-              setPage(1);
-            }}
-            format="DD-MMM-YYYY"
-            style={{ width: 220 }}
+            onChange={(r) => { setRange(r); setPage(1); }}
           />
           <Button
             size="small"
@@ -206,12 +201,13 @@ const StiCash: React.FC = () => {
   const [debounced, setDebounced] = useState('');
   const [clientId, setClientId] = useState<number | null>(null);
   const [selected, setSelected] = useState<React.Key[]>([]);
+  const [range, setRange] = useState<[string, string]>(todayDateRange);
 
   // Items currently being paid in the confirmation modal (length 1 = single pay, length >= 2 = merged pay)
   const [payItems, setPayItems] = useState<PendingSti[]>([]);
   const [form] = Form.useForm<{ receiverName: string; narration?: string }>();
 
-  const q = usePendingStis(debounced);
+  const q = usePendingStis(debounced, range);
   const mergePay = useMergePay();
   const singlePay = useMarkExpensePaid();
 
@@ -423,6 +419,10 @@ const StiCash: React.FC = () => {
                   value: c.id,
                   label: `${c.name} (${c.count} · ${fmt(c.total)})`,
                 }))}
+              />
+              <CashierDateRangeFilter
+                value={range}
+                onChange={(r) => { setRange(r); setSelected([]); }}
               />
               <Input
                 size="small"

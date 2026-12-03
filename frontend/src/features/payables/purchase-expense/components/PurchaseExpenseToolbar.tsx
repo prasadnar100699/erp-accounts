@@ -1,6 +1,5 @@
 import { Input, Button, Space } from 'antd';
 import { SearchOutlined, ReloadOutlined, PlusOutlined, DownloadOutlined } from '@ant-design/icons';
-import type { PurchaseExpenseFilters } from '../types/purchaseExpense.types';
 
 interface Props {
   total: number;
@@ -44,4 +43,4 @@ export function PurchaseExpenseToolbar({
       </Button>
     </div>
   );
-}
+}

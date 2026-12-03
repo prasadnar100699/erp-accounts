@@ -413,7 +413,7 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
             </Text>
             <DatePicker
               value={rateDate}
-              format="DD-MMM-YYYY"
+              format="DD/MM/YYYY"
               style={{ width: 220 }}
               onChange={(d) => {
                 if (!d) return;

@@ -35,7 +35,7 @@ export function exportLedgerToExcel(
   const bodyRows = rows
     .map(
       (e) => `<tr>
-        <td>${e.posting_date ? new Date(e.posting_date).toLocaleDateString('en-IN') : ''}</td>
+        <td>${e.posting_date ? dayjs(e.posting_date).format('DD/MM/YYYY') : ''}</td>
         <td>${esc(e.particulars)}</td>
         <td>${esc(e.voucher_type)}</td>
         <td>${esc(e.voucher_no)}</td>

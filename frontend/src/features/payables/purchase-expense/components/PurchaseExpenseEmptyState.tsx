@@ -15,7 +15,7 @@ export function PurchaseExpenseEmptyState({ hasFilters, onReset, onCreate }: Pro
         description={
           hasFilters
             ? 'No purchase expenses match the current filters'
-            : 'No purchase expenses yet'
+            : 'No purchase expenses dated today'
         }
       >
         {hasFilters ? (
@@ -30,4 +30,4 @@ export function PurchaseExpenseEmptyState({ hasFilters, onReset, onCreate }: Pro
       </Empty>
     </div>
   );
-}
+}

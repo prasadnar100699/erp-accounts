@@ -27,18 +27,34 @@ export class ARCustomerRepository {
   // ====================== LIST CUSTOMERS ======================
   async listCustomers(dto: ARCustomerQueryDto): Promise<PaginatedARCustomersResponse> {
     try {
-      // Ignore fiscal period for list view as per frontend requirement
-      const { data: customers, total } = await this.loadCustomersWithAggregatesFromSales(dto);
+      // If filtering by unallocated/advance credit, get matching client_ids from Accounts DB first
+      let allowedClientIds: number[] | undefined;
+      if (dto.status === 'unallocated') {
+        const rows = await this.accountsDataSource.query(`
+          SELECT DISTINCT client_id
+          FROM ar_debtor_account
+          WHERE COALESCE(unallocated_amount, 0) > 0
+             OR COALESCE(advance_amount, 0) > 0
+             OR COALESCE(on_account_amount, 0) > 0
+        `);
+        const clientIds = rows.map((r: any) => Number(r.client_id));
+        allowedClientIds = clientIds;
+        if (clientIds.length === 0) {
+          return { total: 0, data: [] };
+        }
+      }
+
+      const { data: customers, total } = await this.loadCustomersWithAggregatesFromSales(
+        dto,
+        allowedClientIds,
+      );
 
       if (customers.length === 0) {
         return { total, data: [] };
       }
 
       const clientIds = customers.map((c: any) => Number(c.client_id));
-
-      // Parked amounts from Accounts DB
       const parkedAmounts = await this.loadParkedAmounts(clientIds);
-
       const mergedData = this.mergeData(customers, parkedAmounts);
 
       return { total, data: mergedData };
@@ -48,7 +64,10 @@ export class ARCustomerRepository {
     }
   }
 
-  private async loadCustomersWithAggregatesFromSales(dto: ARCustomerQueryDto) {
+  private async loadCustomersWithAggregatesFromSales(
+    dto: ARCustomerQueryDto,
+    allowedClientIds?: number[],
+  ) {
     let sql = `
       SELECT
         cm.client_id,
@@ -58,10 +77,10 @@ export class ARCustomerRepository {
         SUM(COALESCE(sh.final_total, 0)) AS total_debit,
         SUM(COALESCE(sh.received_amount, 0)) AS total_credit,
         SUM(GREATEST(COALESCE(sh.final_total, 0) - COALESCE(sh.received_amount, 0), 0)) AS total_outstanding,
-        SUM(CASE 
-              WHEN (COALESCE(sh.final_total, 0) - COALESCE(sh.received_amount, 0)) > 0 
+        SUM(CASE
+              WHEN (COALESCE(sh.final_total, 0) - COALESCE(sh.received_amount, 0)) > 0
                AND COALESCE(sh.payment_status, 'UNPAID') NOT IN ('PAID', 'RECEIVED')
-              THEN 1 ELSE 0 
+              THEN 1 ELSE 0
             END) AS open_invoices
       FROM client_master cm
       INNER JOIN sales_head sh ON cm.client_id = sh.client_id
@@ -71,6 +90,11 @@ export class ARCustomerRepository {
 
     const params: any[] = [];
 
+    if (allowedClientIds && allowedClientIds.length > 0) {
+      sql += ` AND cm.client_id IN (?)`;
+      params.push(allowedClientIds);
+    }
+
     if (dto.search) {
       sql += ` AND (cm.client_name LIKE ? OR CAST(cm.client_id AS CHAR) LIKE ?)`;
       const wildcard = `%${dto.search}%`;
@@ -79,17 +103,54 @@ export class ARCustomerRepository {
 
     sql += `
       GROUP BY cm.client_id, cm.client_name, cm.credit_amount, cm.credit_period
-      ORDER BY cm.client_name ASC
     `;
 
-    // For total count
-    const countSql = `SELECT COUNT(*) as total FROM (${sql.replace(/ORDER BY.*$/, '')}) AS sub`;
+    // HAVING conditions for aggregate filters
+    const havingClauses: string[] = [];
+
+    switch (dto.status) {
+      case 'outstanding':
+        havingClauses.push(`total_outstanding > 0`);
+        break;
+      case 'open_invoices':
+        havingClauses.push(`open_invoices > 0`);
+        break;
+      case 'settled':
+        havingClauses.push(`total_outstanding <= 0`);
+        break;
+      case 'over_limit':
+        havingClauses.push(`credit_amount > 0 AND total_outstanding > credit_amount`);
+        break;
+    }
+
+    if (dto.min_outstanding !== undefined && dto.min_outstanding > 0) {
+      havingClauses.push(`total_outstanding >= ?`);
+      params.push(Number(dto.min_outstanding));
+    }
+
+    if (havingClauses.length > 0) {
+      sql += ` HAVING ${havingClauses.join(' AND ')}`;
+    }
+
+    // Total count (before ORDER BY / LIMIT)
+    const countSql = `SELECT COUNT(*) AS total FROM (${sql}) AS sub`;
     const countResult = await this.salesDataSource.query(countSql, params);
     const total = Number(countResult[0]?.total || 0);
 
-    // Paginated data
-    sql += ` LIMIT ? OFFSET ?`;
-    params.push(dto.limit || 100, dto.skip || 0);
+    // Safe server-side ORDER BY mapping
+    const sortColumnMap: Record<string, string> = {
+      name: 'cm.client_name',
+      outstanding: 'total_outstanding',
+      debit: 'total_debit',
+      credit: 'total_credit',
+      credit_limit: 'credit_amount',
+      open_invoices: 'open_invoices',
+    };
+    const sortCol = sortColumnMap[dto.sort_by || 'name'] || 'cm.client_name';
+    const sortDir = dto.sort_order === 'desc' ? 'DESC' : 'ASC';
+
+    sql += ` ORDER BY ${sortCol} ${sortDir}, cm.client_name ASC LIMIT ? OFFSET ?`;
+    params.push(Number(dto.limit || 25), Number(dto.skip || 0));
 
     const data = await this.salesDataSource.query(sql, params);
 
@@ -366,11 +427,17 @@ export class ARCustomerRepository {
 
       // Date fallback logic
       let invoiceDate: string | null = null;
+      let dueDate: string | null = null;
       const dateToUse = inv.invoice_date || inv.entry_date || inv.approve_date;
 
       if (dateToUse) {
         try {
-          invoiceDate = new Date(dateToUse).toISOString().split('T')[0];
+          const parsedInvDate = new Date(dateToUse);
+          invoiceDate = parsedInvDate.toISOString().split('T')[0];
+
+          const parsedDueDate = new Date(parsedInvDate);
+          parsedDueDate.setDate(parsedDueDate.getDate() + creditDays);
+          dueDate = parsedDueDate.toISOString().split('T')[0];
         } catch (e) {}
       }
 
@@ -379,7 +446,7 @@ export class ARCustomerRepository {
         invoice_state_id: Number(inv.sales_inv_id),
         sales_inv_no: inv.sales_inv_no || `INV-${inv.sales_inv_id}`,
         invoice_date: invoiceDate,
-        due_date: invoiceDate,
+        due_date: dueDate,
         final_amount: final,
         received_amount: received,
         outstanding_amount: outstanding,

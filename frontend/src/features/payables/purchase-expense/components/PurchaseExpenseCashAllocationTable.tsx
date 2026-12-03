@@ -80,11 +80,6 @@ export function PurchaseExpenseCashAllocationTable({
       title: 'Status',
       key: 'status',
       width: 270,
-      filters: (Object.keys(STATUS_META) as CashEntryStatus[]).map((k) => ({
-        text: STATUS_META[k].label,
-        value: k,
-      })),
-      onFilter: (value, r) => r.status === value,
       render: (_, r) => {
         const meta = STATUS_META[r.status ?? 'NOT_PAID'];
         return (
@@ -310,7 +305,7 @@ export function PurchaseExpenseCashAllocationTable({
     <div style={{ height: 'calc(100vh - 360px)', overflow: 'hidden' }}>
       {data.length === 0 && !loading ? (
         <div className="flex flex-1 items-center justify-center py-20">
-          <Text type="secondary">No cash expenses found</Text>
+          <Text type="secondary">No cash expenses for the selected dates and filters</Text>
         </div>
       ) : (
         <Table<PendingAllocation>
@@ -337,4 +332,4 @@ export function PurchaseExpenseCashAllocationTable({
   );
 }
 
-export default PurchaseExpenseCashAllocationTable;
+export default PurchaseExpenseCashAllocationTable;

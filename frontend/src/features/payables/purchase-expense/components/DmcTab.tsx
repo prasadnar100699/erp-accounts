@@ -6,6 +6,11 @@ import { SearchOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { Dmc } from '../types/dmc.types';
 import { DmcTable } from './DmcTable';
 import { DmcActionLegend } from './DmcActionLegend';
+import { DmcFilters } from './DmcFilters';
+import type {
+  DmcFilterOptions,
+  DmcFilters as DmcFilterValues,
+} from '../types/filters.types';
 import { formatAmount } from '../utils/formatters';
 import { isDmcCash } from '../utils/dmc.utils';
 
@@ -18,6 +23,11 @@ interface Props {
   search: string;
   onSearchChange: (value: string) => void;
   onRefresh: () => void;
+  filters: DmcFilterValues;
+  filterOptions: DmcFilterOptions;
+  onFiltersChange: (filters: DmcFilterValues) => void;
+  onResetFilters: () => void;
+  hasActiveFilters: boolean;
   totals: {
     total: number;
     reimbursable: number;
@@ -37,6 +47,11 @@ export function DmcTab({
   search,
   onSearchChange,
   onRefresh,
+  filters,
+  filterOptions,
+  onFiltersChange,
+  onResetFilters,
+  hasActiveFilters,
   totals,
   onView,
   onBookExpense,
@@ -113,6 +128,15 @@ export function DmcTab({
         </Text>
       </div>
 
+      <DmcFilters
+        tab={subTab}
+        filters={filters}
+        options={filterOptions}
+        setFilters={onFiltersChange}
+        onReset={onResetFilters}
+        hasActiveFilters={hasActiveFilters}
+      />
+
       {/* Action Legend */}
       <DmcActionLegend mode={subTab} />
 
@@ -188,4 +212,4 @@ export function DmcTab({
       />
     </div>
   );
-}
+}

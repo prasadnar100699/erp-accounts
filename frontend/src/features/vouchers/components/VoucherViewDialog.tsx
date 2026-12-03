@@ -192,7 +192,7 @@ const VoucherViewDialog: React.FC<VoucherViewDialogProps> = ({
             <div>
               <Text type="secondary">Date</Text>
               <div style={{ fontWeight: 500, fontSize: 15 }}>
-                {dayjs(data.date).format('DD MMM YYYY')}
+                {dayjs(data.date).format('DD/MM/YYYY')}
               </div>
             </div>
             <div>

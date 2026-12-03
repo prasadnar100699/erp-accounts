@@ -246,11 +246,11 @@ export class CashierRepository {
     }
 
     if (query.fromDate) {
-      qb.andWhere('sti.createdDate >= :fromDate', { fromDate: query.fromDate });
+      qb.andWhere('DATE(sti.createdDate) >= :fromDate', { fromDate: query.fromDate });
     }
 
     if (query.toDate) {
-      qb.andWhere('sti.createdDate <= :toDate', { toDate: query.toDate });
+      qb.andWhere('DATE(sti.createdDate) <= :toDate', { toDate: query.toDate });
     }
   }
 
@@ -360,11 +360,11 @@ export class CashierRepository {
     }
 
     if (query.fromDate) {
-      qb.andWhere('sed.paymentDate >= :fromDate', { fromDate: query.fromDate });
+      qb.andWhere('DATE(sed.paymentDate) >= :fromDate', { fromDate: query.fromDate });
     }
 
     if (query.toDate) {
-      qb.andWhere('sed.paymentDate <= :toDate', { toDate: query.toDate });
+      qb.andWhere('DATE(sed.paymentDate) <= :toDate', { toDate: query.toDate });
     }
 
     try {

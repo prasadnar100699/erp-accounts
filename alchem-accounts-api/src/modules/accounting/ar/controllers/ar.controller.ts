@@ -13,6 +13,7 @@ import {
   HttpStatus,
   Headers,
   UseGuards,
+  Req,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { RequireAuthHeaderGuard } from '../../../../infrastructure/http/require-auth-header.guard';
@@ -27,6 +28,10 @@ import { ReceiptResponseDto } from '../dto/receipt-response.dto';
 import { ManualAdjustmentDto } from '../dto/manual-adjustment.dto';
 import { ARAgingQueryDto } from '../dto/ar-aging-query.dto';
 import { ARSalesPrintService } from '../services/ar-sales-print.service';
+import { ARCreditInvoiceQueryDto } from '../dto/ar-credit-invoice-query.dto';
+
+
+type UserRequest = import('express').Request & { user?: any };
 
 
 @ApiTags('Accounts Receivable')
@@ -38,11 +43,13 @@ export class ARController {
   ) {}
 
   @Get('customers')
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
   async listCustomers(@Query() queryDto: ARCustomerQueryDto) {
-    // Force ignore fiscal period for list (as per your requirement)
-    delete queryDto.fiscal_period_id;   // or set to undefined
+    delete queryDto.fiscal_period_id;
     return this.arService.listCustomers(queryDto);
   }
+
+
   @Get('banks/mapped')
   getMappedBanks() {
     return this.arService.getMappedBanks();
@@ -99,8 +106,15 @@ export class ARController {
     @Param('receipt_id', ParseIntPipe) receiptId: number,
     @Body() dto: ConfirmReceiptDto,
     @Headers('authorization') authorization?: string,
+    @Req() req?: UserRequest,
   ) {
-    return this.arService.confirmReceipt(receiptId, dto, 'system', authorization);
+    const actorName =
+      req?.user?.name ||
+      req?.user?.fullName ||
+      req?.user?.username ||
+      req?.user?.email ||
+      'system';
+    return this.arService.confirmReceipt(receiptId, dto, actorName, authorization);
   }
 
   @Post('receipts/:receipt_id/allocate')
@@ -155,5 +169,12 @@ export class ARController {
   @ApiOperation({ summary: 'Data for sales invoice / DN / PI / CN PDF' })
   getSalesInvoicePrint(@Param('sales_inv_id', ParseIntPipe) id: number) {
     return this.salesPrintService.getSalesInvoicePrint(id);
+  }
+
+  @Get('credit-invoices')
+  @ApiOperation({ summary: 'Approved credit sales invoices that are posted to accounting (voucher created)' })
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async listCreditInvoices(@Query() query: ARCreditInvoiceQueryDto) {
+    return this.arService.listCreditInvoices(query);
   }
 }

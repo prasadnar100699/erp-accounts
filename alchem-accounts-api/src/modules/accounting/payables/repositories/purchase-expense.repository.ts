@@ -2,6 +2,10 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { ExpenseAttributeFilterDto } from '../dto/filters/expense-attribute-filter.dto';
+import { BaseListFilterDto } from '../dto/filters/base-list-filter.dto';
+import { PurchaseExpenseFilterDto } from '../dto/filters/purchase-expense-filter.dto';
+import { dateRangeSql, toLike } from '../utils/filter.util';
 
 @Injectable()
 export class PurchaseExpenseRepository {
@@ -13,7 +17,10 @@ export class PurchaseExpenseRepository {
     private readonly inventoryDataSource: DataSource,
   ) {}
 
-  async findPurchaseExpenses(companyKey?: number): Promise<any[]> {
+  async findPurchaseExpenses(
+    companyKey?: number,
+    filters: PurchaseExpenseFilterDto = {},
+  ): Promise<any[]> {
     let sql = `
       SELECT
         pe.expense_id,
@@ -24,7 +31,7 @@ export class PurchaseExpenseRepository {
         pe.cheque_number,
         pe.company_key,
         pe.container_no,
-        pe.date,
+        DATE_FORMAT(pe.date, '%Y-%m-%d') AS date,
         pe.invoice_number,
         pe.invoice_or_voucher_number,
         pe.is_reimbursement_claim,
@@ -88,6 +95,18 @@ export class PurchaseExpenseRepository {
       params.push(companyKey);
     }
 
+    sql += this.buildExpenseFilterSql(filters, params);
+
+    if (filters.payment_method) {
+      sql += ` AND UPPER(TRIM(pe.payment_method)) = UPPER(?)`;
+      params.push(filters.payment_method.trim());
+    }
+
+    if (filters.bank_key) {
+      sql += ` AND pe.bank_key = ?`;
+      params.push(Number(filters.bank_key));
+    }
+
     sql += `
       ORDER BY pe.date DESC, pe.expense_id DESC
     `;
@@ -95,7 +114,10 @@ export class PurchaseExpenseRepository {
     return this.inventoryDataSource.query(sql, params);
   }
 
-  async findCashPurchaseExpenses(companyKey?: number): Promise<any[]> {
+  async findCashPurchaseExpenses(
+    companyKey?: number,
+    filters: ExpenseAttributeFilterDto = {},
+  ): Promise<any[]> {
     let sql = `
       SELECT
         pe.expense_id,
@@ -106,7 +128,7 @@ export class PurchaseExpenseRepository {
         pe.cheque_number,
         pe.company_key,
         pe.container_no,
-        pe.date,
+        DATE_FORMAT(pe.date, '%Y-%m-%d') AS date,
         pe.invoice_number,
         pe.invoice_or_voucher_number,
         pe.is_reimbursement_claim,
@@ -191,11 +213,149 @@ export class PurchaseExpenseRepository {
       params.push(companyKey);
     }
 
+    sql += this.buildExpenseFilterSql(filters, params, true);
+
     sql += `
       ORDER BY pe.date DESC, pe.expense_id DESC
     `;
 
     return this.inventoryDataSource.query(sql, params);
+  }
+
+  /**
+   * WHERE conditions shared by the Bank / Cheque and Cash lists.
+   * Needs the `pe`, `sa` and `bm` aliases.
+   */
+  private buildExpenseFilterSql(
+    filters: ExpenseAttributeFilterDto,
+    params: any[],
+    includeParameterSearch = false,
+  ): string {
+    let sql = dateRangeSql('pe.date', filters.date_from, filters.date_to, params);
+
+    if (filters.account_type) {
+      sql += ` AND TRIM(pe.account_type) = ?`;
+      params.push(filters.account_type.trim());
+    }
+
+    if (filters.supporting_account_key) {
+      sql += ` AND pe.supporting_accounts_key = ?`;
+      params.push(filters.supporting_account_key);
+    }
+
+    if (filters.transport_mode) {
+      sql += ` AND UPPER(TRIM(pe.transport_mode)) = UPPER(?)`;
+      params.push(filters.transport_mode.trim());
+    }
+
+    if (filters.reimbursement) {
+      sql += ` AND CAST(IFNULL(pe.is_reimbursement_claim, 0) AS UNSIGNED) = ?`;
+      params.push(filters.reimbursement === 'YES' ? 1 : 0);
+    }
+
+    if (filters.search?.trim()) {
+      const columns = [
+        'pe.invoice_number',
+        'pe.invoice_or_voucher_number',
+        'pe.container_no',
+        'pe.cheque_number',
+        'pe.remarks',
+        'pe.payment_method',
+        'pe.account_type',
+        'sa.name',
+        'bm.bank_name',
+      ];
+      const like = toLike(filters.search);
+      const conditions = columns.map((column) => `${column} LIKE ?`);
+      params.push(...columns.map(() => like));
+
+      if (includeParameterSearch) {
+        conditions.push(`EXISTS (
+          SELECT 1
+          FROM ${this.inventoryDb}.landing_price_param lps
+          WHERE FIND_IN_SET(lps.landing_price_key, REPLACE(pe.parameter_keys, ' ', ''))
+            AND lps.parameter_details LIKE ?
+        )`);
+        params.push(like);
+      }
+
+      sql += ` AND (${conditions.join(' OR ')})`;
+    }
+
+    return sql;
+  }
+
+  /** Distinct values that actually exist, for the filter dropdowns. */
+  async findFilterOptions(companyKey?: number) {
+    const params: any[] = [];
+    let where = `
+      WHERE CAST(IFNULL(pe.reflect_in_account, 0) AS UNSIGNED) = 1
+        AND (pe.active = 1 OR pe.active IS NULL)
+    `;
+    if (companyKey != null) {
+      where += ` AND pe.company_key = ?`;
+      params.push(companyKey);
+    }
+    const from = `FROM ${this.inventoryDb}.purchase_expense pe`;
+
+    const distinct = (column: string, extra = '') =>
+      this.inventoryDataSource.query(
+        `SELECT DISTINCT TRIM(${column}) AS value ${from} ${where}
+         AND TRIM(IFNULL(${column}, '')) <> '' ${extra}
+         ORDER BY value`,
+        params,
+      );
+
+    const [accountTypes, transportModes, paymentMethods, supportingAccounts, currencies, banks] =
+      await Promise.all([
+        distinct('pe.account_type'),
+        distinct('pe.transport_mode'),
+        distinct('pe.payment_method', `AND UPPER(TRIM(pe.payment_method)) <> 'CASH'`),
+        this.inventoryDataSource.query(
+          `SELECT DISTINCT sa.supporting_accounts_key AS value, sa.name AS label
+           ${from}
+           INNER JOIN ${this.inventoryDb}.supporting_accounts sa
+             ON sa.supporting_accounts_key = pe.supporting_accounts_key
+           ${where}
+           ORDER BY label`,
+          params,
+        ),
+        this.inventoryDataSource.query(
+          `SELECT DISTINCT UPPER(TRIM(cm.currency_code)) AS value
+           ${from}
+           INNER JOIN \`${this.userDb}\`.currency_master cm
+             ON cm.currency_key = pe.currency_key
+            AND CAST(IFNULL(cm.delete_flag, 0) AS UNSIGNED) = 0
+           ${where}
+           ORDER BY value`,
+          params,
+        ),
+        this.inventoryDataSource.query(
+          `SELECT DISTINCT bm.bank_key AS value, bm.bank_name AS label
+           ${from}
+           INNER JOIN \`${this.userDb}\`.bank_master bm
+             ON bm.bank_key = pe.bank_key
+           ${where}
+           ORDER BY label`,
+          params,
+        ),
+      ]);
+
+    const values = (rows: any[]): string[] => rows.map((r) => String(r.value));
+    const pairs = (rows: any[]) =>
+      rows.map((r) => ({
+        value: String(r.value),
+        label: String(r.label ?? r.value),
+      }));
+
+    return {
+      accountTypes: values(accountTypes),
+      transportModes: values(transportModes),
+      paymentMethods: values(paymentMethods),
+      currencies: values(currencies),
+      supportingAccounts: pairs(supportingAccounts),
+      banks: pairs(banks),
+    };
   }
 
   async findById(expenseId: number): Promise<any | null> {
@@ -287,8 +447,11 @@ export class PurchaseExpenseRepository {
     `;
     return this.inventoryDataSource.query(sql, unique);
   }
-  
-  async findExonerations(companyKey?: number): Promise<any[]> {
+
+  async findExonerations(
+    companyKey?: number,
+    filters: BaseListFilterDto = {},
+  ): Promise<any[]> {
     let sql = `
       SELECT
         ex.exonaration_id,
@@ -296,7 +459,7 @@ export class PurchaseExpenseRepository {
         ex.check_no,
         ex.company_key,
         TRIM(ex.container_number) AS container_number,
-        ex.date,
+        DATE_FORMAT(ex.date, '%Y-%m-%d') AS date,
         ex.penalty_amount,
         ex.penalty_check_no,
         ex.penalty_date,
@@ -310,7 +473,19 @@ export class PurchaseExpenseRepository {
       sql += ` AND ex.company_key = ?`;
       params.push(companyKey);
     }
+    sql += dateRangeSql('ex.date', filters.date_from, filters.date_to, params);
+    if (filters.search?.trim()) {
+      const like = toLike(filters.search);
+      sql += ` AND (
+        ex.check_no LIKE ?
+        OR ex.penalty_check_no LIKE ?
+        OR ex.container_number LIKE ?
+        OR CONCAT('EXO-', COALESCE(NULLIF(ex.check_no, ''), ex.exonaration_id)) LIKE ?
+        OR 'Exoneration' LIKE ?
+      )`;
+      params.push(like, like, like, like, like);
+    }
     sql += ` ORDER BY ex.date DESC, ex.exonaration_id DESC`;
     return this.inventoryDataSource.query(sql, params);
   }
-}
+}

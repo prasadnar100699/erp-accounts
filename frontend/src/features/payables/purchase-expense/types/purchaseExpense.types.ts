@@ -89,19 +89,6 @@ export interface PurchaseExpense {
   paymentPosted?: boolean;
 }
 
-export interface PurchaseExpenseFilters {
-  search: string;
-  dateFrom: string | null;
-  dateTo: string | null;
-  status: PurchaseExpenseStatus | 'ALL';
-  paymentMethod: string | 'ALL';
-  transportMode: string | 'ALL';
-  isReimbursement: 'ALL' | 'YES' | 'NO';
-  type?: 'ALL' | PurchaseExpenseListItemType;
-  page: number;
-  pageSize: number;
-}
-
 export interface PurchaseExpenseListResponse {
   items: PurchaseExpense[];
   total: number;

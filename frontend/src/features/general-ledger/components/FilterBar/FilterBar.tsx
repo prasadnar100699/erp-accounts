@@ -39,7 +39,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
       <DatePicker
         value={filters.from ? dayjs(filters.from) : null}
         onChange={(date) => onPatch({ from: date?.format('YYYY-MM-DD') })}
-        format="DD-MMM-YYYY"
+        format="DD/MM/YYYY"
         placeholder="From date"
         style={{ width: 128 }}
         size="small"
@@ -49,7 +49,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
       <DatePicker
         value={filters.to ? dayjs(filters.to) : null}
         onChange={(date) => onPatch({ to: date?.format('YYYY-MM-DD') })}
-        format="DD-MMM-YYYY"
+        format="DD/MM/YYYY"
         placeholder="To date"
         style={{ width: 128 }}
         size="small"

@@ -1,9 +1,12 @@
 import api from '@/lib/api';
 import type {
   PurchaseExpense,
-  PurchaseExpenseFilters,
   PurchaseExpenseListResponse,
 } from '../types/purchaseExpense.types';
+import type {
+  FilterQuery,
+  PurchaseExpenseFilterOptions,
+} from '../types/filters.types';
 
 const toNumOrNull = (value: unknown): number | null =>
   value === null || value === undefined || value === ''
@@ -261,10 +264,11 @@ function normalizePurchaseExpense(raw: any): PurchaseExpense {
 
 export async function getPurchaseExpenses(
   companyKey: number | null,
-  _filters: PurchaseExpenseFilters,
+  query: FilterQuery = {},
 ): Promise<PurchaseExpenseListResponse> {
   const res = await api.get('/purchase-expenses', {
     params: {
+      ...query,
       company_key:
         companyKey ?? undefined,
     },
@@ -284,6 +288,15 @@ export async function getPurchaseExpenses(
   };
 }
 
+export async function getPurchaseExpenseFilterOptions(
+  companyKey: number,
+): Promise<PurchaseExpenseFilterOptions> {
+  const res = await api.get('/purchase-expenses/filter-options', {
+    params: { company_key: companyKey },
+  });
+  return res.data;
+}
+
 export async function getPurchaseExpenseDetail(
   expenseId: number,
 ) {
@@ -294,4 +307,4 @@ export async function getPurchaseExpenseDetail(
   return normalizePurchaseExpense(
     res.data,
   );
-}
+}

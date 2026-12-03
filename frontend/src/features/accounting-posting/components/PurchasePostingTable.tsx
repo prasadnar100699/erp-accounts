@@ -130,7 +130,7 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
     }
     exportToCsv('purchase-postings', filteredInvoices, [
       { header: 'Invoice No', accessor: (r) => r.invoiceNumber },
-      { header: 'Date', accessor: (r) => dayjs(r.invoiceDate).format('DD-MMM-YYYY') },
+      { header: 'Date', accessor: (r) => dayjs(r.invoiceDate).format('DD/MM/YYYY') },
       { header: 'Supplier', accessor: (r) => r.supplierName },
       { header: 'Currency', accessor: (r) => r.currencyCode ?? '' },
       { header: 'Local Currency', accessor: (r) => r.localCurrency ?? '' },
@@ -163,7 +163,7 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
         dataIndex: 'invoiceDate',
         key: 'invoiceDate',
         width: 110,
-        render: (v: string) => dayjs(v).format('DD-MMM-YYYY'),
+        render: (v: string) => dayjs(v).format('DD/MM/YYYY'),
       },
       {
         title: 'Supplier',

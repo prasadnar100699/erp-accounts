@@ -148,7 +148,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
     exportToCsv('sales-postings', filteredInvoices, [
       { header: 'Invoice No', accessor: (r) => r.invoice_no },
       { header: 'Invoice Type', accessor: (r) => invoiceTypeLabel(r.invoice_type) },
-      { header: 'Invoice Date', accessor: (r) => dayjs(r.invoice_date).format('DD-MMM-YYYY') },
+      { header: 'Invoice Date', accessor: (r) => dayjs(r.invoice_date).format('DD/MM/YYYY') },
       { header: 'Customer', accessor: (r) => r.customer_name },
       { header: 'Currency', accessor: (r) => r.currency },
       { header: 'Invoice Amount', accessor: (r) => fmt(r.invoice_amount) },
@@ -157,7 +157,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
       { header: 'Tax Amount', accessor: (r) => fmt(r.tax_amount) },
       { header: 'Posting Status', accessor: (r) => r.posting_status },
       { header: 'Voucher Number', accessor: (r) => r.voucher_number ?? '' },
-      { header: 'Posted At', accessor: (r) => (r.posted_at ? dayjs(r.posted_at).format('DD-MMM-YYYY HH:mm') : '') },
+      { header: 'Posted At', accessor: (r) => (r.posted_at ? dayjs(r.posted_at).format('DD/MM/YYYY HH:mm') : '') },
     ]);
   };
 
@@ -184,7 +184,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         dataIndex: 'invoice_date',
         key: 'invoice_date',
         width: 120,
-        render: (v: string) => dayjs(v).format('DD-MMM-YYYY'),
+        render: (v: string) => dayjs(v).format('DD/MM/YYYY'),
       },
       {
         title: 'Customer',
@@ -262,7 +262,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         width: 160,
         render: (v?: string) =>
           v ? (
-            <Text type="secondary">{dayjs(v).format('DD-MMM-YYYY HH:mm')}</Text>
+            <Text type="secondary">{dayjs(v).format('DD/MM/YYYY HH:mm')}</Text>
           ) : (
             <Text type="secondary">—</Text>
           ),

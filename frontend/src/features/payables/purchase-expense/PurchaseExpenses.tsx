@@ -11,6 +11,8 @@ import type { PendingAllocation } from './types/cashAllocation.types';
 import { usePurchaseExpenses } from './hooks/usePurchaseExpenses';
 import { useCashPending } from './hooks/useCashPending';
 import { useDmcs } from './hooks/useDmcs';
+import { usePurchaseExpenseFilters } from './hooks/usePurchaseExpenseFilters';
+import { useFilterOptions } from './hooks/useFilterOptions';
 import { usePurchaseExpenseActions } from './hooks/usePurchaseExpenseActions';
 
 import { exportPurchaseExpensesCsv } from './utils/exportCsv';
@@ -102,9 +104,17 @@ export default function PurchaseExpenses() {
   const [mainTab, setMainTab] = useState<'pe' | 'dmc'>('pe');
   const [activeTab, setActiveTab] = useState<'bank' | 'cash'>('bank');
 
-  const pe = usePurchaseExpenses(companyKey);
-  const cash = useCashPending(companyKey, true);
+  const peFilters = usePurchaseExpenseFilters();
+  const filterOptions = useFilterOptions(companyKey);
+
+  const pe = usePurchaseExpenses(companyKey, peFilters.bankQuery);
+  const cash = useCashPending(companyKey, true, peFilters.cashQuery);
   const dmc = useDmcs(companyKey, true);
+
+  const hasActiveFilters =
+    activeTab === 'cash'
+      ? peFilters.hasCashFilters
+      : peFilters.hasBankFilters;
 
   const [dmcDetails, setDmcDetails] = useState<Dmc | null>(null);
   const [dmcBookExpenseRow, setDmcBookExpenseRow] = useState<Dmc | null>(null);
@@ -153,6 +163,8 @@ export default function PurchaseExpenses() {
     message.info('Create form will be wired in next task');
 
   const handleRefresh = () => {
+    filterOptions.refresh();
+
     if (mainTab === 'dmc') {
       return dmc.refresh();
     }
@@ -286,16 +298,18 @@ export default function PurchaseExpenses() {
                   onRefresh={handleRefresh}
                   onCreate={handleCreate}
                   onExport={() => exportPurchaseExpensesCsv(pe.filtered)}
-                  search={pe.search}
-                  onSearchChange={pe.setSearch}
-                  loading={pe.loading}
+                  search={peFilters.filters.search}
+                  onSearchChange={peFilters.setSearch}
+                  loading={activeTab === 'cash' ? cash.loading : pe.loading}
                 />
 
                 <PurchaseExpenseFilters
-                  filters={pe.filters}
-                  setFilters={pe.setFilters}
-                  onReset={pe.resetAll}
-                  hasActiveFilters={pe.hasActiveFilters}
+                  tab={activeTab}
+                  filters={peFilters.filters}
+                  options={filterOptions.peOptions}
+                  setFilters={peFilters.setFilters}
+                  onReset={peFilters.resetFilters}
+                  hasActiveFilters={hasActiveFilters}
                 />
 
                 {/* <PurchaseExpenseTotalsStrip
@@ -328,8 +342,8 @@ export default function PurchaseExpenses() {
                         <PurchaseExpenseTable
                           data={pe.filtered}
                           loading={pe.loading}
-                          hasFilters={pe.hasActiveFilters}
-                          onResetFilters={pe.resetAll}
+                          hasFilters={peFilters.hasBankFilters}
+                          onResetFilters={peFilters.resetFilters}
                           onCreate={handleCreate}
                           onView={setDetailsExpense}
                           onBookExpense={handleBookExpense}
@@ -371,7 +385,15 @@ export default function PurchaseExpenses() {
                 loading={dmc.loading}
                 search={dmc.search}
                 onSearchChange={dmc.setSearch}
-                onRefresh={dmc.refresh}
+                onRefresh={() => {
+                  filterOptions.refresh();
+                  dmc.refresh();
+                }}
+                filters={dmc.filters}
+                filterOptions={filterOptions.dmcOptions}
+                onFiltersChange={dmc.setFilters}
+                onResetFilters={dmc.resetFilters}
+                hasActiveFilters={dmc.hasActiveFilters}
                 totals={dmc.totals}
                 onView={setDmcDetails}
                 onBookExpense={handleDmcBookExpense}
@@ -446,4 +468,4 @@ export default function PurchaseExpenses() {
       />
     </div>
   );
-}
+}

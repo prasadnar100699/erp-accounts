@@ -1,5 +1,6 @@
 import api from '@/lib/api';
 import type { PendingAllocation } from '../types/cashAllocation.types';
+import type { FilterQuery } from '../types/filters.types';
 
 export async function getPaymentIdForExpense(expenseId: number): Promise<number | null> {
   const res = await api.get(`/purchase-expense-payments/check/${expenseId}`);
@@ -12,12 +13,13 @@ export async function fetchVoucherPdf(paymentId: number): Promise<Blob> {
   });
   return new Blob([res.data]);
 }
-  
+
 export async function getPendingCashAllocations(
   companyKey: number,
+  query: FilterQuery = {},
 ): Promise<PendingAllocation[]> {
   const res = await api.get('/purchase-expense-payments/cash/pending-allocation', {
-    params: { company_key: companyKey },
+    params: { ...query, company_key: companyKey },
   });
 
   const rawItems = Array.isArray(res.data)

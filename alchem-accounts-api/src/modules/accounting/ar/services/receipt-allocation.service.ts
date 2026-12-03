@@ -99,14 +99,9 @@ export class ReceiptAllocationService {
       remaining -= allocAmount;
       totalAllocated += allocAmount;
 
-      // Sync sales_head (external Sales DB) at creation time, best-effort.
-      if ((invoice as any).source_invoice_id) {
-        await this.syncSalesHeadBestEffort(
-          Number((invoice as any).source_invoice_id),
-          allocAmount,
-          qr,
-        );
-      }
+        // Sales-head payment status and received_amount are updated once by
+        // ARService.completeCustomerPaymentWorkflow() after posting. Updating
+        // it here and again in the workflow would double-count allocations.
     }
 
     // Remaining amount goes to unallocated / on-account / advance.
@@ -125,43 +120,10 @@ export class ReceiptAllocationService {
       } as any, qr);
     }
 
-    // AR Ledger — always write one row per receipt at creation time.
-    await this.ledgerRepo.createEntry(
-      {
-        client_id: receipt.client_id,
-        company_key: receipt.company_key,
-        entry_date: receipt.receipt_date || new Date(),
-        debit: 0,
-        credit: Number(receipt.receipt_amount),
-        source_type: 'RECEIPT' as any,
-        source_id: receipt.receipt_id,
-        particulars: `Receipt ${receipt.receipt_no}`,
-        description: receipt.remarks || `Received via ${receipt.receipt_mode}`,
-      } as any,
-      qr,
-    );
-
     // Full debtor summary recompute — always, regardless of mode.
     await this.debtorRepo.recomputeSummary(receipt.client_id, receipt.company_key, qr);
 
     return { allocated: totalAllocated, unallocated: remaining, balanceType, lines };
-  }
-
-  /**
-   * Best-effort sync of sales_head. Never throws — logged and swallowed,
-   * exactly like ARService.syncSalesHeadForInvoiceState / Python's
-   * _update_sales_invoice_payment_status.
-   */
-  private async syncSalesHeadBestEffort(
-    sourceInvoiceId: number,
-    allocatedAmount: number,
-    qr: QueryRunner,
-  ): Promise<void> {
-    try {
-      await this.salesRepository.updatePaymentStatus(sourceInvoiceId, allocatedAmount);
-    } catch (error: any) {
-      this.logger.warn(`[SALES SYNC FAILED] source_invoice_id=${sourceInvoiceId}: ${error.message}`);
-    }
   }
 
   /**

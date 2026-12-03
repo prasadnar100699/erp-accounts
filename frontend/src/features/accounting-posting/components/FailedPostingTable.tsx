@@ -130,7 +130,7 @@ const FailedPostingTable: React.FC<FailedPostingTableProps> = ({
       width: 160,
       render: (v: string) => (
         <Text type="secondary">
-          {v ? dayjs(v).format('DD-MMM-YYYY HH:mm') : '—'}
+          {v ? dayjs(v).format('DD/MM/YYYY HH:mm') : '—'}
         </Text>
       ),
     },

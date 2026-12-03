@@ -12,6 +12,7 @@ import {
   UploadedFile,
   UseGuards,
   UseInterceptors,
+  ValidationPipe,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Request } from 'express';
@@ -24,6 +25,7 @@ import { AllocateCashPaymentDto } from '../dto/purchase-expense/allocate-cash-pa
 import { BookPurchaseExpenseDto } from '../dto/purchase-expense/book-purchase-expense.dto';
 import { JwtAuthGuard } from '../../../../common/guards/jwt.guard';
 import { requireUserKey } from '../../../../common/utils/user-key.util';
+import { CashAllocationFilterDto } from '../dto/filters/cash-allocation-filter.dto';
 
 
 type AuthRequest = Request & {
@@ -71,9 +73,13 @@ export class PurchaseExpensePaymentController {
   }
 
   @Get('cash/pending-allocation')
-  async getPendingCashAllocations(@Query('company_key') companyKey?: string) {
+  async getPendingCashAllocations(
+    @Query(new ValidationPipe({ transform: true, whitelist: true }))
+    filters: CashAllocationFilterDto,
+  ) {
     return this.service.getPendingCashAllocations(
-      companyKey ? Number(companyKey) : undefined,
+      filters.company_key ? Number(filters.company_key) : undefined,
+      filters,
     );
   }
 
@@ -124,4 +130,4 @@ export class PurchaseExpensePaymentController {
     return this.service.regenerateBankSlip(paymentId);
   }
 
-}
+}

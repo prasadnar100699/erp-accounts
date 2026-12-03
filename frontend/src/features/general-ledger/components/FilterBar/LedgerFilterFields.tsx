@@ -56,7 +56,7 @@ export const LedgerFilterFields: React.FC<LedgerFilterFieldsProps> = ({
             <DatePicker
               value={draft.from ? dayjs(draft.from) : null}
               onChange={(date) => onChange({ from: date ? date.format('YYYY-MM-DD') : undefined })}
-              format="DD-MMM-YYYY"
+              format="DD/MM/YYYY"
               className="w-full"
               allowClear={false}
               disabledDate={(current) => !!current && current.isAfter(dayjs(), 'day')}
@@ -69,7 +69,7 @@ export const LedgerFilterFields: React.FC<LedgerFilterFieldsProps> = ({
             <DatePicker
               value={draft.to ? dayjs(draft.to) : null}
               onChange={(date) => onChange({ to: date ? date.format('YYYY-MM-DD') : undefined })}
-              format="DD-MMM-YYYY"
+              format="DD/MM/YYYY"
               className="w-full"
               allowClear={false}
               disabledDate={(current) => !!current && current.isAfter(dayjs(), 'day')}

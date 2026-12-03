@@ -98,7 +98,6 @@ const getStatusBadge = (status: string | undefined) => {
   return <Tag color="default">{norm || 'Unknown'}</Tag>;
 };
 
-// FIX (date format): grid dates now render as "13-Aug-2026" instead of "13/08/2026"
 const formatDateShort = (iso: string) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
 const formatNum = (n: number) => formatCurrency(n);
 
@@ -177,7 +176,7 @@ const generateReceiptPDF = (record: Receipt): void => {
   doc.setFont('times', 'normal');
   doc.setFontSize(8);
   doc.text(`Voucher No: ${record.receipt_no}`, margin + innerW - 4, margin + 15, { align: 'right' });
-  doc.text(`Date: ${dayjs(record.receipt_date).format('DD-MMM-YYYY')}`, margin + innerW - 4, margin + 19.5, { align: 'right' });
+  doc.text(`Date: ${dayjs(record.receipt_date).format('DD/MM/YYYY')}`, margin + innerW - 4, margin + 19.5, { align: 'right' });
 
   // Label/value rows, mirroring VoucherRow layout
   const rows: [string, string][] = [

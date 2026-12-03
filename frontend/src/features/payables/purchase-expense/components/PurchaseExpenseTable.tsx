@@ -52,12 +52,6 @@ export function PurchaseExpenseTable({
       key: 'type',
       width: 130,
       fixed: 'left',
-      filters: [
-        { text: 'Purchase Expense', value: 'Purchase Expense' },
-        { text: 'Exoneration', value: 'Exoneration' },
-      ],
-      onFilter: (value, record) =>
-        (record.type ?? 'Purchase Expense') === value,
       render: (_, r) => {
         const isExo = r.type === 'Exoneration';
         return (

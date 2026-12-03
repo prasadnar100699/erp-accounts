@@ -208,8 +208,8 @@ export class CashSalesReceiveService {
       payment_mode: 'CASH',
       voucher_type: CASH_SALES_VOUCHER_TYPE,
 
-      // Journal date = invoice date (as before). Use new Date(dto.receiptDate) to post on receipt date.
-      invoice_date: inv.invoiceDate ? new Date(inv.invoiceDate) : new Date(),
+      // Journal date = invoice date (as before). Use new Date(dto.receiptDate)
+      invoice_date: dto.receiptDate ? new Date(dto.receiptDate) : new Date(),
       due_date: new Date(),
       client_id: inv.clientId,
       customer_id: inv.clientId,

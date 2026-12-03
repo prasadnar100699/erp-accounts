@@ -1,4 +1,5 @@
 import React from 'react';
+import dayjs from 'dayjs';
 import { VoucherDetails } from '../types/voucher';
 
 const Field: React.FC<{ label: string; value?: React.ReactNode }> = ({
@@ -22,11 +23,7 @@ const VoucherHeader: React.FC<{ voucher: VoucherDetails }> = ({ voucher }) => {
         label="Posting Date"
         value={
           voucher.posting_date
-            ? new Date(voucher.posting_date).toLocaleDateString('en-IN', {
-                day: '2-digit',
-                month: 'short',
-                year: 'numeric',
-              })
+            ? dayjs(voucher.posting_date).format('DD/MM/YYYY')
             : undefined
         }
       />

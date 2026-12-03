@@ -9,7 +9,6 @@ import {
   Card,
   Col,
   ConfigProvider,
-  DatePicker,
   Input,
   message,
   Row,
@@ -52,9 +51,9 @@ import {
 import { CashTransactionDetailModal } from './components/CashTransactionDetailModal';
 import { ImportationCashDetailModal } from './components/ImportationCashDetailModal';
 import type { PaymentHistoryRecord } from './types/cashier.types';
+import { CashierDateRangeFilter, todayDateRange } from './components/CashierDateRangeFilter';
 
 const { Text } = Typography;
-const { RangePicker } = DatePicker;
 
 const fmtDate = (v?: string | null) =>
   v && dayjs(v).isValid() ? dayjs(v).format('DD MMM YYYY') : '—';
@@ -107,10 +106,7 @@ const CashHistory: React.FC = () => {
   // Shared filters
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [range, setRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(() => [
-    dayjs(),
-    dayjs(),
-  ]);
+  const [range, setRange] = useState<[string, string]>(todayDateRange);
 
   // Cash Received (Cash Desk style) filters & pagination
   const [recvDepartmentIds, setRecvDepartmentIds] = useState<number[]>([]);
@@ -138,17 +134,6 @@ const CashHistory: React.FC = () => {
     setPaidPage(1);
   }, [paidDepartments, paidTypes, cashier, range, debouncedSearch, paidPageSize]);
 
-  const dateRangeStr = useMemo(
-    () =>
-      range
-        ? ([range[0].format('YYYY-MM-DD'), range[1].format('YYYY-MM-DD')] as [
-            string,
-            string,
-          ])
-        : null,
-    [range],
-  );
-
   // ── Cash Received Query (mirrors CashDesk, locked to RECEIVED) ───────────
   const recvFilters = useCashSalesReceiveFilters(companyKey);
   const recvQ = useCashSalesReceives({
@@ -157,7 +142,7 @@ const CashHistory: React.FC = () => {
     clientIds: recvClientIds,
     status: 'RECEIVED',
     search: debouncedSearch,
-    dateRange: dateRangeStr,
+    dateRange: range,
     page: recvPage,
     pageSize: recvPageSize,
   });
@@ -168,9 +153,9 @@ const CashHistory: React.FC = () => {
   const historyFilters = useMemo(
     () => ({
       search: debouncedSearch,
-      dateRange: dateRangeStr,
+      dateRange: range,
     }),
-    [debouncedSearch, dateRangeStr],
+    [debouncedSearch, range],
   );
   const historyQ = usePaymentHistory(historyFilters);
   const allHistory = historyQ.data ?? [];
@@ -723,15 +708,7 @@ const CashHistory: React.FC = () => {
               </>
             )}
 
-            <RangePicker
-              size="small"
-              value={range}
-              onChange={(v) =>
-                setRange(v && v[0] && v[1] ? [v[0], v[1]] : null)
-              }
-              format="DD-MMM-YYYY"
-              style={{ width: 220 }}
-            />
+            <CashierDateRangeFilter value={range} onChange={setRange} />
             <Input
               size="small"
               placeholder={

@@ -61,10 +61,10 @@ interface Invoice {
 
 const fmtMoney = (n: number): string => formatCurrency(n);
 
-const fmtDate = (iso: string): string =>
-  iso
-    ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
-    : '—';
+const fmtDate = (iso: string): string => {
+  const date = dayjs(iso);
+  return iso && date.isValid() ? date.format('DD/MM/YYYY') : '—';
+};
 
 const getOldestLabel = (bucket?: string): string => {
   switch (bucket) {
@@ -436,6 +436,7 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
 
         <DatePicker
           size="small"
+          format="DD/MM/YYYY"
           placeholder="As of date"
           value={asOfDate}
           onChange={setAsOfDate}
@@ -556,7 +557,7 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
           <>
             <Divider type="vertical" style={{ margin: '0 2px' }} />
             <Text type="secondary" style={{ fontSize: 12 }}>
-              As of {asOfDate.format('DD MMM YYYY')}
+              As of {asOfDate.format('DD/MM/YYYY')}
             </Text>
           </>
         )}
@@ -663,7 +664,7 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
               </span>
               {asOfDate && (
                 <span style={{ marginLeft: 8, color: '#94a3b8' }}>
-                  (as of {asOfDate.format('DD MMM YYYY')})
+                  (as of {asOfDate.format('DD/MM/YYYY')})
                 </span>
               )}
             </div>

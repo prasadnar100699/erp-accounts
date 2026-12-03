@@ -1,5 +1,6 @@
 // frontend/src/features/general-ledger/components/LedgerTable/LedgerRow.tsx
 import React from 'react';
+import dayjs from 'dayjs';
 import type { ColPrefs, LedgerEntry } from '../../types';
 import { formatCurrency, getCurrencySymbol } from '@/lib/currencyFormatting';
 
@@ -17,12 +18,7 @@ export const LedgerRow: React.FC<LedgerRowProps> = React.memo(
     return (
       <tr className="odd:bg-white even:bg-slate-50/60 hover:bg-blue-50/60 transition-colors text-[11px] h-8 leading-snug">
         <td className="px-3 py-1 text-slate-600 font-mono whitespace-nowrap">
-          {entry.posting_date
-            ? new Date(entry.posting_date).toLocaleDateString('en-IN', {
-                day: '2-digit',
-                month: 'short',
-              })
-            : '-'}
+          {entry.posting_date ? dayjs(entry.posting_date).format('DD/MM/YYYY') : '-'}
         </td>
         <td className="px-3 py-1 text-slate-900 max-w-[220px] min-w-[120px]">
           <div className="font-medium truncate">{entry.particulars || '-'}</div>

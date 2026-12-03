@@ -57,6 +57,9 @@ export class ARReceipt {
   @Column({ name: 'receipt_mode' })
   receipt_mode: ReceiptMode;
 
+  @Column({ name: 'ledger_account_id', type: 'bigint', unsigned: true, nullable: true })
+  ledger_account_id?: number;
+
   @Column({ name: 'bank_id', nullable: true })
   bank_id?: number;
 
@@ -65,6 +68,12 @@ export class ARReceipt {
 
   @Column({ name: 'bank_reference', nullable: true })
   bank_reference?: string;
+
+  @Column({ name: 'cheque_number', type: 'varchar', length: 100, nullable: true })
+  cheque_number?: string;
+
+  @Column({ name: 'cheque_date', type: 'date', nullable: true })
+  cheque_date?: Date;
 
   @Column({ name: 'bank_account_id', nullable: true })
   bank_account_id?: string;

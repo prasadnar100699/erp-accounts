@@ -36,6 +36,7 @@ export enum AppRoute {
   CASH_DESK = '/cashier/cash-desk',
   CASH_HISTORY = '/cashier/cash-history',
   STI_CASH = '/cashier/sti-cash',
+  CUSTOMER_RECEIPTS = '/cashier/customer-receipts',
   // Reports
   TRIAL_BALANCE = '/reports/trial-balance',
   PROFIT_LOSS = "/reports/profit-loss",

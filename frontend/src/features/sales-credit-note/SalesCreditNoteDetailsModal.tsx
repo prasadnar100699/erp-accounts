@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import dayjs from 'dayjs';
 import { Modal, Descriptions, Table, Tag, Spin, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { getSalesCreditNoteDetail, SalesCreditNoteDetail, SalesCreditNoteLine } from '../../lib/salesCreditNoteApi';
@@ -13,11 +14,8 @@ function fmt(val: string | number | null | undefined): string {
 
 function fmtDate(val: string | null | undefined): string {
   if (!val) return '—';
-  try {
-    return new Date(val).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-  } catch {
-    return val;
-  }
+  const d = dayjs(val);
+  return d.isValid() ? d.format('DD/MM/YYYY') : val;
 }
 
 interface Props {

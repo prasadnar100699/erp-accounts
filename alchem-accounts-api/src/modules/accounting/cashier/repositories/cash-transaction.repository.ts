@@ -223,6 +223,10 @@ export class CashTransactionRepository {
       paid_by: number; // user_key
       status?: string;
       ledger_account_id?: number | null;
+      payment_mode_id?: number | null;
+      reference_no?: string | null;
+      instrument_date?: string | null;
+      clearance_status?: 'NOT_REQUIRED' | 'PENDING' | 'CLEARED' | 'REJECTED';
       purchase_expense_payment_id?: number | null;
       sti_expense_details_id?: number | null;
     },
@@ -239,8 +243,9 @@ export class CashTransactionRepository {
       (source_type, direction, source_id, source_ref, company_key, payment_date, amount,
        currency_code, local_currency, exchange_rate, local_amount,
        narration, receiver_name, paid_by, status,
-       ledger_account_id, purchase_expense_payment_id, sti_expense_details_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       ledger_account_id, payment_mode_id, reference_no, instrument_date, clearance_status,
+       purchase_expense_payment_id, sti_expense_details_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       `,
       [
         payload.source_type,
@@ -259,6 +264,10 @@ export class CashTransactionRepository {
         payload.paid_by,
         payload.status ?? 'CASH_PAID',
         payload.ledger_account_id ?? null,
+        payload.payment_mode_id ?? null,
+        payload.reference_no ?? null,
+        payload.instrument_date ?? null,
+        payload.clearance_status ?? 'NOT_REQUIRED',
         payload.purchase_expense_payment_id ?? null,
         payload.sti_expense_details_id ?? null,
       ],

@@ -1,21 +1,24 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { message } from 'antd';
 import { getPurchaseExpenses } from '../api/purchaseExpenseApi';
 import type { PurchaseExpense } from '../types/purchaseExpense.types';
-import { usePurchaseExpenseFilters } from './usePurchaseExpenseFilters';
-import {
-  calcPurchaseExpenseTotals,
-  filterPurchaseExpenses,
-} from '../utils/purchaseExpense.utils';
+import type { FilterQuery } from '../types/filters.types';
+import { calcPurchaseExpenseTotals } from '../utils/purchaseExpense.utils';
 
-export function usePurchaseExpenses(companyKey: number | null) {
-  const { filters, setFilters, resetFilters, hasActiveFilters } = usePurchaseExpenseFilters();
-
+/** Loads Bank / Cheque expenses. All filtering happens on the backend. */
+export function usePurchaseExpenses(
+  companyKey: number | null,
+  query: FilterQuery,
+) {
   const [expenses, setExpenses] = useState<PurchaseExpense[]>([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
+  const latestRequest = useRef(0);
+  // Stable dependency: refetch only when a filter value really changes.
+  const queryKey = JSON.stringify(query);
 
   const refresh = useCallback(async () => {
+    const requestId = ++latestRequest.current;
+
     if (companyKey === null) {
       setExpenses([]);
       setLoading(false);
@@ -24,44 +27,34 @@ export function usePurchaseExpenses(companyKey: number | null) {
 
     setLoading(true);
     try {
-      const data = await getPurchaseExpenses(companyKey, filters);
-      setExpenses(data?.items ?? []);
+      const data = await getPurchaseExpenses(companyKey, JSON.parse(queryKey));
+      // Ignore a slow response for filters that have since changed.
+      if (requestId === latestRequest.current) setExpenses(data?.items ?? []);
     } catch (err) {
+      if (requestId !== latestRequest.current) return;
       console.error(err);
       message.error('Failed to load purchase expenses');
       setExpenses([]);
     } finally {
-      setLoading(false);
+      if (requestId === latestRequest.current) setLoading(false);
     }
-  }, [companyKey, filters]);
+  }, [companyKey, queryKey]);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
 
-  const filtered = useMemo(
-    () => filterPurchaseExpenses(expenses, search, filters),
-    [expenses, search, filters],
+  const totals = useMemo(
+    () => calcPurchaseExpenseTotals(expenses),
+    [expenses],
   );
-
-  const totals = useMemo(() => calcPurchaseExpenseTotals(filtered), [filtered]);
-
-  const resetAll = useCallback(() => {
-    resetFilters();
-    setSearch('');
-  }, [resetFilters]);
 
   return {
     expenses,
-    filtered,
+    /** Same as `expenses`: the backend already returns the filtered list. */
+    filtered: expenses,
     totals,
     loading,
-    search,
-    setSearch,
-    filters,
-    setFilters,
-    resetAll,
-    hasActiveFilters: hasActiveFilters || !!search,
     refresh,
   };
 }

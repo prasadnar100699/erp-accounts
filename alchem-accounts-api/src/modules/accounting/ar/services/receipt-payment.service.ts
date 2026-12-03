@@ -1,5 +1,5 @@
 // src/modules/accounting/ar/services/receipt-payment.service.ts
-import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { QueryRunner } from 'typeorm';
 import { ARReceiptPaymentDetailRepository } from '../repositories/ar-receipt-payment-detail.repository';
 import { CreateReceiptDto } from '../dto/create-receipt.dto';
@@ -30,13 +30,6 @@ export class ReceiptPaymentService {
       dd_issue_date: dto.dd_issue_date,
       clearance_status: ClearanceStatus.PENDING,
     };
-
-    // Validation for non-cash modes
-    if (dto.receipt_mode !== 'CASH') {
-      if (!dto.bank_name && !dto.bank_id) {
-        throw new BadRequestException('Bank details required for non-cash payment');
-      }
-    }
 
     await this.paymentDetailRepo.createPaymentDetail(paymentData, qr);
     this.logger.log(`Payment detail created for receipt ${receiptId}`);
