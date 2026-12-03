@@ -284,7 +284,7 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
                 <Text strong>{partyName}</Text>
               </Descriptions.Item>
               <Descriptions.Item label="Date">
-                {invoiceDate ? dayjs(invoiceDate).format('DD-MMM-YYYY') : '—'}
+                {invoiceDate ? dayjs(invoiceDate).format('DD/MM/YYYY') : '—'}
               </Descriptions.Item>
 
               {isPurchase && (

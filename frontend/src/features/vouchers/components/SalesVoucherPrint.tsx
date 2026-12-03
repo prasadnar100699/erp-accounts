@@ -83,7 +83,7 @@ const SalesVoucherPrint: React.FC<SalesVoucherPrintProps> = ({
 
     const voucherNo = voucher.voucher_number || `#${voucher.id}`;
     const title = getVoucherTitle();
-    const dateStr = dayjs(voucher.date).format('DD MMM YYYY');
+    const dateStr = dayjs(voucher.date).format('DD/MM/YYYY');
     const narration = voucher.description || voucher.narration || '—';
 
     printWindow.document.write(`
@@ -363,7 +363,7 @@ const SalesVoucherPrint: React.FC<SalesVoucherPrintProps> = ({
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12, fontSize: 13 }}>
           <div><span style={{ color: '#888', fontSize: 11 }}>Voucher No</span><br /><strong>{voucherNo}</strong></div>
-          <div><span style={{ color: '#888', fontSize: 11 }}>Date</span><br /><strong>{dayjs(voucher.date).format('DD MMM YYYY')}</strong></div>
+          <div><span style={{ color: '#888', fontSize: 11 }}>Date</span><br /><strong>{dayjs(voucher.date).format('DD/MM/YYYY')}</strong></div>
           <div><span style={{ color: '#888', fontSize: 11 }}>Source</span><br /><strong>{(voucher.reference_type || voucher.source || '—').replace(/_/g, ' ')}</strong></div>
           <div><span style={{ color: '#888', fontSize: 11 }}>Reference</span><br /><strong>{voucher.reference_number || voucher.reference_id || '—'}</strong></div>
         </div>

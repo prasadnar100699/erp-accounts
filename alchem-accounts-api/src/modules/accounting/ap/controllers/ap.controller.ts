@@ -30,6 +30,8 @@ import { SupplierResponse } from '../dto/supplier-response.dto';
 import { Patch } from '@nestjs/common';
 import { UpdateOvpDto } from '../dto/update-ovp.dto';
 import { PaymentWorkflowService } from '../services/payment-workflow.service';
+import { PurchaseInvoiceService } from '../services/purchase-invoice.service';
+import type { PurchaseInvoiceQuery } from '../services/purchase-invoice.service';
 import { CreateSupplierVoucherDto } from '../dto/create-supplier-voucher.dto';
 import { CompletePaymentDto } from '../dto/complete-payment.dto';
 import { JwtAuthGuard } from '../../../../common/guards/jwt.guard';
@@ -43,11 +45,22 @@ export class ApController {
   constructor(
     private readonly apService: ApService,
     private readonly paymentWorkflowService: PaymentWorkflowService,
+    private readonly purchaseInvoiceService: PurchaseInvoiceService,
   ) {}
 
   @Get('suppliers')
   async getSuppliers(): Promise<SupplierResponse[]> {
     return this.apService.getSuppliers();
+  }
+
+  @Get('purchase-invoices')
+  getPurchaseInvoices(@Query() query: PurchaseInvoiceQuery) {
+    return this.purchaseInvoiceService.list(query);
+  }
+
+  @Get('purchase-invoices/filters')
+  getPurchaseInvoiceFilters(@Query('companyKey') companyKey?: string) {
+    return this.purchaseInvoiceService.filters(companyKey);
   }
 
   @Get('suppliers/:supplier_id')

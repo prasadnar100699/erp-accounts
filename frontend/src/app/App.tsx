@@ -1,6 +1,6 @@
 // src/app/App.tsx
 import React, { lazy, Suspense } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useParams } from 'react-router-dom';
 
 // React Query
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -70,17 +70,21 @@ const CashHistory              = lazy(() => import('../features/cashier/CashHist
 const CashExpenses             = lazy(() => import('../features/cashier/CashExpenses'));
 const StiCash                  = lazy(() => import('../features/cashier/StiCash'));
 const CashImportationExpenses  = lazy(() => import('../features/cashier/CashImportationExpenses'));
+const CashHandoverPage         = lazy(() => import('../features/cashier/CashHandover'));
+const CreditClientPaymentListPage = lazy(() => import('../features/cashier/credit-client-payments/CreditClientPaymentListPage'));
+const CreditClientPaymentFormPage = lazy(() => import('../features/cashier/credit-client-payments/CreditClientPaymentFormPage'));
+const CreditClientPaymentViewPage = lazy(() => import('../features/cashier/credit-client-payments/CreditClientPaymentViewPage'));
 
 
 const ARReceipts                = lazy(() => import('../features/ar/Receipts'));
 const ARClientsPage             = lazy(() => import('../features/ar/ARClientsPage'));
 const ARCustomerDetails         = lazy(() => import('../features/ar/ARCustomerDetails'));
 const ARAgingPage               = lazy(() => import('../features/ar/ARAgingPage'));
-const Suppliers                 = lazy(() => import('../features/ap/Suppliers'));
-const SupplierDetail            = lazy(() => import('../features/ap/SupplierDetail'));
+const PurchaseInvoices          = lazy(() => import('../features/ap/PurchaseInvoices'));
 const APAging                   = lazy(() => import('../features/ap/APAging'));
 const TrialBalance              = lazy(() => import('../features/reports/TrialBalance'));
 const ExpensePaymentReport      = lazy(() => import('../features/reports/ExpensePaymentReport'));
+const DailyCashReport           = lazy(() => import('../features/reports/DailyCashReport'));
 const AuditTrail                = lazy(() => import('../features/audit/AuditTrail'));
 const Settings                  = lazy(() => import('../features/settings/Settings'));
 const AccountingEventConfig     = lazy(() => import('../features/accounting/AccountingEventConfig'));
@@ -96,6 +100,12 @@ const SalesReport               = lazy(() => import('../features/sales-reports/C
 const CreditSalesReport         = lazy(() => import('../features/sales-reports/CreditSalesReport'));
 const BankPayroll               = lazy(() => import('../features/payroll/BankPayroll'));
 const EmployeeExpenses          = lazy(() => import('../features/expenses/employee-expense/EmployeeExpenses'));
+
+const SupplierRedirect = () => {
+  const { id } = useParams();
+  return <Navigate to={`/payables/invoices?supplier=${id}`} replace />;
+};
+
 // ─── App ──────────────────────────────────────────────────────────────────────
 
 const App: React.FC = () => {
@@ -176,8 +186,9 @@ const App: React.FC = () => {
 
             {/* ── Payables ────────────────────────────────────────────────── */}
             <Route path="/payables">
-              <Route path="suppliers"        element={<Suppliers />} />
-              <Route path="suppliers/:id"    element={<SupplierDetail />} />
+              <Route path="invoices"         element={<PurchaseInvoices />} />
+              <Route path="suppliers"        element={<Navigate to="/payables/invoices" replace />} />
+              <Route path="suppliers/:id"    element={<SupplierRedirect />} />
               <Route path="payments"         element={<SupplierPayments />} />
               <Route path="payments/:id/add" element={<AddPayment />} />
               <Route path="aging"            element={<APAging />} />
@@ -194,6 +205,7 @@ const App: React.FC = () => {
               <Route path="sales"            element={<SalesReport />} />
               <Route path="credit-sales"     element={<CreditSalesReport />} />
               <Route path="expense-payments" element={<ExpensePaymentReport />} />
+              <Route path="daily-cash"       element={<DailyCashReport />} />
             </Route>
 
             {/* ── Expenses ────────────────────────────────────────────────── */}
@@ -208,6 +220,13 @@ const App: React.FC = () => {
               <Route path="cash-history"   element={<CashHistory />} />
               <Route path="sti-cash"       element={<StiCash />} />
               <Route path="cash-importation-expenses" element={<CashImportationExpenses />} />
+              <Route path="handovers" element={<CashHandoverPage />} />
+              <Route path="customer-receipts" element={<CreditClientPaymentListPage />} />
+              <Route path="credit-client-payments">
+                <Route index element={<CreditClientPaymentListPage />} />
+                <Route path="new" element={<CreditClientPaymentFormPage />} />
+                <Route path=":id" element={<CreditClientPaymentViewPage />} />
+              </Route>
             </Route>
 
             {/* ── System ──────────────────────────────────────────────────── */}

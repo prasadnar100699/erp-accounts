@@ -17,6 +17,8 @@ import { CashTransactionRepository } from '../../cashier/repositories/cash-trans
 import { CreateDmcCashPaymentDto } from '../dto/dmc/create-dmc-cash-payment.dto';
 import { PostingService } from '../../voucher/services/posting.service';
 import { fetchUserNames } from '../../../../common/utils/user-key.util';
+import { DmcFilterDto } from '../dto/filters/dmc-filter.dto';
+import { assertDateRange, toBit } from '../utils/filter.util';
 
 
 const toNumberOrNull = (value: unknown): number | null =>
@@ -36,9 +38,58 @@ export class DmcService {
     @InjectDataSource('users') private readonly usersDs: DataSource,
   ) {}
 
-  async getList(companyKey?: number) {
-    const rows = await this.repo.findDmcs(companyKey);
-    return this.mapRows(rows);
+  async getFilterOptions(companyKey?: number) {
+    return this.repo.findFilterOptions(companyKey);
+  }
+
+  async getList(companyKey?: number, filters: DmcFilterDto = {}) {
+    assertDateRange(filters.date_from, filters.date_to);
+    const rows = await this.repo.findDmcs(companyKey, filters);
+    const items = await this.mapRows(rows);
+    return items.filter((item) => this.matchesComputedFilters(item, filters));
+  }
+
+  private matchesComputedFilters(
+    item: {
+      reimbursementStatus: string;
+      accountingStatus: string;
+      modeOfPayment?: string | null;
+      dmcAllocated: boolean;
+      paymentId: number | null;
+      cashPaid: boolean;
+    },
+    filters: DmcFilterDto,
+  ): boolean {
+    if (
+      filters.reimbursement_status &&
+      item.reimbursementStatus !== filters.reimbursement_status
+    ) {
+      return false;
+    }
+
+    const isCash =
+      String(item.modeOfPayment ?? '').trim().toUpperCase() === 'CASH';
+
+    if (
+      filters.accounting_status &&
+      !isCash &&
+      item.accountingStatus !== filters.accounting_status
+    ) {
+      return false;
+    }
+
+    if (filters.cash_status && isCash) {
+      // Same rule as the UI's cash status tag.
+      const cashStatus =
+        item.dmcAllocated || Number(item.paymentId ?? 0) > 0
+          ? 'PAID'
+          : item.cashPaid
+            ? 'CASH_PAID'
+            : 'NOT_PAID';
+      if (cashStatus !== filters.cash_status) return false;
+    }
+
+    return true;
   }
 
   async getDetail(dmcId: number) {
@@ -61,7 +112,7 @@ export class DmcService {
         dmcTaxId: toNumberOrNull(d.dmc_tax_id),
         userId: toNumberOrNull(d.user_id),
         dmcId: Number(d.dmc_id),
-        reimbursable: !!d.reimbursable,
+        reimbursable: toBit(d.reimbursable),
       })),
     };
   }
@@ -163,7 +214,9 @@ export class DmcService {
       // ─────────────────────────────
       // Reimbursement information
       // ─────────────────────────────
-      globalReimbursable: !!row.global_reimbursable,
+      globalReimbursable: toBit(
+        row.global_reimbursable ?? row.total_reimbursable,
+      ),
       amountReturnDate: row.amount_return_date,
       bankReturn: toNumberOrNull(row.bank_return),
       reimbursableAmount:
@@ -224,7 +277,7 @@ export class DmcService {
         acc?.reimbursement_amount != null
           ? Number(acc.reimbursement_amount)
           : null,
-      
+
       cashPaid: !!cash,
       cashTransactionId: cash?.id != null ? Number(cash.id) : null,
       cashPaidDate: cash?.payment_date ?? null,
@@ -865,4 +918,4 @@ export class DmcService {
       lines,
     };
   }
-}
+}

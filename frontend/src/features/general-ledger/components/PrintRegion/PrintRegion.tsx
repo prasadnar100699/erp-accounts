@@ -1,5 +1,6 @@
 // frontend/src/features/general-ledger/components/PrintRegion/PrintRegion.tsx
 import React from 'react';
+import dayjs from 'dayjs';
 import type { ColPrefs, LedgerEntry, SelectedAccount } from '../../types';
 import { formatCurrency, getCurrencySymbol } from '@/lib/currencyFormatting';
 
@@ -39,10 +40,7 @@ export const PrintRegion: React.FC<PrintRegionProps> = ({
         </div>
         <div className="print-header-right">
           <div>General Ledger</div>
-          <div>
-            Printed:{' '}
-            {new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
-          </div>
+          <div>Printed: {dayjs().format('DD/MM/YYYY')}</div>
         </div>
       </div>
 
@@ -71,12 +69,7 @@ export const PrintRegion: React.FC<PrintRegionProps> = ({
             return (
               <tr key={i}>
                 <td>
-                  {entry.posting_date
-                    ? new Date(entry.posting_date).toLocaleDateString('en-IN', {
-                        day: '2-digit',
-                        month: 'short',
-                      })
-                    : '-'}
+                  {entry.posting_date ? dayjs(entry.posting_date).format('DD/MM/YYYY') : '-'}
                 </td>
                 <td>
                   {entry.particulars || '-'}

@@ -98,7 +98,7 @@ export function DmcTable({
         </span>
       ),
     },
-    
+
     // Unified Status: tag + progress (same pattern as Importation Expense)
     {
       title: 'Status',
@@ -438,10 +438,11 @@ export function DmcTable({
       dataSource={data}
       rowKey="dmcId"
       loading={loading}
+      locale={{ emptyText: 'No DMCs for the selected dates and filters' }}
       size="small"
       tableLayout="fixed"
       scroll={{
-        y: 'calc(100vh - 280px)',
+        y: 'calc(100vh - 325px)',
         x: 1870,
       }}
       pagination={{
@@ -456,4 +457,4 @@ export function DmcTable({
       className="purchase-expense-table"
     />
   );
-}
+}

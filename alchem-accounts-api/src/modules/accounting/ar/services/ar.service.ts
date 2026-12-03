@@ -21,6 +21,7 @@ import { ManualAdjustmentDto, AdjustmentFromType } from '../dto/manual-adjustmen
 import { PostingResult } from '../../posting/interfaces/posting-result.interface';
 import { PaymentModeRepository } from '../../payment-mode/repositories/payment-mode.repository';
 import { ARAgingRepository } from '../repositories/ar-aging.repository';
+import { ARCreditInvoiceRepository } from '../repositories/ar-credit-invoice.repository';
 
 // Entities
 import { ARDebtorAccount } from '../../entities/ar-debtor-account.entity';
@@ -42,17 +43,26 @@ import { ARCustomerQueryDto } from '../dto/ar-customer-query.dto';
 import { PaginatedARCustomersResponse } from '../dto/ar-customer-response.dto';
 import { ARCustomerDetailResponseDto } from '../dto/ar-customer-detail-response.dto';
 import { ARAgingQueryDto } from '../dto/ar-aging-query.dto';
-
+import { ARCreditInvoiceQueryDto } from '../dto/ar-credit-invoice-query.dto';
 // entities
 import { ARReceipt, ReceiptStatus } from '../../entities/ar-receipt.entity';
 import { VoucherNumberService } from '../../voucher/services/voucher-number.service';
 import { SalesRepository } from '../../sync/repositories/sales.repository';
+import { ReceiptValidationService } from './receipt-validation.service';
 
 @Injectable()
 export class ARService {
   private readonly logger = new Logger(ARService.name);
 
-  private static readonly IMMEDIATE_POST_MODES = new Set(['CASH']);
+  private static readonly IMMEDIATE_POST_MODES = new Set([
+    'CASH',
+    'BANK_TRANSFER',
+    'OV',
+    'BANK',
+    'WALLET',
+    'UPI',
+    'IBB_MPLUS',
+  ]);
 
   constructor(
     private readonly dataSource: DataSource,
@@ -79,6 +89,8 @@ export class ARService {
     private readonly paymentModeRepository: PaymentModeRepository,
     private readonly stiTriggerService: StiTriggerService,
     private readonly agingRepository: ARAgingRepository,
+    private readonly receiptValidationService: ReceiptValidationService,
+    private readonly creditInvoiceRepository: ARCreditInvoiceRepository,
 
     @InjectDataSource('sales')
     private readonly salesDataSource: DataSource,
@@ -127,14 +139,19 @@ export class ARService {
 
   // ====================== RECEIPT CREATION ======================
 
-  async createReceipt(dto: CreateReceiptDto): Promise<any> {
-    const queryRunner: QueryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
+  async createReceipt(dto: CreateReceiptDto, existingQueryRunner?: QueryRunner): Promise<any> {
+    const queryRunner: QueryRunner =
+      existingQueryRunner || this.dataSource.createQueryRunner();
+    const isExternalTransaction = !!existingQueryRunner;
+    if (!isExternalTransaction) {
+      await queryRunner.connect();
+      await queryRunner.startTransaction();
+    }
 
     let receipt: ARReceipt;
 
     try {
+      await this.receiptValidationService.validateCreate(dto, queryRunner);
       const receiptDate = new Date(dto.receipt_date);
 
       // ── Single source of truth for CASH vs BANK classification.
@@ -167,11 +184,15 @@ export class ARService {
         receipt_no: receiptNo,
         receipt_amount: dto.receipt_amount,
         receipt_mode: dto.receipt_mode,
+        ledger_account_id: dto.ledger_account_id,
         bank_id: dto.bank_id,
         bank_name: dto.bank_name,
         bank_reference: dto.bank_reference,
+        cheque_number: dto.cheque_number,
+        cheque_date: dto.cheque_date ? new Date(dto.cheque_date) : undefined,
         remarks: dto.remarks,
         created_by: dto.created_by || 'system',
+        created_by_id: dto.created_by_id,
         receipt_status: isImmediate ? ReceiptStatus.RECEIPT_CONFIRMED : ReceiptStatus.RECEIPT_CREATED,
         snapshot_locked: isImmediate,
         fiscal_period_id: fiscalPeriodId,
@@ -220,7 +241,9 @@ export class ARService {
         }
       }
 
-      await queryRunner.commitTransaction();
+      if (!isExternalTransaction) {
+        await queryRunner.commitTransaction();
+      }
 
       return {
         success: true,
@@ -233,11 +256,15 @@ export class ARService {
         message: `Receipt ${receiptNo} created successfully`,
       };
     } catch (error) {
-      await queryRunner.rollbackTransaction();
+      if (!isExternalTransaction) {
+        await queryRunner.rollbackTransaction();
+      }
       this.logger.error(`Receipt creation failed: ${error.message}`, error.stack);
       throw error;
     } finally {
-      await queryRunner.release();
+      if (!isExternalTransaction) {
+        await queryRunner.release();
+      }
     }
   }
 
@@ -338,7 +365,11 @@ export class ARService {
       const existingAllocations = await this.allocationRepo.findByReceipt(receiptId, queryRunner);
       const unallocated = await this.unallocatedRepo.findByReceiptId(receiptId, queryRunner);
 
-      const debitAccountId = await this.resolveDebitAccountId(receipt.receipt_mode, receipt.bank_id);
+      const debitAccountId = await this.resolveDebitAccountId(
+        receipt.receipt_mode,
+        receipt.bank_id,
+        receipt.ledger_account_id,
+      );
 
       const context: PostingContext = {
         client_id: receipt.client_id,
@@ -775,6 +806,10 @@ export class ARService {
       return this.bankRepository.resolveCashLedgerId(ledgerAccountId);
     }
 
+    if (ledgerAccountId) {
+      return ledgerAccountId;
+    }
+
     if (!bankId) {
       throw new BadRequestException(`Payment mode '${mode}' requires bank selection`);
     }
@@ -1009,5 +1044,18 @@ export class ARService {
 
   async getAgingInvoices(clientId: number, asOfDate?: string) {
     return this.agingRepository.getClientInvoices(clientId, asOfDate);
+  }
+
+  async listCreditInvoices(query: ARCreditInvoiceQueryDto) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+    const { rows, total, summary } = await this.creditInvoiceRepository.findPage(query);
+    return {
+      success: true,
+      message: 'Credit invoices fetched successfully',
+      data: rows,
+      pagination: { page, limit, total, pages: limit > 0 ? Math.ceil(total / limit) : 0 },
+      summary,
+    };
   }
 }

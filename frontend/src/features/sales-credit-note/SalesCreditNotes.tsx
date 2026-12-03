@@ -14,11 +14,8 @@ const actionBtnStyle = (color: string): React.CSSProperties => ({ color });
 
 function formatDate(val: string | null | undefined): string {
   if (!val) return '—';
-  try {
-    return new Date(val).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-  } catch {
-    return val;
-  }
+  const d = dayjs(val);
+  return d.isValid() ? d.format('DD/MM/YYYY') : val;
 }
 
 function formatAmount(val: string | number | null | undefined): string {
@@ -258,7 +255,7 @@ const SalesCreditNotes: React.FC = () => {
                 : null,
             )
           }
-          format="DD-MMM-YYYY"
+          format="DD/MM/YYYY"
           placeholder={['From date', 'To date']}
           style={{ width: 250 }}
         />

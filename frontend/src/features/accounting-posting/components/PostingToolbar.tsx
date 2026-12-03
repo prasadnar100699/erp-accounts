@@ -164,7 +164,7 @@ const PostingToolbar: React.FC<PostingToolbarProps> = ({
         <Col>
           <RangePicker
             size="small"
-            format="DD-MMM-YYYY"
+            format="DD/MM/YYYY"
             value={dateRange}
             onChange={handleRangeChange}
             style={{ width: 240 }}

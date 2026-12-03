@@ -33,6 +33,8 @@ import { ConfirmPurchaseExpensePaymentDto } from '../dto/purchase-expense/confir
 import { CreateCashPurchaseExpensePaymentDto } from '../dto/purchase-expense/create-cash-purchase-expense-payment.dto';
 import { BookPurchaseExpenseDto } from '../dto/purchase-expense/book-purchase-expense.dto';
 import { PostingService } from '../../voucher/services/posting.service';
+import { CashAllocationFilterDto } from '../dto/filters/cash-allocation-filter.dto';
+import { assertDateRange } from '../utils/filter.util';
 
 const PE_PAYMENT_EVENT_CODE = 'PURCHASE_EXPENSE_PAYMENT';
 
@@ -822,8 +824,15 @@ export class PurchaseExpensePaymentService {
    *   CASH_PAID -> cash paid, journal not allocated/posted yet
    *   PAID      -> cash allocated and posted to the ledger
    */
-  async getPendingCashAllocations(companyKey?: number) {
-    const expenses = await this.expenseRepo.findCashPurchaseExpenses(companyKey);
+  async getPendingCashAllocations(
+    companyKey?: number,
+    filters: CashAllocationFilterDto = {},
+  ) {
+    assertDateRange(filters.date_from, filters.date_to);
+    const expenses = await this.expenseRepo.findCashPurchaseExpenses(
+      companyKey,
+      filters,
+    );
     if (!expenses.length) return [];
 
     const ids = expenses.map((e) => Number(e.expense_id)).filter(Boolean);
@@ -951,7 +960,15 @@ export class PurchaseExpensePaymentService {
       }),
     );
 
-    return rows;
+    const currency = filters.currency_code?.trim().toUpperCase();
+
+    return rows.filter(
+      (row) =>
+        (!filters.status || row.status === filters.status) &&
+        (!filters.expense_booked ||
+          row.expenseBooked === (filters.expense_booked === 'YES')) &&
+        (!currency || row.currencyCode === currency),
+    );
   }
 
   async allocateCashPayment(
@@ -1226,4 +1243,4 @@ export class PurchaseExpensePaymentService {
     `);
     return rows?.[0]?.id != null ? Number(rows[0].id) : null;
   }
-}
+}

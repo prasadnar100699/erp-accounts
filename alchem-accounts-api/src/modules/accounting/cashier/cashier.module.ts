@@ -27,17 +27,39 @@ import { CashReceiveVoucherPrintService } from './services/cash-receive-voucher-
 import { StiTriggerService } from '../ar/services/sti-trigger.service';
 import { CashEmployeeExpenseService } from './services/cash-employee-expense.service';
 import { CompanyModule } from '../company/company.module';
+import { ARModule } from '../ar/ar.module';
+import { CashierCustomerReceiptService } from './services/cashier-customer-receipt.service';
+import { PaymentModeRulesService } from './services/payment-mode-rules.service';
+import { ARReceipt } from '../entities/ar-receipt.entity';
+import { ARReceiptAllocation } from '../entities/ar-receipt-allocation.entity';
+import { ARInvoiceState } from '../entities/ar-invoice-state.entity';
+import { CreditClientPaymentService } from './services/credit-client-payment.service';
+import { CashierCashTransactionService } from './services/cashier-cash-transaction.service';
+import { CashHandover } from '../entities/cash-handover.entity';
+import { CashHandoverController } from './controllers/cash-handover.controller';
+import { CashHandoverService } from './services/cash-handover.service';
+import { CashHandoverPrintService } from './services/cash-handover-print.service';
+
+
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([StiInvoice, SalesHead, ClientMaster, ClientContactDetails], 'sales'),
-    TypeOrmModule.forFeature([StiExpenseDetails, CashTransaction]),
+    TypeOrmModule.forFeature([
+      StiExpenseDetails,
+      CashTransaction,
+      ARReceipt,
+      ARReceiptAllocation,
+      ARInvoiceState,
+      CashHandover,
+    ]),
     forwardRef(() => PostingModule),   // EventPostingService
     forwardRef(() => SyncModule),
     forwardRef(() => DocumentsModule),
+    forwardRef(() => ARModule),
     CompanyModule,
   ],
-  controllers: [CashierController],
+  controllers: [CashierController, CashHandoverController],
   providers: [
     CashierService,
     CashHistoryDetailService,
@@ -52,7 +74,13 @@ import { CompanyModule } from '../company/company.module';
     CashSalesReceiveService,
     StiTriggerService,
     CashEmployeeExpenseService,
+    CashierCustomerReceiptService,
+    PaymentModeRulesService,
+    CreditClientPaymentService,
+    CashierCashTransactionService,
+    CashHandoverService,
+    CashHandoverPrintService,
   ],
-  exports: [CashierService, CashTransactionRepository, CashVoucherService, CashVoucherPrintService, CashReceiveVoucherPrintService, CashSalesReceiveService],
+  exports: [CashierService, CashTransactionRepository, CashVoucherService, CashVoucherPrintService, CashReceiveVoucherPrintService, CashSalesReceiveService, CashierCashTransactionService],
 })
 export class CashierModule {}

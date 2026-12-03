@@ -1,5 +1,6 @@
 import api from '@/lib/api';
 import type { Dmc, DmcListResponse } from '../types/dmc.types';
+import type { DmcFilterOptions, FilterQuery } from '../types/filters.types';
 
 function normalizeDmc(raw: any): Dmc {
   return {
@@ -95,13 +96,25 @@ function normalizeDmc(raw: any): Dmc {
   };
 }
 
-export async function getDmcs(companyKey: number | null): Promise<DmcListResponse> {
+export async function getDmcs(
+  companyKey: number | null,
+  query: FilterQuery = {},
+): Promise<DmcListResponse> {
   const res = await api.get('/dmcs', {
-    params: { company_key: companyKey ?? undefined },
+    params: { ...query, company_key: companyKey ?? undefined },
   });
   const raw = Array.isArray(res.data) ? res.data : res.data?.items ?? [];
   const items = raw.map(normalizeDmc);
   return { items, total: items.length };
+}
+
+export async function getDmcFilterOptions(
+  companyKey: number,
+): Promise<DmcFilterOptions> {
+  const res = await api.get('/dmcs/filter-options', {
+    params: { company_key: companyKey },
+  });
+  return res.data;
 }
 
 export async function getDmcDetail(dmcId: number) {
@@ -158,4 +171,4 @@ export async function fetchDmcVoucherPdf(dmcId: number): Promise<Blob> {
     responseType: 'blob',
   });
   return new Blob([res.data]);
-}
+}

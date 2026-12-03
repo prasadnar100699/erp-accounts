@@ -215,15 +215,7 @@ export const GeneralLedger: React.FC = () => {
 
   const periodLabel = useMemo(() => {
     if (filters.from && filters.to) {
-      return `${new Date(filters.from).toLocaleDateString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      })} – ${new Date(filters.to).toLocaleDateString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      })}`;
+      return `${dayjs(filters.from).format('DD/MM/YYYY')} – ${dayjs(filters.to).format('DD/MM/YYYY')}`;
     }
     return currentFiscalPeriod?.period_name ?? 'Current Fiscal Period';
   }, [filters.from, filters.to, currentFiscalPeriod]);

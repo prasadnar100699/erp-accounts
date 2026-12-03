@@ -153,6 +153,10 @@ export class CreateReceiptDto {
   @IsString()
   created_by?: string;
 
+  @IsOptional()
+  @IsNumber()
+  created_by_id?: number;
+
   // Backwards-compatible aliases for legacy service code
   get customer_id(): number {
     return this.client_id;

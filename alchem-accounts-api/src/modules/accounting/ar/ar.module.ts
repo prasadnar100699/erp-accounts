@@ -46,6 +46,7 @@ import { ReceiptPaymentService } from './services/receipt-payment.service';
 import { ReceiptAuditService } from './services/receipt-audit.service';
 import { StiTriggerService } from './services/sti-trigger.service';
 import { ARSalesPrintService } from './services/ar-sales-print.service';
+import { ARCreditInvoiceRepository } from './repositories/ar-credit-invoice.repository';
 
 // Controllers
 import { ARController } from './controllers/ar.controller';
@@ -97,6 +98,7 @@ import { ARController } from './controllers/ar.controller';
     ARManualAdjustmentRepository,
     ARLedgerRepository,
     ARAgingRepository,
+    ARCreditInvoiceRepository,
   ],
   exports: [ARService],
 })

@@ -574,7 +574,7 @@ const ContraVoucher: React.FC<ContraVoucherProps> = ({ open, onClose, onSuccess 
           <Row gutter={16}>
             <Col span={6}>
               <Form.Item label="Date" name="date" rules={[{ required: true, message: 'Date is required' }]}>
-                <DatePicker format="DD-MMM-YYYY" style={{ width: '100%' }} />
+                <DatePicker format="DD/MM/YYYY" style={{ width: '100%' }} />
               </Form.Item>
             </Col>
             <Col span={6}>
@@ -617,7 +617,7 @@ const ContraVoucher: React.FC<ContraVoucherProps> = ({ open, onClose, onSuccess 
                   label="Instrument Date"
                   rules={[{ required: true, message: 'Instrument date is required' }]}
                 >
-                  <DatePicker format="DD-MMM-YYYY" style={{ width: '100%' }} />
+                  <DatePicker format="DD/MM/YYYY" style={{ width: '100%' }} />
                 </Form.Item>
               </Col>
             </Row>

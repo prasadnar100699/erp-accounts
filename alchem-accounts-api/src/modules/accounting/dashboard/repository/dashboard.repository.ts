@@ -13,12 +13,6 @@ const ph = (a: unknown[]) => a.map(() => '?').join(',');
 export class DashboardRepository {
   constructor(@InjectDataSource() private readonly ds: DataSource) {}
 
-  async localCurrency(): Promise<string> {
-    const rows = await this.ds.query(`SELECT default_currency FROM company_fiscal_settings ORDER BY id ASC LIMIT 1`);
-    const code = rows?.[0]?.default_currency;
-    return code && String(code).trim() ? String(code).trim().toUpperCase() : 'BIF';
-  }
-
   // ── cash & bank ───────────────────────────────────────────────────────────
   /** Active ASSET posting ledgers whose name says cash/bank, plus explicitly mapped bank/payment-mode ledgers. */
   async cashAccounts(): Promise<Array<{ id: number; name: string }>> {

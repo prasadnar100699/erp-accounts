@@ -1,20 +1,41 @@
 // frontend/src/features/ar/ARClientsPage.tsx
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Download, Eye, Send, Search, ChevronDown, ChevronUp, AlertCircle } from 'lucide-react';
 import {
-  formatCurrency,
-  // getAgingBucketColor,
-  // getAgingBucketLabel,
-} from '../../lib/ar-utils';
+  Alert,
+  Badge,
+  Button,
+  ConfigProvider,
+  Flex,
+  Input,
+  InputNumber,
+  Segmented,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Tooltip,
+  Typography,
+  theme,
+} from 'antd';
+import type { TableColumnsType, TablePaginationConfig } from 'antd';
+import type { SorterResult } from 'antd/es/table/interface';
+import {
+  ClearOutlined,
+  DollarOutlined,
+  DownloadOutlined,
+  EyeOutlined,
+  FilterOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
+import { toast } from 'react-hot-toast';
+import { formatCurrency } from '../../lib/ar-utils';
 import { useFiscalPeriod } from '../../context/FiscalPeriodContext';
 import api from '../../lib/api';
-
-import { ARCustomer as ARCustomerType } from '../../types/ar.types';
-import { toast } from 'react-hot-toast';
 import { ReceivePaymentModalFinal } from './ReceivePaymentModalFinal';
 
-// Local row type
+const { Text } = Typography;
+
 type ARCustomer = {
   id: string;
   name: string;
@@ -28,6 +49,8 @@ type ARCustomer = {
   debitTotal: number;
   creditTotal: number;
   unallocated_amount: number;
+  unallocatedAmount: number;
+  openInvoicesCount: number;
   credit_days?: number;
   type?: string;
   agingStatus?: string;
@@ -40,414 +63,512 @@ interface ARClientsPageProps {
   onViewDetails?: (customerId: string) => void;
 }
 
-// Wider columns optimized for accounting (amounts fully visible)
-const GRID_COLS = 'grid grid-cols-[minmax(190px,2fr),80px,160px,160px,120px,120px,160px,60px,90px]';
+type StatusFilter =
+  | 'all'
+  | 'outstanding'
+  | 'open_invoices'
+  | 'unallocated'
+  | 'settled'
+  | 'over_limit';
+
+type SortBy = 'name' | 'outstanding' | 'debit' | 'credit' | 'credit_limit' | 'open_invoices';
+type SortOrder = 'asc' | 'desc';
+
+type AmountKey =
+  | 'creditLimit'
+  | 'debitTotal'
+  | 'creditTotal'
+  | 'unallocatedAmount'
+  | 'totalOutstanding';
+
+const AMOUNT_COLUMNS: {
+  key: AmountKey;
+  sortKey: SortBy;
+  title: string;
+  type?: 'danger' | 'success';
+  strong?: boolean;
+}[] = [
+  { key: 'creditLimit', sortKey: 'credit_limit', title: 'Credit Limit' },
+  { key: 'debitTotal', sortKey: 'debit', title: 'Debit', type: 'danger' },
+  { key: 'creditTotal', sortKey: 'credit', title: 'Credit', type: 'success' },
+  { key: 'unallocatedAmount', sortKey: 'outstanding', title: 'Unallocated' },
+  { key: 'totalOutstanding', sortKey: 'outstanding', title: 'Outstanding', strong: true },
+];
+
+const STATUS_OPTIONS: { label: string; value: StatusFilter }[] = [
+  { label: 'All Debtors', value: 'all' },
+  { label: 'With Outstanding', value: 'outstanding' },
+  { label: 'Open Invoices', value: 'open_invoices' },
+  { label: 'Unallocated Credit', value: 'unallocated' },
+  { label: 'Over Credit Limit', value: 'over_limit' },
+  { label: 'Settled', value: 'settled' },
+];
+
+const SORT_PRESETS: { label: string; value: `${SortBy}:${SortOrder}` }[] = [
+  { label: 'Name (A → Z)', value: 'name:asc' },
+  { label: 'Name (Z → A)', value: 'name:desc' },
+  { label: 'Outstanding (High → Low)', value: 'outstanding:desc' },
+  { label: 'Outstanding (Low → High)', value: 'outstanding:asc' },
+  { label: 'Open Invoices (Most)', value: 'open_invoices:desc' },
+  { label: 'Debit (High → Low)', value: 'debit:desc' },
+  { label: 'Credit Limit (High → Low)', value: 'credit_limit:desc' },
+];
+
+const normalizeCustomer = (c: any): ARCustomer => ({
+  ...c,
+  id: String(c.id),
+  code: c.code || String(c.id ?? '').padStart(6, '0') || '—',
+  creditLimit: Number(c.creditLimit ?? 0),
+  debitTotal: Number(c.debitTotal ?? 0),
+  creditTotal: Number(c.creditTotal ?? 0),
+  unallocatedAmount: Number(c.unallocated_amount ?? 0),
+  totalOutstanding: Number(c.totalOutstanding ?? 0),
+  openInvoicesCount: Number(c.openInvoices ?? 0),
+  hasOverdue: !!c.hasOverdue,
+});
 
 export const ARClientsPage: React.FC<ARClientsPageProps> = ({
   onReceivePayment,
-  onViewLedger,
   onViewDetails,
 }) => {
   const navigate = useNavigate();
   const { currentFiscalPeriod } = useFiscalPeriod();
+
   const [customers, setCustomers] = useState<ARCustomer[]>([]);
-  const prevCustomersRef = useRef<ARCustomer[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Filters
   const [search, setSearch] = useState('');
-  // const [agingFilter, setAgingFilter] = useState<string>('all');
-  const [sortColumn, setSortColumn] = useState<'name' | 'outstanding' | null>(null);
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc' | null>(null);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [minOutstanding, setMinOutstanding] = useState<number | null>(null);
+  const [debouncedMinOutstanding, setDebouncedMinOutstanding] = useState<number | null>(null);
+  const [sortBy, setSortBy] = useState<SortBy>('name');
+  const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
 
-  const [selectedCustomerForPayment, setSelectedCustomerForPayment] = useState<ARCustomer | null>(null);
-  const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+  const [paymentCustomer, setPaymentCustomer] = useState<ARCustomer | null>(null);
 
-  const openReceivePaymentModal = (customer: ARCustomer) => {
-    setSelectedCustomerForPayment(customer);
-    setIsPaymentModalOpen(true);
-  };
-
-  const closeReceivePaymentModal = () => {
-    setIsPaymentModalOpen(false);
-  };
-
-  const handlePaymentSuccess = () => {
-    setIsPaymentModalOpen(false);
-    toast.success('Payment recorded successfully');
-    // Refetch after payment
-    window.location.reload(); // Simple way - you can improve this later
-  };
-
-  // Fetch customers
+  // Debounce text & numeric inputs
   useEffect(() => {
-    const fetchCustomers = async () => {
-      try {
-        setLoading(true);
-        setError(null);
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
-        const response = await api.get('/ar/customers');
-        const customers: ARCustomer[] = response.data.data ?? [];
-        const enriched = customers.map((c) => ({
-          ...c,
-          code: c.code || c.id?.padStart(6, '0') || '—',
-          debitTotal: Number(c.debitTotal ?? 0),
-          creditTotal: Number(c.creditTotal ?? 0),
-          unallocatedAmount: Number(c.unallocated_amount ?? 0),
-          totalOutstanding: Number(c.totalOutstanding ?? 0),
-          openInvoicesCount: Number(c.openInvoices ?? 0),
-          // agingStatus: agingMap[c.id] || '0-30',
-          hasOverdue: !!c.hasOverdue,
-        }));
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedMinOutstanding(minOutstanding);
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [minOutstanding]);
 
-        setCustomers(enriched);
-        prevCustomersRef.current = enriched;
-      } catch (err) {
-        console.error('Failed to load customers:', err);
-        setError('Failed to load debtors. Please try again later.');
-      } finally {
-        setLoading(false);
-      }
-    };
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (debouncedSearch) count++;
+    if (statusFilter !== 'all') count++;
+    if (debouncedMinOutstanding !== null && debouncedMinOutstanding > 0) count++;
+    if (sortBy !== 'name' || sortOrder !== 'asc') count++;
+    return count;
+  }, [debouncedSearch, statusFilter, debouncedMinOutstanding, sortBy, sortOrder]);
 
-    fetchCustomers();
-  }, [currentFiscalPeriod]);
+  const resetFilters = () => {
+    setSearch('');
+    setDebouncedSearch('');
+    setStatusFilter('all');
+    setMinOutstanding(null);
+    setDebouncedMinOutstanding(null);
+    setSortBy('name');
+    setSortOrder('asc');
+    setPage(1);
+  };
 
-  // Filter & sort
-  const filteredCustomers = useMemo(() => {
-    let result = [...customers];
-
-    if (search.trim()) {
-      const lower = search.toLowerCase();
-      result = result.filter(
-        (c) =>
-          c.name.toLowerCase().includes(lower) ||
-          (c.code || '').toLowerCase().includes(lower)
-      );
-    }
-
-    // if (agingFilter !== 'all') {
-    //   result = result.filter((c) => c.agingStatus === agingFilter);
-    // }
-
-    return result;
-  }, [customers, search, /*agingFilter*/]);
-
-  const sortedCustomers = useMemo(() => {
-    if (!sortColumn || !sortDirection) return filteredCustomers;
-
-    return [...filteredCustomers].sort((a, b) => {
-      if (sortColumn === 'name') {
-        const aVal = a.name.toLowerCase();
-        const bVal = b.name.toLowerCase();
-        return sortDirection === 'asc' ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
-      } else {
-        const aVal = a.totalOutstanding || 0;
-        const bVal = b.totalOutstanding || 0;
-        return sortDirection === 'asc' ? aVal - bVal : bVal - aVal;
-      }
-    });
-  }, [filteredCustomers, sortColumn, sortDirection]);
-
-  // Totals
-  const totals = useMemo(
-    () => ({
-      creditLimit: sortedCustomers.reduce((sum, c) => sum + (c.creditLimit || 0), 0),
-      debit: sortedCustomers.reduce((sum, c) => sum + (c.debitTotal || 0), 0),
-      credit: sortedCustomers.reduce((sum, c) => sum + (c.creditTotal || 0), 0),
-      unallocated: sortedCustomers.reduce((sum, c) => sum + (c.unallocatedAmount || 0), 0),
-      outstanding: sortedCustomers.reduce((sum, c) => sum + (c.totalOutstanding || 0), 0),
-      openInvoices: sortedCustomers.reduce((sum, c) => sum + (c.openInvoicesCount || 0), 0),
+  const buildQueryParams = useCallback(
+    (skip: number, limit: number) => ({
+      skip,
+      limit,
+      ...(debouncedSearch ? { search: debouncedSearch } : {}),
+      ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
+      ...(debouncedMinOutstanding && debouncedMinOutstanding > 0
+        ? { min_outstanding: debouncedMinOutstanding }
+        : {}),
+      sort_by: sortBy,
+      sort_order: sortOrder,
     }),
-    [sortedCustomers]
+    [debouncedSearch, statusFilter, debouncedMinOutstanding, sortBy, sortOrder],
   );
 
-  const exportCSV = () => {
-    const headers = ['Debtor', 'Code', 'Credit Limit', 'Debit', 'Credit', 'Unallocated', 'Outstanding', 'Open Invoices'];
-    const rows = sortedCustomers.map((c) => [
-      c.name,
-      c.code || '',
-      c.creditLimit.toFixed(2),
-      (c.debitTotal || 0).toFixed(2),
-      (c.creditTotal || 0).toFixed(2),
-      (c.unallocatedAmount || 0).toFixed(2),
-      (c.totalOutstanding || 0).toFixed(2),
-      c.openInvoicesCount || 0,
-    ]);
+  const fetchCustomers = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const skip = (page - 1) * pageSize;
+      const response = await api.get('/ar/customers', {
+        params: buildQueryParams(skip, pageSize),
+      });
+      const rows: any[] = response.data.data ?? [];
+      setTotal(Number(response.data.total ?? rows.length));
+      setCustomers(rows.map(normalizeCustomer));
+    } catch (err) {
+      console.error('Failed to load customers:', err);
+      setError('Failed to load debtors. Please try again later.');
+    } finally {
+      setLoading(false);
+    }
+  }, [page, pageSize, buildQueryParams]);
 
-    const csv = [headers, ...rows].map((row) => row.map((v) => `"${v}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `receivables-${new Date().toISOString().split('T')[0]}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  useEffect(() => {
+    fetchCustomers();
+  }, [fetchCustomers, currentFiscalPeriod]);
+
+  const totals = useMemo(() => {
+    const sum = (key: AmountKey | 'openInvoicesCount') =>
+      customers.reduce((s, c) => s + (c[key] || 0), 0);
+    return {
+      creditLimit: sum('creditLimit'),
+      debitTotal: sum('debitTotal'),
+      creditTotal: sum('creditTotal'),
+      unallocatedAmount: sum('unallocatedAmount'),
+      totalOutstanding: sum('totalOutstanding'),
+      openInvoicesCount: sum('openInvoicesCount'),
+    };
+  }, [customers]);
+
+  const exportCSV = async () => {
+    try {
+      setExporting(true);
+      const allRows: ARCustomer[] = [];
+      let skip = 0;
+      const batchSize = 500;
+      while (true) {
+        const res = await api.get('/ar/customers', {
+          params: buildQueryParams(skip, batchSize),
+        });
+        const batch = (res.data.data ?? []).map(normalizeCustomer);
+        allRows.push(...batch);
+        if (allRows.length >= Number(res.data.total ?? 0) || batch.length < batchSize) break;
+        skip += batchSize;
+      }
+
+      const headers = ['Debtor', 'Code', ...AMOUNT_COLUMNS.map((a) => a.title), 'Open Invoices'];
+      const rows = allRows.map((c) => [
+        c.name,
+        c.code || '',
+        ...AMOUNT_COLUMNS.map((a) => (c[a.key] || 0).toFixed(2)),
+        c.openInvoicesCount,
+      ]);
+      const csv = [headers, ...rows]
+        .map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+        .join('\n');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `receivables-${new Date().toISOString().split('T')[0]}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.error('Failed to export CSV');
+    } finally {
+      setExporting(false);
+    }
   };
 
-  if (loading) {
-    return (
-      <div className="flex flex-col h-full items-center justify-center text-slate-500">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mb-4"></div>
-        <p>Loading debtors...</p>
-      </div>
-    );
-  }
+  const viewDetails = (customer: ARCustomer) => {
+    const numericId = customer.client_id ?? Number(customer.id);
+    if (isNaN(numericId)) {
+      toast.error('Invalid customer ID – please contact support');
+      return;
+    }
+    onViewDetails?.(String(numericId));
+    navigate(`/receivables/customers/${numericId}`);
+  };
 
-  if (error) {
-    return (
-      <div className="flex flex-col h-full items-center justify-center text-red-600 p-6 text-center">
-        <AlertCircle size={48} className="mb-4" />
-        <h3 className="text-lg font-semibold mb-2">Failed to load data</h3>
-        <p className="mb-4">{error}</p>
-        <button
-          onClick={() => window.location.reload()}
-          className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition"
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
+  const handleTableChange = (
+    pagination: TablePaginationConfig,
+    _filters: Record<string, any>,
+    sorter: SorterResult<ARCustomer> | SorterResult<ARCustomer>[],
+  ) => {
+    // Handle sorting
+    const singleSorter = Array.isArray(sorter) ? sorter[0] : sorter;
+    if (singleSorter && singleSorter.columnKey) {
+      const nextSortBy = singleSorter.columnKey as SortBy;
+      const nextOrder: SortOrder = singleSorter.order === 'descend' ? 'desc' : 'asc';
+      if (singleSorter.order) {
+        if (nextSortBy !== sortBy || nextOrder !== sortOrder) {
+          setSortBy(nextSortBy);
+          setSortOrder(nextOrder);
+          setPage(1);
+          return;
+        }
+      } else if (sortBy !== 'name' || sortOrder !== 'asc') {
+        setSortBy('name');
+        setSortOrder('asc');
+        setPage(1);
+        return;
+      }
+    }
+
+    // Handle pagination
+    if (pagination.pageSize && pagination.pageSize !== pageSize) {
+      setPageSize(pagination.pageSize);
+      setPage(1);
+    } else if (pagination.current) {
+      setPage(pagination.current);
+    }
+  };
+
+  const getAntSortOrder = (colSortKey: SortBy) => {
+    if (sortBy !== colSortKey) return null;
+    return sortOrder === 'desc' ? 'descend' : 'ascend';
+  };
+
+  const columns: TableColumnsType<ARCustomer> = [
+    {
+      title: 'Debtor Name',
+      dataIndex: 'name',
+      key: 'name',
+      width: 230,
+      fixed: 'left',
+      ellipsis: true,
+      sorter: true,
+      sortOrder: getAntSortOrder('name'),
+      render: (name: string, record) => {
+        const isOverLimit =
+          record.creditLimit > 0 && record.totalOutstanding > record.creditLimit;
+        return (
+          <Flex align="center" justify="space-between" gap={4}>
+            <Text ellipsis={{ tooltip: name }}>{name}</Text>
+            {isOverLimit && (
+              <Tag color="red" style={{ marginInlineEnd: 0, fontSize: 10 }}>
+                Over Limit
+              </Tag>
+            )}
+          </Flex>
+        );
+      },
+    },
+    { title: 'Code', dataIndex: 'code', width: 90, align: 'center' },
+    ...AMOUNT_COLUMNS.map(({ key, sortKey, title, type, strong }) => ({
+      title,
+      dataIndex: key,
+      key: key === 'unallocatedAmount' ? 'unallocated' : sortKey,
+      width: 135,
+      align: 'right' as const,
+      sorter: key !== 'unallocatedAmount',
+      sortOrder: key !== 'unallocatedAmount' ? getAntSortOrder(sortKey) : null,
+      render: (v: number) => (
+        <Text type={type} strong={strong}>
+          {formatCurrency(v || 0, false)}
+        </Text>
+      ),
+    })),
+    {
+      title: 'Open',
+      dataIndex: 'openInvoicesCount',
+      key: 'open_invoices',
+      width: 75,
+      align: 'center',
+      sorter: true,
+      sortOrder: getAntSortOrder('open_invoices'),
+    },
+    {
+      title: 'Actions',
+      key: 'actions',
+      width: 90,
+      fixed: 'right',
+      align: 'center',
+      render: (_, customer) => (
+        <Space size={0}>
+          <Tooltip title="View details">
+            <Button
+              type="text"
+              size="small"
+              aria-label="View details"
+              icon={<EyeOutlined />}
+              onClick={() => viewDetails(customer)}
+            />
+          </Tooltip>
+          <Tooltip title="Generate receipt">
+            <Button
+              type="text"
+              size="small"
+              aria-label="Generate receipt"
+              icon={<DollarOutlined />}
+              onClick={() => {
+                setPaymentCustomer(customer);
+                onReceivePayment?.(customer);
+              }}
+            />
+          </Tooltip>
+        </Space>
+      ),
+    },
+  ];
+
+  const startItem = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const endItem = Math.min(page * pageSize, total);
 
   return (
-    <div className="flex flex-col h-full bg-white text-sm">
-      {/* Control Bar */}
-      <div className="border-b border-slate-200 bg-slate-50/70 px-5 py-2.5 flex items-center gap-4 flex-shrink-0">
-        <div className="flex-1 max-w-md relative">
-          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Debtor name, code..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-4 py-1.5 bg-white border border-slate-300 rounded text-sm focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+    <ConfigProvider theme={{ algorithm: theme.compactAlgorithm }}>
+      <Flex vertical gap={8} style={{ height: '100%', padding: 8, background: '#fff' }}>
+        {/* Row 1: Quick Status Segmented Bar + Actions */}
+        <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
+          <Segmented<StatusFilter>
+            value={statusFilter}
+            options={STATUS_OPTIONS}
+            onChange={(val) => {
+              setStatusFilter(val);
+              setPage(1);
+            }}
           />
-        </div>
 
-        {/* <div className="min-w-[160px]">
-          <select
-            value={agingFilter}
-            onChange={(e) => setAgingFilter(e.target.value)}
-            className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded text-sm focus:outline-none focus:border-blue-500"
-          >
-            <option value="all">All Aging</option>
-            <option value="0-30">Current (0-30)</option>
-            <option value="31-60">31-60 days</option>
-            <option value="61-90">61-90 days</option>
-            <option value="90+">Over 90 days</option>
-          </select>
-        </div> */}
+          <Space>
+            <Text type="secondary">
+              Showing {startItem}–{endItem} of {total}
+            </Text>
+            <Button
+              icon={<DownloadOutlined />}
+              onClick={exportCSV}
+              loading={exporting}
+              disabled={total === 0}
+            >
+              Export CSV
+            </Button>
+          </Space>
+        </Flex>
 
-        <button
-          onClick={exportCSV}
-          className="ml-auto flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded hover:bg-emerald-100 transition text-sm font-medium"
-          disabled={filteredCustomers.length === 0}
+        {/* Row 2: Search, Min Outstanding, Sort Preset, Reset */}
+        <Flex
+          justify="space-between"
+          align="center"
+          wrap="wrap"
+          gap={8}
+          style={{
+            padding: '6px 8px',
+            background: '#fafafa',
+            border: '1px solid #f0f0f0',
+            borderRadius: 6,
+          }}
         >
-          <Download size={15} />
-          Export CSV
-        </button>
-      </div>
+          <Flex align="center" wrap="wrap" gap={8}>
+            <Input
+              allowClear
+              prefix={<SearchOutlined />}
+              placeholder="Search debtor name or code..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              style={{ width: 250 }}
+            />
 
-      {/* Totals Strip */}
-      <div className="bg-slate-50 border-b border-slate-200 px-5 py-2.5 flex items-center gap-8 text-sm flex-shrink-0">
-        <div>
-          <span className="text-slate-500 mr-1.5">Total Credit Limit:</span>
-          <span className="font-medium text-slate-700">{formatCurrency(totals.creditLimit)}</span>
-        </div>
-        <div>
-          <span className="text-slate-500 mr-1.5">Total Debit:</span>
-          <span className="font-medium text-red-700">{formatCurrency(totals.debit)}</span>
-        </div>
-        <div>
-          <span className="text-slate-500 mr-1.5">Total Credit:</span>
-          <span className="font-medium text-emerald-700">{formatCurrency(totals.credit)}</span>
-        </div>
-        <div>
-          <span className="text-slate-500 mr-1.5">Unallocated:</span>
-          <span className="font-medium text-blue-700">{formatCurrency(totals.unallocated)}</span>
-        </div>
-        <div>
-          <span className="text-slate-500 mr-1.5">Outstanding:</span>
-          <span className="font-bold text-slate-900">{formatCurrency(totals.outstanding)}</span>
-        </div>
-        <div className="ml-auto text-slate-500 text-xs">
-          Showing {filteredCustomers.length} of {customers.length}
-        </div>
-      </div>
+            <InputNumber
+              min={0}
+              placeholder="Min outstanding"
+              value={minOutstanding}
+              onChange={(val) => setMinOutstanding(val)}
+              formatter={(value) => `${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+              parser={(value) => Number((value || '').replace(/,/g, ''))}
+              style={{ width: 165 }}
+              prefix={<FilterOutlined style={{ color: '#bfbfbf' }} />}
+            />
 
-      {/* Table */}
-      <div className="flex-1 overflow-hidden flex flex-col">
-        {/* Header */}
-        <div className="bg-slate-100 border-b border-slate-300 sticky top-0 z-10">
-          <div className={`${GRID_COLS} text-xs font-semibold text-slate-600 uppercase tracking-wide`}>
-            <div
-              className="px-5 py-3 cursor-pointer select-none group"
-              onClick={() => {
-                if (sortColumn === 'name') {
-                  if (sortDirection === 'asc') setSortDirection('desc');
-                  else if (sortDirection === 'desc') { setSortColumn(null); setSortDirection(null); }
-                  else setSortDirection('asc');
-                } else { setSortColumn('name'); setSortDirection('asc'); }
+            <Select
+              value={`${sortBy}:${sortOrder}`}
+              options={SORT_PRESETS}
+              style={{ width: 205 }}
+              onChange={(val) => {
+                const [by, order] = val.split(':') as [SortBy, SortOrder];
+                setSortBy(by);
+                setSortOrder(order);
+                setPage(1);
               }}
-            >
-              Debtor Name
-              {sortColumn === 'name' && (sortDirection === 'asc' ? <ChevronUp className="inline w-3 h-3 ml-1" /> : <ChevronDown className="inline w-3 h-3 ml-1" />)}
-            </div>
-            <div className="px-3 py-3 text-center">Code</div>
-            <div className="px-3 py-3 text-right">Credit Limit</div>
-            <div className="px-3 py-3 text-right">Debit</div>
-            <div className="px-3 py-3 text-right">Credit</div>
-            <div className="px-3 py-3 text-right">Unallocated</div>
-            <div
-              className="px-3 py-3 text-right font-semibold text-slate-800 cursor-pointer select-none group"
-              onClick={() => {
-                if (sortColumn === 'outstanding') {
-                  if (sortDirection === 'asc') setSortDirection('desc');
-                  else if (sortDirection === 'desc') { setSortColumn(null); setSortDirection(null); }
-                  else setSortDirection('asc');
-                } else { setSortColumn('outstanding'); setSortDirection('asc'); }
-              }}
-            >
-              Outstanding
-              {sortColumn === 'outstanding' && (sortDirection === 'asc' ? <ChevronUp className="inline w-3 h-3 ml-1" /> : <ChevronDown className="inline w-3 h-3 ml-1" />)}
-            </div>
-            <div className="px-3 py-3 text-center">Open</div>
-            {/* <div className="px-3 py-3 text-center">Aging</div> */}
-            <div className="px-3 py-3 text-center">Actions</div>
-          </div>
-        </div>
+            />
+          </Flex>
 
-        {/* Rows */}
-        <div className="flex-1 overflow-auto">
-          {sortedCustomers.length === 0 ? (
-            <div className="p-12 text-center text-slate-500">
-              {customers.length === 0 ? 'No debtors found' : 'No debtors match the current filters'}
-            </div>
-          ) : (
-            sortedCustomers.map((customer) => (
-              <div
-                key={customer.id}
-                className={`${GRID_COLS} items-center border-b border-slate-100 hover:bg-slate-50/70 transition py-0.5`}
-              >
-                <div className="px-5 py-3">
-                  <span className="font-medium text-slate-900">{customer.name}</span>
-                </div>
-
-                <div className="px-3 py-3 text-center font-mono text-slate-600">
-                  {customer.code || '-'}
-                </div>
-
-                <div className="px-3 py-3 text-right font-mono text-slate-700" title={formatCurrency(customer.creditLimit, false)}>
-                  {formatCurrency(customer.creditLimit, false)}
-                </div>
-
-                <div className="px-3 py-3 text-right font-mono text-red-700" title={formatCurrency(customer.debitTotal || 0, false)}>
-                  {formatCurrency(customer.debitTotal || 0, false)}
-                </div>
-
-                <div className="px-3 py-3 text-right font-mono text-emerald-700" title={formatCurrency(customer.creditTotal || 0, false)}>
-                  {formatCurrency(customer.creditTotal || 0, false)}
-                </div>
-
-                <div className="px-3 py-3 text-right font-mono text-blue-700" title={formatCurrency(customer.unallocatedAmount || 0, false)}>
-                  {formatCurrency(customer.unallocatedAmount || 0, false)}
-                </div>
-
-                <div className="px-3 py-3 text-right font-bold text-slate-900 font-mono" title={formatCurrency(customer.totalOutstanding || 0, false)}>
-                  {formatCurrency(customer.totalOutstanding || 0, false)}
-                </div>
-
-                <div className="px-3 py-3 text-center font-medium text-slate-700">
-                  {customer.openInvoicesCount || 0}
-                </div>
-
-                {/* <div className="px-3 py-3 text-center">
-                  <span
-                    className={`inline-block px-2.5 py-0.5 text-xs font-medium rounded-full ${getAgingBucketColor(
-                      customer.agingStatus || '0-30'
-                    )}`}
-                  >
-                    {getAgingBucketLabel(customer.agingStatus || '0-30')}
-                  </span>
-                </div> */}
-
-                <div className="px-3 py-3 flex justify-center gap-3 text-slate-500">
-                  <button
-                    onClick={() => {
-                      const numericId = customer.client_id ?? Number(customer.id);
-                      if (isNaN(numericId)) {
-                        toast.error('Invalid customer ID – please contact support');
-                        return;
-                      }
-                      onViewDetails?.(numericId.toString());
-                      navigate(`/receivables/customers/${numericId}`);
-                    }}
-                    title="View details"
-                    className="hover:text-blue-600 transition"
-                  >
-                    <Eye size={16} />
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      openReceivePaymentModal(customer);
-                      onReceivePayment?.(customer);
-                    }}
-                    title="Generate Receipt"
-                    className="hover:text-emerald-600 transition"
-                  >
-                    <Send size={16} />
-                  </button>
-                </div>
-              </div>
-            ))
+          {activeFilterCount > 0 && (
+            <Badge count={activeFilterCount} size="small">
+              <Button icon={<ClearOutlined />} onClick={resetFilters}>
+                Reset Filters
+              </Button>
+            </Badge>
           )}
-        </div>
+        </Flex>
 
-        {/* Footer Totals */}
-        <div className="bg-slate-100 border-t-2 border-slate-800 sticky bottom-0 z-10">
-          <div className={`${GRID_COLS} text-sm font-medium`}>
-            <div className="px-5 py-3 font-semibold text-slate-900">TOTAL</div>
-            { <div className="px-3 py-3" /> }
+        {error && (
+          <Alert
+            type="error"
+            showIcon
+            message={error}
+            action={
+              <Button size="small" onClick={fetchCustomers}>
+                Retry
+              </Button>
+            }
+          />
+        )}
 
-            <div className="px-3 py-3 text-right font-mono text-slate-800" title={formatCurrency(totals.creditLimit, false)}>
-              {formatCurrency(totals.creditLimit, false)}
-            </div>
-
-            <div className="px-3 py-3 text-right font-mono text-red-800" title={formatCurrency(totals.debit, false)}>
-              {formatCurrency(totals.debit, false)}
-            </div>
-
-            <div className="px-3 py-3 text-right font-mono text-emerald-800" title={formatCurrency(totals.credit, false)}>
-              {formatCurrency(totals.credit, false)}
-            </div>
-
-            <div className="px-3 py-3 text-right font-mono text-blue-800" title={formatCurrency(totals.unallocated, false)}>
-              {formatCurrency(totals.unallocated, false)}
-            </div>
-
-            <div className="px-3 py-3 text-right font-bold font-mono text-slate-950" title={formatCurrency(totals.outstanding, false)}>
-              {formatCurrency(totals.outstanding, false)}
-            </div>
-
-            <div className="px-3 py-3 text-center font-semibold text-slate-900">
-              {totals.openInvoices}
-            </div>
-
-            <div className="px-3 py-3" />
-            <div className="px-3 py-3" />
-          </div>
-        </div>
-      </div>
+        <Table<ARCustomer>
+          size="small"
+          bordered
+          rowKey="id"
+          loading={loading}
+          columns={columns}
+          dataSource={customers}
+          onChange={handleTableChange}
+          pagination={{
+            current: page,
+            pageSize,
+            total,
+            showSizeChanger: true,
+            pageSizeOptions: ['10', '25', '50', '100'],
+            showTotal: (t, range) => `${range[0]}-${range[1]} of ${t} debtors`,
+            size: 'small',
+          }}
+          scroll={{ x: 1280, y: 'calc(100vh - 305px)' }}
+          locale={{
+            emptyText:
+              activeFilterCount > 0
+                ? 'No debtors match the selected filters'
+                : 'No debtors found',
+          }}
+          summary={() => (
+            <Table.Summary fixed>
+              <Table.Summary.Row>
+                <Table.Summary.Cell index={0}>
+                  <Text strong>PAGE TOTAL</Text>
+                </Table.Summary.Cell>
+                <Table.Summary.Cell index={1} />
+                {AMOUNT_COLUMNS.map(({ key, type }, i) => (
+                  <Table.Summary.Cell key={key} index={i + 2} align="right">
+                    <Text strong type={type}>
+                      {formatCurrency(totals[key], false)}
+                    </Text>
+                  </Table.Summary.Cell>
+                ))}
+                <Table.Summary.Cell index={7} align="center">
+                  <Text strong>{totals.openInvoicesCount}</Text>
+                </Table.Summary.Cell>
+                <Table.Summary.Cell index={8} />
+              </Table.Summary.Row>
+            </Table.Summary>
+          )}
+        />
+      </Flex>
 
       <ReceivePaymentModalFinal
-        customer={selectedCustomerForPayment}
-        isOpen={isPaymentModalOpen}
-        onClose={closeReceivePaymentModal}
-        onSuccess={handlePaymentSuccess}
+        customer={paymentCustomer}
+        isOpen={!!paymentCustomer}
+        onClose={() => setPaymentCustomer(null)}
+        onSuccess={fetchCustomers}
       />
-    </div>
+    </ConfigProvider>
   );
 };
 

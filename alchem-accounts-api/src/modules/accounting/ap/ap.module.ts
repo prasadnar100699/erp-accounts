@@ -37,6 +37,7 @@ import { ApFxRateService } from './services/ap-fx-rate.service';
 import { BankSlipService } from './services/bank-slip.service';
 import { PaymentDeletionGuardService } from './services/payment-deletion-guard.service';
 import { PaymentWorkflowService } from './services/payment-workflow.service';
+import { PurchaseInvoiceService } from './services/purchase-invoice.service';
 import { JwtAuthGuard } from '../../../common/guards/jwt.guard';
 
 // Controllers
@@ -99,6 +100,7 @@ import { InvoiceDetailsController } from './controllers/invoice-details.controll
     // Supplier payment workflow services
     PaymentDeletionGuardService,
     PaymentWorkflowService,
+    PurchaseInvoiceService,
     JwtAuthGuard,
   ],
 

@@ -1,5 +1,6 @@
 // frontend/src/features/sales-credit-note/SalesCreditNoteAccountingModal.tsx
 import { useEffect, useMemo, useRef, useState } from 'react';
+import dayjs from 'dayjs';
 import {
   Modal,
   Descriptions,
@@ -46,11 +47,8 @@ function fmt(val: number | null | undefined): string {
 
 function fmtDate(val: string | null | undefined): string {
   if (!val) return '—';
-  try {
-    return new Date(val).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-  } catch {
-    return val;
-  }
+  const d = dayjs(val);
+  return d.isValid() ? d.format('DD/MM/YYYY') : val;
 }
 
 interface AccountOption {

@@ -89,7 +89,7 @@ const AccountingPostingCenter: React.FC = () => {
       { header: 'Total Pending', accessor: (r) => r.total_pending ?? '' },
       {
         header: 'Last Posting Time',
-        accessor: (r) => (r.last_posting_time ? dayjs(r.last_posting_time).format('DD-MMM-YYYY HH:mm') : ''),
+        accessor: (r) => (r.last_posting_time ? dayjs(r.last_posting_time).format('DD/MM/YYYY HH:mm') : ''),
       },
       { header: 'System Status', accessor: (r) => r.system_status ?? '' },
     ]);

@@ -229,7 +229,7 @@ const AdjustmentTable: React.FC<AdjustmentTableProps> = ({
     {
       title: 'Invoice Date',
       dataIndex: 'invoice_date',
-      render: (val: string) => dayjs(val).format('DD-MMM-YYYY'),
+      render: (val: string) => dayjs(val).format('DD/MM/YYYY'),
     },
     {
       title: 'Total Amount',
@@ -649,7 +649,7 @@ const NewCreditNoteVoucher: React.FC<NewCreditNoteVoucherProps> = ({
               label="Document Date"
               rules={[{ required: true, message: 'Date is required' }]}
             >
-              <DatePicker format="DD-MMM-YYYY" style={{ width: '100%' }} />
+              <DatePicker format="DD/MM/YYYY" style={{ width: '100%' }} />
             </Form.Item>
           </div>
 
@@ -679,7 +679,7 @@ const NewCreditNoteVoucher: React.FC<NewCreditNoteVoucherProps> = ({
               label="Posting Date"
               rules={[{ required: true, message: 'Posting date is required' }]}
             >
-              <DatePicker format="DD-MMM-YYYY" style={{ width: '100%' }} />
+              <DatePicker format="DD/MM/YYYY" style={{ width: '100%' }} />
             </Form.Item>
 
             <Form.Item name="currency" label="Currency" rules={[{ required: true }]}>

@@ -6,6 +6,9 @@ import { PurchaseExpenseRepository } from '../repositories/purchase-expense.repo
 import { ExonerationPaymentController } from '../controllers/exoneration-payment.controller';
 import { ExonerationPaymentService } from '../services/exoneration-payment.service';
 import { ExonerationPaymentRepository } from '../repositories/exoneration-payment.repository';
+import { PurchaseExpenseFilterDto } from '../dto/filters/purchase-expense-filter.dto';
+import { ExpenseAttributeFilterDto } from '../dto/filters/expense-attribute-filter.dto';
+import { assertDateRange, toBit } from '../utils/filter.util';
 
 
 const toNumberOrNull = (value: unknown): number | null =>
@@ -22,10 +25,24 @@ export class PurchaseExpenseService {
   ) {}
 
 
-  async getList(companyKey?: number) {
+  async getFilterOptions(companyKey?: number) {
+    return this.repo.findFilterOptions(companyKey);
+  }
+
+  async getList(companyKey?: number, filters: PurchaseExpenseFilterDto = {}) {
+    assertDateRange(filters.date_from, filters.date_to);
+
+    const includeExpenses = filters.type !== 'Exoneration';
+    const includeExonerations =
+      filters.type !== 'Purchase Expense' && this.canMatchExoneration(filters);
+
     const [peRows, exoRows] = await Promise.all([
-      this.repo.findPurchaseExpenses(companyKey),
-      this.repo.findExonerations(companyKey),
+      includeExpenses
+        ? this.repo.findPurchaseExpenses(companyKey, filters)
+        : Promise.resolve([] as any[]),
+      includeExonerations
+        ? this.repo.findExonerations(companyKey, filters)
+        : Promise.resolve([] as any[]),
     ]);
 
     const purchaseExpenses = await this.mapRows(peRows, companyKey);
@@ -242,11 +259,64 @@ export class PurchaseExpenseService {
       return db - da;
     });
 
-    return all;
+    // Filters on values that only exist after the accounts-DB lookup.
+    return all.filter((item) => this.matchesComputedFilters(item, filters));
   }
 
-  async getCashList(companyKey?: number) {
-    const rows = await this.repo.findCashPurchaseExpenses(companyKey);
+  /**
+   * Exonerations have no account type, supporting account, bank or transport,
+   * are never reimbursement claims, and are treated as cheque payments.
+   */
+  private canMatchExoneration(filters: PurchaseExpenseFilterDto): boolean {
+    return (
+      !filters.account_type &&
+      !filters.supporting_account_key &&
+      !filters.bank_key &&
+      !filters.transport_mode &&
+      filters.reimbursement !== 'YES' &&
+      (!filters.payment_method ||
+        filters.payment_method.trim().toUpperCase() === 'CHEQUE')
+    );
+  }
+
+  private matchesComputedFilters(
+    item: {
+      status: string;
+      paymentStatus: string;
+      paymentPosted: boolean;
+      expenseBooked: boolean;
+      currencyCode: string;
+    },
+    filters: PurchaseExpenseFilterDto,
+  ): boolean {
+    if (filters.status && item.status !== filters.status) return false;
+
+    if (filters.payment_status) {
+      const paymentStatus = item.paymentPosted ? 'PAID' : item.paymentStatus;
+      if (paymentStatus !== filters.payment_status) return false;
+    }
+
+    if (
+      filters.expense_booked &&
+      item.expenseBooked !== (filters.expense_booked === 'YES')
+    ) {
+      return false;
+    }
+
+    if (
+      filters.currency_code &&
+      String(item.currencyCode).toUpperCase() !==
+        filters.currency_code.trim().toUpperCase()
+    ) {
+      return false;
+    }
+
+    return true;
+  }
+
+  async getCashList(companyKey?: number, filters: ExpenseAttributeFilterDto = {}) {
+    assertDateRange(filters.date_from, filters.date_to);
+    const rows = await this.repo.findCashPurchaseExpenses(companyKey, filters);
 
     const [paidPayments, cashBook] = await Promise.all([
       this.accountsDataSource.query(
@@ -264,7 +334,8 @@ export class PurchaseExpenseService {
     ]);
 
     const unpaid = rows.filter((r) => !paidSet.has(Number(r.expense_id)));
-    return this.mapRows(unpaid, companyKey);
+    const items = await this.mapRows(unpaid, companyKey);
+    return items.filter((item) => this.matchesComputedFilters(item, filters));
   }
 
   async getDetail(expenseId: number) {
@@ -524,7 +595,7 @@ export class PurchaseExpenseService {
           amountLocal,
           outstandingAmountLocal: paymentPosted ? 0 : amountLocal,
 
-          isReimbursementClaim: !!row.is_reimbursement_claim,
+          isReimbursementClaim: toBit(row.is_reimbursement_claim),
           reimbursementStatus: row.reimbursement_status ?? 'Normal',
           reimbursableAmount:
             row.reimbursable_amount != null

@@ -2,21 +2,27 @@
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { CreateReceiptDto } from '../dto/create-receipt.dto';
 import { ARCustomerRepository } from '../repositories/ar-customer.repository';
-import { PaymentModeRepository } from '../../payment-mode/repositories/payment-mode.repository';
 import { ARBankRepository } from '../repositories/ar-bank.repository';
 import { ARInvoiceStateRepository } from '../repositories/ar-invoice-state.repository';
 import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
-import { QueryRunner } from 'typeorm';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource, QueryRunner } from 'typeorm';
 
 @Injectable()
 export class ReceiptValidationService {
   constructor(
     private readonly customerRepo: ARCustomerRepository,
-    private readonly paymentModeRepo: PaymentModeRepository,
     private readonly bankRepo: ARBankRepository,
     private readonly invoiceStateRepo: ARInvoiceStateRepository,
     private readonly fiscalPeriodService: FiscalPeriodService,
+
+    @InjectDataSource('sales')
+    private readonly salesDataSource: DataSource,
   ) {}
+
+  async validateCreate(dto: CreateReceiptDto, queryRunner?: QueryRunner): Promise<void> {
+    await this.validateReceipt(dto, queryRunner);
+  }
 
   async validateReceipt(dto: CreateReceiptDto, queryRunner?: QueryRunner): Promise<void> {
     // company_key validation intentionally removed. It is optional,
@@ -29,16 +35,37 @@ export class ReceiptValidationService {
     // 2. Validate Customer
     await this.validateCustomer(dto.customer_id, queryRunner);
 
-    // 3. Validate Payment Mode & Attributes
-    const paymentMode = await this.validatePaymentMode(dto.payment_mode_id, queryRunner);
-    this.validateReceiptMode(paymentMode.name, dto.payment_details);
+    // 3. Resolve the posting ledger from the selected ledger account.
+    // Payment mode is descriptive only; it must never resolve a GL account.
+    const isCash = String(dto.receipt_mode ?? '').trim().toUpperCase() === 'CASH';
+    if (isCash) {
+      dto.ledger_account_id = await this.bankRepo.resolveCashLedgerId(
+        dto.ledger_account_id ? Number(dto.ledger_account_id) : undefined,
+      );
+      dto.bank_id = undefined;
+      dto.bank_name = undefined;
+    } else {
+      const ledgerAccountId = Number(dto.ledger_account_id);
+      if (!Number.isInteger(ledgerAccountId) || ledgerAccountId <= 0) {
+        throw new BadRequestException('Select a mapped bank ledger for non-cash receipts.');
+      }
 
-    // 4. Validate Bank Mapping (if applicable)
-    if (['BANK', 'CHEQUE', 'DD', 'TRANSFER', 'BANK_TRANSFER'].includes(paymentMode.name)) {
-      await this.validateBank(dto.bank_account_id, queryRunner);
+      const mappedLedgers = await this.bankRepo.getMappedBanks();
+      const selectedLedger = mappedLedgers.find(
+        (bank: any) => Number(bank.ledger_account_id) === ledgerAccountId,
+      );
+      if (!selectedLedger) {
+        throw new NotFoundException(
+          `Selected ledger ${ledgerAccountId} is not an active mapped bank ledger.`,
+        );
+      }
+
+      // Derive bank metadata from the trusted mapping, not from the client payload.
+      dto.bank_id = Number(selectedLedger.bank_id);
+      dto.bank_name = selectedLedger.bank_name;
     }
 
-    // 5. Validate Fiscal Period
+    // 4. Validate Fiscal Period
     await this.validateFiscalPeriod(dto.receipt_date, dto.company_key);
 
     // 6. Validate Invoice Allocations (if AGAINST_INVOICE)
@@ -61,66 +88,6 @@ export class ReceiptValidationService {
     }
   }
 
-  private async validatePaymentMode(paymentModeId: string | number, queryRunner?: QueryRunner) {
-    const modes = await this.paymentModeRepo.findActive();
-    const mode = modes.find((m: any) => m.id === paymentModeId || m.name === paymentModeId || String(m.name) === String(paymentModeId));
-    if (!mode) throw new NotFoundException(`Payment Mode ${paymentModeId} not found.`);
-    if (mode.isActive === false) throw new BadRequestException(`Payment Mode ${mode.name} is inactive.`);
-    if (!mode.ledgerAccountId && !mode.ledgerAccount) {
-      throw new BadRequestException(`Payment Mode ${mode.name} is missing a Ledger Account mapping.`);
-    }
-    return mode;
-  }
-
-  private validateReceiptMode(modeCode: string, details: any): void {
-    if (!details) {
-      if (modeCode !== 'CASH') {
-        throw new BadRequestException(`Payment details are mandatory for payment mode: ${modeCode}`);
-      }
-      return;
-    }
-
-    switch (modeCode) {
-      case 'CHEQUE':
-        if (!details.cheque_number || !details.cheque_date) {
-          throw new BadRequestException('Cheque number and cheque date are mandatory.');
-        }
-        break;
-      case 'UPI':
-        if (!details.upi_id && !details.transaction_number) {
-          throw new BadRequestException('UPI Transaction details or ID are mandatory.');
-        }
-        break;
-      case 'TRANSFER':
-      case 'BANK':
-        if (!details.transaction_number && !details.reference_number) {
-          throw new BadRequestException('Bank transaction reference number is mandatory.');
-        }
-        break;
-      case 'DD':
-        if (!details.dd_number) {
-          throw new BadRequestException('Demand Draft (DD) number is mandatory.');
-        }
-        break;
-      case 'CASH':
-        if (details.cheque_number || details.dd_number) {
-          throw new BadRequestException('Cash transactions cannot contain banking instrument data.');
-        }
-        break;
-    }
-  }
-
-  private async validateBank(bankAccountId?: string | number, queryRunner?: QueryRunner): Promise<void> {
-    if (!bankAccountId) {
-      throw new BadRequestException('Bank account selection is required for non-cash transaction channels.');
-    }
-    const mapped = await this.bankRepo.getMappedBanks();
-    const bankMapped = mapped.find((b: any) => String(b.bank_id) === String(bankAccountId));
-    if (!bankMapped) {
-      throw new NotFoundException(`Bank Account Mapping not found for ID: ${bankAccountId}`);
-    }
-  }
-
   // companyKey no longer used for lookup/authorization — retained as a
   // pass-through parameter only in case fiscal period logic later wants
   // it, but it must never gate this validation.
@@ -135,35 +102,130 @@ export class ReceiptValidationService {
     }
   }
 
-  private async validateInvoicesAndAllocations(dto: CreateReceiptDto, queryRunner?: QueryRunner): Promise<void> {
+  
+  private async validateInvoicesAndAllocations(
+    dto: CreateReceiptDto,
+    queryRunner?: QueryRunner,
+  ): Promise<void> {
     let totalAllocated = 0;
 
     for (const alloc of dto.allocations || []) {
-      const invoiceState = await this.invoiceStateRepo.findByInvoice(Number(alloc.invoice_id), queryRunner);
-      if (!invoiceState) {
-        throw new NotFoundException(`Invoice with ID ${alloc.invoice_id} does not exist in AR Records.`);
-      }
-      if (Number(invoiceState.client_id) !== Number(dto.customer_id ?? dto.client_id)) {
-        throw new BadRequestException(`Invoice ${alloc.invoice_id} does not belong to Customer ${dto.customer_id ?? dto.client_id}.`);
-      }
-      if ((invoiceState as any).is_cancelled) {
-        throw new BadRequestException(`Invoice ${alloc.invoice_id} is marked as cancelled.`);
-      }
-      if (Number(invoiceState.outstanding_amount) <= 0) {
-        throw new BadRequestException(`Invoice ${alloc.invoice_id} is already completely settled.`);
-      }
-      if (alloc.amount > Number(invoiceState.outstanding_amount)) {
-        throw new BadRequestException(`Allocation amount ${alloc.amount} exceeds outstanding balance ${invoiceState.outstanding_amount} for invoice ${alloc.invoice_id}.`);
-      }
-      if (dto.currency_code && invoiceState.currency_code !== dto.currency_code) {
-        throw new BadRequestException(`Currency mismatch. Receipt: ${dto.currency_code}, Invoice: ${invoiceState.currency_code}`);
+      const invoiceId = Number(alloc.invoice_id);
+
+      // First check the Accounts DB.
+      const invoiceState =
+        await this.invoiceStateRepo.findByIdOrSourceId(
+          invoiceId,
+          queryRunner,
+        );
+
+      let clientId: number;
+      let outstandingAmount: number;
+      let currencyCode: string;
+      let isCancelled = false;
+
+      if (invoiceState) {
+        clientId = Number(invoiceState.client_id);
+        outstandingAmount = Number(invoiceState.outstanding_amount);
+        currencyCode = invoiceState.currency_code;
+        isCancelled = Boolean((invoiceState as any).is_cancelled);
+      } else {
+        // Fallback: invoice may exist in Sales DB but not yet
+        // have an AR invoice state record.
+        const salesRows = await this.salesDataSource.query(
+          `
+          SELECT
+            sales_inv_id,
+            client_id,
+            COALESCE(final_total, final_amount, 0) AS invoice_amount,
+            COALESCE(received_amount, 0) AS received_amount,
+            COALESCE(payment_status, 'UNPAID') AS payment_status,
+            approval_status
+          FROM sales_head
+          WHERE sales_inv_id = ?
+            AND approval_status IN ('Approved', 'APPROVED')
+          LIMIT 1
+          `,
+          [invoiceId],
+        );
+
+        const salesInvoice = salesRows?.[0];
+
+        if (!salesInvoice) {
+          throw new NotFoundException(
+            `Invoice with ID ${invoiceId} does not exist in AR Records or Sales Records.`,
+          );
+        }
+
+        clientId = Number(salesInvoice.client_id);
+
+        outstandingAmount = Math.max(
+          0,
+          Number(salesInvoice.invoice_amount) -
+            Number(salesInvoice.received_amount),
+        );
+
+        // Customer invoice response currently uses BIF.
+        currencyCode = 'BIF';
+
+        if (
+          ['CANCELLED', 'CANCELED'].includes(
+            String(salesInvoice.payment_status).toUpperCase(),
+          )
+        ) {
+          isCancelled = true;
+        }
       }
 
-      totalAllocated += alloc.amount;
+      // Customer ownership validation.
+      const customerId = Number(dto.customer_id ?? dto.client_id);
+
+      if (clientId !== customerId) {
+        throw new BadRequestException(
+          `Invoice ${invoiceId} does not belong to Customer ${customerId}.`,
+        );
+      }
+
+      if (isCancelled) {
+        throw new BadRequestException(
+          `Invoice ${invoiceId} is marked as cancelled.`,
+        );
+      }
+
+      if (outstandingAmount <= 0) {
+        throw new BadRequestException(
+          `Invoice ${invoiceId} is already completely settled.`,
+        );
+      }
+
+      if (Number(alloc.amount) <= 0) {
+        throw new BadRequestException(
+          `Allocation amount for invoice ${invoiceId} must be greater than zero.`,
+        );
+      }
+
+      if (Number(alloc.amount) > outstandingAmount) {
+        throw new BadRequestException(
+          `Allocation amount ${alloc.amount} exceeds outstanding balance ${outstandingAmount} for invoice ${invoiceId}.`,
+        );
+      }
+
+      if (
+        dto.currency_code &&
+        currencyCode !== dto.currency_code
+      ) {
+        throw new BadRequestException(
+          `Currency mismatch. Receipt: ${dto.currency_code}, Invoice: ${currencyCode}`,
+        );
+      }
+
+      totalAllocated += Number(alloc.amount);
     }
 
-    if (totalAllocated > dto.amount) {
-      throw new BadRequestException(`Total allocated allocation lines (${totalAllocated}) cannot exceed total receipt payment amount (${dto.amount}).`);
+    if (totalAllocated > Number(dto.amount)) {
+      throw new BadRequestException(
+        `Total allocated allocation lines (${totalAllocated}) cannot exceed total receipt payment amount (${dto.amount}).`,
+      );
     }
   }
 }

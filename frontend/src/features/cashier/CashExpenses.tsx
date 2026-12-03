@@ -1,7 +1,7 @@
 // All Cash Expense: employee advances + claims paid in cash.
 import React, { useEffect, useState } from 'react';
 import {
-  Button, Card, Col, ConfigProvider, DatePicker, Form, Input, message, Modal,
+  Button, Card, Col, ConfigProvider, Form, Input, message, Modal,
   Row, Select, Space, Table, Tabs, Tag, Tooltip, Typography,
 } from 'antd';
 import {
@@ -19,9 +19,9 @@ import {
   isSettled, STATUS_LABEL,
   type CashStatus, type CashVoucherRow,
 } from './types/cashVoucher.types';
+import { CashierDateRangeFilter, todayDateRange } from './components/CashierDateRangeFilter';
 
 const { Title, Text } = Typography;
-const { RangePicker } = DatePicker;
 
 const fmtDate = (v?: string | null) => (v && dayjs(v).isValid() ? dayjs(v).format('DD MMM YYYY') : '—');
 const fmtAmount = (n: number, currencyCode?: string | null) =>
@@ -41,7 +41,7 @@ const CashExpenses: React.FC = () => {
   const [status, setStatus] = useState<CashStatus | null>(null);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [range, setRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(() => [dayjs(), dayjs()]); // today by default
+  const [range, setRange] = useState<[string, string]>(todayDateRange);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
@@ -60,7 +60,7 @@ const CashExpenses: React.FC = () => {
     status,
     sourceType: typeTab === 'ALL' ? null : typeTab,
     search: debouncedSearch,
-    dateRange: range ? [range[0].format('YYYY-MM-DD'), range[1].format('YYYY-MM-DD')] : null,
+    dateRange: range,
     page,
     pageSize,
   });
@@ -203,10 +203,7 @@ const CashExpenses: React.FC = () => {
             value={status} onChange={(v) => setStatus(v ?? null)}
             options={[{ value: 'PAID', label: 'Paid' }, { value: 'UNPAID', label: 'Unpaid' }]}
           />
-          <RangePicker
-            size="small" value={range} format="DD-MMM-YYYY" style={{ width: 220 }}
-            onChange={(v) => setRange(v && v[0] && v[1] ? [v[0], v[1]] : null)}
-          />
+          <CashierDateRangeFilter value={range} onChange={setRange} />
           <Input
             size="small" placeholder="Ref no, employee, expense…" prefix={<SearchOutlined />}
             value={search} onChange={(e) => setSearch(e.target.value)} allowClear style={{ width: 220 }}

@@ -47,13 +47,15 @@ export interface StiPaymentGroupItem {
   amount: number;
 }
 
-export function usePendingStis(search: string) {
+export function usePendingStis(search: string, dateRange: [string, string]) {
   return useQuery({
-    queryKey: ['cashier', 'sti-cash-pending', search],
+    queryKey: ['cashier', 'sti-cash-pending', search, dateRange],
     staleTime: 20_000,
     queryFn: async (): Promise<PendingSti[]> => {
       const params: Record<string, string | number> = { page: 1, limit: 200 };
       if (search) params.search = search;
+      params.fromDate = dateRange[0];
+      params.toDate = dateRange[1];
       const { data } = await api.get('/cashier/si-expenses', { params });
       return (data.data ?? []).map((i: any) => ({
         id: Number(i.id),

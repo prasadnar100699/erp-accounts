@@ -19,14 +19,21 @@ import { BalanceSheetService } from './services/balance-sheet.service';
 import { ReportsService } from './services/reports.service';
 import { ExpensePaymentReportService } from './services/expense-payment-report.service';
 
+import { forwardRef } from '@nestjs/common';
+import { CashierModule } from '../cashier/cashier.module';
+import { DailyCashReportController } from './controllers/daily-cash-report.controller';
+import { DailyCashReportRepository } from './repositories/daily-cash-report.repository';
+import { DailyCashReportService } from './services/daily-cash-report.service';
+
 @Module({
-  imports: [FiscalPeriodModule],
+  imports: [FiscalPeriodModule, forwardRef(() => CashierModule)],
   controllers: [
     ReportsController,
     BalanceSheetController,
     ProfitLossController,
     CashFlowController,
     ExpensePaymentReportController,
+    DailyCashReportController,
   ],
   providers: [
     ReportsRepository,
@@ -37,6 +44,8 @@ import { ExpensePaymentReportService } from './services/expense-payment-report.s
     BalanceSheetService,
     ReportsService,
     ExpensePaymentReportService,
+    DailyCashReportRepository, 
+    DailyCashReportService
   ],
   exports: [
     TrialBalanceService,

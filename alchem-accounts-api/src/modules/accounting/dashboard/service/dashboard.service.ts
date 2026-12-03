@@ -1,6 +1,7 @@
 // src/modules/accounting/dashboard/service/dashboard.service.ts
 import { Injectable, Logger } from '@nestjs/common';
 import { DashboardRepository } from '../repository/dashboard.repository';
+import { CompanyService } from '../../company/company.service';
 
 const n = (v: unknown) => Number(v ?? 0) || 0;
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -36,7 +37,10 @@ export class DashboardService {
   private readonly logger = new Logger(DashboardService.name);
   private cache: { at: number; data: any } | null = null;
 
-  constructor(private readonly repo: DashboardRepository) {}
+  constructor(
+    private readonly repo: DashboardRepository,
+    private readonly companyService: CompanyService,
+  ) {}
 
   /** Each section is isolated: a missing table degrades one card, never the whole page. */
   private async safe<T>(name: string, warnings: string[], fallback: T, fn: () => Promise<T>): Promise<T> {
@@ -68,7 +72,7 @@ export class DashboardService {
     const prevMonthEnd = ymd(new Date(now.getFullYear(), now.getMonth(), 0));
 
     const [currency, cash, pl, ar, ap, aging, pending, drafts, fiscal, recent, revCount] = await Promise.all([
-      this.safe('currency', warnings, 'BIF', () => this.repo.localCurrency()),
+      this.safe('currency', warnings, 'BIF', () => this.companyService.getDefaultCurrency()),
       this.safe('cash', warnings, null as any, () => this.cashSection(months)),
       this.safe('profit-loss', warnings, [] as any[], () => this.repo.plByMonth(windowStart)),
       this.safe('receivables', warnings, [] as any[], () => this.repo.controlBalances('ASSET', AR_KEYWORDS(), prevMonthEnd)),

@@ -349,7 +349,6 @@ export class SalesRepository {
         receipt_no              = COALESCE(?, receipt_no),
         accounting_posted       = 1,
         accounting_posted_at    = COALESCE(accounting_posted_at, ?),
-        journal_entry_id        = COALESCE(?, journal_entry_id)
       WHERE sales_inv_id = ?
       `,
       [
@@ -361,7 +360,6 @@ export class SalesRepository {
         options?.receiptDate ?? now,
         options?.receiptNo ?? null,
         now,
-        options?.journalEntryId ?? null,
         salesInvId,
       ],
     );

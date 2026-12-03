@@ -24,7 +24,6 @@ import {
   Truck,
   ServerCog,
   Banknote,
-  Building2,
   Ship,
   TrendingUp,
 } from 'lucide-react';
@@ -77,7 +76,7 @@ const SECTIONS: NavSectionConfig[] = [
     label: 'Payables',
     icon: <ArrowDownLeft className={sic} />,
     items: [
-      { to: AppRoute.SUPPLIERS, icon: <Building2 className={ic} />, label: 'Suppliers' },
+      { to: '/payables/invoices', icon: <FileText className={ic} />, label: 'Purchase Invoices' },
       { to: AppRoute.SUPPLIER_PAYMENTS, icon: <CreditCard className={ic} />, label: 'Supplier Payments' },
       { to: AppRoute.AP_AGING, icon: <History className={ic} />, label: 'AP Aging' },
       { to: '/payables/agent-invoices', icon: <Truck className={ic} />, label: 'Agent Invoices' },
@@ -114,7 +113,10 @@ const SECTIONS: NavSectionConfig[] = [
     icon: <Wallet className={sic} />,
     items: [
       { to: AppRoute.CASH_DESK, icon: <DollarSign className={ic} />, label: 'Cash Sales' },
+      { to: AppRoute.CUSTOMER_RECEIPTS, icon: <Receipt className={ic} />, label: 'Customer Receipts' },
       { to: '/cashier/cash-expenses', icon: <Banknote className={ic} />, label: 'All Cash Expense' },
+      { to: '/cashier/handovers', icon: <Banknote className={ic} />, label: 'Cash Handover' },
+      { to: '/reports/daily-cash', icon: <Banknote className={ic} />, label: 'Daily Cash Reports' },
       { to: AppRoute.STI_CASH, icon: <Wallet className={ic} />, label: 'STI Cash' },
       { to: '/cashier/cash-importation-expenses', icon: <Truck className={ic} />, label: 'Importation Cash' },
       { to: AppRoute.CASH_HISTORY, icon: <History className={ic} />, label: 'Cash History' },

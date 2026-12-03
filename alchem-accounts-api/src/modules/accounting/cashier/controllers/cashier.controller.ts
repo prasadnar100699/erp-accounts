@@ -32,6 +32,11 @@ import { CashSalesReceiveService } from '../services/cash-sales-receive.service'
 import { ReceiveCashInvoiceDto } from '../dto/receive-cash-invoice.dto';
 import { CashReceiveVoucherPrintService } from '../services/cash-receive-voucher-print.service';
 import { MergeConfirmPaymentDto } from '../dto/merge-confirm-payment.dto';
+import { CustomerReceiptDto } from '../dto/customer-receipt.dto';
+import { CashierCustomerReceiptService } from '../services/cashier-customer-receipt.service';
+import { PaymentModeRulesService } from '../services/payment-mode-rules.service';
+import { CreditClientPaymentService } from '../services/credit-client-payment.service';
+import { CreditClientPaymentQueryDto } from '../dto/credit-client-payment-query.dto';
 
 
 type UserRequest = Request & { user?: any };
@@ -47,6 +52,9 @@ export class CashierController {
     private readonly cashSalesReceiveService: CashSalesReceiveService,
     private readonly cashEmployeeExpenseService: CashEmployeeExpenseService,
     private readonly cashHistoryDetailService: CashHistoryDetailService,
+    private readonly customerReceiptService: CashierCustomerReceiptService,
+    private readonly creditClientPayments: CreditClientPaymentService,
+    private readonly paymentModeRules: PaymentModeRulesService,
   ) {}
 
   // ── Unified Cash Desk ──────────────────────────────────────────
@@ -184,6 +192,32 @@ export class CashierController {
     return this.cashSalesReceiveService.receive(invoiceId, dto, req.user, authorization);
   }
 
+  @Get('payment-modes')
+  async getReceiptPaymentModes(
+    @Query('clientKind') clientKind?: 'CASH' | 'CREDIT',
+  ) {
+    return {
+      success: true,
+      data: await this.paymentModeRules.listForCashier(clientKind),
+    };
+  }
+
+  @Post(['customer-receipts', 'credit-client-payments'])
+  @HttpCode(HttpStatus.CREATED)
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async receiveCustomerReceipt(
+    @Body() dto: CustomerReceiptDto,
+    @Req() req: UserRequest,
+    @Headers('authorization') authorization?: string,
+  ) {
+    const receipt: any = await this.customerReceiptService.receive(dto, req.user, authorization);
+    return {
+      success: true,
+      message: receipt.message,
+      data: receipt,
+    };
+  }
+
   @Post('employee-expenses/:kind/:recordId/confirm')
   @HttpCode(HttpStatus.CREATED)
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
@@ -268,5 +302,21 @@ export class CashierController {
       sourceId,
       cashTransactionId,
     );
+  }
+
+  // ── Credit Client Payments ───────────────────────────────
+  @Get('credit-client-payments')
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async listCreditClientPayments(
+    @Query() query: CreditClientPaymentQueryDto,
+  ) {
+    return this.creditClientPayments.list(query);
+  }
+
+  @Get('credit-client-payments/:id')
+  async getCreditClientPayment(
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.creditClientPayments.detail(id);
   }
 }

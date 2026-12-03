@@ -61,6 +61,23 @@ export class CashTransaction {
   @Column({ name: 'ledger_account_id', type: 'bigint', unsigned: true, nullable: true })
   ledgerAccountId: number | null;
 
+  @Column({ name: 'payment_mode_id', type: 'int', nullable: true })
+  paymentModeId: number | null;
+
+  @Column({ name: 'reference_no', type: 'varchar', length: 100, nullable: true })
+  referenceNo: string | null;
+
+  @Column({ name: 'instrument_date', type: 'date', nullable: true })
+  instrumentDate: Date | null;
+
+  @Column({
+    name: 'clearance_status',
+    type: 'enum',
+    enum: ['NOT_REQUIRED', 'PENDING', 'CLEARED', 'REJECTED'],
+    default: 'NOT_REQUIRED',
+  })
+  clearanceStatus: string;
+
   @Column({ name: 'purchase_expense_payment_id', type: 'bigint', unsigned: true, nullable: true })
   purchaseExpensePaymentId: number | null;
 

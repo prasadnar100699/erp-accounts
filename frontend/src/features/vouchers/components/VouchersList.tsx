@@ -430,7 +430,7 @@ const VouchersList: React.FC = () => {
       key: 'date',
       width: 120,
       sorter: (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
-      render: (date: string) => <Text strong style={{ whiteSpace: 'nowrap' }}>{dayjs(date).format('DD-MMM-YYYY')}</Text>,
+      render: (date: string) => <Text strong style={{ whiteSpace: 'nowrap' }}>{dayjs(date).format('DD/MM/YYYY')}</Text>,
     },
     {
       title: 'Voucher No',
@@ -601,7 +601,7 @@ const VouchersList: React.FC = () => {
       ];
 
       const rows = vouchers.map((voucher: Voucher) => [
-        dayjs(voucher.date).format('DD-MMM-YYYY'),
+        dayjs(voucher.date).format('DD/MM/YYYY'),
         voucher.voucher_number || '',
         formatVoucherType(voucher.voucher_type),
         voucher.particulars || '',
@@ -709,7 +709,7 @@ const VouchersList: React.FC = () => {
                 }
                 setFromDate(val);
               }}
-              format="DD-MMM-YYYY"
+              format="DD/MM/YYYY"
               placeholder="From"
               allowClear
               style={{ width: 130 }}
@@ -727,7 +727,7 @@ const VouchersList: React.FC = () => {
               disabledDate={(current) =>
                 fromDate ? !!current && current.isBefore(fromDate, 'day') : false
               }
-              format="DD-MMM-YYYY"
+              format="DD/MM/YYYY"
               placeholder="To"
               allowClear
               style={{ width: 130 }}

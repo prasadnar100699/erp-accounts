@@ -11,6 +11,12 @@ import { PurchaseRepository } from '../../sync/repositories/purchase.repository'
 import { SalesRepository } from '../../sync/repositories/sales.repository';
 import { ARService } from '../../ar/services/ar.service';
 
+export class UnbalancedJournalException extends BadRequestException {
+  constructor(debit: number, credit: number) {
+    super(`Unbalanced journal: debit=${debit.toFixed(2)}, credit=${credit.toFixed(2)}`);
+  }
+}
+
 @Injectable()
 export class PostingEngineService {
   private readonly logger = new Logger(PostingEngineService.name);
@@ -74,6 +80,9 @@ export class PostingEngineService {
       const { journal, lines, totalDebit, totalCredit } =
         await this.journalBuilderService.buildDraftJournal(eventCode, context, queryRunner);
       this.logger.log(`Parent account found and drafted. Total Debits: ${totalDebit}, Total Credits: ${totalCredit}`);
+      if (Math.abs(totalDebit - totalCredit) > 0.001) {
+        throw new UnbalancedJournalException(totalDebit, totalCredit);
+      }
 
       // 2. Persist Structural Voucher Records
       const persistedJournal = await this.saveJournal(queryRunner, journal);
@@ -243,6 +252,9 @@ export class PostingEngineService {
           queryRunner,
         );
       this.logger.log(`Batch journal drafted. Total Debits: ${totalDebit}, Total Credits: ${totalCredit}`);
+      if (Math.abs(totalDebit - totalCredit) > 0.001) {
+        throw new UnbalancedJournalException(totalDebit, totalCredit);
+      }
 
       const persistedJournal = await this.saveJournal(queryRunner, journal);
       await this.saveJournalLines(queryRunner, persistedJournal.id, lines);

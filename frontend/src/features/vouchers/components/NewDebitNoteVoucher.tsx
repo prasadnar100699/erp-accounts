@@ -369,7 +369,7 @@ const AdjustmentTable: React.FC<AdjustmentTableProps> = ({
     {
       title: 'Date',
       dataIndex: 'invoice_date',
-      render: (val: string) => dayjs(val).format('DD-MMM-YY'),
+      render: (val: string) => dayjs(val).format('DD/MM/YYYY'),
     },
     {
       title: 'Total Amount',
@@ -754,7 +754,7 @@ const InvoiceSummaryBadge: React.FC<InvoiceSummaryBadgeProps> = ({ invoice }) =>
       <Text strong style={{ fontSize: 12 }}>{invoice.invoice_number}</Text>
     </span>
     <Text type="secondary" style={{ fontSize: 12 }}>
-      {dayjs(invoice.invoice_date).format('DD-MMM-YYYY')}
+      {dayjs(invoice.invoice_date).format('DD/MM/YYYY')}
     </Text>
     <span>
       <Text type="secondary" style={{ fontSize: 12 }}>Total: </Text>
@@ -1370,7 +1370,7 @@ const companyKey = user?.company?.company_key;
               rules={[{ required: true, message: 'Required' }]}
               style={{ marginBottom: 4 }}
             >
-              <DatePicker format="DD-MMM-YYYY" style={{ width: '100%' }} />
+              <DatePicker format="DD/MM/YYYY" style={{ width: '100%' }} />
             </Form.Item>
             <Form.Item
               name="postingDate"
@@ -1378,7 +1378,7 @@ const companyKey = user?.company?.company_key;
               rules={[{ required: true, message: 'Required' }]}
               style={{ marginBottom: 4 }}
             >
-              <DatePicker format="DD-MMM-YYYY" style={{ width: '100%' }} />
+              <DatePicker format="DD/MM/YYYY" style={{ width: '100%' }} />
             </Form.Item>
           </div>
 
@@ -1539,7 +1539,7 @@ const companyKey = user?.company?.company_key;
                         options={invoices.map((inv) => ({
                           value: inv.id,
                           label: `${inv.invoice_number}  |  ${dayjs(inv.invoice_date).format(
-                            'DD-MMM-YYYY'
+                            'DD/MM/YYYY'
                           )}  |  Requested to Pay: ${fmt(
                             Number(inv.outstanding_amount) || 0,
                             inv.currency_code

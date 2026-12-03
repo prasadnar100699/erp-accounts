@@ -9,17 +9,36 @@ import {
   FileText,
   TrendingUp,
   Printer,
-  Search,
   X,
   RefreshCw,
 } from 'lucide-react';
+import {
+  Button,
+  ConfigProvider,
+  DatePicker,
+  Input,
+  InputNumber,
+  Select,
+  Space,
+  Typography,
+  theme,
+} from 'antd';
+import { ClearOutlined, SearchOutlined } from '@ant-design/icons';
 import { toast } from 'react-hot-toast';
-import { formatDate, formatCurrency, getStatusColor } from '../../lib/ar-utils';
+import dayjs, { Dayjs } from 'dayjs';
+import { formatCurrency, getStatusColor } from '../../lib/ar-utils';
 import api, { getCustomerDetail } from '../../lib/api';
 import { useFiscalPeriod } from '../../context/FiscalPeriodContext';
 import { ReceivePaymentModalFinal } from './ReceivePaymentModalFinal';
 import { useSalesDocumentPrint } from '@/components/common/pdf/useSalesDocumentPrint';
-import { todayYmd } from '@/lib/dateFormat';
+
+const { RangePicker } = DatePicker;
+const { Text } = Typography;
+
+const formatARDate = (value: string | null | undefined): string => {
+  const date = dayjs(value);
+  return value && date.isValid() ? date.format('DD/MM/YYYY') : '—';
+};
 
 // ────────────────────────────────────────────────────────────────
 // Types
@@ -81,7 +100,6 @@ const parseErrorDetail = (err: any, fallback = 'An error occurred'): string => {
 const num = (v: unknown) => Number(v ?? 0) || 0;
 const fmtNum = (v: number) => formatCurrency(v);
 
-// sales_head.sales_inv_id — the API sets invoice_state_id to this value
 const salesInvIdOf = (inv: Invoice) => Number(inv.invoice_state_id ?? inv.id);
 
 const GRID =
@@ -144,15 +162,6 @@ const HeaderBtn = ({
   </button>
 );
 
-const FieldInput = (props: React.InputHTMLAttributes<HTMLInputElement>) => (
-  <input
-    {...props}
-    className={`h-7 px-2 border border-slate-300 rounded text-xs bg-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 ${
-      props.className || ''
-    }`}
-  />
-);
-
 // ────────────────────────────────────────────────────────────────
 // Main Component
 // ────────────────────────────────────────────────────────────────
@@ -180,15 +189,13 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
   const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false);
   const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
 
-  // Filters
+  // Filters — initialized empty/null so all invoices show by default
   const [invoiceSearch, setInvoiceSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [invoiceDateFrom, setInvoiceDateFrom] = useState(todayYmd);
-  const [invoiceDateTo, setInvoiceDateTo] = useState(todayYmd);
-  const [dueDateFrom, setDueDateFrom] = useState(todayYmd);
-  const [dueDateTo, setDueDateTo] = useState(todayYmd);
-  const [minOutstanding, setMinOutstanding] = useState('');
-  const [maxOutstanding, setMaxOutstanding] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [invoiceDateRange, setInvoiceDateRange] = useState<[Dayjs, Dayjs] | null>(null);
+  const [dueDateRange, setDueDateRange] = useState<[Dayjs, Dayjs] | null>(null);
+  const [minOutstanding, setMinOutstanding] = useState<number | null>(null);
+  const [maxOutstanding, setMaxOutstanding] = useState<number | null>(null);
 
   const fetchCustomer = async () => {
     try {
@@ -229,17 +236,14 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
 
   const filteredInvoices = useMemo(() => {
     const q = invoiceSearch.trim().toLowerCase();
-    const inRange = (value: string | null, from: string, to: string) => {
-      if (!from && !to) return true;
+
+    const inDayjsRange = (value: string | null | undefined, range: [Dayjs, Dayjs] | null) => {
+      if (!range) return true;
       if (!value) return false;
-      const d = new Date(value);
-      if (from && d < new Date(from)) return false;
-      if (to) {
-        const end = new Date(to);
-        end.setHours(23, 59, 59, 999);
-        if (d > end) return false;
-      }
-      return true;
+      const d = dayjs(value);
+      if (!d.isValid()) return false;
+      const [from, to] = range;
+      return !d.isBefore(from, 'day') && !d.isAfter(to, 'day');
     };
 
     return invoices.filter((inv) => {
@@ -247,24 +251,29 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
         const hit =
           inv.sales_inv_no?.toLowerCase().includes(q) ||
           inv.voucher_number?.toLowerCase().includes(q) ||
-          formatDate(inv.invoice_date)?.toLowerCase().includes(q) ||
-          (inv.due_date ? formatDate(inv.due_date)?.toLowerCase().includes(q) : false) ||
+          formatARDate(inv.invoice_date).toLowerCase().includes(q) ||
+          (inv.due_date ? formatARDate(inv.due_date).toLowerCase().includes(q) : false) ||
           inv.payment_status?.toLowerCase().includes(q) ||
           String(inv.final_amount).includes(q) ||
           String(inv.outstanding_amount).includes(q);
         if (!hit) return false;
       }
-      if (statusFilter && inv.payment_status !== statusFilter) return false;
-      if (!inRange(inv.invoice_date, invoiceDateFrom, invoiceDateTo)) return false;
-      if (!inRange(inv.due_date, dueDateFrom, dueDateTo)) return false;
+      if (statusFilter !== 'ALL' && inv.payment_status !== statusFilter) return false;
+      if (!inDayjsRange(inv.invoice_date, invoiceDateRange)) return false;
+      if (!inDayjsRange(inv.due_date, dueDateRange)) return false;
       const out = num(inv.outstanding_amount);
-      if (minOutstanding !== '' && out < Number(minOutstanding)) return false;
-      if (maxOutstanding !== '' && out > Number(maxOutstanding)) return false;
+      if (minOutstanding !== null && out < minOutstanding) return false;
+      if (maxOutstanding !== null && out > maxOutstanding) return false;
       return true;
     });
   }, [
-    invoices, invoiceSearch, statusFilter, invoiceDateFrom, invoiceDateTo,
-    dueDateFrom, dueDateTo, minOutstanding, maxOutstanding,
+    invoices,
+    invoiceSearch,
+    statusFilter,
+    invoiceDateRange,
+    dueDateRange,
+    minOutstanding,
+    maxOutstanding,
   ]);
 
   const totals = useMemo(
@@ -281,15 +290,21 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
   );
 
   const hasFilters = !!(
-    invoiceSearch || statusFilter || invoiceDateFrom || invoiceDateTo ||
-    dueDateFrom || dueDateTo || minOutstanding || maxOutstanding
+    invoiceSearch.trim() ||
+    statusFilter !== 'ALL' ||
+    invoiceDateRange ||
+    dueDateRange ||
+    minOutstanding !== null ||
+    maxOutstanding !== null
   );
 
   const clearFilters = () => {
-    setInvoiceSearch(''); setStatusFilter('');
-    setInvoiceDateFrom(''); setInvoiceDateTo('');
-    setDueDateFrom(''); setDueDateTo('');
-    setMinOutstanding(''); setMaxOutstanding('');
+    setInvoiceSearch('');
+    setStatusFilter('ALL');
+    setInvoiceDateRange(null);
+    setDueDateRange(null);
+    setMinOutstanding(null);
+    setMaxOutstanding(null);
   };
 
   // ── guard states ──
@@ -332,290 +347,317 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
   }
 
   return (
-    <div className="flex flex-col h-full bg-slate-50 text-[12px]">
-      {/* ── Header ── */}
-      <div className="flex-shrink-0 bg-white border-b border-slate-200 px-4 py-2.5">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              onClick={handleBack}
-              className="p-1.5 hover:bg-slate-100 rounded-full transition flex-shrink-0"
-              title="Back to customers list"
-            >
-              <ArrowLeft size={16} className="text-slate-600" />
-            </button>
-            <div className="min-w-0">
-              <h1 className="text-[15px] font-semibold text-slate-900 truncate leading-tight">
-                {customer.name}
-              </h1>
-              <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2">
-                <span>ID {customer.id}</span>
-                <span>•</span>
-                <span>{customer.type || 'Debtor'}</span>
-                <span>•</span>
-                <span className="truncate max-w-[320px]">{customer.address || 'No address available'}</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 flex-shrink-0">
-            <HeaderBtn
-              onClick={() => setIsReceiveModalOpen(true)}
-              icon={<Send size={13} />}
-              label="Receive Payment"
-              color="bg-emerald-600"
-            />
-            <HeaderBtn
-              onClick={() => setIsAdjustModalOpen(true)}
-              icon={<TrendingUp size={13} />}
-              label={hasParkedMoney ? `Adjust ${formatCurrency(parkedTotal)}` : 'Adjust'}
-              color="bg-indigo-600"
-              disabled={!hasParkedMoney}
-              title={hasParkedMoney ? 'Manually adjust parked funds to invoices' : 'No parked funds available'}
-            />
-            {onViewLedger && (
-              <HeaderBtn
-                onClick={() => onViewLedger(customerId)}
-                icon={<FileText size={13} />}
-                label="Ledger"
-                variant="outline"
-                color="text-slate-700 border-slate-300"
-              />
-            )}
-            <button
-              onClick={fetchCustomer}
-              className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-600"
-              title="Refresh"
-            >
-              <RefreshCw size={13} />
-            </button>
-          </div>
-        </div>
-
-        {/* credit utilisation */}
-        <div className="mt-2 flex items-center gap-3">
-          <span className="text-[11px] text-slate-500 whitespace-nowrap">
-            Credit limit <b className="text-slate-700">{formatCurrency(creditLimit)}</b>
-          </span>
-          <div className="flex-1 h-1.5 bg-slate-200 rounded-full overflow-hidden">
-            <div
-              className={`h-full transition-all ${utilColor}`}
-              style={{ width: `${creditUtilization}%`, minWidth: creditUtilization > 0 ? 4 : 0 }}
-            />
-          </div>
-          <span className="text-[11px] font-semibold text-slate-600 whitespace-nowrap">
-            {creditLimit > 0 ? `${creditUtilization.toFixed(1)}% used` : 'No limit set'}
-          </span>
-          <span className="text-[11px] text-slate-400 whitespace-nowrap">
-            Last payment {formatDate(customer.lastPaymentDate) || 'Never'}
-          </span>
-        </div>
-      </div>
-
-      {/* ── Body ── */}
-      <div className="flex-1 min-h-0 flex flex-col px-4 py-3 gap-3">
-        {/* KPIs */}
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-2 flex-shrink-0">
-          <Kpi label="Outstanding" value={outstanding} tone="border-l-red-500" />
-          <Kpi label="On Account" value={onAccount} tone="border-l-blue-500" />
-          <Kpi label="Advance" value={advance} tone="border-l-purple-500" />
-          <Kpi label="Total Adjusted" value={totalAdjusted} tone="border-l-amber-500" />
-          <Kpi label="Total Received" value={totalReceived} tone="border-l-emerald-500" />
-        </div>
-
-        {/* Invoices card */}
-        <div className="flex-1 min-h-0 flex flex-col bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden">
-          {/* toolbar */}
-          <div className="flex-shrink-0 px-3 py-2 border-b border-slate-200 flex flex-wrap items-center gap-2">
-            <h2 className="text-[13px] font-semibold text-slate-900 mr-1">
-              Invoices <span className="text-slate-400 font-normal">({filteredInvoices.length}/{invoices.length})</span>
-            </h2>
-
-            <div className="relative">
-              <Search size={12} className="absolute left-2 top-2 text-slate-400" />
-              <FieldInput
-                type="text"
-                placeholder="Invoice / voucher / amount…"
-                value={invoiceSearch}
-                onChange={(e) => setInvoiceSearch(e.target.value)}
-                className="pl-6 w-52"
-              />
-            </div>
-
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="h-7 px-2 border border-slate-300 rounded text-xs bg-white"
-            >
-              <option value="">All status</option>
-              <option value="NOT RECEIVED">Not Received</option>
-              <option value="PARTIALLY RECEIVED">Partially Received</option>
-              <option value="RECEIVED">Received</option>
-            </select>
-
-            <div className="flex items-center gap-1 text-[11px] text-slate-500">
-              Invoice
-              <FieldInput type="date" value={invoiceDateFrom} onChange={(e) => setInvoiceDateFrom(e.target.value)} />
-              –
-              <FieldInput type="date" value={invoiceDateTo} onChange={(e) => setInvoiceDateTo(e.target.value)} />
-            </div>
-
-            <div className="flex items-center gap-1 text-[11px] text-slate-500">
-              Due
-              <FieldInput type="date" value={dueDateFrom} onChange={(e) => setDueDateFrom(e.target.value)} />
-              –
-              <FieldInput type="date" value={dueDateTo} onChange={(e) => setDueDateTo(e.target.value)} />
-            </div>
-
-            <div className="flex items-center gap-1 text-[11px] text-slate-500">
-              Outstanding
-              <FieldInput type="number" placeholder="Min" value={minOutstanding} onChange={(e) => setMinOutstanding(e.target.value)} className="w-20" />
-              –
-              <FieldInput type="number" placeholder="Max" value={maxOutstanding} onChange={(e) => setMaxOutstanding(e.target.value)} className="w-20" />
-            </div>
-
-            {hasFilters && (
+    <ConfigProvider theme={{ algorithm: theme.compactAlgorithm }}>
+      <div className="flex flex-col h-full bg-slate-50 text-[12px]">
+        {/* ── Header ── */}
+        <div className="flex-shrink-0 bg-white border-b border-slate-200 px-4 py-2.5">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-center gap-2.5 min-w-0">
               <button
-                onClick={clearFilters}
-                className="inline-flex items-center gap-1 h-7 px-2 text-xs text-red-600 hover:bg-red-50 rounded"
+                onClick={handleBack}
+                className="p-1.5 hover:bg-slate-100 rounded-full transition flex-shrink-0"
+                title="Back to customers list"
               >
-                <X size={12} /> Clear
+                <ArrowLeft size={16} className="text-slate-600" />
               </button>
-            )}
+              <div className="min-w-0">
+                <h1 className="text-[15px] font-semibold text-slate-900 truncate leading-tight">
+                  {customer.name}
+                </h1>
+                <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2">
+                  <span>ID {customer.id}</span>
+                  <span>•</span>
+                  <span>{customer.type || 'Debtor'}</span>
+                  <span>•</span>
+                  <span className="truncate max-w-[320px]">{customer.address || 'No address available'}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <HeaderBtn
+                onClick={() => setIsReceiveModalOpen(true)}
+                icon={<Send size={13} />}
+                label="Receive Payment"
+                color="bg-emerald-600"
+              />
+              <HeaderBtn
+                onClick={() => setIsAdjustModalOpen(true)}
+                icon={<TrendingUp size={13} />}
+                label={hasParkedMoney ? `Adjust ${formatCurrency(parkedTotal)}` : 'Adjust'}
+                color="bg-indigo-600"
+                disabled={!hasParkedMoney}
+                title={hasParkedMoney ? 'Manually adjust parked funds to invoices' : 'No parked funds available'}
+              />
+              {onViewLedger && (
+                <HeaderBtn
+                  onClick={() => onViewLedger(customerId)}
+                  icon={<FileText size={13} />}
+                  label="Ledger"
+                  variant="outline"
+                  color="text-slate-700 border-slate-300"
+                />
+              )}
+              <button
+                onClick={fetchCustomer}
+                className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-600"
+                title="Refresh"
+              >
+                <RefreshCw size={13} />
+              </button>
+            </div>
           </div>
 
-          {/* table */}
-          <div className="flex-1 min-h-0 overflow-auto">
-            <div className="min-w-[1130px]">
+          {/* credit utilisation */}
+          <div className="mt-2 flex items-center gap-3">
+            <span className="text-[11px] text-slate-500 whitespace-nowrap">
+              Credit limit <b className="text-slate-700">{formatCurrency(creditLimit)}</b>
+            </span>
+            <div className="flex-1 h-1.5 bg-slate-200 rounded-full overflow-hidden">
               <div
-                className={`${GRID} sticky top-0 z-10 bg-slate-100 border-b border-slate-200 px-4 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600`}
-              >
-                <div>Invoice No</div>
-                <div>Date</div>
-                <div>Due</div>
-                <div>Voucher No</div>
-                <div className="text-center">GL</div>
-                <div className="text-right">Invoice Amt</div>
-                <div className="text-right">Received</div>
-                <div className="text-right">Outstanding</div>
-                <div className="text-center">Status</div>
-                <div className="text-center">Print</div>
-              </div>
+                className={`h-full transition-all ${utilColor}`}
+                style={{ width: `${creditUtilization}%`, minWidth: creditUtilization > 0 ? 4 : 0 }}
+              />
+            </div>
+            <span className="text-[11px] font-semibold text-slate-600 whitespace-nowrap">
+              {creditLimit > 0 ? `${creditUtilization.toFixed(1)}% used` : 'No limit set'}
+            </span>
+            <span className="text-[11px] text-slate-400 whitespace-nowrap">
+              Last payment {customer.lastPaymentDate ? formatARDate(customer.lastPaymentDate) : 'Never'}
+            </span>
+          </div>
+        </div>
 
-              {filteredInvoices.length === 0 ? (
-                <div className="py-14 text-center text-slate-500 text-sm">No invoices match your filters</div>
-              ) : (
-                filteredInvoices.map((inv, i) => {
-                  const id = salesInvIdOf(inv);
-                  return (
-                    <div
-                      key={inv.id}
-                      className={`${GRID} px-4 py-1.5 items-center border-b border-slate-100 hover:bg-blue-50/40 transition-colors ${
-                        i % 2 ? 'bg-slate-50/50' : 'bg-white'
-                      }`}
-                    >
-                      <div className="font-medium text-slate-900 truncate" title={inv.sales_inv_no}>
-                        {inv.sales_inv_no || '—'}
-                      </div>
-                      <div className="text-slate-600">{formatDate(inv.invoice_date) || '—'}</div>
-                      <div className="text-slate-600">{inv.due_date ? formatDate(inv.due_date) : '—'}</div>
-                      <div className="text-slate-600 truncate" title={inv.voucher_number || ''}>
-                        {inv.voucher_number || '—'}
-                      </div>
-                      <div className="text-center">
-                        <span
-                          className={`inline-block px-2 py-px text-[10px] font-medium rounded-full border ${
-                            inv.is_gl_posted
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              : 'bg-slate-50 text-slate-500 border-slate-200'
-                          }`}
-                        >
-                          {inv.is_gl_posted ? 'Posted' : 'Pending'}
-                        </span>
-                      </div>
-                      <div className="text-right font-mono tabular-nums text-slate-900">
-                        {formatCurrency(num(inv.final_amount), false)}
-                      </div>
-                      <div className="text-right font-mono tabular-nums text-emerald-700">
-                        {formatCurrency(num(inv.received_amount), false)}
-                      </div>
-                      <div
-                        className={`text-right font-mono tabular-nums ${
-                          num(inv.outstanding_amount) > 0 ? 'text-red-700 font-semibold' : 'text-slate-400'
-                        }`}
-                      >
-                        {formatCurrency(num(inv.outstanding_amount), false)}
-                      </div>
-                      <div className="text-center">
-                        <span
-                          className={`inline-block px-2 py-px text-[10px] font-medium rounded-full border ${getStatusColor(
-                            inv.payment_status,
-                          )}`}
-                        >
-                          {inv.payment_status || 'UNPAID'}
-                        </span>
-                      </div>
-                      <div className="text-center">
-                        <button
-                          onClick={() => printSalesInvoice(id, 'SI')}
-                          disabled={printingId === id}
-                          title="Print sales invoice (PDF)"
-                          className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-slate-200 disabled:opacity-60"
-                        >
-                          {printingId === id ? (
-                            <Loader2 size={13} className="animate-spin" />
-                          ) : (
-                            <Printer size={13} />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
+        {/* ── Body ── */}
+        <div className="flex-1 min-h-0 flex flex-col px-4 py-3 gap-3">
+          {/* KPIs */}
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-2 flex-shrink-0">
+            <Kpi label="Outstanding" value={outstanding} tone="border-l-red-500" />
+            <Kpi label="On Account" value={onAccount} tone="border-l-blue-500" />
+            <Kpi label="Advance" value={advance} tone="border-l-purple-500" />
+            <Kpi label="Total Adjusted" value={totalAdjusted} tone="border-l-amber-500" />
+            <Kpi label="Total Received" value={totalReceived} tone="border-l-emerald-500" />
+          </div>
+
+          {/* Invoices card */}
+          <div className="flex-1 min-h-0 flex flex-col bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden">
+            {/* Ant Design Filter Toolbar (matches ARClientsPage, ARAgingPage, Receipts) */}
+            <div className="flex-shrink-0 px-3 py-2 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+              <Space wrap size={8}>
+                <Text strong style={{ fontSize: 13 }}>
+                  Invoices{' '}
+                  <Text type="secondary" style={{ fontWeight: 400, fontSize: 12 }}>
+                    ({filteredInvoices.length}/{invoices.length})
+                  </Text>
+                </Text>
+
+                <Input
+                  size="small"
+                  allowClear
+                  prefix={<SearchOutlined style={{ color: '#94a3b8' }} />}
+                  placeholder="Invoice / voucher / amount…"
+                  value={invoiceSearch}
+                  onChange={(e) => setInvoiceSearch(e.target.value)}
+                  style={{ width: 205 }}
+                />
+
+                <Select
+                  size="small"
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                  style={{ width: 150 }}
+                  options={[
+                    { value: 'ALL', label: 'All Status' },
+                    { value: 'NOT RECEIVED', label: 'Not Received' },
+                    { value: 'PARTIALLY RECEIVED', label: 'Partially Received' },
+                    { value: 'RECEIVED', label: 'Received' },
+                  ]}
+                />
+
+                <RangePicker
+                  size="small"
+                  value={invoiceDateRange}
+                  onChange={(vals) =>
+                    setInvoiceDateRange(vals && vals[0] && vals[1] ? [vals[0], vals[1]] : null)
+                  }
+                  format="DD/MM/YYYY"
+                  placeholder={['Inv from', 'Inv to']}
+                  allowClear
+                  style={{ width: 215 }}
+                />
+
+                <RangePicker
+                  size="small"
+                  value={dueDateRange}
+                  onChange={(vals) =>
+                    setDueDateRange(vals && vals[0] && vals[1] ? [vals[0], vals[1]] : null)
+                  }
+                  format="DD/MM/YYYY"
+                  placeholder={['Due from', 'Due to']}
+                  allowClear
+                  style={{ width: 215 }}
+                />
+
+                <Space.Compact size="small">
+                  <InputNumber
+                    min={0}
+                    placeholder="Min O/S"
+                    value={minOutstanding}
+                    onChange={(val) => setMinOutstanding(val)}
+                    controls={false}
+                    style={{ width: 95 }}
+                  />
+                  <InputNumber
+                    min={0}
+                    placeholder="Max O/S"
+                    value={maxOutstanding}
+                    onChange={(val) => setMaxOutstanding(val)}
+                    controls={false}
+                    style={{ width: 95 }}
+                  />
+                </Space.Compact>
+              </Space>
+
+              {hasFilters && (
+                <Button size="small" icon={<ClearOutlined />} onClick={clearFilters}>
+                  Reset
+                </Button>
               )}
             </div>
-          </div>
 
-          {/* totals footer */}
-          {filteredInvoices.length > 0 && (
-            <div className="flex-shrink-0 border-t border-slate-200 bg-slate-100 overflow-x-auto">
-              <div className={`${GRID} min-w-[1130px] px-4 py-1.5 text-[11px] font-semibold text-slate-800`}>
-                <div className="col-span-5">Total ({filteredInvoices.length} invoices)</div>
-                <div className="text-right font-mono tabular-nums">{fmtNum(totals.final)}</div>
-                <div className="text-right font-mono tabular-nums text-emerald-700">{fmtNum(totals.received)}</div>
-                <div className="text-right font-mono tabular-nums text-red-700">{fmtNum(totals.outstanding)}</div>
-                <div className="col-span-2" />
+            {/* table */}
+            <div className="flex-1 min-h-0 overflow-auto">
+              <div className="min-w-[1130px]">
+                <div
+                  className={`${GRID} sticky top-0 z-10 bg-slate-100 border-b border-slate-200 px-4 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600`}
+                >
+                  <div>Invoice No</div>
+                  <div>Date</div>
+                  <div>Due</div>
+                  <div>Voucher No</div>
+                  <div className="text-center">GL</div>
+                  <div className="text-right">Invoice Amt</div>
+                  <div className="text-right">Received</div>
+                  <div className="text-right">Outstanding</div>
+                  <div className="text-center">Status</div>
+                  <div className="text-center">Print</div>
+                </div>
+
+                {filteredInvoices.length === 0 ? (
+                  <div className="py-14 text-center text-slate-500 text-sm">No invoices match your filters</div>
+                ) : (
+                  filteredInvoices.map((inv, i) => {
+                    const id = salesInvIdOf(inv);
+                    return (
+                      <div
+                        key={inv.id}
+                        className={`${GRID} px-4 py-1.5 items-center border-b border-slate-100 hover:bg-blue-50/40 transition-colors ${
+                          i % 2 ? 'bg-slate-50/50' : 'bg-white'
+                        }`}
+                      >
+                        <div className="font-medium text-slate-900 truncate" title={inv.sales_inv_no}>
+                          {inv.sales_inv_no || '—'}
+                        </div>
+                        <div className="text-slate-600">{formatARDate(inv.invoice_date)}</div>
+                        <div className="text-slate-600">{formatARDate(inv.due_date)}</div>
+                        <div className="text-slate-600 truncate" title={inv.voucher_number || ''}>
+                          {inv.voucher_number || '—'}
+                        </div>
+                        <div className="text-center">
+                          <span
+                            className={`inline-block px-2 py-px text-[10px] font-medium rounded-full border ${
+                              inv.is_gl_posted
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-slate-50 text-slate-500 border-slate-200'
+                            }`}
+                          >
+                            {inv.is_gl_posted ? 'Posted' : 'Pending'}
+                          </span>
+                        </div>
+                        <div className="text-right font-mono tabular-nums text-slate-900">
+                          {formatCurrency(num(inv.final_amount), false)}
+                        </div>
+                        <div className="text-right font-mono tabular-nums text-emerald-700">
+                          {formatCurrency(num(inv.received_amount), false)}
+                        </div>
+                        <div
+                          className={`text-right font-mono tabular-nums ${
+                            num(inv.outstanding_amount) > 0 ? 'text-red-700 font-semibold' : 'text-slate-400'
+                          }`}
+                        >
+                          {formatCurrency(num(inv.outstanding_amount), false)}
+                        </div>
+                        <div className="text-center">
+                          <span
+                            className={`inline-block px-2 py-px text-[10px] font-medium rounded-full border ${getStatusColor(
+                              inv.payment_status,
+                            )}`}
+                          >
+                            {inv.payment_status || 'UNPAID'}
+                          </span>
+                        </div>
+                        <div className="text-center">
+                          <button
+                            onClick={() => printSalesInvoice(id, 'SI')}
+                            disabled={printingId === id}
+                            title="Print sales invoice (PDF)"
+                            className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-slate-200 disabled:opacity-60"
+                          >
+                            {printingId === id ? (
+                              <Loader2 size={13} className="animate-spin" />
+                            ) : (
+                              <Printer size={13} />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
-          )}
+
+            {/* totals footer */}
+            {filteredInvoices.length > 0 && (
+              <div className="flex-shrink-0 border-t border-slate-200 bg-slate-100 overflow-x-auto">
+                <div className={`${GRID} min-w-[1130px] px-4 py-1.5 text-[11px] font-semibold text-slate-800`}>
+                  <div className="col-span-5">Total ({filteredInvoices.length} invoices)</div>
+                  <div className="text-right font-mono tabular-nums">{fmtNum(totals.final)}</div>
+                  <div className="text-right font-mono tabular-nums text-emerald-700">{fmtNum(totals.received)}</div>
+                  <div className="text-right font-mono tabular-nums text-red-700">{fmtNum(totals.outstanding)}</div>
+                  <div className="col-span-2" />
+                </div>
+              </div>
+            )}
+          </div>
         </div>
+
+        {/* Modals */}
+        {isReceiveModalOpen && customer && (
+          <ReceivePaymentModalFinal
+            customer={customer}
+            isOpen={isReceiveModalOpen}
+            onClose={() => setIsReceiveModalOpen(false)}
+            onSuccess={() => { fetchCustomer(); }}
+          />
+        )}
+
+        {isAdjustModalOpen && customer && (
+          <AdjustmentModal
+            customer={customer}
+            invoices={invoices.filter((i) => num(i.outstanding_amount) > 0)}
+            parkedTotal={parkedTotal}
+            onClose={() => setIsAdjustModalOpen(false)}
+            onSuccess={() => { fetchCustomer(); }}
+          />
+        )}
       </div>
-
-      {/* Modals */}
-      {isReceiveModalOpen && customer && (
-        <ReceivePaymentModalFinal
-          customer={customer}
-          isOpen={isReceiveModalOpen}
-          onClose={() => setIsReceiveModalOpen(false)}
-          onSuccess={() => { fetchCustomer(); }}
-        />
-      )}
-
-      {isAdjustModalOpen && customer && (
-        <AdjustmentModal
-          customer={customer}
-          invoices={invoices.filter((i) => num(i.outstanding_amount) > 0)}
-          parkedTotal={parkedTotal}
-          onClose={() => setIsAdjustModalOpen(false)}
-          onSuccess={() => { fetchCustomer(); }}
-        />
-      )}
-    </div>
+    </ConfigProvider>
   );
 };
 
 // ────────────────────────────────────────────────────────────────
-// Adjustment Modal
+// Adjustment Modal (unchanged)
 // ────────────────────────────────────────────────────────────────
 interface AdjustmentModalProps {
   customer: Customer;
