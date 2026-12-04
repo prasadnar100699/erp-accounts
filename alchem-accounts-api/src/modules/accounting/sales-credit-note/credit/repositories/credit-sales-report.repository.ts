@@ -48,7 +48,7 @@ const AGING_SQL: Record<string, string> = {
 const SORT_SQL = (f: Frag, key?: string) => {
   switch (key) {
     case 'DUE_DATE': return f.DUE;
-    case 'NET': return f.NET;
+    case 'NET': return `(${f.NET} + ${f.DISCOUNT})`;
     case 'OUTSTANDING': return f.OUT;
     case 'DAYS_OVERDUE': return f.DAYS_OVERDUE;
     case 'CUSTOMER': return 'cm.client_name';
@@ -61,6 +61,7 @@ interface Frag {
   INV_DATE: string;
   NET: string;
   TAX: string;
+  TOTAL_AMT: string;
   DISCOUNT: string;
   COLLECTED: string;
   CN: string;
@@ -136,8 +137,9 @@ export class CreditSalesReportRepository {
   private frag(a: string, ctx: ReportCtx): Frag {
     const IS_APPROVED = `UPPER(TRIM(COALESCE(${a}.approval_status, ''))) = 'APPROVED'`;
     const INV_DATE = `COALESCE(${a}.invoice_date, ${a}.entry_date)`;
-    const NET = `COALESCE(${a}.final_total, ${a}.final_amount, 0)`;
+    const NET = `COALESCE(${a}.final_total, 0)`;
     const TAX = `COALESCE(${a}.tax_amount, 0)`;
+    const TOTAL_AMT = `COALESCE(NULLIF(${a}.final_amount, 0), ${NET} + ${TAX})`;
     const DISCOUNT = `COALESCE(
       NULLIF(${a}.discount_amount, 0),
       (SELECT SUM((spd.product_qty * spd.product_rate) * spd.discount / 100)
@@ -147,7 +149,7 @@ export class CreditSalesReportRepository {
       0)`;
     const COLLECTED = `COALESCE(${a}.received_amount, 0)`;
     const CN = this.cnSql(ctx, a);
-    const BAL = `(${NET} - ${COLLECTED} - ${CN})`;
+    const BAL = `(${TOTAL_AMT} - ${COLLECTED} - ${CN})`;
     const OUT = `(CASE WHEN ${IS_APPROVED} AND ${BAL} > 0.005 THEN ${BAL} ELSE 0 END)`;
 
     // client_master.credit_period: leading digits -> N days; immediate terms -> 0; blank -> 30.
@@ -185,7 +187,7 @@ export class CreditSalesReportRepository {
       ELSE 'WITHIN_LIMIT' END)`;
 
     return {
-      IS_APPROVED, INV_DATE, NET, TAX, DISCOUNT, COLLECTED, CN, OUT,
+      IS_APPROVED, INV_DATE, NET, TAX, TOTAL_AMT, DISCOUNT, COLLECTED, CN, OUT,
       DAYS, DUE, DIFF, DAYS_OVERDUE, BUCKET, PSTATUS, LSTATUS,
     };
   }
@@ -308,6 +310,7 @@ export class CreditSalesReportRepository {
       ${this.prevSql(ctx, F)} AS previous_outstanding,
       ${F.NET} AS net_amount,
       ${F.TAX} AS tax_amount,
+      ${F.TOTAL_AMT} AS total_amount,
       ${F.DISCOUNT} AS discount_amount,
       ${F.COLLECTED} AS collected_amount,
       ${F.CN} AS credit_note_amount,
@@ -363,7 +366,8 @@ export class CreditSalesReportRepository {
          COALESCE(SUM(${F.NET} + ${F.DISCOUNT}), 0) AS gross,
          COALESCE(SUM(${F.DISCOUNT}), 0) AS discount,
          COALESCE(SUM(${F.TAX}), 0) AS tax,
-         COALESCE(SUM(${F.NET}), 0) AS net,
+         COALESCE(SUM(${F.NET} + ${F.DISCOUNT}), 0) AS net,
+         COALESCE(SUM(${F.TOTAL_AMT}), 0) AS total,
          COALESCE(SUM(${F.COLLECTED}), 0) AS collected,
          COALESCE(SUM(${F.CN}), 0) AS cn,
          COALESCE(SUM(${F.OUT}), 0) AS outstanding,
@@ -381,9 +385,10 @@ export class CreditSalesReportRepository {
     const s = rows?.[0] ?? {};
     const n = (v: any) => Number(v ?? 0);
     const net = n(s.net);
+    const total = n(s.total);
     const cn = n(s.cn);
     const collected = n(s.collected);
-    const base = net - cn;
+    const base = total - cn;
     return {
       invoiceCount: n(s.cnt),
       customerCount: n(s.customers),
@@ -391,6 +396,7 @@ export class CreditSalesReportRepository {
       discountAmount: n(s.discount),
       taxAmount: n(s.tax),
       netAmount: net,
+      totalAmount: total,
       collectedAmount: collected,
       creditNoteAmount: cn,
       outstandingAmount: n(s.outstanding),
@@ -441,6 +447,7 @@ export class CreditSalesReportRepository {
       previous_outstanding: n(r.previous_outstanding),
       net_amount: n(r.net_amount),
       tax_amount: n(r.tax_amount),
+      total_amount: n(r.total_amount),
       discount_amount: n(r.discount_amount),
       collected_amount: n(r.collected_amount),
       credit_note_amount: n(r.credit_note_amount),

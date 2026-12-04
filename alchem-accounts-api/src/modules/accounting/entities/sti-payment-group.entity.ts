@@ -15,6 +15,7 @@ import { StiPaymentGroupItem } from './sti-payment-group-item.entity';
 @Index(['clientId'])
 @Index(['cashTransactionId'])
 @Index(['paymentDate'])
+@Index(['accountingStatus'])
 export class StiPaymentGroup {
   @PrimaryGeneratedColumn()
   id: number;
@@ -31,8 +32,12 @@ export class StiPaymentGroup {
   @Column({ name: 'client_name', type: 'varchar', length: 255 })
   clientName: string;
 
-  @Column({ name: 'cash_transaction_id', type: 'bigint' })
-  cashTransactionId: number;
+  @Column({
+    name: 'cash_transaction_id',
+    type: 'bigint',
+    nullable: true,
+  })
+  cashTransactionId: number | null;
 
   @Column({ name: 'payment_date', type: 'date' })
   paymentDate: string;
@@ -52,8 +57,8 @@ export class StiPaymentGroup {
   @Column({ name: 'currency_code', type: 'varchar', length: 10, default: 'BIF' })
   currencyCode: string;
 
-  @Column({ name: 'receiver_name', type: 'varchar', length: 255 })
-  receiverName: string;
+  @Column({ name: 'receiver_name', type: 'varchar', length: 255, nullable: true })
+  receiverName: string | null;
 
   @Column({ name: 'narration', type: 'text', nullable: true })
   narration: string | null;
@@ -61,10 +66,15 @@ export class StiPaymentGroup {
   @Column({ name: 'paid_by', type: 'bigint', nullable: true })
   paidBy: number | null;
 
-  @Column({ name: 'paid_by_name', type: 'varchar', length: 255 })
-  paidByName: string;
+  @Column({ name: 'paid_by_name', type: 'varchar', length: 255, nullable: true })
+  paidByName: string | null;
 
-  @Column({ name: 'status', type: 'varchar', length: 20, default: 'PAID' })
+  @Column({
+    name: 'status',
+    type: 'varchar',
+    length: 20,
+    default: 'ACTIVE',
+  })
   status: string;
 
   @Column({

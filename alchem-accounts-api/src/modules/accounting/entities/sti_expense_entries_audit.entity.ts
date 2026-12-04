@@ -4,6 +4,7 @@ import {
   Column,
   CreateDateColumn,
   UpdateDateColumn,
+  Index,
 } from 'typeorm';
 import { AccountingStatus } from './sti_expense_details.entity';
 
@@ -13,7 +14,26 @@ export enum ExpenseEntryStatus {
   CANCELLED = 'CANCELLED',
 }
 
+/**
+ * Reference types used in sti_expense_entries_audit.reference_type.
+ * Always use these constants instead of raw strings.
+ */
+export const StiAuditReferenceType = {
+  SI_EXPENSE: 'SI_EXPENSE',
+  STI_GROUP_ITEM: 'STI_GROUP_ITEM',
+} as const;
+
+export type StiAuditReferenceType =
+  (typeof StiAuditReferenceType)[keyof typeof StiAuditReferenceType];
+
 @Entity({ name: 'sti_expense_entries_audit' })
+@Index(['expenseId'])
+@Index(['journalEntryId'])
+@Index(['referenceType', 'referenceId'])
+@Index(
+  ['referenceType', 'referenceId', 'journalEntryId'],
+  { unique: true },
+)
 export class StiExpenseEntriesAudit {
   @PrimaryGeneratedColumn({
     type: 'bigint',
@@ -183,14 +203,22 @@ export class StiExpenseEntriesAudit {
   })
   postedByName?: string;
 
+  /**
+   * SI_EXPENSE → single expense booking
+   * STI_GROUP_ITEM → allocation against a StiPaymentGroupItem
+   */
   @Column({
     type: 'varchar',
     length: 50,
-    default: 'SI_EXPENSE',
+    default: StiAuditReferenceType.SI_EXPENSE,
     name: 'reference_type',
   })
   referenceType: string;
 
+  /**
+   * When referenceType = STI_GROUP_ITEM → StiPaymentGroupItem.id
+   * When referenceType = SI_EXPENSE → usually the expense id or null
+   */
   @Column({
     type: 'bigint',
     nullable: true,

@@ -39,6 +39,7 @@ export interface CreditInvoiceRaw {
 
   net_amount: number;
   tax_amount: number;
+  total_amount: number;
   discount_amount: number;
   collected_amount: number;
   credit_note_amount: number;
@@ -60,14 +61,15 @@ export interface CreditSalesReportRow {
   creditDays: number;
   dueDate: string;
 
-  grossAmount: number;          // net + discount
+  grossAmount: number;          // compatibility alias for netAmount
   discountAmount: number;
   taxAmount: number;
-  netAmount: number;            // sales_head.final_total
+  netAmount: number;            // final_total + discount
+  totalAmount: number;          // sales_head.final_amount
   previousOutstanding: number;  // customer's open balance on earlier invoices
   collectedAmount: number;      // sales_head.received_amount
   creditNoteAmount: number;     // credit notes applied to this invoice
-  outstandingAmount: number;    // net - collected - credit notes (approved only)
+  outstandingAmount: number;    // total amount - collected - credit notes (approved only)
 
   daysOverdue: number;
   agingCategory: AgingCategory;
@@ -96,13 +98,14 @@ export interface CreditSalesReportSummary {
   grossAmount: number;
   discountAmount: number;
   taxAmount: number;
-  netAmount: number;
+  netAmount: number;            // final_total + discount
+  totalAmount: number;          // final_amount
   collectedAmount: number;
   creditNoteAmount: number;
   outstandingAmount: number;
   overdueAmount: number;
   overdueCount: number;
-  collectionRate: number; // % collected of (net - credit notes)
+  collectionRate: number; // % collected of (total amount - credit notes)
   overLimitCustomers: number;
   aging: {
     notDue: number;

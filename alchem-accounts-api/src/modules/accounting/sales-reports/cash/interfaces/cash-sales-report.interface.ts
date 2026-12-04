@@ -24,6 +24,7 @@ export interface CashInvoiceRaw {
   journal_entry_id: number | null;
   net_amount: number;
   tax_amount: number;
+  total_amount: number;
   discount_amount: number;
 }
 
@@ -39,11 +40,12 @@ export interface CashSalesReportRow {
   customerType: string;
   currency: string;
 
-  grossAmount: number;      // net + discount
+  netInvoiceAmount: number; // final_total + discount
+  grossAmount: number;      // compatibility alias for netInvoiceAmount
   discountAmount: number;
   netSales: number;         // sales_head.final_total
   taxAmount: number;
-  invoiceTotal: number;     // net + tax = cash to collect
+  invoiceTotal: number;     // sales_head.final_amount; cash to collect
   receivedAmount: number;   // from cash book
   outstandingAmount: number; // approved & not yet received
   variance: number;         // received - invoiceTotal (non-zero = investigate)

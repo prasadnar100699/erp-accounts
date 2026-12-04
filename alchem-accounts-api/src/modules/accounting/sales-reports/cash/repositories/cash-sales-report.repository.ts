@@ -20,6 +20,7 @@ const IS_POSTED = `COALESCE(sh.accounting_posted, 0) = 1`;
 const INV_DATE = `COALESCE(sh.invoice_date, sh.entry_date)`;
 const NET = `COALESCE(sh.final_total, 0)`;
 const TAX = `COALESCE(sh.tax_amount, 0)`;
+const TOTAL_AMT = `COALESCE(NULLIF(sh.final_amount, 0), ${NET} + ${TAX})`;
 const DISCOUNT = `COALESCE(
   NULLIF(sh.discount_amount, 0),
   (SELECT SUM((spd.product_qty * spd.product_rate) * spd.discount / 100)
@@ -196,6 +197,7 @@ export class CashSalesReportRepository {
       sh.journal_entry_id,
       ${NET} AS net_amount,
       ${TAX} AS tax_amount,
+      ${TOTAL_AMT} AS total_amount,
       ${DISCOUNT} AS discount_amount
     FROM sales_head sh
     LEFT JOIN client_master cm ON cm.client_id = sh.client_id`;
@@ -239,7 +241,7 @@ export class CashSalesReportRepository {
     voucherIds: number[],
   ): Promise<CashSalesReportSummary> {
     const { whereSql, params } = this.buildWhere(q, cashBookIds, voucherIds);
-    const total = `(${NET} + ${TAX})`;
+    const total = TOTAL_AMT;
     const rows = await this.salesDs.query(
       `SELECT
          COUNT(*) AS cnt,
@@ -300,6 +302,7 @@ export class CashSalesReportRepository {
       journal_entry_id: num(r.journal_entry_id),
       net_amount: Number(r.net_amount ?? 0),
       tax_amount: Number(r.tax_amount ?? 0),
+      total_amount: Number(r.total_amount ?? 0),
       discount_amount: Number(r.discount_amount ?? 0),
     };
   }

@@ -25,14 +25,15 @@ import { BookExpenseResponseDto } from '../dto/book-sti-response.dto';
 import {
   AccountingStatus,
 } from '../../entities/sti_expense_details.entity';
-import { ExpenseEntryStatus } from '../../entities/sti_expense_entries_audit.entity';
+import {
+  ExpenseEntryStatus,
+  StiAuditReferenceType,
+} from '../../entities/sti_expense_entries_audit.entity';
 
 export interface CurrentUser {
   id: number;
   name: string;
 }
-
-const EXPENSE_REFERENCE_TYPE = 'SI_EXPENSE';
 
 @Injectable()
 export class ExpenseAccountingService {
@@ -205,7 +206,7 @@ export class ExpenseAccountingService {
         postedBy: currentUser.id,
         postedByName: currentUser.name,
         receivedByName: dto.received_by_name ?? null,   // ← new
-        referenceType: EXPENSE_REFERENCE_TYPE,
+        referenceType: StiAuditReferenceType.SI_EXPENSE,
         referenceId: expenseId,
         remarks: lockedExpense.remarks,
       });
@@ -379,16 +380,24 @@ export class ExpenseAccountingService {
     return {
       success: true,
       data: rows.map((r: any) => {
-        const remaining = Number(r.remaining_amount ?? 0);
-        const totalAmt = Number(r.total_amount ?? 0);
-        const postedAmt = Math.max(totalAmt - remaining, 0);
+        const totalAmt = Number(r.computed_group_total ?? r.total_amount ?? 0);
+        const postedAmt = Number(
+          r.computed_group_posted ?? r.posted_amount ?? 0,
+        );
+        const remaining = Number(
+          r.computed_remaining_amount ?? Math.max(totalAmt - postedAmt, 0),
+        );
         const postedCount = Number(r.posted_count ?? 0);
         return {
           id: Number(r.id),
           groupNo: r.group_no,
           clientId: r.client_id != null ? Number(r.client_id) : null,
           clientName: r.client_name ?? '',
-          cashTransactionId: Number(r.cash_transaction_id),
+          cashTransactionId:
+            r.cash_transaction_id != null ? Number(r.cash_transaction_id) : null,
+          paymentPosted: r.cash_transaction_id != null,
+          paymentStatus: r.payment_status ?? null,
+          paymentVoucherNumber: r.payment_voucher_number ?? null,
           paymentDate: r.payment_date,
           count: Number(r.expense_count ?? 0),
           totalAmount: totalAmt,
@@ -398,7 +407,7 @@ export class ExpenseAccountingService {
           receiverName: r.receiver_name ?? '',
           narration: r.narration ?? '',
           paidByName: r.paid_by_name ?? '',
-          status: r.status ?? 'PAID',
+          status: r.status ?? 'ACTIVE',
           expenseNos: r.expense_nos ?? '',
           accountingStatus:
             remaining <= 0.01
@@ -424,40 +433,12 @@ export class ExpenseAccountingService {
     }
 
     const { group, items, auditEntries } = found;
-    const totalAmount = Number(group.total_amount ?? 0);
-    const postedAmount = items.reduce((s: number, x: any) => s + Number(x.postedAmount ?? 0), 0);
+    const totalAmount = Number(group.computed_group_total ?? group.total_amount ?? 0);
+    const postedAmount = Number(group.computed_group_posted ?? group.posted_amount ?? 0);
     const remainingAmount = Math.max(totalAmount - postedAmount, 0);
     const accountingStatus =
       remainingAmount <= 0.01 ? 'POSTED' : postedAmount > 0.01 ? 'PARTIAL' : 'PENDING';
-
-    // Deduplicate journal entries across the group's items for the booking history table
-    const voucherMap = new Map<number, any>();
-    for (const a of auditEntries) {
-      const jId = Number(a.journalEntryId);
-      if (!voucherMap.has(jId)) {
-        voucherMap.set(jId, {
-          id: Number(a.id),
-          journalEntryId: jId,
-          voucherNumber: a.voucherNumber,
-          voucherDate: a.voucherDate,
-          fiscalPeriodId: Number(a.fiscalPeriodId),
-          bookedAmount: Number(a.bookedAmount ?? 0),
-          remainingAmount: Number(a.remainingAmount ?? 0),
-          narration: a.narration ?? null,
-          entryStatus: a.entryStatus ?? 'POSTED',
-          accountingStatus: a.accountingStatus ?? 'POSTED',
-          postedByName: a.postedByName ?? null,
-          receivedByName: a.receivedByName ?? null,
-          createdAt: a.createdAt,
-        });
-      } else {
-        const existing = voucherMap.get(jId);
-        existing.bookedAmount += Number(a.bookedAmount ?? 0);
-        existing.remainingAmount += Number(a.remainingAmount ?? 0);
-      }
-    }
-
-    const latestVoucher = [...voucherMap.values()].at(-1) ?? null;
+    const latestVoucher = auditEntries[auditEntries.length - 1] ?? null;
 
     return {
       success: true,
@@ -466,8 +447,14 @@ export class ExpenseAccountingService {
         groupNo: group.group_no,
         clientId: group.client_id != null ? Number(group.client_id) : null,
         clientName: group.client_name ?? '',
-        cashTransactionId: Number(group.cash_transaction_id),
-        receiptNo: group.cash_voucher_no || `CT-${group.cash_transaction_id}`,
+        cashTransactionId:
+          group.cash_transaction_id != null
+            ? Number(group.cash_transaction_id)
+            : null,
+        paymentPosted: group.cash_transaction_id != null,
+        paymentStatus: group.cash_tx_status ?? null,
+        paymentVoucherNumber: group.cash_voucher_no ?? null,
+        receiptNo: group.cash_voucher_no ?? '',
         paymentDate: group.payment_date,
         count: Number(group.expense_count ?? items.length),
         totalAmount,
@@ -478,7 +465,7 @@ export class ExpenseAccountingService {
         narration: group.narration ?? '',
         paidBy: group.paid_by != null ? Number(group.paid_by) : null,
         paidByName: group.paid_by_name ?? '',
-        paymentStatus: group.status ?? 'PAID',
+        status: group.status ?? 'ACTIVE',
         accountingStatus,
         voucherNumber: latestVoucher?.voucherNumber ?? null,
         postedByName: latestVoucher?.postedByName ?? null,
@@ -492,226 +479,26 @@ export class ExpenseAccountingService {
           contactPerson: x.contactPerson ?? '',
           expenseType: x.expenseType ?? '',
           amount: Number(x.amount ?? 0),
-          postedAmount: Number(x.postedAmount ?? 0),
-          remainingAmount: Number(x.remainingAmount ?? 0),
-          accountingStatus: x.accountingStatus ?? 'PENDING',
-          voucherNumber: x.voucherNumber ?? null,
           r1: x.r1 ?? null,
           r2: x.r2 ?? null,
           remarks: x.remarks ?? null,
         })),
-        auditEntries: [...voucherMap.values()],
+        auditEntries: auditEntries.map((a: any) => ({
+          id: Number(a.id),
+          groupId: Number(a.groupId),
+          journalEntryId: Number(a.journalEntryId),
+          voucherNumber: a.voucherNumber ?? '',
+          voucherDate: a.voucherDate,
+          fiscalPeriodId: Number(a.fiscalPeriodId),
+          bookedAmount: Number(a.bookedAmount ?? 0),
+          narration: a.narration ?? null,
+          entryStatus: a.entryStatus ?? 'POSTED',
+          postedBy: a.postedBy != null ? Number(a.postedBy) : null,
+          postedByName: a.postedByName ?? null,
+          createdAt: a.createdAt,
+        })),
       },
     };
   }
 
-  async bookGroup(
-    groupId: number,
-    dto: BookExpenseDto,
-    currentUser: CurrentUser,
-  ) {
-    this.validateLines(dto);
-
-    const bookingAmount = dto.lines.reduce(
-      (sum, line) => sum + Number(line.debit || 0),
-      0,
-    );
-    if (bookingAmount <= 0) {
-      throw new BadRequestException('Booking amount must be greater than zero.');
-    }
-
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-
-    try {
-      const found = await this.expenseRepository.findGroupForBooking(
-        queryRunner.manager,
-        groupId,
-      );
-      if (!found) {
-        throw new NotFoundException('Merged payment not found.');
-      }
-
-      const { group, items } = found;
-      if (group.status !== 'PAID') {
-        throw new BadRequestException('Merged payment is not active.');
-      }
-      if (items.some((item) => item.paymentStatus !== 'PAID')) {
-        throw new BadRequestException('All STIs in the group must be PAID.');
-      }
-
-      const groupTotal = Number(group.total_amount ?? 0);
-      const alreadyPosted = items.reduce(
-        (sum, item) => sum + Number(item.postedAmount ?? 0),
-        0,
-      );
-      const available = Math.max(groupTotal - alreadyPosted, 0);
-
-      if (available <= 0.01) {
-        throw new ConflictException(
-          'Merged payment has already been fully booked to accounting.',
-        );
-      }
-      if (bookingAmount - available > 0.01) {
-        throw new BadRequestException(
-          `Booking amount (${bookingAmount}) exceeds remaining merged amount (${available}).`,
-        );
-      }
-
-      const journal = await this.voucherService.createManualJournal({
-        date: dto.voucher_date,
-        fiscal_period_id: dto.fiscal_period_id,
-        narration: dto.narration,
-        reference: group.group_no,
-        voucher_type: 'CASH_PAYMENT',
-        lines: dto.lines,
-      } as CreateJournalVoucherDto);
-
-      await this.postingService.postJournal(
-        journal.id,
-        currentUser.id,
-        currentUser.name,
-      );
-
-      // Allocate bookingAmount across items with remaining balance until satisfied
-      let unallocated = bookingAmount;
-      for (const item of items) {
-        if (unallocated <= 0.001) break;
-
-        const itemTotal = Number(item.expenseAmount ?? 0);
-        const itemPostedBefore = Number(item.postedAmount ?? 0);
-        const itemRemainingBefore = Math.max(itemTotal - itemPostedBefore, 0);
-        if (itemRemainingBefore <= 0.001) continue;
-
-        const alloc = Math.min(unallocated, itemRemainingBefore);
-        unallocated = Number((unallocated - alloc).toFixed(2));
-
-        await this.expenseRepository.createAuditEntry(queryRunner.manager, {
-          expenseId: item.expenseId,
-          expenseNo: item.expenseNo,
-          salesInvoiceId: item.salesInvoiceId,
-          salesInvoiceNo: item.salesInvoiceNo,
-          companyKey: item.companyKey ?? 0,
-          clientId: item.clientId,
-          clientName: item.clientName,
-          contactPersonId: item.contactPersonId,
-          contactPersonName: item.contactPersonName,
-          journalEntryId: journal.id,
-          voucherNumber: journal.voucher_number,
-          voucherDate: new Date(dto.voucher_date),
-          fiscalPeriodId: dto.fiscal_period_id,
-          bookedAmount: alloc,
-          remainingAmount: Math.max(itemRemainingBefore - alloc, 0),
-          totalDebit: alloc,
-          totalCredit: alloc,
-          narration: dto.narration,
-          entryStatus: ExpenseEntryStatus.POSTED,
-          accountingStatus:
-            itemRemainingBefore - alloc <= 0.01
-              ? AccountingStatus.POSTED
-              : AccountingStatus.PARTIAL,
-          postedBy: currentUser.id,
-          postedByName: currentUser.name,
-          receivedByName: dto.received_by_name ?? null,
-          referenceType: EXPENSE_REFERENCE_TYPE,
-          referenceId: item.expenseId,
-          remarks: item.remarks,
-        });
-
-        const totalItemPosted = await this.expenseRepository.getTotalPostedAmount(
-          queryRunner.manager,
-          item.expenseId,
-        );
-        const itemRemaining = Math.max(itemTotal - totalItemPosted, 0);
-        const itemStatus =
-          totalItemPosted <= 0
-            ? AccountingStatus.PENDING
-            : itemRemaining <= 0.01
-              ? AccountingStatus.POSTED
-              : AccountingStatus.PARTIAL;
-
-        await this.expenseRepository.updateExpenseSummary(
-          queryRunner.manager,
-          item.expenseId,
-          {
-            journalEntryId: journal.id,
-            voucherNumber: journal.voucher_number,
-            postedAmount: totalItemPosted,
-            remainingAmount: itemRemaining,
-            accountingStatus: itemStatus,
-            postedBy: currentUser.id,
-            postedByName: currentUser.name,
-            postedAt: new Date(),
-            accountingNarration: dto.narration,
-          },
-        );
-      }
-
-      const newGroupPosted = Number((alreadyPosted + bookingAmount).toFixed(2));
-      const newGroupRemaining = Math.max(
-        Number((groupTotal - newGroupPosted).toFixed(2)),
-        0,
-      );
-      const groupAccountingStatus =
-        newGroupRemaining <= 0.01
-          ? AccountingStatus.POSTED
-          : newGroupPosted > 0.01
-            ? AccountingStatus.PARTIAL
-            : AccountingStatus.PENDING;
-
-      await queryRunner.manager.query(
-        `UPDATE sti_payment_groups
-         SET posted_amount = ?,
-             remaining_amount = ?,
-             accounting_status = ?,
-             journal_entry_id = ?,
-             voucher_number = ?,
-             posted_by = ?,
-             posted_by_name = ?,
-             posted_at = NOW(),
-             accounting_narration = ?
-         WHERE id = ?`,
-        [
-          newGroupPosted,
-          newGroupRemaining,
-          groupAccountingStatus,
-          journal.id,
-          journal.voucher_number,
-          currentUser.id,
-          currentUser.name,
-          dto.narration,
-          groupId,
-        ],
-      );
-
-      await queryRunner.commitTransaction();
-
-      return {
-        success: true,
-        message:
-          groupAccountingStatus === AccountingStatus.POSTED
-            ? 'Merged STI payment fully booked to accounting.'
-            : `Partial amount (${bookingAmount}) booked. Remaining: ${newGroupRemaining}.`,
-        data: {
-          group_id: groupId,
-          journal_id: journal.id,
-          voucher_number: journal.voucher_number,
-          posted_amount: newGroupPosted,
-          remaining_amount: newGroupRemaining,
-          status: groupAccountingStatus,
-        },
-      };
-    } catch (error) {
-      await queryRunner.rollbackTransaction();
-      if (error instanceof HttpException) throw error;
-      this.logger.error(
-        `bookGroup failed ${groupId}: ${(error as Error).message}`,
-        (error as Error).stack,
-      );
-      throw new InternalServerErrorException('Posting failed.');
-    } finally {
-      await queryRunner.release();
-    }
-  }
 }

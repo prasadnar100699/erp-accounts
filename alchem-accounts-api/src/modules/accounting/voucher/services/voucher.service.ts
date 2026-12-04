@@ -8,7 +8,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, QueryRunner } from 'typeorm';
 
 import { JournalRepository } from '../repositories/journal.repository';
 import { VoucherNumberService } from './voucher-number.service';
@@ -1279,12 +1279,17 @@ export class VoucherService {
 
   async createManualJournal(
     dto: CreateJournalVoucherDto,
+    transaction?: QueryRunner,
   ) {
-    const queryRunner =
-      this.dataSource.createQueryRunner();
+    const ownsQueryRunner = transaction === undefined;
+    const queryRunner = transaction ?? this.dataSource.createQueryRunner();
 
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
+    if (ownsQueryRunner) {
+      await queryRunner.connect();
+      await queryRunner.startTransaction();
+    } else if (!queryRunner.isTransactionActive) {
+      throw new Error('Manual journal creation requires an active transaction.');
+    }
 
     try {
       // =====================================================
@@ -1512,7 +1517,9 @@ export class VoucherService {
         journalLines,
       );
 
-      await queryRunner.commitTransaction();
+      if (ownsQueryRunner) {
+        await queryRunner.commitTransaction();
+      }
 
       return {
         id: savedJournal.id,
@@ -1529,10 +1536,14 @@ export class VoucherService {
           'Journal voucher created successfully',
       };
     } catch (error) {
-      await queryRunner.rollbackTransaction();
+      if (ownsQueryRunner) {
+        await queryRunner.rollbackTransaction();
+      }
       throw error;
     } finally {
-      await queryRunner.release();
+      if (ownsQueryRunner) {
+        await queryRunner.release();
+      }
     }
   }
 

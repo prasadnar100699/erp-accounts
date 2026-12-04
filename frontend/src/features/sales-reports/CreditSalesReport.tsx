@@ -27,7 +27,7 @@ interface Row {
   invoiceId: number; invoiceNo: string; invoiceDate: string;
   customerCode: string; customerName: string; customerCategory: string;
   department: string; currency: string; paymentTerms: string; dueDate: string;
-  grossAmount: number; discountAmount: number; taxAmount: number; netAmount: number;
+  grossAmount: number; discountAmount: number; taxAmount: number; netAmount: number; totalAmount: number;
   previousOutstanding: number; collectedAmount: number; creditNoteAmount: number; outstandingAmount: number;
   daysOverdue: number; agingCategory: Aging;
   creditLimit: number; customerOutstanding: number; creditUtilisation: number | null;
@@ -38,7 +38,7 @@ interface Row {
 
 interface Summary {
   invoiceCount: number; customerCount: number; grossAmount: number; discountAmount: number;
-  taxAmount: number; netAmount: number; collectedAmount: number; creditNoteAmount: number;
+  taxAmount: number; netAmount: number; totalAmount: number; collectedAmount: number; creditNoteAmount: number;
   outstandingAmount: number; overdueAmount: number; overdueCount: number; collectionRate: number;
   overLimitCustomers: number;
   aging: { notDue: number; d1_30: number; d31_60: number; d61_90: number; d90Plus: number };
@@ -321,10 +321,10 @@ export const CreditSalesReport: React.FC = () => {
         'Currency': r.currency,
         'Payment Terms': r.paymentTerms,
         'Due Date': formatDate(r.dueDate),
-        'Gross Invoice Amount': r.grossAmount,
+        'Net Invoice': r.netAmount,
         'Discount': r.discountAmount,
         'Tax': r.taxAmount,
-        'Net Invoice Amount': r.netAmount,
+        'Total Amt.': r.totalAmount,
         'Previous Outstanding': r.previousOutstanding,
         'Amount Collected': r.collectedAmount,
         'Credit Note Adjustment': r.creditNoteAmount,
@@ -402,13 +402,13 @@ export const CreditSalesReport: React.FC = () => {
       title: 'Due Date', dataIndex: 'dueDate', width: 100, render: formatDate,
       sorter: true, sortOrder: sortOrder('DUE_DATE'),
     },
-    { title: 'Gross', dataIndex: 'grossAmount', width: 110, align: 'right', render: (v, r) => money(v, r.currency) },
-    { title: 'Discount', dataIndex: 'discountAmount', width: 100, align: 'right', render: (v, r) => money(v, r.currency) },
-    { title: 'Tax', dataIndex: 'taxAmount', width: 100, align: 'right', render: (v, r) => money(v, r.currency) },
     {
       title: 'Net Invoice', dataIndex: 'netAmount', width: 120, align: 'right',
       render: (v: number, r) => <b>{fmt(v, r.currency)}</b>, sorter: true, sortOrder: sortOrder('NET'),
     },
+    { title: 'Discount', dataIndex: 'discountAmount', width: 100, align: 'right', render: (v, r) => money(v, r.currency) },
+    { title: 'Tax', dataIndex: 'taxAmount', width: 100, align: 'right', render: (v, r) => money(v, r.currency) },
+    { title: 'Total Amt.', dataIndex: 'totalAmount', width: 110, align: 'right', render: (v, r) => money(v, r.currency) },
     {
       title: <Tooltip title="Customer's open balance on earlier invoices">Prev. Outstanding</Tooltip>,
       dataIndex: 'previousOutstanding', width: 125, align: 'right', render: (v, r) => money(v, r.currency),
@@ -603,10 +603,10 @@ export const CreditSalesReport: React.FC = () => {
               <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 600 }}>
                 <Table.Summary.Cell index={0} colSpan={3}>Total (filtered)</Table.Summary.Cell>
                 <Table.Summary.Cell index={3} colSpan={6} />
-                <Table.Summary.Cell index={9} align="right">{fmt(s.grossAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={9} align="right">{fmt(s.netAmount)}</Table.Summary.Cell>
                 <Table.Summary.Cell index={10} align="right">{fmt(s.discountAmount)}</Table.Summary.Cell>
                 <Table.Summary.Cell index={11} align="right">{fmt(s.taxAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={12} align="right">{fmt(s.netAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={12} align="right">{fmt(s.totalAmount)}</Table.Summary.Cell>
                 <Table.Summary.Cell index={13} align="right">—</Table.Summary.Cell>
                 <Table.Summary.Cell index={14} align="right">{fmt(s.collectedAmount)}</Table.Summary.Cell>
                 <Table.Summary.Cell index={15} align="right">{fmt(s.creditNoteAmount)}</Table.Summary.Cell>

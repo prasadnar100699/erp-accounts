@@ -122,8 +122,8 @@ export class CreditSalesReportService {
 
       const head = [
         'Sr. No.', 'Invoice Date', 'Invoice Number', 'Customer Code', 'Customer Name', 'Customer Category',
-        'Dept', 'Currency', 'Payment Terms', 'Due Date', 'Gross Invoice Amount', 'Discount', 'Tax',
-        'Net Invoice Amount', 'Previous Outstanding', 'Amount Collected', 'Credit Note Adjustment',
+        'Dept', 'Currency', 'Payment Terms', 'Due Date', 'Net Invoice', 'Discount', 'Tax', 'Total Amt.',
+        'Previous Outstanding', 'Amount Collected', 'Credit Note Adjustment',
         'Outstanding Balance', 'Days Overdue', 'Aging Category', 'Credit Limit', 'Credit Limit Status',
         'OBR Status', 'Payment Status', 'Created By', 'Approved By',
       ];
@@ -133,8 +133,8 @@ export class CreditSalesReportService {
         lines.push(
           [
             i + 1, r.invoiceDate, r.invoiceNo, r.customerCode, r.customerName, r.customerCategory,
-            r.department, r.currency, r.paymentTerms, r.dueDate, r.grossAmount, r.discountAmount, r.taxAmount,
-            r.netAmount, r.previousOutstanding, r.collectedAmount, r.creditNoteAmount,
+            r.department, r.currency, r.paymentTerms, r.dueDate, r.netAmount, r.discountAmount, r.taxAmount,
+            r.totalAmount, r.previousOutstanding, r.collectedAmount, r.creditNoteAmount,
             r.outstandingAmount, r.daysOverdue, r.agingCategory, r.creditLimit, r.creditLimitStatus,
             r.obrStatus, r.paymentStatus, r.createdBy, r.approvedBy,
           ].map(esc).join(','),
@@ -216,6 +216,7 @@ export class CreditSalesReportService {
 
       const net = r2(r.net_amount);
       const discount = r2(r.discount_amount);
+      const netInvoice = r2(net + discount);
 
       return {
         invoiceId: r.invoice_id,
@@ -232,10 +233,11 @@ export class CreditSalesReportService {
         creditDays: r.credit_days,
         dueDate: this.ymd(r.due_date),
 
-        grossAmount: r2(net + discount),
+        grossAmount: netInvoice,
         discountAmount: discount,
         taxAmount: r2(r.tax_amount),
-        netAmount: net,
+        netAmount: netInvoice,
+        totalAmount: r2(r.total_amount),
         previousOutstanding: r2(r.previous_outstanding),
         collectedAmount: r2(r.collected_amount),
         creditNoteAmount: r2(r.credit_note_amount),

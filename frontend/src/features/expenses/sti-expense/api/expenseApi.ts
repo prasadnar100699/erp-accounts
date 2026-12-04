@@ -1,5 +1,5 @@
 // src/features/expenses/sti-expense/api/expenseApi.ts
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import type { SIExpense, SIExpenseDetail, ExpenseFilters, ExpenseStatistics, PaymentStatus } from '../types/expense.types';
 
@@ -67,7 +67,7 @@ interface ExpenseDetailApiResponse {
     accountingNarration: string | null;
     receiptNo: string | null;
     paidBy: number | null;
-    paidByName: string;
+    paidByName: string | null;
     paymentStatus: string;
     sourceSystem: string;
     createdAt: string;
@@ -255,7 +255,7 @@ export interface MergedStiGroupDetail {
   groupNo: string;
   clientId: number | null;
   clientName: string;
-  cashTransactionId: number;
+  cashTransactionId: number | null;
   receiptNo: string;
   paymentDate: string;
   count: number;
@@ -263,10 +263,11 @@ export interface MergedStiGroupDetail {
   postedAmount: number;
   remainingAmount: number;
   currency: string;
-  receiverName: string;
+  receiverName: string | null;
   narration: string;
-  paidByName: string;
-  paymentStatus: string;
+  paidByName: string | null;
+  status: string;
+  paymentStatus?: string;
   accountingStatus: 'PENDING' | 'PARTIAL' | 'POSTED';
   voucherNumber: string | null;
   postedByName: string | null;
@@ -280,27 +281,22 @@ export interface MergedStiGroupDetail {
     contactPerson: string;
     expenseType: string;
     amount: number;
-    postedAmount: number;
-    remainingAmount: number;
-    accountingStatus: string;
-    voucherNumber: string | null;
     r1: string | null;
     r2: string | null;
     remarks: string | null;
   }>;
   auditEntries: Array<{
     id: number;
+    groupId: number;
     journalEntryId: number;
     voucherNumber: string;
     voucherDate: string;
     fiscalPeriodId: number;
     bookedAmount: number;
-    remainingAmount: number;
     narration: string | null;
     entryStatus: string;
-    accountingStatus: string;
+    postedBy: number | null;
     postedByName: string | null;
-    receivedByName: string | null;
     createdAt: string;
   }>;
 }
@@ -321,16 +317,20 @@ export interface MergedStiGroup {
   id: number;
   groupNo: string;
   clientName: string;
-  cashTransactionId: number;
+  cashTransactionId: number | null;
   paymentDate: string;
+  status: string;
   count: number;
   totalAmount: number;
   postedAmount: number;
   remainingAmount: number;
-  receiverName: string;
-  paidByName: string;
+  receiverName: string | null;
+  paidByName: string | null;
   expenseNos: string;
   accountingStatus: 'PENDING' | 'PARTIAL' | 'POSTED';
+  paymentPosted?: boolean;
+  paymentStatus?: string | null;
+  paymentVoucherNumber?: string | null;
 }
 
 export function useMergedStiGroups(p: {
@@ -357,8 +357,9 @@ export function useMergedStiGroups(p: {
           id: Number(r.id),
           groupNo: r.groupNo,
           clientName: r.clientName,
-          cashTransactionId: Number(r.cashTransactionId),
+          cashTransactionId: r.cashTransactionId != null ? Number(r.cashTransactionId) : null,
           paymentDate: r.paymentDate,
+          status: r.status ?? 'ACTIVE',
           count: Number(r.count),
           totalAmount,
           postedAmount,
@@ -367,15 +368,30 @@ export function useMergedStiGroups(p: {
           paidByName: r.paidByName,
           expenseNos: r.expenseNos ?? '',
           accountingStatus: r.accountingStatus ?? 'PENDING',
+          paymentPosted: !!r.paymentPosted,
+          paymentStatus: r.paymentStatus ?? null,
+          paymentVoucherNumber: r.paymentVoucherNumber ?? null,
         };
       }) as MergedStiGroup[];
     },
   });
 }
 
+export interface BookStiGroupRequest {
+  voucher_date: string;
+  fiscal_period_id: number;
+  narration: string;
+  lines: Array<{
+    account_id: number;
+    debit: number;
+    credit: number;
+    line_narration?: string;
+  }>;
+}
+
 export async function bookStiGroup(
   groupId: number,
-  payload: BookExpenseRequest,
+  payload: BookStiGroupRequest,
 ) {
   const { data } = await api.post<BookExpenseResponse>(
     `/accounting/sti/groups/${groupId}/book`,
@@ -420,6 +436,10 @@ function mapDetail(raw: ExpenseDetailApiResponse['data']): SIExpenseDetail {
     contactPersonName: raw.contactPersonName,
     auditEntries: (raw.auditEntries ?? []).map((a) => ({
       id: a.id,
+      expenseId: a.expenseId,
+      expenseNo: a.expenseNo,
+      referenceType: a.referenceType,
+      referenceId: a.referenceId,
       journalEntryId: a.journalEntryId,
       voucherNumber: a.voucherNumber,
       voucherDate: a.voucherDate,
@@ -502,4 +522,111 @@ export async function fetchMergedItems(groupId: number) {
     `/accounting/sti/groups/${groupId}`,
   );
   return data.data?.items ?? [];
+}
+
+// ── New STI grouping workflow ────────────────────────────────────────────
+
+export interface AvailableStiInvoice {
+  id: number; // source STI expense_id, not the snapshot table primary key
+  expenseNo: string;
+  salesInvoiceNo: string;
+  clientId: number | null;
+  clientName: string;
+  contactPerson: string;
+  expenseAmount: number;
+  expenseType: string;
+  date: string | null;
+  r1?: string | null;
+  r2?: string | null;
+}
+
+export function useAvailableStisForGrouping(search: string) {
+  return useQuery({
+    queryKey: ['expense', 'sti-available-for-grouping', search],
+    staleTime: 15_000,
+    queryFn: async (): Promise<AvailableStiInvoice[]> => {
+      const { data } = await api.get('/accounting/sti/available-for-grouping', {
+        params: { page: 1, limit: 200, ...(search ? { search } : {}) },
+      });
+      return (data.data ?? []).map((row: any) => ({
+        id: Number(row.expenseId ?? row.id),
+        expenseNo: row.expenseNo ?? '',
+        salesInvoiceNo: row.salesInvoiceNo ?? '',
+        clientId: row.clientId != null ? Number(row.clientId) : null,
+        clientName: row.clientName ?? '',
+        contactPerson: row.contactPersonName ?? row.contactPerson ?? '',
+        expenseAmount: Number(row.expenseAmount ?? 0),
+        expenseType: row.expenseType ?? '',
+        date: row.invoiceDate ?? row.createdAt ?? null,
+        r1: row.r1 ?? null,
+        r2: row.r2 ?? null,
+      }));
+    },
+  });
+}
+
+export interface CreateStiGroupPayload {
+  clientId: number | null;
+  clientName: string;
+  items: Array<{ expenseId: number; amount: number }>;
+}
+
+export function useCreateStiGroup() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: CreateStiGroupPayload) => {
+      const { data } = await api.post('/accounting/sti/groups', payload);
+      return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['expense', 'sti-available-for-grouping'] });
+      queryClient.invalidateQueries({ queryKey: ['expense', 'sti-merged'] });
+    },
+  });
+}
+
+export function useUpdateStiGroupItemAmount() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: { groupId: number; itemId: number; amount: number }) => {
+      const { groupId, itemId, amount } = payload;
+      const { data } = await api.patch(
+        `/accounting/sti/groups/${groupId}/items/${itemId}`,
+        { amount },
+      );
+      return data;
+    },
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['expense', 'sti-merged'] });
+      queryClient.invalidateQueries({
+        queryKey: ['expense', 'sti-merged', 'detail', variables.groupId],
+      });
+    },
+  });
+}
+
+export interface CreateStiGroupPaymentRequest {
+  payment_mode: 'BANK_TRANSFER' | 'CHEQUE' | 'CASH';
+  ledger_account_id: number;
+  date: string;
+  fiscal_period_id: number;
+  reference_no?: string;
+  narration: string;
+  lines: Array<{
+    account_id: number;
+    debit: number;
+    credit: number;
+    line_narration?: string;
+  }>;
+}
+
+export async function createStiGroupPayment(
+  groupId: number,
+  payload: CreateStiGroupPaymentRequest,
+) {
+  const { data } = await api.post<BookExpenseResponse & { voucher_number?: string; already_exists?: boolean }>(
+    `/accounting/sti/groups/${groupId}/payment`,
+    payload,
+  );
+  return data;
 }

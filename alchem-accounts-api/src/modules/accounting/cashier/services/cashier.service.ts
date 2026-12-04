@@ -28,6 +28,7 @@ import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { fetchUserNames } from '../../../../common/utils/user-key.util';
 import { MergeConfirmPaymentDto } from '../dto/merge-confirm-payment.dto';
+import { StiCashEligibleInvoicesQueryDto } from '../dto/sti-cash-query.dto';
 import { CompanyService } from '../../company/company.service';
 
 export interface CurrentUser {
@@ -582,6 +583,60 @@ export class CashierService {
     }
   }
 
+  async getStiCashEligibleInvoices(q: StiCashEligibleInvoicesQueryDto) {
+    const page = q.page ?? 1;
+    const limit = q.limit ?? 200;
+    const { rows, total } = await this.cashierRepository.findStiCashEligibleInvoices({
+      ...q,
+      page,
+      limit,
+    });
+
+    return {
+      success: true,
+      data: rows.map((row: any) => ({
+        expenseId: Number(row.expenseId),
+        expenseNo: row.expenseNo ?? '',
+        salesInvoiceNo: row.salesInvoiceNo ?? '',
+        clientId: row.clientId != null ? Number(row.clientId) : null,
+        clientName: row.clientName ?? '',
+        contactPersonName: row.contactPersonName ?? '',
+        groupAmount: Number(row.groupAmount ?? 0),
+        allocatedAmount: Number(row.allocatedAmount ?? 0),
+        jvCount: Number(row.jvCount ?? 0),
+        paymentStatus: row.paymentStatus ?? 'PENDING',
+        paymentDate: row.paymentDate ?? null,
+        paidAt: row.paidAt ?? null,
+        paidByName: row.paidByName ?? null,
+        expenseType: row.expenseType ?? '',
+      })),
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: limit > 0 ? Math.ceil(total / limit) : 0,
+      },
+    };
+  }
+
+  async markStiCashInvoicePaid(
+    expenseId: number,
+    paymentDate: string,
+    user: any,
+  ) {
+    const actor = await this.resolveActor(user);
+    const data = await this.cashierRepository.markStiCashInvoicePaid(expenseId, {
+      paymentDate,
+      paidBy: actor.id,
+      paidByName: actor.name,
+    });
+    return {
+      success: true,
+      message: 'STI invoice marked as paid.',
+      data,
+    };
+  }
+
   async getStiCashHistory(q: {
     search?: string;
     fromDate?: string;
@@ -598,21 +653,25 @@ export class CashierService {
         groupNo: r.group_no,
         clientId: r.client_id,
         clientName: r.client_name,
-        cashTransactionId: Number(r.cash_transaction_id),
+        cashTransactionId:
+          r.cash_transaction_id != null ? Number(r.cash_transaction_id) : null,
         paymentDate: r.payment_date,
         count: Number(r.expense_count),
-        totalAmount: Number(r.total_amount),
+        totalAmount: Number(r.computed_group_total ?? r.total_amount ?? 0),
+        postedAmount: Number(r.computed_group_posted ?? r.posted_amount ?? 0),
         currency: r.currency_code,
         receiverName: r.receiver_name,
         narration: r.narration,
         paidByName: r.paid_by_name,
         status: r.status,
         expenseNos: r.expense_nos ?? '',
-        remainingAmount: Number(r.remaining_amount ?? 0),
+        remainingAmount: Number(
+          r.computed_remaining_amount ?? r.remaining_amount ?? 0,
+        ),
         postedCount: Number(r.posted_count ?? 0),
         accountingStatus:
-          Number(r.remaining_amount) <= 0.01 ? 'POSTED'
-          : Number(r.posted_count) > 0 || Number(r.remaining_amount) < Number(r.total_amount) ? 'PARTIAL'
+          Number(r.computed_remaining_amount ?? r.remaining_amount ?? 0) <= 0.01 ? 'POSTED'
+          : Number(r.posted_count) > 0 ? 'PARTIAL'
           : 'PENDING',
       })),
       pagination: {
