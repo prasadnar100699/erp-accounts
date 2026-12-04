@@ -80,18 +80,37 @@ export function AdvanceExpenseTable({
         ),
     },
     {
-      title: 'Expense Description',
+      title: 'Expense Name',
       dataIndex: 'expenseName',
-      width: 240,
+      width: 180,
       ellipsis: true,
-      render: (v, r) => {
-        const description = v || r.purpose || r.description || dash;
-        return (
-          <Tooltip title={v || r.purpose || r.description || ''}>
+      sorter: (a, b) => (a.expenseName || '').localeCompare(b.expenseName || ''),
+      render: (v) =>
+        v ? (
+          <Tooltip title={v}>
             <span className="font-medium text-slate-800" style={{ fontSize: 12 }}>
-              {description}
+              {v}
             </span>
           </Tooltip>
+        ) : (
+          dash
+        ),
+    },
+    {
+      title: 'Purpose / Description',
+      key: 'purpose',
+      width: 200,
+      ellipsis: true,
+      render: (_, r) => {
+        const text = r.purpose || r.description;
+        return text ? (
+          <Tooltip title={text}>
+            <span className="text-slate-600" style={{ fontSize: 12 }}>
+              {text}
+            </span>
+          </Tooltip>
+        ) : (
+          dash
         );
       },
     },
@@ -245,7 +264,7 @@ export function AdvanceExpenseTable({
       loading={loading}
       size="small"
       tableLayout="fixed"
-      scroll={{ y: 'calc(100vh - 340px)', x: 1685 }}
+      scroll={{ y: 'calc(100vh - 340px)', x: 1825 }}
       pagination={{
         pageSize: 50,
         showSizeChanger: true,

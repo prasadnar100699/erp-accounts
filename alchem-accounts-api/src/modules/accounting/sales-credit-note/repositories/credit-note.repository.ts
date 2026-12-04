@@ -43,6 +43,7 @@ export class CreditNoteRepository {
         'cn.obrInvoiceNo AS obr_invoice_no',
         'sh.sales_inv_no AS sales_invoice_no',
         'cm.client_name AS client_name',
+        'cn.paymentModeCategory AS payment_mode_category',
 
         // Only source-invoice flags (these columns exist on sales_head)
         'sh.accounting_posted AS source_invoice_posted',

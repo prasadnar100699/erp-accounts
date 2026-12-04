@@ -158,6 +158,14 @@ export class CashVoucherItemDto {
   netAmount?: number | null;
   taxAmount?: number | null;
 
+  expenseJournalEntryId?: number | null;
+  expenseVoucherNumber?: string | null;
+  expenseBookedAt?: string | null;
+  paymentVoucherNumber?: string | null;
+  paymentJournalEntryId?: number | null;
+  purpose?: string | null;
+  departmentName?: string | null;
+
 }
 
 export interface CashVoucherListSummary {

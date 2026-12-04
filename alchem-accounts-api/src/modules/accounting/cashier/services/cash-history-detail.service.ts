@@ -214,21 +214,30 @@ export class CashHistoryDetailService {
     const u = `\`${this.userDb}\``;
     const isAdvance = kind === 'ADVANCE';
 
-    const headers = await this.inventoryDs.query(
-      `
-      SELECT
-        ${isAdvance ? 't.advance_id' : 't.claim_no'} AS ref_no,
-        ${isAdvance ? 't.date_of_creation' : 't.claim_date'} AS doc_date,
-        t.purpose,
-        CONCAT_WS(' ', u.first_name, NULLIF(u.middle_name, ''), u.last_name) AS employee_name
-      FROM ${h}.${isAdvance ? 'expense_advance_request' : 'expense_claim'} t
-      LEFT JOIN ${u}.users u ON u.user_key = t.employee_id
-      WHERE t.id = ?
-      LIMIT 1
-      `,
-      [id],
-    );
+    const [headers, accRows] = await Promise.all([
+      this.inventoryDs.query(
+        `
+        SELECT
+          ${isAdvance ? 't.advance_id' : 't.claim_no'} AS ref_no,
+          ${isAdvance ? 't.date_of_creation' : 't.claim_date'} AS doc_date,
+          t.purpose,
+          CONCAT_WS(' ', u.first_name, NULLIF(u.middle_name, ''), u.last_name) AS employee_name
+        FROM ${h}.${isAdvance ? 'expense_advance_request' : 'expense_claim'} t
+        LEFT JOIN ${u}.users u ON u.user_key = t.employee_id
+        WHERE t.id = ?
+        LIMIT 1
+        `,
+        [id],
+      ),
+      this.accountsDs.query(
+        `SELECT expense_voucher_number, expense_booked_at, payment_voucher_number
+         FROM employee_expense_accounting
+         WHERE expense_kind = ? AND record_id = ? LIMIT 1`,
+        [kind, id],
+      ),
+    ]);
     const d = headers?.[0];
+    const acc = accRows?.[0];
     if (!d) return { fields: [], lines: null };
 
     const items = await this.inventoryDs.query(
@@ -255,6 +264,9 @@ export class CashHistoryDetailService {
         field('Document Date', d.doc_date, 'date'),
         field('Employee', d.employee_name),
         field('Purpose', d.purpose),
+        field('Booked Expense JV', acc?.expense_voucher_number),
+        field('Booked Date', acc?.expense_booked_at, 'date'),
+        field('Payment Voucher', acc?.payment_voucher_number),
       ],
       lines: {
         title: 'Expense Lines',

@@ -78,20 +78,37 @@ export function ExpenseClaimTable({
         ),
     },
     {
-      title: 'Expense Description',
+      title: 'Expense Name',
       dataIndex: 'expenseName',
-      width: 240,
+      width: 180,
       ellipsis: true,
-      render: (v, r) => {
-        const text = v || r.purpose || dash;
-        return (
-          <Tooltip title={v || r.purpose || ''}>
-            <span className="font-medium text-slate-800" style={{ fontSize: 13 }}>
-              {text}
+      sorter: (a, b) => (a.expenseName || '').localeCompare(b.expenseName || ''),
+      render: (v) =>
+        v ? (
+          <Tooltip title={v}>
+            <span className="font-medium text-slate-800" style={{ fontSize: 12 }}>
+              {v}
             </span>
           </Tooltip>
-        );
-      },
+        ) : (
+          dash
+        ),
+    },
+    {
+      title: 'Purpose',
+      dataIndex: 'purpose',
+      width: 200,
+      ellipsis: true,
+      render: (v) =>
+        v ? (
+          <Tooltip title={v}>
+            <span className="text-slate-600" style={{ fontSize: 12 }}>
+              {v}
+            </span>
+          </Tooltip>
+        ) : (
+          dash
+        ),
     },
     {
       title: 'Nature',
@@ -243,7 +260,7 @@ export function ExpenseClaimTable({
       loading={loading}
       size="small"
       tableLayout="fixed"
-      scroll={{ y: 'calc(100vh - 340px)', x: 1685 }}
+      scroll={{ y: 'calc(100vh - 340px)', x: 1825 }}
       pagination={{
         pageSize: 50,
         showSizeChanger: true,

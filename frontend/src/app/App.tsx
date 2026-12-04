@@ -71,6 +71,7 @@ const CashExpenses             = lazy(() => import('../features/cashier/CashExpe
 const StiCash                  = lazy(() => import('../features/cashier/StiCash'));
 const CashImportationExpenses  = lazy(() => import('../features/cashier/CashImportationExpenses'));
 const CashHandoverPage         = lazy(() => import('../features/cashier/CashHandover'));
+const SalesCreditNoteCashPage  = lazy(() => import('../features/cashier/SalesCreditNoteCash'));
 const CreditClientPaymentListPage = lazy(() => import('../features/cashier/credit-client-payments/CreditClientPaymentListPage'));
 const CreditClientPaymentFormPage = lazy(() => import('../features/cashier/credit-client-payments/CreditClientPaymentFormPage'));
 const CreditClientPaymentViewPage = lazy(() => import('../features/cashier/credit-client-payments/CreditClientPaymentViewPage'));
@@ -221,6 +222,7 @@ const App: React.FC = () => {
               <Route path="sti-cash"       element={<StiCash />} />
               <Route path="cash-importation-expenses" element={<CashImportationExpenses />} />
               <Route path="handovers" element={<CashHandoverPage />} />
+              <Route path="sales-credit-note-cash" element={<SalesCreditNoteCashPage />} />
               <Route path="customer-receipts" element={<CreditClientPaymentListPage />} />
               <Route path="credit-client-payments">
                 <Route index element={<CreditClientPaymentListPage />} />

@@ -1058,4 +1058,8 @@ export class ARService {
       summary,
     };
   }
+
+  async resolveCashLedgerId(requestedId?: number | null): Promise<number> {
+    return this.bankRepository.resolveCashLedgerId(requestedId);
+  }
 }

@@ -7,6 +7,7 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { DataSource, QueryRunner } from 'typeorm';
+import { CreditNoteRefundService } from './credit-note-refund.service';
 
 import { CreditNoteRepository } from '../repositories/credit-note.repository';
 import { PostCreditNoteDto } from '../dto/credit-note-post.dto';
@@ -25,6 +26,8 @@ import { SalesRepository } from '../../sync/repositories/sales.repository';
 // every debit/credit line now comes straight from the caller.
 import { PostingService } from '../../voucher/services/posting.service';
 
+export type CreditNotePaymentCategory = 'MANAGE_OUTSTANDING' | 'DIRECT_PAYMENT';
+
 export interface CreditNoteSyncResult {
   creditNoteId: number;
   creditNoteNo: string | null;
@@ -32,6 +35,9 @@ export interface CreditNoteSyncResult {
   journalEntryId?: number;
   appliedToInvoice?: number;
   excessToOnAccount?: number;
+  paymentCategory?: CreditNotePaymentCategory;
+  refundId?: number;
+  refundStatus?: 'PENDING' | 'PAID';
   error?: string;
 }
 
@@ -39,6 +45,8 @@ export interface InvoiceVoucherStatus {
   exists: boolean;
   is_posted: boolean;
   voucher_number: string | null;
+  voucher_date: string | null;
+  narration: string | null;
   journal_id: number | null;
   posted_at: string | null;
   // NEW
@@ -83,6 +91,7 @@ export class CreditNoteSyncService {
 
     private readonly salesRepository: SalesRepository,
     private readonly postingService: PostingService,
+    private readonly refundService: CreditNoteRefundService,
   ) {}
 
   // ==================== PREVIEW (read-only, suggestion only) ====================
@@ -102,6 +111,10 @@ export class CreditNoteSyncService {
     const taxAmount = Number(note.tax_amount ?? 0);
     const finalAmount = Number(note.final_amount ?? 0);
     const revenueAmount = totalAmount + discount;
+
+    // "Manage Outstanding" | "Direct Payment" (null falls back to Manage Outstanding)
+    const category = this.resolveCategory(note.payment_mode_category);
+    const isDirect = category === 'DIRECT_PAYMENT';
 
     let outstandingOnInvoice: number | null = null;
     if (note.sales_invoice_id) {
@@ -251,7 +264,9 @@ export class CreditNoteSyncService {
           fallback
         : fallback;
 
-    // 1. CREDIT — amount returned to customer (post-discount, incl. tax)
+    // 1. CREDIT — amount owed back to the customer (post-discount, incl. tax).
+    //    Manage Outstanding: reduces what the customer owes.
+    //    Direct Payment:     creates a payable to the customer, cleared by the refund payment.
     accountingPreview.push({
       entry_type: 'CREDIT',
       account: labelFor(
@@ -261,9 +276,13 @@ export class CreditNoteSyncService {
       account_code: customerOrCashLine?.account_code ?? null,
       account_id: customerOrCashLine?.account_id ?? null,
       amount: finalAmount,
-      description: note.client_name
-        ? `Reduces amount owed by ${note.client_name}`
-        : 'Reduces amount owed by customer',
+      description: isDirect
+        ? note.client_name
+          ? `Amount to be refunded to ${note.client_name}`
+          : 'Amount to be refunded to customer'
+        : note.client_name
+          ? `Reduces amount owed by ${note.client_name}`
+          : 'Reduces amount owed by customer',
     });
 
     // 2. CREDIT — discount reversal, only if a discount was actually applied
@@ -338,6 +357,21 @@ export class CreditNoteSyncService {
       .filter((l) => l.entry_type === 'CREDIT')
       .reduce((s, l) => s + l.amount, 0);
 
+    // Direct Payment never touches the invoice's outstanding; the money goes back to the client.
+    const allocation = isDirect
+      ? {
+          outstanding_on_invoice: outstandingOnInvoice,
+          applied_to_invoice: 0,
+          excess_to_on_account: 0,
+          refund_amount: finalAmount,
+        }
+      : {
+          outstanding_on_invoice: outstandingOnInvoice,
+          applied_to_invoice: appliedToInvoice,
+          excess_to_on_account: excessToOnAccount,
+          refund_amount: 0,
+        };
+
     return {
       credit_note: {
         credit_note_id: note.credit_note_id,
@@ -354,13 +388,10 @@ export class CreditNoteSyncService {
         approval_status: note.approval_status,
         return_reason: note.return_reason,
         posting_status: note.accounting_posted ? 'POSTED' : 'PENDING',
+        payment_mode_category: category, // 'MANAGE_OUTSTANDING' | 'DIRECT_PAYMENT'
       },
       invoice_voucher: invoiceVoucher,
-      allocation: {
-        outstanding_on_invoice: outstandingOnInvoice,
-        applied_to_invoice: appliedToInvoice,
-        excess_to_on_account: excessToOnAccount,
-      },
+      allocation,
       accountingPreview,
       totals: {
         totalDebit,
@@ -396,6 +427,7 @@ export class CreditNoteSyncService {
   public async syncCreditNote(
     creditNoteId: number,
     payload: PostCreditNoteDto,
+    actor?: { id: number; name: string },
   ): Promise<CreditNoteSyncResult> {
     this.logger.log(`Initiating accounting sync for Credit Note ID: ${creditNoteId}`);
 
@@ -405,92 +437,86 @@ export class CreditNoteSyncService {
 
     try {
       const note = await this.creditNoteRepository.findById(creditNoteId);
-      if (!note) {
-        throw new NotFoundException(`Credit note ${creditNoteId} not found`);
-      }
+      if (!note) throw new NotFoundException(`Credit note ${creditNoteId} not found`);
 
       this.validateCreditNote(note);
       this.validatePostingLines(payload);
 
-      // A credit note may only be posted against an invoice that already
-      // has a posted accounting voucher.
+      const category = this.resolveCategory(note.payment_mode_category);
       const invoiceVoucher = await this.requireInvoiceVoucherForPosting(note);
-
       const finalAmount = Number(note.final_amount ?? 0);
+      const companyKey = note.company_key != null ? String(note.company_key) : undefined;
 
-      const journalEntryId = await this.createManualJournalEntry(
-        note,
-        payload,
-        invoiceVoucher,
-        queryRunner,
-      );
+      const journalEntryId = await this.createManualJournalEntry(note, payload, invoiceVoucher, queryRunner);
 
       let appliedToInvoice = 0;
       let excessToOnAccount = 0;
+      let refundId: number | undefined;
+      let refundStatus: 'PENDING' | 'PAID' | undefined;
 
-      if (note.sales_invoice_id) {
-        const result = await this.applyCreditToInvoice(
-          Number(note.sales_invoice_id),
-          Number(note.client_id),
-          note.company_key != null ? String(note.company_key) : undefined,
-          finalAmount,
-          note,
-          journalEntryId,
+      if (category === 'DIRECT_PAYMENT') {
+        // ── Direct Payment: company pays the client. Invoice outstanding is NOT changed. ──
+        const refund = await this.refundService.createFromCreditNote(
+          {
+            note,
+            refund: payload.refund,
+            lines: payload.lines,
+            cnJournalId: journalEntryId,
+            entryDate: payload.date ? new Date(payload.date)
+              : note.credit_note_date ? new Date(note.credit_note_date) : new Date(),
+            actorName: actor?.name ?? 'system',
+          },
           queryRunner,
         );
-        appliedToInvoice = result.appliedToInvoice;
-        excessToOnAccount = result.excess;
+        refundId = refund.refundId;
+        refundStatus = refund.status;
+
+        // Sub-ledger: credit the customer now; the refund payment debits it back.
+        await this.ledgerRepository.createEntry(
+          {
+            client_id: Number(note.client_id),
+            company_key: companyKey,
+            entry_date: note.credit_note_date || new Date(),
+            debit: 0,
+            credit: finalAmount,
+            source_type: 'CREDIT_NOTE' as any,
+            source_id: note.credit_note_id,
+            particulars: `Credit Note ${note.credit_note_no} (direct payment)`,
+            description: note.return_reason || note.reason || 'Sales return - refund to client',
+            journal_entry_id: journalEntryId,
+            voucher_number: note.credit_note_no,
+          } as any,
+          queryRunner,
+        );
+      } else if (note.sales_invoice_id) {
+        // ── Manage Outstanding: reduce the client's outstanding (existing behaviour) ──
+        const r = await this.applyCreditToInvoice(
+          Number(note.sales_invoice_id), Number(note.client_id), companyKey,
+          finalAmount, note, journalEntryId, queryRunner,
+        );
+        appliedToInvoice = r.appliedToInvoice;
+        excessToOnAccount = r.excess;
       } else {
-        this.logger.warn(
-          `[CREDIT NOTE] ${creditNoteId} has no sales_invoice_id — posting full amount as ON_ACCOUNT credit.`,
-        );
-        await this.creditToOnAccount(
-          Number(note.client_id),
-          note.company_key != null ? String(note.company_key) : undefined,
-          finalAmount,
-          note,
-          queryRunner,
-        );
+        this.logger.warn(`[CREDIT NOTE] ${creditNoteId} has no sales_invoice_id — posting full amount as ON_ACCOUNT credit.`);
+        await this.creditToOnAccount(Number(note.client_id), companyKey, finalAmount, note, queryRunner);
         excessToOnAccount = finalAmount;
-
-        await this.debtorRepository.recomputeSummary(
-          Number(note.client_id),
-          note.company_key != null ? String(note.company_key) : undefined,
-          queryRunner,
-        );
+        await this.debtorRepository.recomputeSummary(Number(note.client_id), companyKey, queryRunner);
       }
 
       await this.markCreditNotePostedBestEffort(creditNoteId, journalEntryId, finalAmount);
-
       await queryRunner.commitTransaction();
 
-      this.logger.log(
-        `Successfully synchronized Credit Note ID: ${creditNoteId} ` +
-        `(applied=${appliedToInvoice}, excess=${excessToOnAccount}, journal=${journalEntryId})`,
-      );
-
       return {
-        creditNoteId,
-        creditNoteNo: note.credit_note_no,
-        status: 'SUCCESS',
-        journalEntryId,
-        appliedToInvoice,
-        excessToOnAccount,
+        creditNoteId, creditNoteNo: note.credit_note_no, status: 'SUCCESS',
+        journalEntryId, appliedToInvoice, excessToOnAccount,
+        paymentCategory: category, refundId, refundStatus,
       };
     } catch (error: any) {
       await queryRunner.rollbackTransaction();
-
       const message = error.message || 'Unknown credit note posting error';
       this.logger.error(`Failed to post Credit Note ID: ${creditNoteId}. Error: ${message}`, error.stack);
-
       await this.markCreditNoteFailedBestEffort(creditNoteId, message);
-
-      return {
-        creditNoteId,
-        creditNoteNo: null,
-        status: 'FAILED',
-        error: message,
-      };
+      return { creditNoteId, creditNoteNo: null, status: 'FAILED', error: message };
     } finally {
       await queryRunner.release();
     }
@@ -740,22 +766,17 @@ export class CreditNoteSyncService {
     }
 
     if (!journal) {
-      return {
-        exists: false,
-        is_posted: false,
-        voucher_number: null,
-        journal_id: null,
-        posted_at: null,
-      };
+      return { exists: false, is_posted: false, voucher_number: null, voucher_date: null,
+               narration: null, journal_id: null, posted_at: null };
     }
-
-    // NEW — only fetch lines once we know the voucher exists; posted or draft, either is useful context
     const lines = await this.postingService.getJournalLines(journal.id);
-
+    const j: any = journal;
     return {
       exists: true,
       is_posted: !!journal.is_posted,
       voucher_number: journal.voucher_number,
+      voucher_date: j.date ? String(j.date).slice(0, 10) : null,
+      narration: j.narration ?? j.description ?? null,
       journal_id: journal.id,
       posted_at: journal.posted_at ? journal.posted_at.toString() : null,
       lines,
@@ -815,5 +836,20 @@ export class CreditNoteSyncService {
         `Credit note ${note.credit_note_id} final_amount is ${finalAmount} — must exceed zero to post.`,
       );
     }
+  }
+
+  /** "Manage Outstanding" | "MANAGE_OUTSTANDING" | "manage-outstanding" -> same key. Null -> legacy behaviour. */
+  private resolveCategory(raw: unknown): CreditNotePaymentCategory {
+    const k = String(raw ?? '').toUpperCase().replace(/[^A-Z]/g, '');
+    return k === 'DIRECTPAYMENT' ? 'DIRECT_PAYMENT' : 'MANAGE_OUTSTANDING';
+  }
+
+  /** For the cashier page / reference drawer. */
+  public async getInvoiceVoucherForCreditNote(creditNoteId: number) {
+    const note = await this.creditNoteRepository.findById(creditNoteId);
+    if (!note) throw new NotFoundException(`Credit note ${creditNoteId} not found`);
+    return this.getInvoiceVoucherStatus(
+      note.sales_invoice_id != null ? Number(note.sales_invoice_id) : null,
+    );
   }
 }

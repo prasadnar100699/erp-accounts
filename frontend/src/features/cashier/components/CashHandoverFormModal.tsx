@@ -124,7 +124,7 @@ export const CashHandoverFormModal: React.FC<CashHandoverFormModalProps> = ({
   const openingCash =
     ctx?.openingEditable && opening != null ? opening : (ctx?.openingCash ?? 0);
   const totalBefore = openingCash + (ctx?.todayCash ?? 0);
-  const closing = totalBefore - total;
+  const expectedClosing = Math.round((totalBefore - total) * 100) / 100;
   const exceeds = !!ctx && total > totalBefore;
   const canSave =
     !!companyKey &&
@@ -132,7 +132,10 @@ export const CashHandoverFormModal: React.FC<CashHandoverFormModalProps> = ({
     !ctx.blockedReason &&
     !!receiver.trim() &&
     total > 0 &&
-    !exceeds;
+    totalBefore >= 0 &&
+    !exceeds &&
+    !ctxQ.isLoading &&
+    !ctxQ.isFetching;
 
   const print = async (id: string) => {
     try {
@@ -316,7 +319,7 @@ export const CashHandoverFormModal: React.FC<CashHandoverFormModalProps> = ({
             loading={ctxQ.isLoading}
             style={{ marginBottom: 8, borderRadius: 8 }}
           >
-            <Line label="Opening Cash">
+            <Line label={ctx?.openingEditable ? 'Initial Opening Cash' : 'Opening Cash (Previous Closing)'}>
               {ctx?.openingEditable ? (
                 <InputNumber
                   aria-label="Opening cash"
@@ -331,6 +334,13 @@ export const CashHandoverFormModal: React.FC<CashHandoverFormModalProps> = ({
                 money(openingCash)
               )}
             </Line>
+            {!!ctx?.carriedCash && (
+              <div style={{ ...cell, textAlign: 'right' }}>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  Includes {money(ctx.carriedCash)} recorded after {ctx.previousHandoverNo}
+                </Text>
+              </div>
+            )}
             <Line label="Today's Cash">{money(ctx?.todayCash ?? 0)}</Line>
             <div style={{ ...cell, textAlign: 'right' }}>
               <Text type="secondary" style={{ fontSize: 12 }}>
@@ -341,10 +351,9 @@ export const CashHandoverFormModal: React.FC<CashHandoverFormModalProps> = ({
             <Line label="Total Cash Before Handover" strong>
               {money(totalBefore)}
             </Line>
+            <Line label="Cash Handed Over" strong>{money(total)}</Line>
             <Line label="Closing Balance After Handover" strong>
-              <span style={{ color: exceeds ? '#cf1322' : undefined }}>
-                {money(closing)}
-              </span>
+              {money(Math.max(0, expectedClosing))}
             </Line>
             {exceeds && (
               <Alert

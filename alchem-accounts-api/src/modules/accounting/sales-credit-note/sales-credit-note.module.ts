@@ -1,9 +1,11 @@
 // src/modules/accounting/sales-credit-note/sales-credit-note.module.ts
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { JwtAuthGuard } from '../../../common/guards/jwt.guard';
 
 import { CreditNoteEntity } from '../integration/entities/credit-note.entity';
 import { CreditNoteDetailEntity } from '../integration/entities/credit-note-detail.entity';
+import { SalesCreditNoteRefundEntity } from '../entities/sales-credit-note-refund.entity';
 
 import { CreditNoteRepository } from './repositories/credit-note.repository';
 import { SalesCreditNoteService } from './services/sales-credit-note.service';
@@ -23,6 +25,10 @@ import { ARUnallocatedBalance } from '../entities/ar-unallocated-balance.entity'
 import { SyncModule } from '../sync/sync.module';   // exports SalesRepository
 import { VoucherModule } from '../voucher/voucher.module'; // exports PostingService
 
+import { ARModule } from '../ar/ar.module';
+import { CashierModule } from '../cashier/cashier.module';
+import { CreditNoteRefundService } from './services/credit-note-refund.service';
+import { CreditNoteRefundController } from './controllers/credit-note-refund.controller';
 // NOTE: PostingModule (EventPostingService) is no longer imported here.
 // Credit note posting no longer goes through the event/event-mapping
 // engine — it posts manual, user-confirmed lines via PostingService
@@ -34,14 +40,16 @@ import { VoucherModule } from '../voucher/voucher.module'; // exports PostingSer
     TypeOrmModule.forFeature([CreditNoteEntity, CreditNoteDetailEntity], 'sales'),
 
     TypeOrmModule.forFeature(
-      [ARInvoiceState, ARDebtorAccount, ARLedger, ARUnallocatedBalance],
+      [ARInvoiceState, ARDebtorAccount, ARLedger, ARUnallocatedBalance, SalesCreditNoteRefundEntity],
       'default',
     ),
 
     SyncModule,
     VoucherModule,
+    forwardRef(() => ARModule),
+    forwardRef(() => CashierModule),
   ],
-  controllers: [SalesCreditNoteController],
+  controllers: [SalesCreditNoteController, CreditNoteRefundController],
   providers: [
     CreditNoteRepository,
     SalesCreditNoteService,
@@ -51,7 +59,9 @@ import { VoucherModule } from '../voucher/voucher.module'; // exports PostingSer
     ARDebtorAccountRepository,
     ARLedgerRepository,
     ARUnallocatedBalanceRepository,
+    CreditNoteRefundService,
+    JwtAuthGuard
   ],
-  exports: [CreditNoteSyncService],
+  exports: [CreditNoteSyncService, CreditNoteRefundService],
 })
 export class SalesCreditNoteModule {}

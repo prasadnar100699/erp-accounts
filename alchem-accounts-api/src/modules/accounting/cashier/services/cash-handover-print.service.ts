@@ -158,6 +158,9 @@ export class CashHandoverPrintService {
       balance('Total Cash Before Handover', h.totalBefore, true);
       balance('Less: Amount Handed Over', h.handoverAmount);
       balance('Closing Balance After Handover', h.closingBalance, true);
+      const diff =
+        Math.round((Number(h.closingBalance) - (Number(h.totalBefore) - Number(h.handoverAmount))) * 100) / 100;
+      if (diff !== 0) balance(diff < 0 ? 'Shortage' : 'Excess', Math.abs(diff));
 
       // Remarks
       y += 16;

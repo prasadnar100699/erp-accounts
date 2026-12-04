@@ -13,7 +13,6 @@ import {
 import { EmployeeExpenseService } from '../services/employee-expense.service';
 import { BookEmployeeExpenseDto } from '../dto/book-employee-expense.dto';
 import { CreateEmployeeExpensePaymentDto } from '../dto/create-employee-expense-payment.dto';
-import { MapEmployeeLedgerDto } from '../dto/map-employee-ledger.dto';
 
 @Controller('employee-expenses')
 export class EmployeeExpenseController {
@@ -28,16 +27,6 @@ export class EmployeeExpenseController {
   @Post('book-expense')
   async bookExpense(@Body() dto: BookEmployeeExpenseDto, @Req() req: any) {
     return this.service.bookExpense(dto, req.user?.id ?? 1, this.resolveCompanyKey(req));
-  }
-
-  @Get('employee-ledger/:employeeKey')
-  async getEmployeeLedger(@Param('employeeKey', ParseIntPipe) employeeKey: number) {
-    return this.service.getEmployeeLedger(employeeKey);
-  }
-
-  @Post('employee-ledger')
-  async mapEmployeeLedger(@Body() dto: MapEmployeeLedgerDto) {
-    return this.service.mapEmployeeLedger(dto);
   }
 
   /** GET /employee-expenses/advances */

@@ -82,12 +82,13 @@ const SalesCreditNotes: React.FC = () => {
   };
 
   const exportCSV = () => {
-    const headers = ['Credit Note No', 'Date', 'Client', 'Sales Invoice No', 'Total', 'Tax', 'Discount', 'Final', 'Status', 'Posting', 'Reason'];
+    const headers = ['Credit Note No', 'Date', 'Client', 'Sales Invoice No', 'Payment Mode Category', 'Total', 'Tax', 'Discount', 'Final', 'Status', 'Posting', 'Reason'];
     const rows = filtered.map((n) => [
       n.credit_note_no || '',
       formatDate(n.credit_note_date),
       n.client_name || '',
       n.sales_invoice_no || '',
+      n.payment_mode_category || '',
       Number(n.total_amount ?? 0).toFixed(2),
       Number(n.tax_amount ?? 0).toFixed(2),
       Number(n.discount_amount ?? 0).toFixed(2),
@@ -139,6 +140,15 @@ const SalesCreditNotes: React.FC = () => {
       key: 'sales_invoice_no',
       ellipsis: true,
       render: (val: string | null) => <span style={{ fontSize: 12 }} className="text-slate-600">{val || '—'}</span>,
+    },
+    {
+      title: 'Payment Mode Category',
+      dataIndex: 'payment_mode_category',
+      key: 'payment_mode_category',
+      ellipsis: true,
+      render: (val: SalesCreditNote['payment_mode_category']) => (
+        <span style={{ fontSize: 12 }} className="text-slate-600">{val || '—'}</span>
+      ),
     },
     {
       title: 'Total Amt',

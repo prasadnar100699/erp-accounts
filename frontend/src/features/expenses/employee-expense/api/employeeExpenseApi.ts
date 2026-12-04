@@ -89,21 +89,6 @@ export async function fetchEmployeePaymentPdf(paymentId: number): Promise<Blob> 
   return res.data;
 }
 
-export type EmployeeLedger = { id: number; code: string | null; name: string | null };
-
-export async function getEmployeeLedger(employeeKey: number): Promise<EmployeeLedger | null> {
-  const res = await api.get(`/employee-expenses/employee-ledger/${employeeKey}`);
-  return res.data?.mapped ? res.data.ledger : null;
-}
-
-export async function mapEmployeeLedger(employeeKey: number, coaAccountId: number) {
-  const res = await api.post('/employee-expenses/employee-ledger', {
-    employee_key: employeeKey,
-    coa_account_id: coaAccountId,
-  });
-  return res.data;
-}
-
 export async function getEmployeePaymentVoucher(paymentId: number): Promise<EmployeePaymentVoucher> {
   const res = await api.get(`/employee-expenses/payments/${paymentId}/voucher`);
   return res.data;

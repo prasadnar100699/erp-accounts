@@ -36,6 +36,7 @@ export class SalesCreditNoteService {
         tax_percentage: line.taxPercentage,
         remark: line.remark,
         line_total: this.computeLineTotal(line),
+        
       })),
     };
   }
@@ -86,6 +87,7 @@ export class SalesCreditNoteService {
       accounting_posted_at: r.accounting_posted_at ?? null,
       source_invoice_posted: r.source_invoice_posted === 1 || r.source_invoice_posted === true,
       source_journal_id: r.source_journal_id ?? null,
+      payment_mode_category: r.payment_mode_category,
     };
   }
 }

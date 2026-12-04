@@ -418,40 +418,4 @@ export class EmployeeExpenseRepository {
       FROM journal_lines jl INNER JOIN chart_of_accounts coa ON coa.id = jl.account_id
       WHERE jl.journal_id = ? ORDER BY jl.id`, [journalId]);
   }
-
-    // ───────────────── Employee ledger mapping ─────────────────
-
-  async findEmployeeLedger(employeeKey: number) {
-    const rows = await this.accountsDataSource.query(
-      `SELECT m.employee_key, m.coa_account_id AS id, c.code, c.name
-       FROM employee_coa_mapping m
-       LEFT JOIN chart_of_accounts c ON c.id = m.coa_account_id
-       WHERE m.employee_key = ? LIMIT 1`,
-      [employeeKey],
-    );
-    return rows[0] ?? null;
-  }
-
-  async findCoaAccount(id: number) {
-    const rows = await this.accountsDataSource.query(
-      `SELECT id, code, name, is_group, allow_posting FROM chart_of_accounts WHERE id = ? LIMIT 1`,
-      [id],
-    );
-    return rows[0] ?? null;
-  }
-
-  async findMappingByCoa(coaId: number) {
-    const rows = await this.accountsDataSource.query(
-      `SELECT employee_key FROM employee_coa_mapping WHERE coa_account_id = ? LIMIT 1`,
-      [coaId],
-    );
-    return rows[0] ?? null;
-  }
-
-  async insertEmployeeLedgerMapping(employeeKey: number, coaId: number) {
-    await this.accountsDataSource.query(
-      `INSERT INTO employee_coa_mapping (employee_key, coa_account_id) VALUES (?, ?)`,
-      [employeeKey, coaId],
-    );
-  }
 }

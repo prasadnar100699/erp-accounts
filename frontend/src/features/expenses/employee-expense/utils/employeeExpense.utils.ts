@@ -16,17 +16,27 @@ export function paymentBlockedReason(
   record: AdvanceExpense | ExpenseClaim,
 ): string | null {
   if (record.paymentPosted) return 'Payment voucher already posted';
+
+  // Cash expenses are handled by Cashier – do not allow payment voucher from this screen
+  if (record.cashPaid || normalizePaymentMode(record.paymentMode) === 'CASH') {
+    return 'Cash expense – handled by Cashier';
+  }
+
   if (kind === 'claim' && !record.expenseBooked) {
     return 'Book the expense claim before creating the payment voucher';
   }
+
   const amount =
     kind === 'advance'
       ? (record as AdvanceExpense).approvedAmount
       : (record as ExpenseClaim).totalApprovedAmount;
+
   if (Number(amount ?? 0) <= 0) return 'Approved amount must be greater than zero';
+
   if (kind === 'advance' && (record as AdvanceExpense).currency?.toUpperCase() !== 'BIF') {
     return 'Only BIF payments are supported';
   }
+
   return null;
 }
 
@@ -70,6 +80,7 @@ export const paymentModeTagColor = (raw?: string | null): string => {
   switch (normalizePaymentMode(raw)) {
     case 'BANK_TRANSFER': return 'blue';
     case 'CHEQUE': return 'gold';
+    case 'CASH': return 'green';
     default: return raw === 'MIXED' ? 'purple' : 'default';
   }
 };
@@ -139,8 +150,8 @@ export const defaultFilters: ExpenseFilters = {
   payment: 'ALL',
   status: 'ALL',
   employeeId: null,
-  from: todayYmd(),
-  to: todayYmd(),
+  from: null,
+  to: null,
 };
 
 export const isDefaultFilters = (f: ExpenseFilters) =>

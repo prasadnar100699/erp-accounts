@@ -7,10 +7,11 @@ import { VoucherModule } from '../voucher/voucher.module';
 import { FiscalPeriodModule } from '../fiscal-period/fiscal-period.module';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { EmployeeExpenseAccounting } from '../entities/employee-expense-accounting.entity';
+import { EmployeeExpensePayment } from '../entities/employee-expense-payment.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([EmployeeExpenseAccounting]),
+    TypeOrmModule.forFeature([EmployeeExpenseAccounting, EmployeeExpensePayment]),
     VoucherModule,
     FiscalPeriodModule,
   ],
