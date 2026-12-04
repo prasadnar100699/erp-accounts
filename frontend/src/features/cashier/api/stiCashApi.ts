@@ -1,121 +1,77 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 
-export interface PendingSti {
+export type StiCashPaymentStatus = 'PENDING' | 'PAID' | 'CANCELLED';
+
+export interface StiCashInvoice {
   id: number;
   expenseNo: string;
   salesInvoiceNo: string;
   clientId: number | null;
   clientName: string;
   contactPerson: string;
-  expenseAmount: number;
+  groupAmount: number;
+  groupJvTotal: number;
+  jvCount: number;
+  paymentStatus: StiCashPaymentStatus;
+  paymentDate: string | null;
+  paidAt: string | null;
+  paidByName: string | null;
   expenseType: string;
-  date: string;
-  r2: string | null;
 }
 
-export interface MergePayPayload {
-  expenseIds: number[];
-  paymentDate: string;
-  receiverName: string;
-  narration?: string;
-}
-
-export interface StiPaymentGroup {
-  id: number;
-  groupNo: string;
-  clientId: number | null;
-  clientName: string;
-  cashTransactionId: number;
-  paymentDate: string;
-  count: number;
-  totalAmount: number;
-  currency: string;
-  receiverName: string;
-  narration: string;
-  paidByName: string;
-  status: string;
-  expenseNos: string;
-}
-
-export interface StiPaymentGroupItem {
-  id: number;
-  expenseNo: string;
-  salesInvoiceNo: string;
-  contactPerson: string;
-  expenseType: string;
-  amount: number;
-}
-
-export function usePendingStis(search: string, dateRange: [string, string]) {
+export function useStiInvoicesForPayment(
+  search: string,
+  dateRange: [string, string],
+  status: StiCashPaymentStatus | 'ALL',
+) {
   return useQuery({
-    queryKey: ['cashier', 'sti-cash-pending', search, dateRange],
-    staleTime: 20_000,
-    queryFn: async (): Promise<PendingSti[]> => {
-      const params: Record<string, string | number> = { page: 1, limit: 200 };
+    queryKey: ['cashier', 'sti-invoices-for-payment', search, dateRange, status],
+    staleTime: 15_000,
+    queryFn: async (): Promise<StiCashInvoice[]> => {
+      const params: Record<string, string | number> = {
+        page: 1,
+        limit: 200,
+        fromDate: dateRange[0],
+        toDate: dateRange[1],
+      };
       if (search) params.search = search;
-      params.fromDate = dateRange[0];
-      params.toDate = dateRange[1];
-      const { data } = await api.get('/cashier/si-expenses', { params });
-      return (data.data ?? []).map((i: any) => ({
-        id: Number(i.id),
-        expenseNo: i.expenseNo ?? '',
-        salesInvoiceNo: i.salesInvoiceNo ?? '',
-        clientId: i.clientId != null ? Number(i.clientId) : null,
-        clientName: i.clientName ?? '',
-        contactPerson: i.contactPerson ?? '',
-        expenseAmount: Number(i.expenseAmount ?? 0),
-        expenseType: i.expenseType ?? '',
-        date: i.paymentDate || i.createdAt || '',
-        r2: i.r2 ?? null,
+      if (status !== 'ALL') params.status = status;
+      const { data } = await api.get('/cashier/sti-cash/eligible-invoices', { params });
+      return (data.data ?? []).map((row: any) => ({
+        id: Number(row.expenseId ?? row.id),
+        expenseNo: row.expenseNo ?? '',
+        salesInvoiceNo: row.salesInvoiceNo ?? '',
+        clientId: row.clientId != null ? Number(row.clientId) : null,
+        clientName: row.clientName ?? '',
+        contactPerson: row.contactPersonName ?? row.contactPerson ?? '',
+        groupAmount: Number(row.groupAmount ?? row.expenseAmount ?? 0),
+        groupJvTotal: Number(row.allocatedAmount ?? 0),
+        jvCount: Number(row.jvCount ?? 0),
+        paymentStatus: String(row.paymentStatus ?? 'PENDING').toUpperCase() as StiCashPaymentStatus,
+        paymentDate: row.paymentDate ?? null,
+        paidAt: row.paidAt ?? null,
+        paidByName: row.paidByName ?? null,
+        expenseType: row.expenseType ?? '',
       }));
     },
   });
 }
 
-export function useMergePay() {
-  const qc = useQueryClient();
+export function useMarkStiInvoicePaid() {
+  const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (p: MergePayPayload) => {
-      const { data } = await api.post('/cashier/si-expenses/merge-confirm', p);
-      return data.data as {
-        cashTransactionId: number;
-        groupNo: string;
-        count: number;
-        totalAmount: number;
-        clientName: string;
-      };
+    mutationFn: async (payload: { expenseId: number; paymentDate: string }) => {
+      const { expenseId, paymentDate } = payload;
+      const { data } = await api.post(
+        `/cashier/sti-cash/${expenseId}/mark-paid`,
+        { paymentDate },
+      );
+      return data;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['cashier'] }),
-  });
-}
-
-export function useStiCashHistory(p: {
-  search: string;
-  fromDate?: string;
-  toDate?: string;
-  page: number;
-  limit: number;
-}) {
-  return useQuery({
-    queryKey: ['cashier', 'sti-cash-history', p],
-    queryFn: async () => {
-      const { data } = await api.get('/cashier/sti-cash/history', { params: p });
-      return {
-        rows: data.data as StiPaymentGroup[],
-        total: Number(data.pagination?.total ?? 0),
-      };
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['cashier', 'sti-invoices-for-payment'] });
+      queryClient.invalidateQueries({ queryKey: ['expense'] });
     },
-  });
-}
-
-export function useStiCashHistoryItems(groupId: number) {
-  return useQuery({
-    queryKey: ['cashier', 'sti-cash-history-items', groupId],
-    queryFn: async () => {
-      const { data } = await api.get(`/cashier/sti-cash/history/${groupId}/items`);
-      return data.data as StiPaymentGroupItem[];
-    },
-    enabled: groupId > 0,
   });
 }

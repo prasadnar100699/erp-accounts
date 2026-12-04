@@ -1,5 +1,10 @@
 // src/modules/accounting/cashier/repositories/cashier.repository.ts
-import { ConflictException, Injectable, Logger } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { Brackets, DataSource, EntityManager, Repository, SelectQueryBuilder } from 'typeorm';
 
@@ -690,6 +695,143 @@ async createMergedPayments(
   });
 }
 
+  async findStiCashEligibleInvoices(q: {
+    search?: string;
+    status?: string;
+    fromDate?: string;
+    toDate?: string;
+    page: number;
+    limit: number;
+  }) {
+    const where: string[] = [
+      `g.status = 'ACTIVE'`,
+      `EXISTS (
+        SELECT 1
+          FROM sti_payment_group_jv_audit a
+         WHERE a.group_id = g.id
+           AND a.entry_status = 'POSTED'
+      )`,
+    ];
+    const params: any[] = [];
+
+    if (q.status) {
+      where.push(`COALESCE(sed.payment_status, 'PENDING') = ?`);
+      params.push(q.status);
+    }
+    if (q.fromDate) {
+      where.push('DATE(g.payment_date) >= ?');
+      params.push(q.fromDate);
+    }
+    if (q.toDate) {
+      where.push('DATE(g.payment_date) <= ?');
+      params.push(q.toDate);
+    }
+    if (q.search?.trim()) {
+      const search = `%${q.search.trim()}%`;
+      where.push(`(
+        i.expense_no LIKE ? OR i.sales_invoice_no LIKE ?
+        OR g.client_name LIKE ? OR g.group_no LIKE ?
+      )`);
+      params.push(search, search, search, search);
+    }
+
+    const predicate = where.join(' AND ');
+    const from = `FROM sti_payment_group_items i
+      JOIN sti_payment_groups g ON g.id = i.group_id
+      JOIN sti_expense_details sed ON sed.id = i.sti_expense_details_id`;
+    const countRows = await this.dataSource.query(
+      `SELECT COUNT(*) AS total ${from} WHERE ${predicate}`,
+      params,
+    );
+    const total = Number(countRows?.[0]?.total ?? 0);
+    const rows = await this.dataSource.query(
+      `SELECT
+         i.expense_id AS expenseId,
+         i.expense_no AS expenseNo,
+         i.sales_invoice_no AS salesInvoiceNo,
+         g.client_id AS clientId,
+         g.client_name AS clientName,
+         i.contact_person_name AS contactPersonName,
+         i.amount AS groupAmount,
+         COALESCE((
+           SELECT SUM(a.booked_amount)
+             FROM sti_payment_group_jv_audit a
+            WHERE a.group_id = g.id
+              AND a.entry_status = 'POSTED'
+         ), 0) AS allocatedAmount,
+         (
+           SELECT COUNT(*)
+             FROM sti_payment_group_jv_audit a
+            WHERE a.group_id = g.id
+              AND a.entry_status = 'POSTED'
+         ) AS jvCount,
+         COALESCE(sed.payment_status, 'PENDING') AS paymentStatus,
+         sed.payment_date AS paymentDate,
+         sed.paid_at AS paidAt,
+         sed.paid_by_name AS paidByName,
+         i.expense_type AS expenseType
+       ${from}
+       WHERE ${predicate}
+       ORDER BY g.payment_date DESC, i.id ASC
+       LIMIT ? OFFSET ?`,
+      [...params, q.limit, (q.page - 1) * q.limit],
+    );
+
+    return { rows, total };
+  }
+
+  async markStiCashInvoicePaid(
+    expenseId: number,
+    payload: { paymentDate: string; paidBy: number; paidByName: string },
+  ) {
+    return this.dataSource.transaction(async (manager) => {
+      const [row] = await manager.query(
+        `SELECT sed.id, sed.payment_status AS paymentStatus
+           FROM sti_expense_details sed
+           JOIN sti_payment_group_items i ON i.sti_expense_details_id = sed.id
+           JOIN sti_payment_groups g ON g.id = i.group_id
+          WHERE sed.expense_id = ?
+            AND g.status = 'ACTIVE'
+            AND EXISTS (
+              SELECT 1
+                FROM sti_payment_group_jv_audit a
+               WHERE a.group_id = g.id
+                 AND a.entry_status = 'POSTED'
+            )
+          LIMIT 1
+          FOR UPDATE`,
+        [expenseId],
+      );
+      if (!row) {
+        throw new NotFoundException('Eligible STI invoice not found.');
+      }
+      if (row.paymentStatus === 'PAID') {
+        throw new ConflictException('STI invoice is already paid.');
+      }
+      if (row.paymentStatus === 'CANCELLED') {
+        throw new ConflictException('Cancelled STI invoice cannot be marked paid.');
+      }
+
+      await manager.query(
+        `UPDATE sti_expense_details
+            SET payment_status = 'PAID',
+                payment_date = ?,
+                paid_by = ?,
+                paid_by_name = ?,
+                paid_at = NOW()
+          WHERE id = ?`,
+        [payload.paymentDate, payload.paidBy, payload.paidByName, row.id],
+      );
+      return {
+        expenseId,
+        paymentStatus: 'PAID',
+        paymentDate: payload.paymentDate,
+        paidBy: payload.paidBy,
+        paidByName: payload.paidByName,
+      };
+    });
+  }
+
   /** History list (one row per merged payment) */
   async findStiPaymentGroups(q: {
     search?: string; fromDate?: string; toDate?: string; clientId?: number;
@@ -715,13 +857,21 @@ async createMergedPayments(
       `SELECT g.*,
         (SELECT GROUP_CONCAT(i.expense_no ORDER BY i.id SEPARATOR ', ')
             FROM sti_payment_group_items i WHERE i.group_id = g.id) AS expense_nos,
-        (SELECT COALESCE(SUM(sed.expense_amount - COALESCE(sed.posted_amount,0)),0)
-            FROM sti_payment_group_items i
-            JOIN sti_expense_details sed ON sed.expense_id = i.expense_id
-           WHERE i.group_id = g.id) AS remaining_amount,
-        (SELECT COUNT(*) FROM sti_payment_group_items i
-            JOIN sti_expense_details sed ON sed.expense_id = i.expense_id
-           WHERE i.group_id = g.id AND sed.accounting_status = 'POSTED') AS posted_count
+        (SELECT COALESCE(SUM(i.amount), 0)
+            FROM sti_payment_group_items i WHERE i.group_id = g.id) AS computed_group_total,
+        (SELECT COALESCE(SUM(a.booked_amount), 0)
+            FROM sti_payment_group_jv_audit a
+           WHERE a.group_id = g.id AND a.entry_status = 'POSTED') AS computed_group_posted,
+        GREATEST(
+          (SELECT COALESCE(SUM(i.amount), 0)
+             FROM sti_payment_group_items i WHERE i.group_id = g.id)
+          - (SELECT COALESCE(SUM(a.booked_amount), 0)
+               FROM sti_payment_group_jv_audit a
+              WHERE a.group_id = g.id AND a.entry_status = 'POSTED'),
+          0
+        ) AS computed_remaining_amount,
+        (SELECT COUNT(*) FROM sti_payment_group_jv_audit a
+          WHERE a.group_id = g.id AND a.entry_status = 'POSTED') AS posted_count
       FROM sti_payment_groups g WHERE ${w}
       ORDER BY g.payment_date DESC, g.id DESC LIMIT ? OFFSET ?`,
       [...params, q.limit, (q.page - 1) * q.limit],

@@ -60,7 +60,7 @@ export class StiExpenseDetails {
     name: 'company_key',
     nullable: true,
   })
-  companyKey?: number;
+  companyKey?: number | null;
 
   @Column({
     type: 'bigint',
@@ -122,7 +122,7 @@ export class StiExpenseDetails {
     name: 'payment_date',
     nullable: true,
   })
-  paymentDate?: Date;
+  paymentDate?: Date | null;
 
   @Column({
     type: 'text',
@@ -144,7 +144,7 @@ export class StiExpenseDetails {
     name: 'paid_by',
     nullable: true,
   })
-  paidBy?: number;
+  paidBy?: number | null;
 
   @Column({
     type: 'varchar',
@@ -152,13 +152,13 @@ export class StiExpenseDetails {
     name: 'paid_by_name',
     nullable: true,
   })
-  paidByName?: string;
+  paidByName?: string | null;
 
   @Column({
     type: 'enum',
     enum: PaymentStatus,
     name: 'payment_status',
-    default: PaymentStatus.PAID,
+    default: PaymentStatus.PENDING,
   })
   paymentStatus: PaymentStatus;
 
@@ -273,7 +273,7 @@ export class StiExpenseDetails {
     name: 'paid_at',
     type: 'datetime',
     nullable: true,
-    default: () => 'CURRENT_TIMESTAMP',
+    default: null,
   })
   paidAt: Date | null;
 }

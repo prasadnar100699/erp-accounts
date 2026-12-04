@@ -20,7 +20,7 @@ type Status = 'RECEIVED' | 'PENDING_RECEIPT' | 'NOT_APPROVED';
 interface Row {
   invoiceId: number; invoiceNo: string; invoiceDate: string; department: string;
   customerCode: string; customerName: string; customerType: string; currency: string;
-  grossAmount: number; discountAmount: number; netSales: number; taxAmount: number;
+  netInvoiceAmount: number; grossAmount: number; discountAmount: number; netSales: number; taxAmount: number;
   invoiceTotal: number; receivedAmount: number; outstandingAmount: number; variance: number;
   approvalStatus: string; approvedBy: string; approvedDate: string; createdBy: string;
   collectionStatus: Status; receiptVoucherNo: string; receiptDate: string; receivedFrom: string;
@@ -193,11 +193,10 @@ export const CashSalesReport: React.FC = () => {
         'Type': row.customerType,
         'Department': row.department,
         'Currency': row.currency,
-        'Gross': row.grossAmount,
+        'Net Invoice': row.netInvoiceAmount,
         'Discount': row.discountAmount,
         'Tax': row.taxAmount,
-        'Net Sales': row.netSales,
-        'Invoice Total': row.invoiceTotal,
+        'Total Amt.': row.invoiceTotal,
         'Received': row.receivedAmount,
         'Outstanding': row.outstandingAmount,
         'Variance': row.variance,
@@ -259,11 +258,10 @@ export const CashSalesReport: React.FC = () => {
     { title: 'Type', dataIndex: 'customerType', width: 85 },
     { title: 'Department', dataIndex: 'department', width: 115, ellipsis: true },
     { title: 'Cur.', dataIndex: 'currency', width: 55 },
-    { title: 'Gross', dataIndex: 'grossAmount', width: 110, align: 'right', render: (v, r) => money(v, r.currency) },
+    { title: 'Net Invoice', dataIndex: 'netInvoiceAmount', width: 110, align: 'right', render: (v: number, r) => <b>{fmt(v, r.currency)}</b> },
     { title: 'Discount', dataIndex: 'discountAmount', width: 100, align: 'right', render: (v, r) => money(v, r.currency) },
     { title: 'Tax', dataIndex: 'taxAmount', width: 100, align: 'right', render: (v, r) => money(v, r.currency) },
-    { title: 'Net Sales', dataIndex: 'netSales', width: 110, align: 'right', render: (v, r) => money(v, r.currency) },
-    { title: 'Invoice Total', dataIndex: 'invoiceTotal', width: 120, align: 'right', render: (v: number, r) => <b>{fmt(v, r.currency)}</b> },
+    { title: 'Total Amt.', dataIndex: 'invoiceTotal', width: 120, align: 'right', render: (v, r) => money(v, r.currency) },
     {
       title: 'Received', dataIndex: 'receivedAmount', width: 110, align: 'right',
       render: (v: number, r) => <span style={{ color: v ? '#237804' : undefined }}>{money(v, r.currency)}</span>,
@@ -343,10 +341,10 @@ export const CashSalesReport: React.FC = () => {
       {s && (
         <div className="flex-shrink-0 border-b flex flex-wrap gap-1.5" style={{ padding: '6px 10px', background: '#fafafa' }}>
           <KpiItem label="Invoices" value={String(s.invoiceCount)} />
-          <KpiItem label="Gross" value={fmt(s.grossAmount)} />
+          <KpiItem label="Net Invoice" value={fmt(s.grossAmount)} />
           <KpiItem label="Discount" value={fmt(s.discountAmount)} />
-          <KpiItem label="Net Sales" value={fmt(s.netSales)} />
           <KpiItem label="Tax" value={fmt(s.taxAmount)} />
+          <KpiItem label="Total Amt." value={fmt(s.invoiceTotal)} />
           <KpiItem label="Cash Received" value={fmt(s.receivedAmount)} sub={`${s.receivedCount} inv.`} color="#237804" />
           <KpiItem label="Pending Receipt" value={fmt(s.pendingAmount)} sub={`${s.pendingCount} approved`} color="#d46b08" />
           <KpiItem label="Not Approved" value={fmt(s.notApprovedAmount)} sub={`${s.notApprovedCount} inv.`} />
@@ -368,15 +366,14 @@ export const CashSalesReport: React.FC = () => {
           summary={() => s ? (
             <Table.Summary fixed>
               <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 600 }}>
-                <Table.Summary.Cell index={0} colSpan={9}>Total (all filtered invoices)</Table.Summary.Cell>
-                <Table.Summary.Cell index={9} align="right">{fmt(s.grossAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={10} align="right">{fmt(s.discountAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={11} align="right">{fmt(s.taxAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={12} align="right">{fmt(s.netSales)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={13} align="right">{fmt(s.invoiceTotal)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={14} align="right">{fmt(s.receivedAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={15} align="right">{fmt(s.pendingAmount)}</Table.Summary.Cell>
-                <Table.Summary.Cell index={16} colSpan={12} />
+                <Table.Summary.Cell index={0} colSpan={8}>Total (all filtered invoices)</Table.Summary.Cell>
+                <Table.Summary.Cell index={8} align="right">{fmt(s.grossAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={9} align="right">{fmt(s.discountAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={10} align="right">{fmt(s.taxAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={11} align="right">{fmt(s.invoiceTotal)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={12} align="right">{fmt(s.receivedAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={13} align="right">{fmt(s.pendingAmount)}</Table.Summary.Cell>
+                <Table.Summary.Cell index={14} colSpan={12} />
               </Table.Summary.Row>
             </Table.Summary>
           ) : null}
@@ -390,7 +387,7 @@ export const CashSalesReport: React.FC = () => {
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             <Descriptions size="small" column={2} bordered>
               <Descriptions.Item label="Customer" span={2}>{track.invoice.customerName}</Descriptions.Item>
-              <Descriptions.Item label="Invoice Total">{fmt(track.invoice.invoiceTotal, track.invoice.currency)}</Descriptions.Item>
+              <Descriptions.Item label="Total Amt.">{fmt(track.invoice.invoiceTotal, track.invoice.currency)}</Descriptions.Item>
               <Descriptions.Item label="Received">{fmt(track.invoice.receivedAmount, track.invoice.currency)}</Descriptions.Item>
               <Descriptions.Item label="Collection">
                 <Tag color={STATUS_TAG[track.invoice.collectionStatus as Status].color}>

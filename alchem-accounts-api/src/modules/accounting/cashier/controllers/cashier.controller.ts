@@ -37,6 +37,10 @@ import { CashierCustomerReceiptService } from '../services/cashier-customer-rece
 import { PaymentModeRulesService } from '../services/payment-mode-rules.service';
 import { CreditClientPaymentService } from '../services/credit-client-payment.service';
 import { CreditClientPaymentQueryDto } from '../dto/credit-client-payment-query.dto';
+import {
+  MarkStiCashInvoicePaidDto,
+  StiCashEligibleInvoicesQueryDto,
+} from '../dto/sti-cash-query.dto';
 
 
 type UserRequest = Request & { user?: any };
@@ -234,6 +238,29 @@ export class CashierController {
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
   async getCashExpenses(@Query() query: CashVoucherQueryDto) {
     return this.cashVoucherService.getCashEmployeeExpenses(query);
+  }
+
+  @Get('sti-cash/eligible-invoices')
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async getStiCashEligibleInvoices(
+    @Query() query: StiCashEligibleInvoicesQueryDto,
+  ) {
+    return this.cashierService.getStiCashEligibleInvoices(query);
+  }
+
+  @Post('sti-cash/:expenseId/mark-paid')
+  @HttpCode(HttpStatus.OK)
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async markStiCashInvoicePaid(
+    @Param('expenseId', ParseIntPipe) expenseId: number,
+    @Body() dto: MarkStiCashInvoicePaidDto,
+    @Req() req: UserRequest,
+  ) {
+    return this.cashierService.markStiCashInvoicePaid(
+      expenseId,
+      dto.paymentDate,
+      req.user,
+    );
   }
 
   @Get('sti-cash/history')

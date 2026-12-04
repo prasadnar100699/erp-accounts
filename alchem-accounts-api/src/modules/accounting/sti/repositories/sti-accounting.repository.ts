@@ -3,10 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 
-import {
-  AccountingStatus,
-  StiExpenseDetails,
-} from '../../entities/sti_expense_details.entity';
+import { StiExpenseDetails } from '../../entities/sti_expense_details.entity';
 import { StiExpenseEntriesAudit } from '../../entities/sti_expense_entries_audit.entity';
 import { UpdateExpenseSummaryPayload } from '../interfaces/sti-accounting.interface';
 
@@ -51,29 +48,6 @@ export class ExpenseAccountingRepository {
       where: { expenseId },
       lock: { mode: 'pessimistic_write' },
     });
-  }
-
-  async findGroupForBooking(manager: EntityManager, groupId: number) {
-    const [group] = await manager.query(
-      `SELECT * FROM sti_payment_groups WHERE id = ? FOR UPDATE`,
-      [groupId],
-    );
-    if (!group) return null;
-
-    const items = await manager
-      .getRepository(StiExpenseDetails)
-      .createQueryBuilder('sed')
-      .innerJoin(
-        'sti_payment_group_items',
-        'i',
-        'i.expense_id = sed.expense_id',
-      )
-      .where('i.group_id = :groupId', { groupId })
-      .orderBy('i.id', 'ASC')
-      .setLock('pessimistic_write')
-      .getMany();
-
-    return { group, items };
   }
 
   /**
@@ -247,20 +221,35 @@ export class ExpenseAccountingRepository {
 
     const rows = await this.stiExpenseDetailsRepository.manager.query(
       `SELECT g.*,
+        ct.status AS payment_status,
+        ct.voucher_number AS payment_voucher_number,
         (SELECT GROUP_CONCAT(i.expense_no ORDER BY i.id SEPARATOR ', ')
            FROM sti_payment_group_items i WHERE i.group_id = g.id) AS expense_nos,
-        (SELECT COALESCE(SUM(sed.expense_amount - COALESCE(sed.posted_amount, 0)), 0)
-           FROM sti_payment_group_items i
-           JOIN sti_expense_details sed ON sed.expense_id = i.expense_id
-          WHERE i.group_id = g.id) AS remaining_amount,
-        (SELECT COUNT(*) FROM sti_payment_group_items i
-           JOIN sti_expense_details sed ON sed.expense_id = i.expense_id
-          WHERE i.group_id = g.id AND sed.accounting_status = 'POSTED') AS posted_count
+        (SELECT COALESCE(SUM(i.amount), 0)
+           FROM sti_payment_group_items i WHERE i.group_id = g.id) AS computed_group_total,
+        (SELECT COALESCE(SUM(a.booked_amount), 0)
+           FROM sti_payment_group_jv_audit a
+          WHERE a.group_id = g.id
+            AND a.entry_status = 'POSTED') AS computed_group_posted,
+        GREATEST(
+          (SELECT COALESCE(SUM(i.amount), 0)
+             FROM sti_payment_group_items i WHERE i.group_id = g.id)
+          - (SELECT COALESCE(SUM(a.booked_amount), 0)
+               FROM sti_payment_group_jv_audit a
+              WHERE a.group_id = g.id
+                AND a.entry_status = 'POSTED'),
+          0
+        ) AS computed_remaining_amount,
+        (SELECT COUNT(*)
+           FROM sti_payment_group_jv_audit a
+          WHERE a.group_id = g.id
+            AND a.entry_status = 'POSTED') AS posted_count
        FROM sti_payment_groups g
+       LEFT JOIN cash_transactions ct ON ct.id = g.cash_transaction_id
        WHERE ${w}
        ORDER BY g.payment_date DESC, g.id DESC
        LIMIT ? OFFSET ?`,
-      [...params, limit, (page - 1) * limit],
+       [...params, limit, (page - 1) * limit],
     );
 
     return { rows, total };
@@ -275,7 +264,12 @@ export class ExpenseAccountingRepository {
     const [group] = await manager.query(
       `SELECT g.*,
         ct.voucher_number AS cash_voucher_no,
-        ct.status AS cash_tx_status
+        ct.status AS cash_tx_status,
+        (SELECT COALESCE(SUM(i.amount), 0)
+           FROM sti_payment_group_items i WHERE i.group_id = g.id) AS computed_group_total,
+        (SELECT COALESCE(SUM(a.booked_amount), 0)
+           FROM sti_payment_group_jv_audit a
+          WHERE a.group_id = g.id AND a.entry_status = 'POSTED') AS computed_group_posted
        FROM sti_payment_groups g
        LEFT JOIN cash_transactions ct ON ct.id = g.cash_transaction_id
        WHERE g.id = ? LIMIT 1`,
@@ -298,47 +292,35 @@ export class ExpenseAccountingRepository {
         sed.remarks,
         sed.receipt_no AS receiptNo,
         sed.payment_status AS paymentStatus,
-        sed.accounting_status AS accountingStatus,
-        sed.posted_amount AS postedAmount,
-        sed.remaining_amount AS remainingAmount,
-        sed.voucher_number AS voucherNumber,
-        sed.journal_entry_id AS journalEntryId,
-        sed.posted_by_name AS postedByName,
-        sed.posted_at AS postedAt
+        sed.payment_date AS paymentDate,
+        sed.paid_at AS paidAt,
+        sed.paid_by_name AS paidByName
        FROM sti_payment_group_items i
-       LEFT JOIN sti_expense_details sed ON sed.expense_id = i.expense_id
+       LEFT JOIN sti_expense_details sed ON sed.id = i.sti_expense_details_id
        WHERE i.group_id = ?
        ORDER BY i.id ASC`,
       [groupId],
     );
 
-    const expenseIds = items.map((x: any) => Number(x.expenseId)).filter(Boolean);
-    const auditEntries = expenseIds.length
-      ? await manager.query(
-          `SELECT
-            sea.id,
-            sea.expense_id AS expenseId,
-            sea.expense_no AS expenseNo,
-            sea.journal_entry_id AS journalEntryId,
-            sea.voucher_number AS voucherNumber,
-            sea.voucher_date AS voucherDate,
-            sea.fiscal_period_id AS fiscalPeriodId,
-            sea.booked_amount AS bookedAmount,
-            sea.remaining_amount AS remainingAmount,
-            sea.total_debit AS totalDebit,
-            sea.total_credit AS totalCredit,
-            sea.narration,
-            sea.entry_status AS entryStatus,
-            sea.accounting_status AS accountingStatus,
-            sea.posted_by_name AS postedByName,
-            sea.received_by_name AS receivedByName,
-            sea.created_at AS createdAt
-           FROM sti_expense_entries_audit sea
-           WHERE sea.expense_id IN (${expenseIds.map(() => '?').join(',')})
-           ORDER BY sea.created_at ASC, sea.id ASC`,
-          expenseIds,
-        )
-      : [];
+    const auditEntries = await manager.query(
+      `SELECT
+         a.id,
+         a.group_id AS groupId,
+         a.journal_entry_id AS journalEntryId,
+         a.voucher_number AS voucherNumber,
+         a.voucher_date AS voucherDate,
+         a.fiscal_period_id AS fiscalPeriodId,
+         a.booked_amount AS bookedAmount,
+         a.narration,
+         a.entry_status AS entryStatus,
+         a.posted_by AS postedBy,
+         a.posted_by_name AS postedByName,
+         a.created_at AS createdAt
+       FROM sti_payment_group_jv_audit a
+       WHERE a.group_id = ?
+       ORDER BY a.created_at ASC, a.id ASC`,
+      [groupId],
+    );
 
     return { group, items, auditEntries };
   }

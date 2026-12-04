@@ -116,7 +116,7 @@ export class CashSalesReportService {
 
       const head = [
         'Sr. No.', 'Invoice Date', 'Invoice Number', 'Customer Code', 'Customer Name', 'Customer Type',
-        'Department', 'Currency', 'Gross Amount', 'Discount', 'Tax', 'Net Sales', 'Invoice Total',
+        'Department', 'Currency', 'Net Invoice', 'Discount', 'Tax', 'Total Amt.',
         'Amount Received', 'Outstanding', 'Variance', 'Approval Status', 'Collection Status',
         'Receipt Voucher No', 'Receipt Date', 'Received From', 'Received By (Cashier)', 'Cash Account',
         'Days To Collect', 'GL Posted', 'Journal Entry', 'OBR Status', 'OBR Invoice No',
@@ -128,7 +128,7 @@ export class CashSalesReportService {
         lines.push(
           [
             i + 1, r.invoiceDate, r.invoiceNo, r.customerCode, r.customerName, r.customerType,
-            r.department, r.currency, r.grossAmount, r.discountAmount, r.taxAmount, r.netSales,
+            r.department, r.currency, r.netInvoiceAmount, r.discountAmount, r.taxAmount,
             r.invoiceTotal, r.receivedAmount, r.outstandingAmount, r.variance, r.approvalStatus,
             r.collectionStatus, r.receiptVoucherNo, r.receiptDate, r.receivedFrom, r.receivedByCashier,
             r.cashAccount, r.daysToCollect ?? '', r.glPosted ? 'Yes' : 'No', r.journalEntryId ?? '',
@@ -228,7 +228,8 @@ export class CashSalesReportService {
       const ct = cashBook.get(r.invoice_id);
       const received = !!r.posted;
       const approved = this.isApproved(r);
-      const invoiceTotal = r2(r.net_amount + r.tax_amount);
+      const invoiceTotal = r2(r.total_amount);
+      const netInvoiceAmount = r2(r.net_amount + r.discount_amount);
       const receivedAmount = received ? r2(ct ? ct.amount : invoiceTotal) : 0;
       const jid = ct?.journal_entry_id ?? r.journal_entry_id;
 
@@ -258,7 +259,8 @@ export class CashSalesReportService {
         customerType: r.client_type ?? '',
         currency: (ct?.currency_code || LOCAL_CURRENCY).toUpperCase(),
 
-        grossAmount: r2(r.net_amount + r.discount_amount),
+        netInvoiceAmount,
+        grossAmount: netInvoiceAmount,
         discountAmount: r2(r.discount_amount),
         netSales: r2(r.net_amount),
         taxAmount: r2(r.tax_amount),

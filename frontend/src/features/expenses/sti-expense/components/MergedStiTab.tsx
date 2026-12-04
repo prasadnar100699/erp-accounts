@@ -1,310 +1,203 @@
-import React, { useEffect, useState } from 'react';
-import { Button, Card, ConfigProvider, Input, message, Space, Table, Tag, Tooltip, Typography } from 'antd';
-import { EyeOutlined, FileTextOutlined, PrinterOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import { useQueryClient } from '@tanstack/react-query';
-import dayjs from 'dayjs';
-
-import ExpenseJournalEntryModal from './ExpenseJournalEntryModal';
+import React, { useState } from 'react';
+import { Alert, Button, Card, ConfigProvider, Input, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { EyeOutlined, FileTextOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import type { ColumnsType } from 'antd/es/table';
+import { useMergedStiGroups, type MergedStiGroup } from '../api/expenseApi';
 import MergedStiDetailsModal from './MergedStiDetailsModal';
-import { printCashPaymentVoucherPdf } from '../../../cashier/api/cashierApi';
-import {
-  bookStiGroup,
-  fetchMergedItems,
-  useMergedStiGroups,
-  type MergedStiGroup,
-} from '../api/expenseApi';
+import StiGroupJournalModal from './StiGroupJournalModal';
+import StiGroupPaymentModal from './StiGroupPaymentModal';
 import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
-const TAG_STYLE: React.CSSProperties = { margin: 0, fontSize: 11, lineHeight: '18px', padding: '0 6px', fontWeight: 500 };
-const ACTION_BTN_STYLE: React.CSSProperties = { height: 22, padding: '0 6px', fontSize: 12 };
 
-const ItemsTable: React.FC<{ groupId: number }> = ({ groupId }) => {
-  const [rows, setRows] = useState<any[] | null>(null);
-
-  useEffect(() => {
-    fetchMergedItems(groupId).then(setRows).catch(() => setRows([]));
-  }, [groupId]);
-
-  return (
-    <Table
-      size="small"
-      rowKey="id"
-      pagination={false}
-      loading={!rows}
-      dataSource={rows ?? []}
-      columns={[
-        {
-          title: 'STI No',
-          dataIndex: 'expenseNo',
-          render: (v: string) => <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>{v}</Text>,
-        },
-        { title: 'Sales Invoice', dataIndex: 'salesInvoiceNo' },
-        { title: 'Contact', dataIndex: 'contactPerson' },
-        {
-          title: 'Amount',
-          dataIndex: 'amount',
-          align: 'right',
-          render: (value: number) => (
-            <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
-              {formatCurrency(value)}
-            </Text>
-          ),
-        },
-      ]}
-    />
-  );
+/** Payment voucher is allowed only once every group amount is booked in JVs. */
+const paymentBlockedReason = (row: MergedStiGroup): string | null => {
+  if (row.paymentPosted) return 'Payment voucher already posted';
+  if (row.status !== 'ACTIVE') return 'Group is not active';
+  if (row.accountingStatus !== 'POSTED' || row.remainingAmount > 0.01)
+    return 'Create the JV for the full group amount before creating the payment voucher';
+  if (Number(row.totalAmount) <= 0) return 'Group amount must be greater than zero';
+  return null;
 };
 
 const MergedStiTab: React.FC = () => {
-  const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
-  const [book, setBook] = useState<MergedStiGroup | null>(null);
   const [viewGroupId, setViewGroupId] = useState<number | null>(null);
-  const query = useMergedStiGroups({ search });
+  const [bookGroupId, setBookGroupId] = useState<number | null>(null);
+  const [payGroupId, setPayGroupId] = useState<number | null>(null);
+  const query = useMergedStiGroups({ search: search.trim() });
+
+  const columns: ColumnsType<MergedStiGroup> = [
+    {
+      title: 'Group No.',
+      dataIndex: 'groupNo',
+      width: 160,
+      fixed: 'left',
+      render: (v: string) => <Text strong style={{ fontFamily: 'monospace' }}>{v}</Text>,
+    },
+    { title: 'Created Date', dataIndex: 'paymentDate', width: 120, render: (v: string) => v?.slice(0, 10) || '—' },
+    { title: 'Client', dataIndex: 'clientName', width: 200, ellipsis: true },
+    { title: 'Invoices', dataIndex: 'count', width: 85, align: 'center' },
+    {
+      title: 'Group Amount',
+      dataIndex: 'totalAmount',
+      width: 145,
+      align: 'right',
+      render: (v: number) => <Text strong>{formatCurrency(v)}</Text>,
+    },
+    {
+      title: 'Group JV Posted',
+      dataIndex: 'postedAmount',
+      width: 145,
+      align: 'right',
+      render: (v: number) => formatCurrency(v),
+    },
+    {
+      title: 'Group JV Remaining',
+      dataIndex: 'remainingAmount',
+      width: 145,
+      align: 'right',
+      render: (v: number) => <Text strong type={v > 0 ? 'warning' : 'success'}>{formatCurrency(v)}</Text>,
+    },
+    {
+      title: 'Accounting',
+      dataIndex: 'accountingStatus',
+      width: 115,
+      align: 'center',
+      render: (status: string) => (
+        <Tag color={status === 'POSTED' ? 'green' : status === 'PARTIAL' ? 'blue' : 'orange'}>
+          {status}
+        </Tag>
+      ),
+    },
+    {
+      title: 'Payment',
+      key: 'payment',
+      width: 150,
+      align: 'center',
+      render: (_: unknown, row) =>
+        row.paymentPosted ? (
+          <Tooltip title={row.paymentStatus === 'PENDING_APPROVAL' ? 'Payment voucher pending approval' : 'Payment voucher'}>
+            <Tag
+              color={row.paymentStatus === 'PENDING_APPROVAL' ? 'orange' : 'green'}
+              style={{ margin: 0 }}
+            >
+              {row.paymentStatus === 'PENDING_APPROVAL'
+                ? `Pending · ${row.paymentVoucherNumber || 'Approval'}`
+                : row.paymentVoucherNumber || 'Paid'}
+            </Tag>
+          </Tooltip>
+        ) : (
+          <Tag style={{ margin: 0 }}>Not paid</Tag>
+        ),
+    },
+    {
+      title: 'Status',
+      dataIndex: 'status',
+      width: 100,
+      align: 'center',
+      render: (status: string) => <Tag color={status === 'ACTIVE' ? 'green' : 'default'}>{status}</Tag>,
+    },
+    {
+      title: 'Actions',
+      key: 'actions',
+      width: 130,
+      fixed: 'right',
+      align: 'center',
+      render: (_: unknown, row) => {
+        const jvDisabled = row.remainingAmount <= 0.01 || row.status !== 'ACTIVE';
+        const payReason = paymentBlockedReason(row);
+        return (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+            <Tooltip title="View group and JV history">
+              <Button
+                type="text" shape="circle" size="small"
+                icon={<EyeOutlined />}
+                style={{ color: '#64748B' }}
+                onClick={() => setViewGroupId(row.id)}
+              />
+            </Tooltip>
+            <Tooltip title={row.remainingAmount <= 0.01 ? 'Group fully accounted' : 'Create JV'}>
+              <Button
+                type="text" shape="circle" size="small"
+                icon={<FileTextOutlined />}
+                disabled={jvDisabled}
+                style={{ color: jvDisabled ? undefined : '#722ED1' }}
+                onClick={() => setBookGroupId(row.id)}
+              />
+            </Tooltip>
+            <Tooltip title={payReason ?? 'Create Payment Voucher'}>
+              <Button
+                type="text" shape="circle" size="small"
+                icon={<PlusOutlined />}
+                disabled={!!payReason}
+                style={{ color: payReason ? undefined : '#1677FF' }}
+                onClick={() => setPayGroupId(row.id)}
+              />
+            </Tooltip>
+          </div>
+        );
+      },
+    },
+  ];
 
   return (
     <>
-      <Card
-        size="small"
-        style={{ marginBottom: 4, borderRadius: 8 }}
-        styles={{ body: { padding: '8px 10px' } }}
-      >
-        <Space size={6}>
+      <Card size="small" style={{ marginBottom: 8, borderRadius: 8 }} bodyStyle={{ padding: 10 }}>
+        <Space wrap>
           <Input
-            size="small"
-            placeholder="Payment no, client, STI no…"
-            prefix={<SearchOutlined />}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
             allowClear
-            style={{ width: 260 }}
+            prefix={<SearchOutlined />}
+            placeholder="Search group no, client or STI no"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            style={{ width: 290 }}
           />
-          <Button
-            size="small"
-            icon={<ReloadOutlined />}
-            onClick={() => query.refetch()}
-            loading={query.isFetching}
-          >
+          <Button icon={<ReloadOutlined />} onClick={() => query.refetch()} loading={query.isFetching}>
             Refresh
           </Button>
         </Space>
       </Card>
 
-      <Card size="small" style={{ borderRadius: 8 }} styles={{ body: { padding: 0 } }}>
-        <ConfigProvider
-          theme={{
-            components: {
-              Table: {
-                cellPaddingBlockSM: 3,
-                cellPaddingInlineSM: 8,
-                cellFontSizeSM: 12,
-                headerBg: '#fafafa',
-              },
-            },
-          }}
-        >
+      {query.error && <Alert type="error" showIcon message="Unable to load merged STI groups." style={{ marginBottom: 8 }} />}
+
+      <Card size="small" style={{ borderRadius: 8 }} bodyStyle={{ padding: 0 }}>
+        <ConfigProvider theme={{ components: { Table: { cellPaddingBlockSM: 4, cellPaddingInlineSM: 8, cellFontSizeSM: 12 } } }}>
           <Table<MergedStiGroup>
             rowKey="id"
             size="small"
             loading={query.isLoading}
             dataSource={query.data ?? []}
-            scroll={{ x: 1250 }}
-            pagination={{ pageSize: 20, size: 'small', showSizeChanger: true }}
-            expandable={{
-              expandedRowRender: (record) => <ItemsTable groupId={record.id} />,
-            }}
-            columns={[
-              {
-                title: 'Payment No',
-                dataIndex: 'groupNo',
-                width: 150,
-                fixed: 'left',
-                render: (value) => (
-                  <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
-                    {value}
-                  </Text>
-                ),
-              },
-              {
-                title: 'Date',
-                dataIndex: 'paymentDate',
-                width: 110,
-                align: 'center',
-                render: (value) => (value ? dayjs(value).format('DD MMM YYYY') : '—'),
-              },
-              {
-                title: 'Client',
-                dataIndex: 'clientName',
-                width: 200,
-                ellipsis: { showTitle: false },
-                render: (v: string) => <Tooltip title={v}>{v || '—'}</Tooltip>,
-              },
-              { title: 'STIs', dataIndex: 'count', width: 70, align: 'center' },
-              {
-                title: 'Total',
-                dataIndex: 'totalAmount',
-                width: 140,
-                align: 'right',
-                render: (value) => (
-                  <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
-                    {formatCurrency(value)}
-                  </Text>
-                ),
-              },
-              {
-                title: 'Posted',
-                dataIndex: 'postedAmount',
-                width: 135,
-                align: 'right',
-                render: (value: number) => (
-                  <Text
-                    style={{
-                      fontFamily: 'monospace',
-                      fontSize: 12,
-                      color: value > 0 ? '#389e0d' : undefined,
-                    }}
-                  >
-                    {formatCurrency(value)}
-                  </Text>
-                ),
-              },
-              {
-                title: 'Remaining',
-                dataIndex: 'remainingAmount',
-                width: 140,
-                align: 'right',
-                render: (value) => (
-                  <Text style={{ fontFamily: 'monospace', fontSize: 12 }}>
-                    {formatCurrency(value)}
-                  </Text>
-                ),
-              },
-              {
-                title: 'Receiver',
-                dataIndex: 'receiverName',
-                width: 150,
-                ellipsis: { showTitle: false },
-                render: (v: string) => <Tooltip title={v}>{v || '—'}</Tooltip>,
-              },
-              {
-                title: 'Paid By',
-                dataIndex: 'paidByName',
-                width: 140,
-                ellipsis: { showTitle: false },
-                render: (v: string) => <Tooltip title={v}>{v || '—'}</Tooltip>,
-              },
-              {
-                title: 'STI Numbers',
-                dataIndex: 'expenseNos',
-                width: 240,
-                ellipsis: { showTitle: false },
-                render: (v: string) => <Tooltip title={v}>{v || '—'}</Tooltip>,
-              },
-              {
-                title: 'Accounting',
-                dataIndex: 'accountingStatus',
-                width: 105,
-                align: 'center',
-                render: (status: MergedStiGroup['accountingStatus']) => (
-                  <Tag
-                    color={
-                      status === 'POSTED'
-                        ? 'green'
-                        : status === 'PARTIAL'
-                          ? 'blue'
-                          : 'orange'
-                    }
-                    style={TAG_STYLE}
-                  >
-                    {status}
-                  </Tag>
-                ),
-              },
-              {
-                title: 'Action',
-                key: 'action',
-                width: 115,
-                align: 'center',
-                fixed: 'right',
-                render: (_, record) => (
-                  <Space size={2}>
-                    <Tooltip title="View merged STI details">
-                      <Button
-                        type="text"
-                        size="small"
-                        style={ACTION_BTN_STYLE}
-                        icon={<EyeOutlined />}
-                        onClick={() => setViewGroupId(record.id)}
-                      />
-                    </Tooltip>
-                    <Tooltip
-                      title={
-                        record.accountingStatus === 'POSTED'
-                          ? 'Already fully booked'
-                          : record.accountingStatus === 'PARTIAL'
-                            ? `Book remaining (${formatCurrency(record.remainingAmount)})`
-                            : 'Book merged payment'
-                      }
-                    >
-                      <Button
-                        type="text"
-                        size="small"
-                        style={ACTION_BTN_STYLE}
-                        icon={<FileTextOutlined />}
-                        disabled={record.accountingStatus === 'POSTED'}
-                        onClick={() => setBook(record)}
-                      />
-                    </Tooltip>
-                    <Tooltip title="Print cash voucher">
-                      <Button
-                        type="text"
-                        size="small"
-                        style={ACTION_BTN_STYLE}
-                        icon={<PrinterOutlined />}
-                        onClick={() => {
-                          void printCashPaymentVoucherPdf(record.cashTransactionId).catch((error: unknown) => {
-                            message.error(
-                              error instanceof Error ? error.message : 'Failed to print cash voucher.',
-                            );
-                          });
-                        }}
-                      />
-                    </Tooltip>
-                  </Space>
-                ),
-              },
-            ]}
+            columns={columns}
+            scroll={{ x: 1400 }}
+            pagination={{ pageSize: 20, showSizeChanger: true, size: 'small' }}
+            locale={{ emptyText: 'No merged STI groups found.' }}
           />
         </ConfigProvider>
       </Card>
 
-      <ExpenseJournalEntryModal
-        open={!!book}
-        expense={
-          book
-            ? {
-                id: book.id,
-                expenseNo: book.groupNo,
-                expenseDate: book.paymentDate,
-                client: book.clientName,
-                amount: book.remainingAmount,
-                status: 'Paid',
-                narration: `Being cash paid towards ${book.count} STI expenses - ${book.clientName}`,
-              }
-            : null
-        }
-        bookFn={bookStiGroup}
-        onClose={() => setBook(null)}
-        onSuccess={() => {
-          queryClient.invalidateQueries({ queryKey: ['expense'] });
-          setBook(null);
-        }}
-      />
       <MergedStiDetailsModal
         open={viewGroupId != null}
         groupId={viewGroupId}
         onClose={() => setViewGroupId(null)}
+      />
+      <StiGroupJournalModal
+        open={bookGroupId != null}
+        groupId={bookGroupId}
+        onClose={() => setBookGroupId(null)}
+        onSuccess={() => {
+          setBookGroupId(null);
+          query.refetch();
+        }}
+      />
+      <StiGroupPaymentModal
+        open={payGroupId != null}
+        groupId={payGroupId}
+        onClose={() => setPayGroupId(null)}
+        onSuccess={() => {
+          setPayGroupId(null);
+          query.refetch();
+        }}
       />
     </>
   );
