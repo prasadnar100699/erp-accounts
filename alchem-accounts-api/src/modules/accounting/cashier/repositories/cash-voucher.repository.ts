@@ -555,6 +555,7 @@ export class CashVoucherRepository {
       this.logger.error(`DMC cash book fetch failed: ${(e as Error).message}`);
     }
 
+    // 2) Accounts DB: keep ONLY records whose expense Journal Voucher is already created
     const accMap = new Map<number, any>();
     for (const a of accRows) accMap.set(Number(a.dmc_id), a);
     const cashMap = new Map<number, any>();
@@ -675,56 +676,128 @@ export class CashVoucherRepository {
     return { sql, params };
   }
 
-  /** One cash-only employee expense, for the confirm step. Null if not eligible. */
+  /** One cash-only employee expense, for the confirm step. Null if not eligible or not booked. */
   async findEmployeeCashSource(kind: 'ADVANCE' | 'CLAIM', id: number) {
+    // 1) Must have a booked expense journal voucher in Accounts DB first
+    const accRows = await this.accountsDs.query(
+      `
+      SELECT
+        expense_journal_entry_id,
+        expense_voucher_number,
+        payment_id,
+        payment_journal_entry_id
+      FROM employee_expense_accounting
+      WHERE expense_kind = ?
+        AND record_id = ?
+        AND expense_journal_entry_id IS NOT NULL
+      LIMIT 1
+      `,
+      [kind, id],
+    );
+    const acc = accRows?.[0];
+    if (!acc) return null;
+
+    // 2) Must be an approved cash-only employee expense in HRMS
     const { sql, params } = this.employeeCashSql(kind, undefined, id);
     const rows = await this.inventoryDs.query(sql, params);
     const r = rows?.[0];
     if (!r) return null;
+
     return {
       id: Number(r.source_id),
       refNo: String(r.ref_no ?? ''),
+      employeeId: r.employee_id != null ? Number(r.employee_id) : null,
+      employeeName: r.employee_name ?? null,
+      expenseNames: r.expense_names ?? null,
+      purpose: r.purpose ?? null,
       amount: Number(r.amount ?? 0),
       currency: String(r.currency_code || 'BIF').toUpperCase(),
       companyKey: r.company_key != null ? Number(r.company_key) : null,
+      expenseJournalEntryId: Number(acc.expense_journal_entry_id),
+      expenseVoucherNumber: acc.expense_voucher_number ?? null,
+      paymentId: acc.payment_id != null ? Number(acc.payment_id) : null,
+      paymentJournalEntryId:
+        acc.payment_journal_entry_id != null ? Number(acc.payment_journal_entry_id) : null,
     };
   }
 
-  /** Cash employee advances + claims, merged with the cash book (PAID when a cash row exists). */
+  /** Cash employee advances + claims where expense JV is created, merged with the cash book. */
   async findEmployeeExpensePaymentRows(companyKey?: number): Promise<CashVoucherItemDto[]> {
     const out: CashVoucherItemDto[] = [];
 
     for (const kind of ['ADVANCE', 'CLAIM'] as const) {
-      const sourceType: CashSourceType = kind === 'ADVANCE' ? 'EMPLOYEE_ADVANCE' : 'EMPLOYEE_CLAIM';
+      const sourceType: CashSourceType =
+        kind === 'ADVANCE' ? 'EMPLOYEE_ADVANCE' : 'EMPLOYEE_CLAIM';
 
-      // 1) HRMS only
+      // 1) HRMS only (all lines payment_mode = CASH and approved)
       let docs: any[] = [];
       try {
         const { sql, params } = this.employeeCashSql(kind, companyKey);
         docs = await this.inventoryDs.query(sql, params);
       } catch (e) {
-        this.logger.error(`Employee ${kind} cash fetch failed: ${(e as Error).message}`, (e as Error).stack);
+        this.logger.error(
+          `Employee ${kind} cash fetch failed: ${(e as Error).message}`,
+          (e as Error).stack,
+        );
         continue;
       }
       if (!docs.length) continue;
 
-      // 2) Accounts DB only
       const ids = docs.map((d) => Number(d.source_id));
+      const ph = ids.map(() => '?').join(',');
+
+      // 2) Accounts DB: keep ONLY records whose expense Journal Voucher is already created
+      const accMap = new Map<number, any>();
+      try {
+        const accRows = await this.accountsDs.query(
+          `
+          SELECT
+            record_id,
+            expense_journal_entry_id,
+            expense_voucher_number,
+            expense_booked_at,
+            payment_id,
+            payment_journal_entry_id,
+            payment_voucher_number
+          FROM employee_expense_accounting
+          WHERE expense_kind = ?
+            AND record_id IN (${ph})
+            AND expense_journal_entry_id IS NOT NULL
+          `,
+          [kind, ...ids],
+        );
+        for (const a of accRows) {
+          accMap.set(Number(a.record_id), a);
+        }
+      } catch (e) {
+        this.logger.error(
+          `Employee ${kind} accounting fetch failed: ${(e as Error).message}`,
+        );
+        continue;
+      }
+
+      docs = docs.filter((d) => accMap.has(Number(d.source_id)));
+      if (!docs.length) continue;
+
+      // 3) Accounts DB: cash_transactions for booked cash expenses
+      const bookedList = docs.map((d) => Number(d.source_id));
       let cashRows: any[] = [];
       try {
         cashRows = await this.accountsDs.query(
           `
-          SELECT id, source_id, payment_date, paid_by, narration, receiver_name
+          SELECT id, source_id, payment_date, paid_by, narration, receiver_name, voucher_number
           FROM cash_transactions
           WHERE source_type = ?
-            AND source_id IN (${ids.map(() => '?').join(',')})
+            AND source_id IN (${bookedList.map(() => '?').join(',')})
             AND IFNULL(status, '') <> 'CANCELLED'
           ORDER BY id DESC
           `,
-          [sourceType, ...ids],
+          [sourceType, ...bookedList],
         );
       } catch (e) {
-        this.logger.error(`Employee ${kind} cash book fetch failed: ${(e as Error).message}`);
+        this.logger.error(
+          `Employee ${kind} cash book fetch failed: ${(e as Error).message}`,
+        );
       }
       const cashMap = new Map<number, any>();
       for (const c of cashRows) {
@@ -732,41 +805,70 @@ export class CashVoucherRepository {
         if (!cashMap.has(k)) cashMap.set(k, c); // newest wins
       }
 
-      // 3) Users DB only: cashier names
-      const payerKeys = [...new Set(cashRows.map((c) => Number(c.paid_by)).filter((n) => Number.isSafeInteger(n) && n > 0))];
+      // 4) Users DB only: cashier names
+      const payerKeys = [
+        ...new Set(
+          cashRows
+            .map((c) => Number(c.paid_by))
+            .filter((n) => Number.isSafeInteger(n) && n > 0),
+        ),
+      ];
       const names = await fetchUserNames(this.usersDs, payerKeys);
 
-      // 4) Merge
+      // 5) Merge
       for (const d of docs) {
         const id = Number(d.source_id);
+        const acc = accMap.get(id);
         const cash = cashMap.get(id);
-        const paid = !!cash;
+        const paid = !!cash || acc?.payment_journal_entry_id != null;
         const party = [d.employee_name, d.expense_names]
           .map((v) => String(v ?? '').trim())
           .filter(Boolean)
           .join(' | ');
         const paidBy = Number(cash?.paid_by);
 
-        out.push(
-          this.baseItem({
-            sourceType,
-            sourceId: id,
-            direction: 'PAYMENT',
-            voucherNo: String(d.ref_no || (kind === 'ADVANCE' ? `ADV-${id}` : `CLM-${id}`)),
-            date: this.toYmd(paid ? cash.payment_date : d.doc_date),
-            amount: Number(d.amount ?? 0),
-            currency: String(d.currency_code || 'BIF').toUpperCase(),
-            party,
-            status: paid ? 'PAID' : 'UNPAID',
-            preparedBy: paid && Number.isSafeInteger(paidBy) && paidBy > 0
-              ? names.get(paidBy) ?? `User #${paidBy}` : null,
-            approvedBy: null,
-            cashTransactionId: cash?.id != null ? Number(cash.id) : null,
-            remarks: cash?.narration || d.purpose || null,
-          }),
-        );
+        const item = this.baseItem({
+          sourceType,
+          sourceId: id,
+          direction: 'PAYMENT',
+          voucherNo: String(
+            d.ref_no || (kind === 'ADVANCE' ? `ADV-${id}` : `CLM-${id}`),
+          ),
+          date: this.toYmd(paid ? cash?.payment_date || d.doc_date : d.doc_date),
+          amount: Number(d.amount ?? 0),
+          currency: String(d.currency_code || 'BIF').toUpperCase(),
+          party,
+          status: paid ? 'PAID' : 'UNPAID',
+          preparedBy:
+            paid && Number.isSafeInteger(paidBy) && paidBy > 0
+              ? (names.get(paidBy) ?? `User #${paidBy}`)
+              : null,
+          approvedBy: null,
+          paymentId: acc?.payment_id != null ? Number(acc.payment_id) : null,
+          cashTransactionId: cash?.id != null ? Number(cash.id) : null,
+          receiptNo:
+            acc?.payment_voucher_number ||
+            cash?.voucher_number ||
+            (cash?.id ? `CT-${cash.id}` : null),
+          remarks: cash?.narration || d.purpose || null,
+        });
+
+        item.expenseJournalEntryId = Number(acc.expense_journal_entry_id);
+        item.expenseVoucherNumber = acc.expense_voucher_number ?? null;
+        item.expenseBookedAt = acc.expense_booked_at
+          ? this.toYmd(acc.expense_booked_at)
+          : null;
+        item.paymentJournalEntryId =
+          acc.payment_journal_entry_id != null
+            ? Number(acc.payment_journal_entry_id)
+            : null;
+        item.paymentVoucherNumber = acc.payment_voucher_number ?? null;
+        item.purpose = d.purpose ?? null;
+
+        out.push(item);
       }
     }
+
     return out;
   }
 

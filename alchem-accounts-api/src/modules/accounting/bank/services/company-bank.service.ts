@@ -10,6 +10,7 @@ import {
 import { BankDetailsRepository } from '../repositories/bank-details.repository';
 import { BankLedgerRepository } from '../repositories/bank-ledger.repository';
 import { CoaService } from '../../coa/services/coa.service';
+import { COA_CURRENCY } from '../../coa/constants/coa.constants';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, QueryRunner } from 'typeorm';
 import { CoaRepository } from '../../coa/repositories/coa.repository';
@@ -268,7 +269,6 @@ export class CompanyBankService {
     bankId: number,
     ledgerAccountId: number | null | undefined,
     newLedger: { code?: string; name?: string; description?: string; parent_id?: number } | undefined,
-    currency: string | null | undefined,
   ): Promise<number | null> {
     if (ledgerAccountId) return ledgerAccountId;
 
@@ -296,7 +296,7 @@ export class CompanyBankService {
       normal_balance: (parentAccount as any).normal_balance || null,
       is_group: false,
       parent_id: parentId,
-      currency: currency || null,
+      currency: COA_CURRENCY,
       allow_posting: true,
     };
 
@@ -417,7 +417,6 @@ export class CompanyBankService {
         bank_id,
         dto.ledger_account_id,
         dto.new_ledger,
-        bankCurrency,
       );
 
       if (ledger_account_id) {
@@ -554,7 +553,6 @@ export class CompanyBankService {
         actualBankId,
         dto.ledger_account_id,
         dto.new_ledger,
-        bankCurrency,
       );
 
       if (ledger_account_id) {

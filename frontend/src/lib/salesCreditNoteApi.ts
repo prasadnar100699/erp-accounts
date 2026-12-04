@@ -32,6 +32,7 @@ export interface SalesCreditNote {
   discount_amount: string | number | null;
   final_amount: string | number | null;
   approval_status: string | null;
+  payment_mode_category: 'Manage Outstanding' | 'Direct Payment' | null;
   reason: string | null;
   return_reason: string | null;
   note: string | null;
@@ -169,4 +170,38 @@ export async function postCreditNoteToAccounting(
 ): Promise<CreditNotePostResult> {
   const res = await api.post(`/sales-credit-notes/${id}/post`, payload ?? {});
   return res.data;
+}
+
+
+export interface InvoiceVoucher {
+  exists: boolean;
+  is_posted: boolean;
+  voucher_number: string | null;
+  voucher_date?: string | null;   // NEW
+  narration?: string | null;      // NEW
+  journal_id: number | null;
+  posted_at: string | null;
+  lines?: InvoiceVoucherLine[];
+}
+
+// CreditNoteAccountingPreview.credit_note gets:
+//   payment_mode_category: 'MANAGE_OUTSTANDING' | 'DIRECT_PAYMENT';
+// CreditNoteAccountingPreview.allocation gets:
+//   refund_amount: number;
+
+export interface CreditNoteRefundInput {
+  payment_mode_id: number;
+  ledger_account_id?: number;
+  reference_no?: string;
+  bank_name?: string;
+  cheque_no?: string;
+  cheque_date?: string;
+  narration?: string;
+}
+// postCreditNoteToAccounting body gets:  refund?: CreditNoteRefundInput
+// result gets: paymentCategory?, refundId?, refundStatus?: 'PENDING' | 'PAID'
+
+export async function getCreditNoteInvoiceVoucher(id: number): Promise<InvoiceVoucher> {
+  const { data } = await api.get(`/sales-credit-notes/${id}/invoice-voucher`);
+  return data;
 }

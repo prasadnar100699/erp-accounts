@@ -29,9 +29,7 @@ import type { AdvanceExpense, ExpenseClaim } from '../types/employeeExpense.type
 import CreateCoaAccountModal, {
   type CreatedCoaAccount,
 } from '@/components/coa/CreateCoaAccountModal';
-import { bookEmployeeExpense, mapEmployeeLedger } from '../api/employeeExpenseApi';
-import { useEmployeeLedger } from '../hooks/useEmployeeLedger';
-import { EmployeeLedgerBanner } from './EmployeeLedgerBanner';
+import { bookEmployeeExpense } from '../api/employeeExpenseApi';
 import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 
 const { Title, Text } = Typography;
@@ -44,7 +42,6 @@ type JournalLine = {
   accountCode: string;
   amount: number;
   narration: string;
-  locked?: boolean;
 };
 
 type AccountOption = {
@@ -108,11 +105,6 @@ export function EmployeeExpenseBookExpenseModal({
   const expected = adv
     ? Number(adv.approvedAmount ?? 0)
     : Number(clm?.totalApprovedAmount ?? 0);
-  const employeeId = (adv ? adv.employeeId : clm?.employeeId) ?? null;
-  const employeeName = (adv ? adv.employeeName : clm?.employeeName) ?? null;
-  const { ledger: employeeLedger, loading: ledgerLoading, refresh: refreshLedger } =
-    useEmployeeLedger(employeeId, open);
-  const [empCoaOpen, setEmpCoaOpen] = useState(false);
   const localCurrency = getDefaultCurrencyCode();
 
   const journalVoucherLabel =
@@ -184,24 +176,6 @@ export function EmployeeExpenseBookExpenseModal({
   }, [open, record, expected, form, kind]);
 
   useEffect(() => {
-    if (!open || !employeeLedger) return;
-    setLines((prev) =>
-      prev.map((l) =>
-        l.key === '2'
-          ? {
-              ...l,
-              drCr: 'Cr',
-              accountId: String(employeeLedger.id),
-              accountName: employeeLedger.name || '',
-              accountCode: employeeLedger.code || '',
-              locked: true,
-            }
-          : l,
-      ),
-    );
-  }, [open, employeeLedger, record]);
-
-  useEffect(() => {
     if (!open) return;
     loadAccounts();
   }, [open, loadAccounts]);
@@ -251,29 +225,12 @@ export function EmployeeExpenseBookExpenseModal({
     setCoaLineKey(null);
   };
 
-  const handleEmployeeCoaCreated = async (account: CreatedCoaAccount) => {
-    try {
-      if (!employeeId) throw new Error('Employee missing');
-      await mapEmployeeLedger(employeeId, Number(account.id));
-      message.success('Employee ledger created and mapped');
-      await loadAccounts();
-      await refreshLedger();
-    } catch (err: any) {
-      message.error(err?.response?.data?.message || 'Failed to map employee ledger');
-    }
-  };
-
   const handleSave = async () => {
     if (!record) return;
 
     try {
       await form.validateFields();
     } catch {
-      return;
-    }
-
-    if (!employeeLedger) {
-      message.error('Create the employee ledger first');
       return;
     }
 
@@ -348,7 +305,6 @@ export function EmployeeExpenseBookExpenseModal({
     !loading &&
     !accountsLoading &&
     !accountsError &&
-    !!employeeLedger &&
     lines.length >= 2 &&
     isBalanced &&
     lines.every((l) => l.accountId && Number(l.amount) > 0);
@@ -366,7 +322,6 @@ export function EmployeeExpenseBookExpenseModal({
         <Select
           value={record.drCr}
           onChange={(v) => updateLine(record.key, { drCr: v })}
-          disabled={record.locked}
           style={{ width: '100%' }}
           options={[
             { value: 'Dr', label: 'Dr' },
@@ -384,7 +339,6 @@ export function EmployeeExpenseBookExpenseModal({
             showSearch
             value={record.accountId || undefined}
             placeholder="Select ledger"
-            disabled={record.locked}
             optionFilterProp="label"
             style={{ width: '100%' }}
             loading={accountsLoading}
@@ -438,7 +392,7 @@ export function EmployeeExpenseBookExpenseModal({
             danger
             size="small"
             icon={<DeleteOutlined />}
-            disabled={lines.length <= 2 || record.locked}
+            disabled={lines.length <= 2}
             onClick={() => removeLine(record.key)}
           />
         </Tooltip>
@@ -491,27 +445,6 @@ export function EmployeeExpenseBookExpenseModal({
               style={{ marginBottom: 12 }}
             />
           )}
-
-          {/* <Alert
-            type="info"
-            showIcon
-            style={{ marginBottom: 16 }}
-            message={journalVoucherLabel}
-            description={`Book the approved ${
-              kind === 'advance' ? 'advance' : 'expense claim'
-            }: debit expense ledger(s), credit the employee payable / advance account. Total must equal ${formatCurrency(
-              expected,
-              { currencyCode: localCurrency },
-            )}.`}
-          /> */}
-
-          <EmployeeLedgerBanner
-            employeeName={employeeName}
-            ledger={employeeLedger}
-            loading={ledgerLoading}
-            side="Cr"
-            onCreate={() => setEmpCoaOpen(true)}
-          />
 
           <Form form={form} layout="vertical">
             <Row gutter={16}>
@@ -624,14 +557,6 @@ export function EmployeeExpenseBookExpenseModal({
         defaultAccountType="EXPENSE"
         forceLedger
         title="Create posting account"
-      />
-      <CreateCoaAccountModal
-        open={empCoaOpen}
-        onClose={() => setEmpCoaOpen(false)}
-        onSuccess={handleEmployeeCoaCreated}
-        defaultAccountType={kind === 'claim' ? 'LIABILITY' : 'ASSET'}
-        forceLedger
-        title={`Create employee ledger${employeeName ? ` - ${employeeName}` : ''}`}
       />
     </>
   );

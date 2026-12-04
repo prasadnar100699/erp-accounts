@@ -116,6 +116,7 @@ const SECTIONS: NavSectionConfig[] = [
       { to: AppRoute.CUSTOMER_RECEIPTS, icon: <Receipt className={ic} />, label: 'Customer Receipts' },
       { to: '/cashier/cash-expenses', icon: <Banknote className={ic} />, label: 'All Cash Expense' },
       { to: '/cashier/handovers', icon: <Banknote className={ic} />, label: 'Cash Handover' },
+      { to: '/cashier/sales-credit-note-cash', icon: <DollarSign className={ic} />, label: 'Sales Credit Note' },
       { to: '/reports/daily-cash', icon: <Banknote className={ic} />, label: 'Daily Cash Reports' },
       { to: AppRoute.STI_CASH, icon: <Wallet className={ic} />, label: 'STI Cash' },
       { to: '/cashier/cash-importation-expenses', icon: <Truck className={ic} />, label: 'Importation Cash' },

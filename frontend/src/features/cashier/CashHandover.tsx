@@ -194,7 +194,7 @@ const CashHandover: React.FC = () => {
       render: (v: string) => <Tooltip title={v}>{v || '—'}</Tooltip>,
     },
     amountColumn('Opening (BIF)', 'openingCash'),
-    amountColumn("Today's (BIF)", 'todayCash'),
+    amountColumn("Today's Net Cash (BIF)", 'todayCash'),
     amountColumn('Handed Over (BIF)', 'handoverAmount', true),
     amountColumn('Closing (BIF)', 'closingBalance'),
     {

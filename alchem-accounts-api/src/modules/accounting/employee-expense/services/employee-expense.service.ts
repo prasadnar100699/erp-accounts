@@ -19,7 +19,6 @@ import { CreateEmployeeExpensePaymentDto } from '../dto/create-employee-expense-
 import { VoucherService } from '../../voucher/services/voucher.service';
 import { PostingService } from '../../voucher/services/posting.service';
 import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
-import { MapEmployeeLedgerDto } from '../dto/map-employee-ledger.dto';
 
 export type ExpenseNature = 'FIXED' | 'VARIABLE' | 'MIXED' | 'UNKNOWN';
 
@@ -119,20 +118,13 @@ export class EmployeeExpenseService {
   }
 
   // ───────────────────────────── Advances ─────────────────────────────
-
   async getAdvances(companyKey?: number) {
     const rows = await this.repo.findAdvances(companyKey);
     const accMap = await this.accountingMap(
       'ADVANCE',
       rows.map((r) => Number(r.id)),
     );
-    return rows
-      .filter((r) =>
-        Number(r.line_count) === 0 ||
-        Number(r.non_cash_count) > 0 ||
-        accMap.get(Number(r.id))?.cash_transaction_id != null,
-      )
-      .map((r) => this.mapAdvance(r, accMap.get(Number(r.id))));
+    return rows.map((r) => this.mapAdvance(r, accMap.get(Number(r.id))));
   }
 
   async getAdvanceDetail(id: number) {
@@ -209,13 +201,7 @@ export class EmployeeExpenseService {
       'CLAIM',
       rows.map((r) => Number(r.id)),
     );
-    return rows
-      .filter((r) =>
-        Number(r.line_count) === 0 ||
-        Number(r.non_cash_count) > 0 ||
-        accMap.get(Number(r.id))?.cash_transaction_id != null,
-      )
-      .map((r) => this.mapClaim(r, accMap.get(Number(r.id))));
+    return rows.map((r) => this.mapClaim(r, accMap.get(Number(r.id))));
   }
 
   async getClaimDetail(id: number) {
@@ -331,7 +317,6 @@ export class EmployeeExpenseService {
         `Journal total must equal approved amount ${expected.toFixed(2)}`,
       );
     }
-    await this.assertEmployeeLedger(src.employeeId, dto.lines, 'credit');
 
     // 4) Create + post the journal voucher
     const journal = await this.voucherService.createManualJournal({
@@ -457,7 +442,6 @@ export class EmployeeExpenseService {
     if (!dto.lines.some((l) => l.account_id === dto.ledger_account_id && Number(l.credit || 0) > 0)) {
       throw new BadRequestException('Cash/Bank ledger must appear as a credit line');
     }
-    await this.assertEmployeeLedger(src.employeeId, dto.lines, 'debit');
 
     const isCash = up(dto.payment_mode) === 'CASH';
     const voucherType = isCash ? 'CASH_PAYMENT' : 'BANK_PAYMENT';
@@ -633,77 +617,7 @@ export class EmployeeExpenseService {
     });
   }
 
-    async getEmployeeLedger(employeeKey: number) {
-    const l = await this.repo.findEmployeeLedger(employeeKey);
-    return {
-      mapped: !!l?.id,
-      ledger: l?.id ? { id: Number(l.id), code: l.code ?? null, name: l.name ?? null } : null,
-    };
-  }
-
-  async mapEmployeeLedger(dto: MapEmployeeLedgerDto) {
-    const existing = await this.repo.findEmployeeLedger(dto.employee_key);
-    if (existing?.id) {
-      return {
-        success: false,
-        already_mapped: true,
-        message: 'Employee already has a ledger mapped',
-        ledger: { id: Number(existing.id), code: existing.code, name: existing.name },
-      };
-    }
-
-    const coa = await this.repo.findCoaAccount(dto.coa_account_id);
-    if (!coa) throw new BadRequestException(`Account ${dto.coa_account_id} not found`);
-    if (Number(coa.is_group) === 1 || !coa.allow_posting) {
-      throw new BadRequestException(`[${coa.code}] ${coa.name} is not a posting ledger`);
-    }
-    const usedBy = await this.repo.findMappingByCoa(dto.coa_account_id);
-    if (usedBy) {
-      throw new BadRequestException(
-        `Account [${coa.code}] is already mapped to employee ${usedBy.employee_key}`,
-      );
-    }
-
-    try {
-      await this.repo.insertEmployeeLedgerMapping(dto.employee_key, dto.coa_account_id);
-    } catch (e: any) {
-      if (e?.code === 'ER_DUP_ENTRY') {
-        const l = await this.repo.findEmployeeLedger(dto.employee_key);
-        return { success: false, already_mapped: true, ledger: l };
-      }
-      throw e;
-    }
-    return {
-      success: true,
-      message: 'Employee ledger mapped',
-      ledger: { id: Number(coa.id), code: coa.code, name: coa.name },
-    };
-  }
-
-  /** The employee's ledger must exist and appear on the required side of the voucher. */
-  private async assertEmployeeLedger(
-    employeeId: number | null,
-    lines: Array<{ account_id: number; debit?: number; credit?: number }>,
-    side: 'debit' | 'credit',
-  ) {
-    if (!employeeId) throw new BadRequestException('Employee not found on this record');
-    const l = await this.repo.findEmployeeLedger(employeeId);
-    if (!l?.id) {
-      throw new BadRequestException(
-        'Employee ledger is not created/mapped. Create the employee ledger first.',
-      );
-    }
-    const ok = lines.some(
-      (x) => Number(x.account_id) === Number(l.id) && Number(x[side] || 0) > 0,
-    );
-    if (!ok) {
-      throw new BadRequestException(
-        `Employee ledger [${l.code}] ${l.name} must be a ${side === 'debit' ? 'Dr' : 'Cr'} line`,
-      );
-    }
-  }
-
-    /** Everything the printed voucher needs, in one call. */
+  /** Everything the printed voucher needs, in one call. */
   async getPaymentVoucher(id: number) {
     const p = await this.repo.findPaymentById(id);
     if (!p) throw new NotFoundException(`Payment ${id} not found`);

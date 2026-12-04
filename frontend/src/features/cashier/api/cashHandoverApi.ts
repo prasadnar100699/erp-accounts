@@ -15,6 +15,8 @@ export interface HandoverContext {
   todayCash: number;
   totalBefore: number;
   blockedReason: string | null;
+  previousHandoverNo: string | null;
+  carriedCash: number;
 }
 
 export interface CashHandover extends Record<QtyKey, number> {
@@ -38,8 +40,10 @@ export interface CreateHandoverPayload extends Record<QtyKey, number> {
   handoverDate: string;
   handedOverToName: string;
   handedOverToKey?: number;
+  /** Only used to initialize cash before the company's first handover. */
   openingCash?: number;
   remarks?: string;
+  // closingBalance intentionally omitted: backend always calculates it.
 }
 
 const BASE = '/cashier/handovers';

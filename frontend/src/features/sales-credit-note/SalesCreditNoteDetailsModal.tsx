@@ -68,6 +68,9 @@ const SalesCreditNoteDetailsModal: React.FC<Props> = ({ creditNoteId, creditNote
               <Descriptions.Item label="Sales Invoice No">{data.sales_invoice_no || '—'}</Descriptions.Item>
               <Descriptions.Item label="Invoice Date">{fmtDate(data.invoice_date)}</Descriptions.Item>
               <Descriptions.Item label="Client">{data.client_name || `#${data.client_id ?? '—'}`}</Descriptions.Item>
+              <Descriptions.Item label="Payment Mode Category">
+                {data.payment_mode_category || '—'}
+              </Descriptions.Item>
               <Descriptions.Item label="Approval Status">
                 <Tag color={data.approval_status === 'APPROVED' ? 'green' : 'orange'}>
                   {data.approval_status || 'PENDING'}

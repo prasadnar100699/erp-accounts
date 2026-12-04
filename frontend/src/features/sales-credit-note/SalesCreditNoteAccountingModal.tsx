@@ -37,6 +37,9 @@ import {
   InvoiceVoucherLine,
 } from '../../lib/salesCreditNoteApi';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import InvoiceVoucherPanel from './InvoiceVoucherPanel';
+import CreditNoteRefundFields, { refundIsValid, toRefundPayload, RefundFormState } from './CreditNoteRefundFields';
+import { useReceiptModes } from '@/features/cashier/api/cashierReceiptApi';
 
 const { Text } = Typography;
 
@@ -150,6 +153,12 @@ const SalesCreditNoteAccountingModal: React.FC<Props> = ({ creditNoteId, onClose
 
   const inputRefs = useRef<any[]>([]);
   const initializedRef = useRef(false);
+
+  const [refund, setRefund] = useState<RefundFormState>({});
+  const modesQ = useReceiptModes('CREDIT');
+  const refundCategory = (modesQ.data ?? []).find((m) => m.id === refund.modeId)?.category;
+
+  const isDirect = data?.credit_note.payment_mode_category === 'DIRECT_PAYMENT';
 
   // ── Load accounts (same source as NewJournalVoucher) ──────────────────────
   useEffect(() => {
@@ -335,7 +344,9 @@ const SalesCreditNoteAccountingModal: React.FC<Props> = ({ creditNoteId, onClose
       });
       if (result.status === 'SUCCESS') {
         message.success(
-          `Credit note ${result.creditNoteNo} posted — Journal Entry #${result.journalEntryId}`,
+          result.refundStatus === 'PENDING'
+            ? `Credit note ${result.creditNoteNo} posted — cash refund sent to the Cashier`
+            : `Credit note ${result.creditNoteNo} posted — Journal Entry #${result.journalEntryId}`,
         );
         onPosted?.({ journalEntryId: result.journalEntryId });
         onClose();
@@ -579,6 +590,13 @@ const SalesCreditNoteAccountingModal: React.FC<Props> = ({ creditNoteId, onClose
               <Descriptions.Item label="Against Invoice">
                 {data.credit_note.sales_invoice_no || 'Not linked'}
               </Descriptions.Item>
+              <Descriptions.Item label="Payment Mode Category" span={2}>
+                <Tag color={isDirect ? 'orange' : 'green'}>{isDirect ? 'Direct Payment' : 'Manage Outstanding'}</Tag>
+                <Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>
+                  {isDirect ? 'Company pays the client. Invoice outstanding is not changed.'
+                            : "Updates the client's outstanding in the ledger."}
+                </Text>
+              </Descriptions.Item>
               <Descriptions.Item label="Invoice Voucher" span={2}>
                 {renderInvoiceVoucherTag()}
                 {data.invoice_voucher?.posted_at && (
@@ -597,34 +615,9 @@ const SalesCreditNoteAccountingModal: React.FC<Props> = ({ creditNoteId, onClose
 
             {invoiceVoucherLines.length > 0 && (
               <div style={{ marginBottom: 16 }}>
-                <Text strong style={{ fontSize: 13 }}>
-                  Sales Invoice Voucher Entries
-                  {data.invoice_voucher?.voucher_number
-                    ? ` (${data.invoice_voucher.voucher_number})`
-                    : ''}
-                </Text>
-                <Table<InvoiceVoucherLine>
-                  columns={invoiceVoucherColumns}
-                  dataSource={invoiceVoucherLines}
-                  rowKey={(_, i) => String(i)}
-                  size="small"
-                  pagination={false}
-                  bordered
-                  style={{ marginTop: 6 }}
-                  summary={() => (
-                    <Table.Summary.Row>
-                      <Table.Summary.Cell index={0} colSpan={2}>
-                        <Text strong>Total</Text>
-                      </Table.Summary.Cell>
-                      <Table.Summary.Cell index={1} align="right">
-                        <Text strong>{fmt(invoiceVoucherTotalDebit)}</Text>
-                      </Table.Summary.Cell>
-                      <Table.Summary.Cell index={2} align="right">
-                        <Text strong>{fmt(invoiceVoucherTotalCredit)}</Text>
-                      </Table.Summary.Cell>
-                      <Table.Summary.Cell index={3} />
-                    </Table.Summary.Row>
-                  )}
+                <InvoiceVoucherPanel
+                  voucher={data.invoice_voucher ?? null}
+                  invoiceNo={data.credit_note.sales_invoice_no}
                 />
               </div>
             )}
@@ -640,23 +633,19 @@ const SalesCreditNoteAccountingModal: React.FC<Props> = ({ creditNoteId, onClose
               }}
             >
               <Space split={<ArrowRightOutlined style={{ color: '#94a3b8', fontSize: 11 }} />} wrap>
-                <span>
-                  <Text type="secondary">Credit Amount: </Text>
-                  <Text strong>{fmt(data.credit_note.final_amount)}</Text>
-                </span>
-                <span>
-                  <Text type="secondary">Applied to Invoice: </Text>
-                  <Text strong style={{ color: '#059669' }}>
-                    {fmt(data.allocation.applied_to_invoice)}
-                  </Text>
-                </span>
-                {data.allocation.excess_to_on_account > 0 && (
-                  <span>
-                    <Text type="secondary">Parked On-Account: </Text>
-                    <Text strong style={{ color: '#d97706' }}>
-                      {fmt(data.allocation.excess_to_on_account)}
-                    </Text>
-                  </span>
+                <span><Text type="secondary">Credit Amount: </Text><Text strong>{fmt(data.credit_note.final_amount)}</Text></span>
+                {isDirect ? (
+                  <span><Text type="secondary">Refund to Client: </Text>
+                    <Text strong style={{ color: '#d97706' }}>{fmt(data.allocation.refund_amount)}</Text></span>
+                ) : (
+                  <>
+                    <span><Text type="secondary">Applied to Invoice: </Text>
+                      <Text strong style={{ color: '#059669' }}>{fmt(data.allocation.applied_to_invoice)}</Text></span>
+                    {data.allocation.excess_to_on_account > 0 && (
+                      <span><Text type="secondary">Parked On-Account: </Text>
+                        <Text strong style={{ color: '#d97706' }}>{fmt(data.allocation.excess_to_on_account)}</Text></span>
+                    )}
+                  </>
                 )}
               </Space>
             </div>
@@ -692,6 +681,15 @@ const SalesCreditNoteAccountingModal: React.FC<Props> = ({ creditNoteId, onClose
               </Col>
             </Row>
 
+            {isDirect && (data.allocation.outstanding_on_invoice ?? 0) > 0.01 && (
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginBottom: 12 }}
+                message="This invoice still has an outstanding balance. Direct Payment refunds cash without reducing the invoice outstanding balance."
+              />
+            )}
+
             <Table<JVLine>
               columns={columns}
               dataSource={lines}
@@ -720,6 +718,12 @@ const SalesCreditNoteAccountingModal: React.FC<Props> = ({ creditNoteId, onClose
                 <Button type="dashed" icon={<PlusOutlined />} onClick={addLine}>
                   Add Line
                 </Button>
+                {isDirect && !alreadyPosted && (
+                  <CreditNoteRefundFields
+                    value={refund} onChange={setRefund} disabled={readOnly}
+                    amountLabel={fmt(data.credit_note.final_amount)}
+                  />
+                )}
               </div>
             )}
           </>

@@ -68,12 +68,17 @@ export class CreateCashHandoverDto {
   @Type(() => Number) @IsInt() @Min(0) @Max(MAX_NOTES)
   qty10000: number;
 
-  /** Only honoured for a company's very first handover. */
+  /**
+   * Initial cash balance only, accepted by the service before the company's
+   * first submitted handover. It is ignored once a previous handover exists.
+   */
   @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0)
   openingCash?: number;
 
   @IsOptional() @IsString() @MaxLength(500)
   remarks?: string;
+
+  // closingBalance is deliberately not accepted from the client.
 }
 
 export class CancelCashHandoverDto {

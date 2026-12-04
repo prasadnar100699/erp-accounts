@@ -259,6 +259,24 @@ export class CashVoucherPrintService {
           approvedByName: null,
         };
       }
+
+      // NEW: cash refund of a Direct Payment sales credit note.
+      // source_id = sales_credit_note_refunds.id (Accounts DB).
+      if (sourceType === 'SALES_CREDIT_NOTE') {
+        const r = await this.accountsDs.query(
+          `SELECT credit_note_no, client_name, sales_invoice_no
+           FROM sales_credit_note_refunds WHERE id = ? LIMIT 1`,
+          [sourceId],
+        );
+        const x = r?.[0];
+        return {
+          ledgerName: `Sales Credit Note Refund${x?.credit_note_no ? ` – ${x.credit_note_no}` : ''}`,
+          beneficiary: x?.client_name || '',
+          createdByKey: null,
+          approvedByKey: null,
+          approvedByName: null,
+        };
+      }
     } catch (e) {
       this.logger.error(
         `Voucher context lookup failed (${sourceType}-${sourceId}): ${(e as Error).message}`,

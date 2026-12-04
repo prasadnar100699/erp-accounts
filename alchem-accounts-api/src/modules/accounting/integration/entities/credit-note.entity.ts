@@ -79,4 +79,12 @@ export class CreditNoteEntity {
 
   @Column({ name: 'obr_message', nullable: true })
   obrMessage: string;
+
+  @Column({
+    name: 'payment_mode_category',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+  })
+  paymentModeCategory: string | null;
 }

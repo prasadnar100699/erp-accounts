@@ -1,5 +1,6 @@
 // src/modules/accounting/sales-credit-note/dto/credit-note-post.dto.ts
 import { Type } from 'class-transformer';
+import { IsEnum } from 'class-validator';
 import {
   IsArray,
   IsDateString,
@@ -12,6 +13,21 @@ import {
   ValidateNested,
   ArrayMinSize,
 } from 'class-validator';
+
+export class CreditNoteRefundDto {
+  @Type(() => Number) @IsInt()
+  payment_mode_id: number;
+
+  /** Bank / wallet ledger for non-cash modes (must be a mapped bank ledger). */
+  @IsOptional() @Type(() => Number) @IsInt()
+  ledger_account_id?: number;
+
+  @IsOptional() @IsString() reference_no?: string;
+  @IsOptional() @IsString() bank_name?: string;
+  @IsOptional() @IsString() cheque_no?: string;
+  @IsOptional() @IsDateString() cheque_date?: string;
+  @IsOptional() @IsString() narration?: string;
+}
 
 export class CreditNotePostingLineDto {
   @IsInt()
@@ -56,4 +72,10 @@ export class PostCreditNoteDto {
   @ValidateNested({ each: true })
   @Type(() => CreditNotePostingLineDto)
   lines: CreditNotePostingLineDto[];
+
+  /** Required only when the credit note is "Direct Payment". */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CreditNoteRefundDto)
+  refund?: CreditNoteRefundDto;
 }

@@ -1,3 +1,4 @@
+// src/features/expenses/employee-expense/components/EmployeeExpensePaymentModal.tsx
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert, Button, Col, Input, InputNumber, Modal, Row, Select, Space, Spin,
@@ -10,12 +11,7 @@ import CreateCoaAccountModal, {
   type CreatedCoaAccount,
 } from '@/components/coa/CreateCoaAccountModal';
 import type { AdvanceExpense, ExpenseClaim } from '../types/employeeExpense.types';
-import {
-  createEmployeePayment,
-  mapEmployeeLedger,
-} from '../api/employeeExpenseApi';
-import { useEmployeeLedger } from '../hooks/useEmployeeLedger';
-import { EmployeeLedgerBanner } from './EmployeeLedgerBanner';
+import { createEmployeePayment } from '../api/employeeExpenseApi';
 import { normalizePaymentMode } from '../utils/employeeExpense.utils';
 import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 
@@ -80,7 +76,6 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
   const [error, setError] = useState<string | null>(null);
   const [coaOpen, setCoaOpen] = useState(false);
   const [coaLineKey, setCoaLineKey] = useState<string | null>(null);
-  const [empCoaOpen, setEmpCoaOpen] = useState(false);
 
   const fiscalPeriodId = Number(localStorage.getItem('current_fiscal_period_id')) || null;
 
@@ -88,14 +83,10 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
   const clm = kind === 'claim' ? (record as ExpenseClaim | null) : null;
   const refNo = adv ? adv.advanceId || `ADV-${adv.id}` : clm ? clm.claimNo || `CLM-${clm.id}` : '';
   const employee = (adv ? adv.employeeName : clm?.employeeName) || '';
-  const employeeId = (adv ? adv.employeeId : clm?.employeeId) ?? null;
-  const employeeName = (adv ? adv.employeeName : clm?.employeeName) ?? null;
   const expected = adv ? Number(adv.approvedAmount ?? 0) : Number(clm?.totalApprovedAmount ?? 0);
   const currency = adv?.currency || getDefaultCurrencyCode();
   const cashPaid = !!record?.cashPaid;
   const cashInHandLedger = useMemo(() => findCashInHandLedger(accounts), [accounts]);
-  const { ledger: employeeLedger, loading: ledgerLoading, refresh: refreshLedger } =
-    useEmployeeLedger(employeeId, open);
 
   const isCash = cashPaid || mode === 'CASH';
   const voucherSeries = isCash ? 'CP' : 'BP';
@@ -143,17 +134,6 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
   }, [open, record, cashPaid]);
 
   useEffect(() => {
-    if (!open || !employeeLedger) return;
-    setLines((cur) =>
-      cur.map((l) =>
-        l.key === '1'
-          ? { ...l, drCr: 'Dr', accountId: String(employeeLedger.id), locked: true }
-          : l,
-      ),
-    );
-  }, [open, employeeLedger, record]);
-
-  useEffect(() => {
     if (!open || !cashPaid) return;
     setMode('CASH');
     setLines((cur) =>
@@ -192,32 +172,18 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
     setCoaLineKey(null);
   };
 
-  const handleEmployeeCoaCreated = async (account: CreatedCoaAccount) => {
-    try {
-      if (!employeeId) throw new Error('Employee missing');
-      await mapEmployeeLedger(employeeId, Number(account.id));
-      message.success('Employee ledger created and mapped');
-      await loadAccounts();
-      await refreshLedger();
-    } catch (err: any) {
-      message.error(err?.response?.data?.message || 'Failed to map employee ledger');
-    }
-  };
-
   const handleSave = async () => {
     if (!record) return;
     if (!fiscalPeriodId) return setError('Select an open fiscal period first.');
     if (!narration.trim()) return setError('Narration is required.');
     if (currency.toUpperCase() !== 'BIF')
       return setError(`Only BIF payments are supported (record is ${currency}).`);
-    if (!employeeLedger) return setError('Create the employee ledger first.');
     if (cashPaid && !cashInHandLedger)
       return setError('A posting Cash in Hand ledger is not configured.');
     if (!isBalanced) return setError(`Lines must balance and total ${formatCurrency(expected, { currencyCode: currency })}.`);
     if (lines.some((l) => !l.accountId || Number(l.amount) <= 0))
       return setError('Every line needs a ledger and a positive amount.');
 
-    // The cash/bank ledger is the first credit line (backend checks it is a Cr line)
     const creditLine = lines.find((l) => l.drCr === 'Cr');
     if (!creditLine) return setError('Add a credit line for the cash / bank ledger.');
     if (
@@ -292,7 +258,6 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
               !isBalanced ||
               accountsLoading ||
               !narration.trim() ||
-              !employeeLedger ||
               (cashPaid && !cashInHandLedger)
             }
             onClick={handleSave}
@@ -318,14 +283,6 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
             style={{ marginBottom: 12 }}
           />
         )}
-
-        <EmployeeLedgerBanner
-          employeeName={employeeName}
-          ledger={employeeLedger}
-          loading={ledgerLoading}
-          side="Dr"
-          onCreate={() => setEmpCoaOpen(true)}
-        />
 
         <Space direction="vertical" style={{ width: '100%' }} size={12}>
           <div>
@@ -538,14 +495,6 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
         defaultAccountType="EXPENSE"
         forceLedger
         title="Create posting account"
-      />
-      <CreateCoaAccountModal
-        open={empCoaOpen}
-        onClose={() => setEmpCoaOpen(false)}
-        onSuccess={handleEmployeeCoaCreated}
-        defaultAccountType={kind === 'claim' ? 'LIABILITY' : 'ASSET'}
-        forceLedger
-        title={`Create employee ledger${employeeName ? ` - ${employeeName}` : ''}`}
       />
     </>
   );

@@ -1,15 +1,12 @@
 // src/modules/accounting/cashier/services/cash-handover.service.ts
-//
 // Balance rules (BIF, per company):
-//   Opening  = first handover's opening
-//              + ledger movement from the first handover date up to the day before
-//              - handovers made in that period
-//              (no handover yet: ledger net before the date, editable once)
-//   Today    = cash received - cash paid on the handover date (cash_transactions)
-//   Total    = Opening + Today
-//   Closing  = Total - amount handed over
-// Because Opening is recomputed from the ledger, a transaction entered late
-// (after that day's handover) is still carried into the next day.
+//   Opening = previous handover's closing balance
+//             + entries recorded for that date after the handover was saved
+//             + movement on any days between it and this date
+//             (no previous handover: ledger net before the date)
+//   Today   = cash received - cash paid on the handover date
+//   Total   = Opening + Today
+//   Closing = Total - handed over (always calculated by the backend)
 import {
   BadRequestException,
   ConflictException,
@@ -17,7 +14,6 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { Between, DataSource, LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm';
 
 import { CashHandover } from '../../entities/cash-handover.entity';
 import {
@@ -26,6 +22,7 @@ import {
   CreateCashHandoverDto,
 } from '../dto/cash-handover.dto';
 import { CashierService } from './cashier.service';
+import { Between, DataSource, LessThan, LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm';
 
 export const DENOMINATIONS = [500, 1000, 2000, 5000, 10000] as const;
 
@@ -85,14 +82,35 @@ export class CashHandoverService {
       throw new BadRequestException('Enter at least one denomination quantity.');
     }
 
+    // Opening cash can only be initialized manually before the company's
+    // first submitted handover. Once a handover exists, opening is derived
+    // from the previous closing balance plus valid carried-forward movements.
     const openingCash =
-      b.openingEditable && dto.openingCash != null ? dto.openingCash : b.openingCash;
-    const totalBefore = round2(openingCash + b.todayCash);
+      b.openingEditable && dto.openingCash != null
+        ? round2(Number(dto.openingCash))
+        : round2(Number(b.openingCash));
+
+    if (!Number.isFinite(openingCash) || openingCash < 0) {
+      throw new BadRequestException('Opening cash must be a valid non-negative amount.');
+    }
+
+    const todayCash = round2(Number(b.todayCash));
+    const totalBefore = round2(openingCash + todayCash);
+
+    if (totalBefore < 0) {
+      throw new BadRequestException(
+        `Today's net cash movement (${todayCash}) exceeds the available opening cash (${openingCash}). Reconcile cash transactions before handover.`,
+      );
+    }
+
     if (amount > totalBefore) {
       throw new BadRequestException(
         `Handover amount (${amount}) exceeds the cash available (${totalBefore}).`,
       );
     }
+    // Never accept closingBalance from the client. It is derived from the
+    // verified opening, today's net movement and denomination count.
+    const closingBalance = round2(totalBefore - amount);
 
     try {
       return await this.repo.manager.transaction(async (m) => {
@@ -113,9 +131,9 @@ export class CashHandoverService {
             currencyCode: 'BIF',
             handoverAmount: amount,
             openingCash,
-            todayCash: b.todayCash,
+            todayCash,
             totalBefore,
-            closingBalance: round2(totalBefore - amount),
+            closingBalance,
             remarks: dto.remarks?.trim() || null,
             status: 'SUBMITTED',
             activeFlag: 1,
@@ -208,28 +226,31 @@ export class CashHandoverService {
   }
 
   private async balances(companyKey: number, date: string) {
-    const [first, latest] = await Promise.all([
+    const [previous, latest] = await Promise.all([
       this.repo.findOne({
-        where: { companyKey, status: 'SUBMITTED' },
-        order: { handoverDate: 'ASC', id: 'ASC' },
+        where: { companyKey, status: 'SUBMITTED', handoverDate: LessThan(date) },
+        order: { handoverDate: 'DESC', id: 'DESC' },
       }),
       this.latest(companyKey),
     ]);
 
+    const dayBefore = this.addDays(date, -1);
     const today = await this.movement(companyKey, date, date);
-    let openingCash: number;
 
-    if (!first || date <= first.handoverDate) {
-      openingCash = (await this.movement(companyKey, null, this.previousDay(date))).net;
+    let openingCash: number;
+    let carriedCash = 0;
+
+    if (!previous) {
+      openingCash = (
+        await this.movement(companyKey, null, dayBefore)
+      ).net;
     } else {
-      const since = await this.movement(companyKey, first.handoverDate, this.previousDay(date));
-      const [handed] = await this.accountsDs.query(
-        `SELECT COALESCE(SUM(handover_amount), 0) AS total
-         FROM cash_handovers
-         WHERE company_key = ? AND status = 'SUBMITTED' AND handover_date < ?`,
-        [companyKey, date],
-      );
-      openingCash = round2(first.openingCash + since.net - Number(handed?.total ?? 0));
+      const [sameDay, between] = await Promise.all([
+        this.movement(companyKey, previous.handoverDate, previous.handoverDate),
+        this.movement(companyKey, this.addDays(previous.handoverDate, 1), dayBefore),
+      ]);
+      carriedCash = round2(sameDay.net - Number(previous.todayCash) + between.net);
+      openingCash = round2(Number(previous.closingBalance) + carriedCash);
     }
 
     let blockedReason: string | null = null;
@@ -242,7 +263,9 @@ export class CashHandoverService {
 
     return {
       openingCash,
-      openingEditable: !first,
+      openingEditable: !latest,
+      previousHandoverNo: previous?.handoverNo ?? null,
+      carriedCash,
       cashReceived: today.received,
       cashPaid: today.paid,
       todayCash: today.net,
@@ -269,6 +292,9 @@ export class CashHandoverService {
        WHERE (company_key = ? OR company_key IS NULL)
          AND status <> 'CANCELLED'
          AND COALESCE(local_currency, 'BIF') = 'BIF'
+         AND (payment_mode_id IS NULL OR payment_mode_id IN (
+           SELECT id FROM payment_mode
+           WHERE UPPER(category) = 'CASH' OR UPPER(code) = 'CASH' OR LOWER(TRIM(name)) = 'cash'))
          ${fromSql}
          AND payment_date < DATE_ADD(?, INTERVAL 1 DAY)`,
       params,
@@ -278,9 +304,9 @@ export class CashHandoverService {
     return { received, paid, net: round2(received - paid) };
   }
 
-  private previousDay(date: string): string {
+  private addDays(date: string, days: number): string {
     const d = new Date(`${date}T00:00:00Z`);
-    d.setUTCDate(d.getUTCDate() - 1);
+    d.setUTCDate(d.getUTCDate() + days);
     return d.toISOString().slice(0, 10);
   }
 }

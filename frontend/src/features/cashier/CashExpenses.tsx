@@ -113,8 +113,20 @@ const CashExpenses: React.FC = () => {
 
   const columns: ColumnsType<CashVoucherRow> = [
     {
-      title: 'Ref No.', dataIndex: 'voucherNo', width: 140, fixed: 'left',
+      title: 'Ref No.', dataIndex: 'voucherNo', width: 145, fixed: 'left',
       render: (v: string) => <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>{v}</Text>,
+    },
+    {
+      title: 'Expense JV', key: 'expenseJv', width: 150,
+      render: (_, r) => {
+        const jv = (r.raw as any)?.expenseVoucherNumber;
+        const bookedAt = (r.raw as any)?.expenseBookedAt;
+        return jv ? (
+          <Tooltip title={bookedAt ? `Booked on ${fmtDate(bookedAt)}` : 'Expense Journal Voucher'}>
+            <Tag color="purple" style={{ ...TAG_STYLE, fontFamily: 'monospace' }}>{jv}</Tag>
+          </Tooltip>
+        ) : '—';
+      },
     },
     { title: 'Date', dataIndex: 'date', width: 100, align: 'center', render: fmtDate },
     {
@@ -122,17 +134,34 @@ const CashExpenses: React.FC = () => {
       render: (v: string) => <Tag style={TAG_STYLE}>{v}</Tag>,
     },
     {
-      title: 'Employee | Expense', dataIndex: 'party', width: 320,
+      title: 'Employee | Expense', dataIndex: 'party', width: 280,
       ellipsis: { showTitle: false },
       render: (v: string) => <Tooltip title={v}>{v || '—'}</Tooltip>,
     },
     {
-      title: 'Amount', dataIndex: 'amount', width: 150, align: 'right',
+      title: 'Purpose / Remarks', dataIndex: 'remarks', width: 200,
+      ellipsis: { showTitle: false },
+      render: (_: unknown, r) => {
+        const text = (r.raw as any)?.purpose || r.receipt?.remarks;
+        return text ? <Tooltip title={text}>{text}</Tooltip> : '—';
+      },
+    },
+    {
+      title: 'Amount', dataIndex: 'amount', width: 140, align: 'right',
       render: (v: number, r) => (
         <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
           {fmtAmount(v, r.currency)}
         </Text>
       ),
+    },
+    {
+      title: 'Payment Voucher', key: 'paymentVoucher', width: 145,
+      render: (_, r) => {
+        const pv = (r.raw as any)?.paymentVoucherNumber;
+        return pv ? (
+          <Text strong style={{ fontFamily: 'monospace', fontSize: 12, color: '#389e0d' }}>{pv}</Text>
+        ) : '—';
+      },
     },
     { title: 'Paid By', dataIndex: 'preparedBy', width: 140, render: (v: string | null) => v || '—' },
     {
@@ -247,9 +276,21 @@ const CashExpenses: React.FC = () => {
           <div style={{ marginBottom: 20, padding: '14px 16px', border: '1px solid #e8edf3', borderRadius: 10, background: '#f8fafc' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16 }}>
               <div style={{ minWidth: 0 }}>
-                <Text type="secondary" style={{ fontSize: 12 }}>{payRow.voucherType}</Text>
+                <Space size={6}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>{payRow.voucherType}</Text>
+                  {(payRow.raw as any)?.expenseVoucherNumber && (
+                    <Tag color="purple" style={{ margin: 0, fontFamily: 'monospace', fontSize: 11 }}>
+                      JV: {(payRow.raw as any).expenseVoucherNumber}
+                    </Tag>
+                  )}
+                </Space>
                 <div style={{ marginTop: 4, fontWeight: 600 }}>{payRow.voucherNo}</div>
                 <Text type="secondary">{payRow.party}</Text>
+                {(payRow.raw as any)?.purpose && (
+                  <div style={{ fontSize: 12, color: '#667085', marginTop: 4 }}>
+                    Purpose: {(payRow.raw as any).purpose}
+                  </div>
+                )}
               </div>
               <div style={{ textAlign: 'right' }}>
                 <Text type="secondary" style={{ fontSize: 12 }}>Amount</Text>

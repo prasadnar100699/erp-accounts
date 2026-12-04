@@ -39,6 +39,8 @@ import { CashHandover } from '../entities/cash-handover.entity';
 import { CashHandoverController } from './controllers/cash-handover.controller';
 import { CashHandoverService } from './services/cash-handover.service';
 import { CashHandoverPrintService } from './services/cash-handover-print.service';
+import { VoucherModule } from '../voucher/voucher.module';
+import { FiscalPeriodModule } from '../fiscal-period/fiscal-period.module';
 
 
 
@@ -53,6 +55,8 @@ import { CashHandoverPrintService } from './services/cash-handover-print.service
       ARInvoiceState,
       CashHandover,
     ]),
+    VoucherModule,
+    FiscalPeriodModule,
     forwardRef(() => PostingModule),   // EventPostingService
     forwardRef(() => SyncModule),
     forwardRef(() => DocumentsModule),
@@ -81,6 +85,15 @@ import { CashHandoverPrintService } from './services/cash-handover-print.service
     CashHandoverService,
     CashHandoverPrintService,
   ],
-  exports: [CashierService, CashTransactionRepository, CashVoucherService, CashVoucherPrintService, CashReceiveVoucherPrintService, CashSalesReceiveService, CashierCashTransactionService],
+  exports: [
+    CashierService,
+    CashTransactionRepository,
+    CashVoucherService,
+    CashVoucherPrintService,
+    CashReceiveVoucherPrintService,
+    CashSalesReceiveService,
+    CashierCashTransactionService,
+    PaymentModeRulesService, // NEW: used by CreditNoteRefundService (SalesCreditNoteModule)
+  ],
 })
 export class CashierModule {}

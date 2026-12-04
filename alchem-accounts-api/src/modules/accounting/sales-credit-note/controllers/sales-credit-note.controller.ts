@@ -1,15 +1,31 @@
-import { Body } from '@nestjs/common';
-import { Controller, Get, Post, Param, ParseIntPipe, Query, HttpCode, HttpStatus } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Post,
+  Param,
+  ParseIntPipe,
+  Query,
+  HttpCode,
+  HttpStatus,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { SalesCreditNoteService } from '../services/sales-credit-note.service';
 import { CreditNoteSyncService } from '../services/credit-note-sync.service';
 import { CreditNoteListQueryDto } from '../dto/credit-note-list-query.dto';
 import { PostCreditNoteDto } from '../dto/credit-note-post.dto';
+import type { Request } from 'express';
+import { JwtAuthGuard } from '../../../../common/guards/jwt.guard';
+import { CashierService } from '../../cashier/services/cashier.service';
+
 
 @Controller('sales-credit-notes')
 export class SalesCreditNoteController {
   constructor(
     private readonly salesCreditNoteService: SalesCreditNoteService,
     private readonly creditNoteSyncService: CreditNoteSyncService,
+    private readonly cashierService: CashierService,
   ) {}
 
   @Get()
@@ -34,15 +50,22 @@ export class SalesCreditNoteController {
   getAccountingPreview(@Param('id', ParseIntPipe) id: number) {
     return this.creditNoteSyncService.getAccountingPreview(id);
   }
+  
+  // Lightweight "reference" endpoint: the source Sales Invoice voucher of a credit note.
+  @Get(':id/invoice-voucher')
+  getInvoiceVoucher(@Param('id', ParseIntPipe) id: number) {
+    return this.creditNoteSyncService.getInvoiceVoucherForCreditNote(id);
+  }
 
-  // Posts EXACTLY the lines the caller supplies (as confirmed by the user
-  // in the Accounting Entry modal). No event / event-mapping fallback.
   @Post(':id/post')
+  @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
-  postToAccounting(
+  async postToAccounting(
     @Param('id', ParseIntPipe) id: number,
     @Body() body: PostCreditNoteDto,
+    @Req() req: Request & { user?: any },
   ) {
-    return this.creditNoteSyncService.syncCreditNote(id, body);
+    const actor = await this.cashierService.resolveActor(req.user);
+    return this.creditNoteSyncService.syncCreditNote(id, body, actor);
   }
 }
