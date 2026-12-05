@@ -9,7 +9,7 @@ export class EmployeeExpenseRepository {
   private readonly hrmsDb = process.env.HRMS_DB_NAME?.trim() || 'alchem_hrms';
 
   constructor(
-    /** HRMS data (read-only) */
+    /** HRMS data */
     @InjectDataSource('inventory')
     private readonly hrmsDataSource: DataSource,
     /** Accounts DB (booking records live here) */
@@ -19,8 +19,6 @@ export class EmployeeExpenseRepository {
 
   // ───────────────────────── Advances ─────────────────────────
 
-    // ───────────────────────── Advances ─────────────────────────
-
   async findAdvances(companyKey?: number, id?: number): Promise<any[]> {
     const db = `\`${this.hrmsDb}\``;
     let sql = `
@@ -28,6 +26,7 @@ export class EmployeeExpenseRepository {
         r.id,
         r.advance_id,
         r.advance_status,
+        r.payment_status,
         r.approval_status,
         r.approval_date,
         r.advance_amount                                 AS requested_amount,
@@ -158,6 +157,7 @@ export class EmployeeExpenseRepository {
         c.claim_no,
         c.claim_date,
         c.status,
+        c.payment_status,
         c.purpose,
         c.company_key,
         c.department                                    AS department_id,
@@ -417,5 +417,28 @@ export class EmployeeExpenseRepository {
       `SELECT coa.code, coa.name, jl.debit, jl.credit, jl.line_description
       FROM journal_lines jl INNER JOIN chart_of_accounts coa ON coa.id = jl.account_id
       WHERE jl.journal_id = ? ORDER BY jl.id`, [journalId]);
+  }
+
+  async updateHrmsPaymentStatus(
+    kind: EmployeeExpenseKindDb,
+    recordId: number,
+    status: 'PROCESSING' | 'PAID',
+  ): Promise<void> {
+    const db = `\`${this.hrmsDb}\``;
+
+    const table =
+      kind === 'ADVANCE'
+        ? 'expense_advance_request'
+        : 'expense_claim';
+
+    await this.hrmsDataSource.query(
+      `UPDATE ${db}.${table}
+      SET payment_status = ?
+      WHERE id = ?`,
+      [status, recordId],
+    );
+
+    // TypeORM/MySQL driver may return affectedRows differently;
+    // do not assume an unchanged value means the record is missing.
   }
 }

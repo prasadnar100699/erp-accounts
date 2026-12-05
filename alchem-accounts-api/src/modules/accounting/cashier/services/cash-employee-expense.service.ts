@@ -4,6 +4,7 @@ import {
   ConflictException,
   HttpException,
   HttpStatus,
+  InternalServerErrorException,
   Injectable,
   Logger,
   NotFoundException,
@@ -21,9 +22,11 @@ import { PostingService } from '../../voucher/services/posting.service';
 @Injectable()
 export class CashEmployeeExpenseService {
   private readonly logger = new Logger(CashEmployeeExpenseService.name);
+  private readonly hrmsDb = process.env.HRMS_DB_NAME?.trim() || 'alchem_hrms';
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource, // Accounts DB
+    @InjectDataSource('inventory') private readonly hrmsDataSource: DataSource,
     private readonly voucherRepo: CashVoucherRepository,
     private readonly cashTxRepo: CashTransactionRepository,
     private readonly cashierService: CashierService,
@@ -56,7 +59,11 @@ export class CashEmployeeExpenseService {
       if (src.amount <= 0) {
         throw new BadRequestException('Approved amount must be greater than zero.');
       }
-      if (src.paymentId || src.paymentJournalEntryId) {
+      if (src.paymentJournalEntryId) {
+        await this.updateHrmsPaymentStatus(kind, recordId, 'PAID');
+        throw new ConflictException('Payment voucher is already posted for this expense.');
+      }
+      if (src.paymentId) {
         throw new ConflictException('Payment voucher is already posted for this expense.');
       }
 
@@ -232,6 +239,8 @@ export class CashEmployeeExpenseService {
         await qr2.release();
       }
 
+      await this.updateHrmsPaymentStatus(kind, recordId, 'PAID');
+
       return {
         success: true,
         message: `Cash payment recorded and posted (${journal.voucher_number}).`,
@@ -253,6 +262,46 @@ export class CashEmployeeExpenseService {
         (error as Error).stack,
       );
       throw new HttpException('Failed to record cash payment', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  private async updateHrmsPaymentStatus(
+    kind: 'ADVANCE' | 'CLAIM',
+    recordId: number,
+    status: 'PROCESSING' | 'PAID',
+  ): Promise<void> {
+    const db = `\`${this.hrmsDb}\``;
+    const table = kind === 'ADVANCE' ? 'expense_advance_request' : 'expense_claim';
+    const maxAttempts = 3;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        await this.hrmsDataSource.query(
+          `UPDATE ${db}.${table}
+           SET payment_status = ?
+           WHERE id = ?`,
+          [status, recordId],
+        );
+        return;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (attempt === maxAttempts) {
+          this.logger.error(
+            `HRMS payment status reconciliation required for ${kind}-${recordId}: ` +
+              `could not set ${status} after ${maxAttempts} attempts (${message})`,
+            error instanceof Error ? error.stack : undefined,
+          );
+          throw new InternalServerErrorException(
+            `Cash payment was posted, but HRMS payment status could not be set to ${status}. Reconciliation is required.`,
+          );
+        }
+
+        this.logger.warn(
+          `HRMS payment status update failed for ${kind}-${recordId} ` +
+            `(attempt ${attempt}/${maxAttempts}): ${message}; retrying`,
+        );
+        await new Promise<void>((resolve) => setTimeout(resolve, attempt * 250));
+      }
     }
   }
 

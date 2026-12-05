@@ -14,7 +14,6 @@ import PDFDocument from 'pdfkit';
 
 import { CashTransactionRepository } from '../repositories/cash-transaction.repository';
 import { fetchUserNames } from '../../../../common/utils/user-key.util';
-import { numberToWords } from '../../bank-slip/utils/number-to-words';
 
 // ── Company letterhead (override via env if needed) ──────────────────────
 const COMPANY = {
@@ -34,6 +33,38 @@ const COMPANY = {
     path.resolve(process.cwd(), 'storage', 'app-logo', 'alchem_logo_final.png'),
 };
 
+
+function amountToInternationalWords(amount: number): string {
+  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+    'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  const underThousand = (n: number): string => {
+    const parts: string[] = [];
+    if (n >= 100) { parts.push(`${ones[Math.floor(n / 100)]} Hundred`); n %= 100; }
+    if (n >= 20) { parts.push(`${tens[Math.floor(n / 10)]}${n % 10 ? ` ${ones[n % 10]}` : ''}`); n %= 10; }
+    if (n > 0) parts.push(ones[n]);
+    return parts.join(' ');
+  };
+  const whole = Math.floor(Math.abs(Math.round(amount * 100) / 100));
+  if (whole === 0) return 'Zero Only';
+  const scales = [
+    { value: 1_000_000_000, label: 'Billion' },
+    { value: 1_000_000, label: 'Million' },
+    { value: 1_000, label: 'Thousand' },
+    { value: 1, label: '' },
+  ];
+  let remaining = whole;
+  const words: string[] = [];
+  for (const scale of scales) {
+    const count = Math.floor(remaining / scale.value);
+    if (count) {
+      words.push(`${underThousand(count)}${scale.label ? ` ${scale.label}` : ''}`);
+      remaining %= scale.value;
+    }
+  }
+  return `${words.join(' ')} Only`;
+}
+
 interface VoucherData {
   voucherNo: string;
   dateText: string;
@@ -50,6 +81,7 @@ interface VoucherData {
 
 interface VoucherContext {
   ledgerName: string;
+  description: string;
   beneficiary: string;
   createdByKey: number | null;
   approvedByKey: number | null;
@@ -119,9 +151,11 @@ export class CashVoucherPrintService {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
       }),
-      amountWords: numberToWords(amount, currency),
+      amountWords: amountToInternationalWords(amount),
       receiver: receiverOverride?.trim() || row.receiver_name?.trim() || ctx.beneficiary,
-      narration: row.narration || `Being cash paid towards ${ctx.ledgerName}`,
+      narration: [row.narration?.trim(), ctx.description?.trim()]
+        .filter((value, index, all) => !!value && all.indexOf(value) === index)
+        .join(' — ') || `Being cash paid towards ${ctx.ledgerName}`,
       preparedBy: nameOf(row.paid_by),
       createdBy: nameOf(ctx.createdByKey),
       approvedBy:
@@ -147,6 +181,7 @@ export class CashVoucherPrintService {
   ): Promise<VoucherContext> {
     const fallback: VoucherContext = {
       ledgerName: sourceType,
+      description: '',
       beneficiary: '',
       createdByKey: null,
       approvedByKey: null,
@@ -161,7 +196,7 @@ export class CashVoucherPrintService {
       if (sourceType === 'SI_EXPENSE') {
         const [r, approvalRows] = await Promise.all([
           this.accountsDs.query(
-            `SELECT client_name, contact_person_name, expense_type
+            `SELECT *
              FROM sti_expense_details WHERE expense_id = ? LIMIT 1`,
             [sourceId],
           ),
@@ -178,6 +213,7 @@ export class CashVoucherPrintService {
         const pendingByKey = isApproved ? toKey(pendingBy) : null;
         return {
           ledgerName: `Client Commission${x?.expense_type ? ` – ${x.expense_type}` : ''}`,
+          description: this.pickDescription(x, ['description', 'expense_description', 'expense_desc', 'expense_details', 'details', 'description_text', 'expense_narration', 'narration', 'remarks']),
           beneficiary: x?.contact_person_name || x?.client_name || '',
           // The approved invoice's pending_by value identifies its approver.
           createdByKey: null,
@@ -192,8 +228,7 @@ export class CashVoucherPrintService {
         const r = await this.inventoryDs.query(
           `
           SELECT
-            pe.account_type,
-            pe.user_id,
+            pe.*,
             sa.name AS supplier,
             (
               SELECT GROUP_CONCAT(lp.parameter_details SEPARATOR ', ')
@@ -210,6 +245,7 @@ export class CashVoucherPrintService {
         const x = r?.[0];
         return {
           ledgerName: x?.parameter_names || x?.account_type || 'Purchase Expense',
+          description: this.pickDescription(x, ['description', 'expense_description', 'expense_desc', 'expense_details', 'details', 'description_text', 'expense_narration', 'narration', 'remarks', 'purpose']),
           beneficiary: x?.supplier || '',
           createdByKey: toKey(x?.user_id),
           approvedByKey: null, // purchase_expense has no approver column
@@ -219,12 +255,13 @@ export class CashVoucherPrintService {
 
       if (sourceType === 'DMC') {
         const r = await this.inventoryDs.query(
-          `SELECT payment_purpose, user_id FROM ${this.inventoryDb}.dmc WHERE dmcid = ? LIMIT 1`,
+          `SELECT * FROM ${this.inventoryDb}.dmc WHERE dmcid = ? LIMIT 1`,
           [sourceId],
         );
         const p = r?.[0]?.payment_purpose || '';
         return {
           ledgerName: p || 'DMC',
+          description: this.pickDescription(r?.[0], ['description', 'expense_description', 'expense_desc', 'expense_details', 'details', 'description_text', 'expense_narration', 'narration', 'remarks', 'purpose', 'payment_purpose']),
           beneficiary: p,
           createdByKey: toKey(r?.[0]?.user_id),
           approvedByKey: null, // dmc has no approver column
@@ -253,6 +290,7 @@ export class CashVoucherPrintService {
         const x = r?.[0];
         return {
           ledgerName: `${isAdv ? 'Employee Advance' : 'Expense Claim'}${x?.ref_no ? ` – ${x.ref_no}` : ''}`,
+          description: this.pickDescription(x, ['description', 'expense_description', 'expense_desc', 'expense_details', 'details', 'description_text', 'expense_narration', 'purpose', 'remarks']),
           beneficiary: x?.employee_name || '',
           createdByKey: null,
           approvedByKey: null,
@@ -271,6 +309,7 @@ export class CashVoucherPrintService {
         const x = r?.[0];
         return {
           ledgerName: `Sales Credit Note Refund${x?.credit_note_no ? ` – ${x.credit_note_no}` : ''}`,
+          description: this.pickDescription(x, ['description', 'reason', 'remarks', 'narration']),
           beneficiary: x?.client_name || '',
           createdByKey: null,
           approvedByKey: null,
@@ -285,29 +324,50 @@ export class CashVoucherPrintService {
     return fallback;
   }
 
+  /**
+   * Expense schemas differ between modules. Resolve a description from known
+   * optional field names without referencing a column that may not exist.
+   */
+  private pickDescription(
+    row: Record<string, any> | null | undefined,
+    candidates: string[],
+  ): string {
+    if (!row) return '';
+    for (const key of candidates) {
+      const value = row[key];
+      if (value != null && String(value).trim()) return String(value).trim();
+    }
+    return '';
+  }
+
   private fmtDateTime(v: Date | string): string {
     const d = v instanceof Date ? v : new Date(v);
     if (Number.isNaN(d.getTime())) return String(v ?? '');
-    const p = (n: number) => String(n).padStart(2, '0');
-    return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Bujumbura',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).format(d).replace(',', '');
   }
-
   // ─────────────────────────────────────────────────────────────
-  // PDF (A4 landscape)
+  // PDF (A5 landscape - default page size)
   // ─────────────────────────────────────────────────────────────
   private render(d: VoucherData): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       const doc = new PDFDocument({
-        size: 'A4',
-        layout: 'landscape',
+        size: 'A4',            // full sheet, portrait
+        layout: 'portrait',
         margin: 0,
-        info: { Title: `Cash_Payment_Voucher_${d.voucherNo}` },
+        info: { Title: `Cash_Receipt_Voucher_${d.voucherNo}` },
       });
       const chunks: Buffer[] = [];
       doc.on('data', (c: Buffer) => chunks.push(Buffer.from(c)));
       doc.on('end', () => resolve(Buffer.concat(chunks)));
       doc.on('error', reject);
-      doc.scale(Math.SQRT2);
 
       const L = 20;
       const R = 575;
@@ -442,10 +502,10 @@ export class CashVoucherPrintService {
       doc.font('Helvetica-Bold').fontSize(7).text('POUR ACCORD:', L + 6, sigTop + 4, { lineBreak: false });
 
       const cols: Array<[string, string, string]> = [
-        ['Prepared By', 'Préparé par', d.preparedBy],
-        ['Created By', 'Créé par', d.createdBy],
-        ...(d.approvedBy ? [['Approved By', 'Approuvé par', d.approvedBy] as [string, string, string]] : []),
-        ["Receiver's Signature", 'Nom et prénom du bénéficiaire', d.receiver],
+        ['Prepared By', 'Préparé par', d.createdBy],
+        ['Approved By', 'Approuvé par', d.approvedBy],
+        ["Receiver's Signature", 'Signature du bénéficiaire', d.receiver],
+        ['Cashier Signature', 'Signature du caissier', d.preparedBy],
       ];
       const colW = W / cols.length;
       cols.forEach(([en, fr, name], i) => {
