@@ -4,7 +4,7 @@ import {
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../../../../common/guards/jwt.guard';
 import { CreditNoteRefundService } from '../services/credit-note-refund.service';
-import { CreditNoteRefundListQueryDto, PayCashRefundDto } from '../dto/credit-note-refund.dto';
+import { CreditNoteRefundListQueryDto, PayCreditNoteRefundDto } from '../dto/credit-note-refund.dto';
 
 @Controller('cashier/credit-note-refunds')
 @UseGuards(JwtAuthGuard)
@@ -17,12 +17,22 @@ export class CreditNoteRefundController {
     return this.service.list(q);
   }
 
+  @Post(':id/pay')
+  pay(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: PayCreditNoteRefundDto,
+    @Req() req: Request & { user?: any },
+  ) {
+    return this.service.pay(id, dto, req.user);
+  }
+
+  /** Backward-compatible URL for older cashier clients. */
   @Post(':id/pay-cash')
   payCash(
     @Param('id', ParseIntPipe) id: number,
-    @Body() dto: PayCashRefundDto,
+    @Body() dto: PayCreditNoteRefundDto,
     @Req() req: Request & { user?: any },
   ) {
-    return this.service.payCash(id, dto, req.user);
+    return this.service.pay(id, dto, req.user);
   }
 }

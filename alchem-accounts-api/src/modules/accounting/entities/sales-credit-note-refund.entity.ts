@@ -38,11 +38,25 @@ export class SalesCreditNoteRefundEntity {
   @Column({ type: 'decimal', precision: 18, scale: 2, name: 'amount' })
   amount: string;
 
-  @Column({ type: 'bigint', name: 'cn_journal_entry_id' })
-  cnJournalEntryId: number;
+  @Column({ type: 'bigint', name: 'cn_journal_entry_id', nullable: true })
+  cnJournalEntryId: number | null;
 
   @Column({ type: 'bigint', name: 'refund_account_id' })
   refundAccountId: number;
+
+  // Sales Credit Note + Cashier Payee only: accounting payload held outside
+  // journal tables until the Cashier confirms payment.
+  @Column({ type: 'json', name: 'pending_journal_lines', nullable: true })
+  pendingJournalLines: any[] | null;
+
+  @Column({ type: 'date', name: 'pending_journal_date', nullable: true })
+  pendingJournalDate: string | null;
+
+  @Column({ type: 'varchar', length: 500, name: 'pending_journal_narration', nullable: true })
+  pendingJournalNarration: string | null;
+
+  @Column({ type: 'varchar', length: 100, name: 'pending_reference_no', nullable: true })
+  pendingReferenceNo: string | null;
 
   @Column({ type: 'int', name: 'payment_mode_id' })
   paymentModeId: number;
@@ -52,6 +66,14 @@ export class SalesCreditNoteRefundEntity {
 
   @Column({ type: 'varchar', length: 20, name: 'payment_mode_category' })
   paymentModeCategory: RefundPaymentModeCategory;
+
+  @Column({
+    type: 'tinyint',
+    name: 'cashier_payee',
+    width: 1,
+    default: 0,
+  })
+  cashierPayee: boolean;
 
   @Column({ type: 'varchar', length: 20, name: 'status', default: 'PENDING' })
   status: SalesCreditNoteRefundStatus;

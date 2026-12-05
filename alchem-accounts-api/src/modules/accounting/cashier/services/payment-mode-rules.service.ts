@@ -79,11 +79,12 @@ export class PaymentModeRulesService {
     return rows.map((r: any) => this.mapRow(r));
   }
 
-  async getActiveMode(paymentModeId: number): Promise<ReceiptModeRow> {
+  async getActiveMode(paymentModeId: number, requireCashierVisibility = true): Promise<ReceiptModeRow> {
+    const visibilityClause = requireCashierVisibility ? ' AND show_in_cashier = 1' : '';
     const rows = await this.ds.query(
       `SELECT id, code, name, category, auto_post, allow_cash_client, allow_credit_client, show_in_cashier, ledger_account_id
        FROM payment_mode
-       WHERE id = ? AND is_active = 1 AND show_in_cashier = 1`,
+       WHERE id = ? AND is_active = 1${visibilityClause}`,
       [paymentModeId],
     );
     if (!rows || rows.length === 0) {

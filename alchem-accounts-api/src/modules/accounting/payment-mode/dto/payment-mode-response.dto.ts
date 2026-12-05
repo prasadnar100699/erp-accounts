@@ -21,22 +21,24 @@ export class PaymentModeResponseDto {
   @ApiProperty()
   name: string;
 
-  @ApiProperty({
-    nullable: true,
-  })
+  @ApiProperty({ required: false, nullable: true })
+  code?: string;
+
+  @ApiProperty({ enum: ['CASH', 'BANK', 'CHEQUE', 'WALLET'] })
+  category: 'CASH' | 'BANK' | 'CHEQUE' | 'WALLET';
+
+  @ApiProperty({ nullable: true })
   description?: string;
 
-  @ApiProperty({
-    nullable: true,
-  })
+  @ApiProperty({ nullable: true })
   ledger_account_id?: number;
 
-  @ApiProperty({
-    nullable: true,
-    type: LedgerAccountDto,
-  })
+  @ApiProperty({ nullable: true, type: LedgerAccountDto })
   ledger_account?: LedgerAccountDto | null;
 
   @ApiProperty()
   is_active: boolean;
+
+  @ApiProperty()
+  show_in_cashier: boolean;
 }
