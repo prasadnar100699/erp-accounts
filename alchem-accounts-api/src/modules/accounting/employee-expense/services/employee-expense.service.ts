@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  InternalServerErrorException,
   Injectable,
   Logger,
   NotFoundException,
@@ -117,6 +118,38 @@ export class EmployeeExpenseService {
     return { ...accounting, ...cashPayment };
   }
 
+  private async updateHrmsPaymentStatusAfterCommit(
+    kind: EmployeeExpenseKindDb,
+    recordId: number,
+    status: 'PROCESSING' | 'PAID',
+  ): Promise<void> {
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        await this.repo.updateHrmsPaymentStatus(kind, recordId, status);
+        return;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (attempt === maxAttempts) {
+          this.logger.error(
+            `HRMS payment status reconciliation required for ${kind}-${recordId}: ` +
+              `could not set ${status} after ${maxAttempts} attempts (${message})`,
+            error instanceof Error ? error.stack : undefined,
+          );
+          throw new InternalServerErrorException(
+            `Accounts transaction committed, but HRMS payment status could not be set to ${status}. Reconciliation is required.`,
+          );
+        }
+
+        this.logger.warn(
+          `HRMS payment status update failed for ${kind}-${recordId} ` +
+            `(attempt ${attempt}/${maxAttempts}): ${message}; retrying`,
+        );
+        await new Promise<void>((resolve) => setTimeout(resolve, attempt * 250));
+      }
+    }
+  }
+
   // ───────────────────────────── Advances ─────────────────────────────
   async getAdvances(companyKey?: number) {
     const rows = await this.repo.findAdvances(companyKey);
@@ -149,6 +182,7 @@ export class EmployeeExpenseService {
       id: Number(r.id),
       advanceId: r.advance_id ?? null,
       advanceStatus: r.advance_status ?? null,
+      paymentStatus: r.payment_status ?? 'PENDING',
       approvalStatus: r.approval_status ?? null,
       approvalDate: dateStr(r.approval_date),
       requestedAmount: num(r.requested_amount),
@@ -227,6 +261,7 @@ export class EmployeeExpenseService {
       claimNo: r.claim_no ?? null,
       claimDate: dateStr(r.claim_date),
       status: r.status ?? null,
+      paymentStatus: r.payment_status ?? 'PENDING',
       purpose: r.purpose ?? null,
       expenseName: r.expense_name ?? null,
       companyKey: num(r.company_key),
@@ -286,6 +321,14 @@ export class EmployeeExpenseService {
     // 2) Already booked?
     const existing = await this.repo.findAccounting(kind, dto.record_id);
     if (existing?.expense_journal_entry_id) {
+      const paymentFinalized =
+        existing.payment_journal_entry_id != null ||
+        existing.cash_transaction_id != null;
+      await this.updateHrmsPaymentStatusAfterCommit(
+        kind,
+        dto.record_id,
+        paymentFinalized ? 'PAID' : 'PROCESSING',
+      );
       return {
         success: false,
         already_booked: true,
@@ -342,6 +385,7 @@ export class EmployeeExpenseService {
     const queryRunner = this.accountsDataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
+
     try {
       await this.repo.upsertExpenseBooking(
         {
@@ -353,6 +397,7 @@ export class EmployeeExpenseService {
         },
         queryRunner,
       );
+
       await queryRunner.commitTransaction();
     } catch (e) {
       await queryRunner.rollbackTransaction();
@@ -360,6 +405,13 @@ export class EmployeeExpenseService {
     } finally {
       await queryRunner.release();
     }
+
+    // 6) Update HRMS payment status after successful Expense JV booking
+    await this.updateHrmsPaymentStatusAfterCommit(
+      kind,
+      dto.record_id,
+      'PROCESSING',
+    );
 
     return {
       success: true,
@@ -378,6 +430,13 @@ export class EmployeeExpenseService {
 
     const existing = await this.repo.findPaymentByRecord(kind, dto.record_id);
     if (existing) {
+      if (Number(existing.is_posted) === 1 && existing.journal_entry_id != null) {
+        await this.updateHrmsPaymentStatusAfterCommit(
+          kind,
+          dto.record_id,
+          'PAID',
+        );
+      }
       return { success: false, already_exists: true, payment_id: existing.id,
               voucher_number: existing.voucher_number,
               message: 'Payment already exists for this record' };
@@ -490,8 +549,15 @@ export class EmployeeExpenseService {
     const qr2 = this.accountsDataSource.createQueryRunner();
     await qr2.connect(); await qr2.startTransaction();
     try {
-      await this.repo.finalizePayment(paymentId, kind, dto.record_id, src.companyKey,
-        journal.id, journal.voucher_number, qr2);
+      await this.repo.finalizePayment(
+        paymentId,
+        kind,
+        dto.record_id,
+        src.companyKey,
+        journal.id,
+        journal.voucher_number,
+        qr2,
+      );
       await qr2.commitTransaction();
     } catch (e) {
       await qr2.rollbackTransaction();
@@ -499,6 +565,11 @@ export class EmployeeExpenseService {
       this.logger.error(`CRITICAL: employee payment ${paymentId} posted as ${journal.voucher_number} but finalize failed`, e);
       throw e;
     } finally { await qr2.release(); }
+    await this.updateHrmsPaymentStatusAfterCommit(
+      kind,
+      dto.record_id,
+      'PAID',
+    );
 
     return { success: true, message: `Employee expense ${isCash ? 'cash' : 'bank'} payment posted`,
             payment_id: paymentId, journal_entry_id: journal.id,
