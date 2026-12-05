@@ -32,7 +32,7 @@ export interface CreditNoteSyncResult {
   creditNoteId: number;
   creditNoteNo: string | null;
   status: 'SUCCESS' | 'SKIPPED' | 'FAILED';
-  journalEntryId?: number;
+  journalEntryId?: number | null;
   appliedToInvoice?: number;
   excessToOnAccount?: number;
   paymentCategory?: CreditNotePaymentCategory;
@@ -447,7 +447,21 @@ export class CreditNoteSyncService {
       const finalAmount = Number(note.final_amount ?? 0);
       const companyKey = note.company_key != null ? String(note.company_key) : undefined;
 
-      const journalEntryId = await this.createManualJournalEntry(note, payload, invoiceVoucher, queryRunner);
+      const deferPosting =
+        category === 'DIRECT_PAYMENT' &&
+        payload.refund?.cashier_payee === true;
+
+      // Sales Credit Note + Cashier Payee: do not create any journal header
+      // or journal lines until the Cashier confirms payment.
+      const journalEntryId = deferPosting
+        ? null
+        : await this.createManualJournalEntry(
+            note,
+            payload,
+            invoiceVoucher,
+            queryRunner,
+            false,
+          );
 
       let appliedToInvoice = 0;
       let excessToOnAccount = 0;
@@ -462,8 +476,14 @@ export class CreditNoteSyncService {
             refund: payload.refund,
             lines: payload.lines,
             cnJournalId: journalEntryId,
+            pendingJournalLines: payload.lines,
+            pendingJournalDate: payload.date ? new Date(payload.date)
+              : note.credit_note_date ? new Date(note.credit_note_date) : new Date(),
+            pendingJournalNarration: payload.narration,
+            pendingReferenceNo: payload.reference?.trim() || note.credit_note_no || '',
             entryDate: payload.date ? new Date(payload.date)
               : note.credit_note_date ? new Date(note.credit_note_date) : new Date(),
+            actorId: actor?.id,
             actorName: actor?.name ?? 'system',
           },
           queryRunner,
@@ -471,28 +491,14 @@ export class CreditNoteSyncService {
         refundId = refund.refundId;
         refundStatus = refund.status;
 
-        // Sub-ledger: credit the customer now; the refund payment debits it back.
-        await this.ledgerRepository.createEntry(
-          {
-            client_id: Number(note.client_id),
-            company_key: companyKey,
-            entry_date: note.credit_note_date || new Date(),
-            debit: 0,
-            credit: finalAmount,
-            source_type: 'CREDIT_NOTE' as any,
-            source_id: note.credit_note_id,
-            particulars: `Credit Note ${note.credit_note_no} (direct payment)`,
-            description: note.return_reason || note.reason || 'Sales return - refund to client',
-            journal_entry_id: journalEntryId,
-            voucher_number: note.credit_note_no,
-          } as any,
-          queryRunner,
-        );
+        // Direct Payment is a payable until settlement. Do not touch the AR
+        // sub-ledger while the refund is pending; both CN/refund entries are
+        // written together only when the payment is successfully recorded.
       } else if (note.sales_invoice_id) {
         // ── Manage Outstanding: reduce the client's outstanding (existing behaviour) ──
         const r = await this.applyCreditToInvoice(
           Number(note.sales_invoice_id), Number(note.client_id), companyKey,
-          finalAmount, note, journalEntryId, queryRunner,
+          finalAmount, note, journalEntryId!, queryRunner,
         );
         appliedToInvoice = r.appliedToInvoice;
         excessToOnAccount = r.excess;
@@ -503,7 +509,13 @@ export class CreditNoteSyncService {
         await this.debtorRepository.recomputeSummary(Number(note.client_id), companyKey, queryRunner);
       }
 
-      await this.markCreditNotePostedBestEffort(creditNoteId, journalEntryId, finalAmount);
+      if (journalEntryId != null) {
+        await this.markCreditNotePostedBestEffort(creditNoteId, journalEntryId, finalAmount);
+      } else {
+        // The Sales DB credit note is marked processed without a journal ID;
+        // accounting journal creation is deferred until Cashier payment.
+        await this.markCreditNoteRequestPendingBestEffort(creditNoteId);
+      }
       await queryRunner.commitTransaction();
 
       return {
@@ -554,6 +566,7 @@ export class CreditNoteSyncService {
     payload: PostCreditNoteDto,
     invoiceVoucher: { voucher_number: string | null } | null,
     qr: QueryRunner,
+    deferPosting = false,
   ): Promise<number> {
     const entryDate = payload.date
       ? new Date(payload.date)
@@ -577,7 +590,9 @@ export class CreditNoteSyncService {
         referenceNo: payload.reference?.trim() || note.credit_note_no || '',
         date: entryDate,
         companyKey: note.company_key != null ? String(note.company_key) : undefined,
+        companyId: note.company_key != null ? Number(note.company_key) : undefined,
         narration,
+        deferPosting,
         lines: payload.lines.map((l) => ({
           accountId: l.account_id,
           debit: Number(l.debit) || 0,
@@ -724,6 +739,15 @@ export class CreditNoteSyncService {
   }
 
   // ==================== SALES DB SYNC (best-effort) ====================
+
+  private async markCreditNoteRequestPendingBestEffort(creditNoteId: number): Promise<void> {
+    try {
+      // Keep Sales DB status in sync without claiming a journal was posted.
+      await this.creditNoteRepository.markPosted(creditNoteId, null as any);
+    } catch (error: any) {
+      this.logger.warn(`[SALES SYNC FAILED] credit_note_id=${creditNoteId}: ${error.message}`);
+    }
+  }
 
   private async markCreditNotePostedBestEffort(
     creditNoteId: number,

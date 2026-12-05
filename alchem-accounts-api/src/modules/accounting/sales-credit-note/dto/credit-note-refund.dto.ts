@@ -12,9 +12,18 @@ export class CreditNoteRefundListQueryDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number = 20;
 }
 
-export class PayCashRefundDto {
-  @Matches(/^\d{4}-\d{2}-\d{2}$/) paymentDate: string;
-  @IsString() @IsNotEmpty() @MaxLength(255) receiverName: string;
-  @IsOptional() @IsString() @MaxLength(500) narration?: string;
-  @IsOptional() @Type(() => Number) @IsInt() ledgerAccountId?: number;
+export class PayCreditNoteRefundDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  receiverName: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  narration?: string;
+
 }
+
+/** @deprecated Use PayCreditNoteRefundDto. */
+export class PayCashRefundDto extends PayCreditNoteRefundDto {}

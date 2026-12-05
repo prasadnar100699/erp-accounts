@@ -10,6 +10,8 @@ export enum ARLedgerSourceType {
   INVOICE = 'INVOICE',
   RECEIPT = 'RECEIPT',
   ADJUSTMENT = 'ADJUSTMENT',
+  CREDIT_NOTE = 'CREDIT_NOTE',
+  CREDIT_NOTE_REFUND = 'CREDIT_NOTE_REFUND',
 }
 
 @Entity('ar_ledger')

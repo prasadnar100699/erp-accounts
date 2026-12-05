@@ -38,9 +38,11 @@ export interface CreateManualJournalInput {
   referenceNo?: string;
   date: Date;
   companyKey?: string;
+  companyId?: number;
   narration: string;
   fiscalPeriodId?: number;
   lines: ManualJournalLineInput[];
+  deferPosting?: boolean;
 }
 
 export interface ManualJournalResult {
@@ -334,6 +336,7 @@ export class PostingService {
       description: input.narration,
       voucher_type: 'JOURNAL',
       voucher_number: voucherNumber,
+      company_id: input.companyId ?? null,
       reference_type: input.referenceType,
       reference_id: input.referenceId,
       reference_number: input.referenceNo || voucherNumber,
@@ -363,7 +366,9 @@ export class PostingService {
     );
 
     // Immediately post to the general ledger — see method doc above.
-    await this.postJournalWithManager(savedJournal.id, queryRunner.manager);
+    if (!input.deferPosting) {
+      await this.postJournalWithManager(savedJournal.id, queryRunner.manager);
+    }
 
     return {
       id: savedJournal.id,
@@ -387,6 +392,104 @@ export class PostingService {
       throw new BadRequestException('No active fiscal period configured.');
     }
     return Number(fiscalPeriodId);
+  }
+
+  /**
+   * Appends settlement lines to a voucher and posts them within the caller's
+   * transaction. Already-posted vouchers post only the new lines; deferred
+   * vouchers post all lines together after settlement.
+   * The caller owns the transaction and must pass its active QueryRunner.
+   */
+  async appendAndPostJournalLines(
+    journalId: number,
+    lines: ManualJournalLineInput[],
+    queryRunner: QueryRunner,
+    postedBy?: number,
+    settlementDate?: Date,
+  ): Promise<void> {
+    if (!lines || lines.length < 2) {
+      throw new BadRequestException('At least two settlement lines are required.');
+    }
+
+    const manager = queryRunner.manager;
+    const journalRepo = manager.getRepository(JournalEntry);
+    const journalLineRepo = manager.getRepository(JournalLine);
+    const coaRepo = manager.getRepository(ChartOfAccount);
+    const glRepo = manager.getRepository(GeneralLedgerEntry);
+
+    const journal = await journalRepo.findOne({ where: { id: journalId } });
+    if (!journal) throw new NotFoundException(`Credit Note journal ${journalId} not found.`);
+
+    let totalDebit = 0;
+    let totalCredit = 0;
+    for (const line of lines) {
+      const debit = Number(line.debit) || 0;
+      const credit = Number(line.credit) || 0;
+      if (!line.accountId || debit < 0 || credit < 0 || (debit > 0 && credit > 0) || (debit <= 0 && credit <= 0)) {
+        throw new BadRequestException('Each settlement line must have one valid account and either a debit or credit.');
+      }
+      const account = await coaRepo.findOne({ where: { id: line.accountId } });
+      if (!account || account.is_group || !account.allow_posting) {
+        throw new BadRequestException(`Account ${line.accountId} is not a valid posting ledger.`);
+      }
+      totalDebit += debit;
+      totalCredit += credit;
+    }
+    if (Math.abs(totalDebit - totalCredit) > 0.01) {
+      throw new BadRequestException('Settlement lines are not balanced.');
+    }
+
+    const savedLines = await journalLineRepo.save(lines.map((line) =>
+      journalLineRepo.create({
+        journal_id: journal.id,
+        account_id: line.accountId,
+        debit: Number(line.debit) || 0,
+        credit: Number(line.credit) || 0,
+        line_description: line.narration?.trim() || journal.description,
+        fiscal_period_id: journal.fiscal_period_id,
+      }),
+    ));
+
+    if (!journal.is_posted) {
+      await this.postJournalWithManager(journal.id, manager, postedBy);
+      this.logger.log(`Appended settlement lines and posted deferred voucher ${journal.voucher_number} (journal ${journal.id}).`);
+      return;
+    }
+
+    const postingDate = settlementDate ?? new Date();
+    for (const line of savedLines) {
+      const gl = glRepo.create({
+        posting_date: postingDate,
+        account_id: line.account_id,
+        debit: Number(line.debit || 0),
+        credit: Number(line.credit || 0),
+        description: line.line_description || journal.description,
+        reference_type: journal.reference_type,
+        reference_id: journal.reference_id,
+        reference_number: journal.voucher_number || `JRN-${String(journal.id).padStart(6, '0')}`,
+        journal_entry_id: journal.id,
+        company_id: journal.company_id,
+        branch_id: journal.branch_id,
+        currency: journal.currency,
+        exchange_rate: journal.exchange_rate,
+        foreign_currency: journal.foreign_currency,
+        foreign_amount: journal.foreign_amount,
+        fiscal_period_id: journal.fiscal_period_id,
+        posted_by: postedBy ?? null,
+      });
+      await glRepo.save(gl);
+    }
+
+    this.logger.log(`Appended ${savedLines.length} settlement lines to existing voucher ${journal.voucher_number} (journal ${journal.id}).`);
+  }
+
+  async appendAndPostDeferredJournal(
+    journalId: number,
+    lines: ManualJournalLineInput[],
+    queryRunner: QueryRunner,
+    postedBy?: number,
+  ): Promise<void> {
+    await this.appendAndPostJournalLines(journalId, lines, queryRunner, postedBy);
   }
 
   async createDomesticPayment(

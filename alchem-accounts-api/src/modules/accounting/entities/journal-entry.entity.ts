@@ -31,7 +31,7 @@ export class JournalEntry {
     name: 'company_id',
     nullable: true,
   })
-  company_id: number;
+  company_id: number | null;
 
   @Column({
     type: 'int',

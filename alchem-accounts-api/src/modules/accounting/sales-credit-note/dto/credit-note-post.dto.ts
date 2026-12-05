@@ -1,8 +1,8 @@
 // src/modules/accounting/sales-credit-note/dto/credit-note-post.dto.ts
 import { Type } from 'class-transformer';
-import { IsEnum } from 'class-validator';
 import {
   IsArray,
+  IsBoolean,
   IsDateString,
   IsInt,
   IsNumber,
@@ -17,6 +17,10 @@ import {
 export class CreditNoteRefundDto {
   @Type(() => Number) @IsInt()
   payment_mode_id: number;
+
+  /** When true, the refund is routed to Cashier for confirmation. When false, it is settled immediately in the CNV. */
+  @IsBoolean()
+  cashier_payee: boolean;
 
   /** Bank / wallet ledger for non-cash modes (must be a mapped bank ledger). */
   @IsOptional() @Type(() => Number) @IsInt()

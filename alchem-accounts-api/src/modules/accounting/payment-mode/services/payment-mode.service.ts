@@ -76,6 +76,8 @@ export class PaymentModeService {
     return {
       id: mode.id,
       name: mode.name,
+      code: mode.code,
+      category: mode.category,
       description: mode.description,
       ledger_account_id: mode.ledgerAccountId,
       ledger_account: mode.ledgerAccount
@@ -87,6 +89,7 @@ export class PaymentModeService {
           }
         : null,
       is_active: mode.isActive,
+      show_in_cashier: mode.showInCashier,
     };
   }
 }
