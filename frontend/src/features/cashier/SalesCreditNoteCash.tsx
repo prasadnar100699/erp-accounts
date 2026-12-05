@@ -1,20 +1,19 @@
-// Cashier → Sales Credit Note: cash refunds owed to clients (Direct Payment credit notes paid in cash).
+// Cashier → Sales Credit Note: pending Direct Payment refunds across all configured payment modes.
 import React, { useEffect, useState } from 'react';
 import {
   Button, Card, Col, ConfigProvider, Drawer, Form, Input, message, Modal, Row, Select,
   Space, Table, Tag, Tooltip, Typography,
 } from 'antd';
-import { DollarOutlined, EyeOutlined, PrinterOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { DollarOutlined, EyeOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 
 import { useCompany } from '@/context/CompanyContext';
 import { formatCurrency } from '@/lib/currencyFormatting';
-import { printCashPaymentVoucherPdf } from './api/cashierApi';
 import {
-  useCreditNoteRefunds, usePayCreditNoteRefundCash, type CreditNoteRefundRow,
+  useCreditNoteRefunds, usePayCreditNoteRefund, type CreditNoteRefundRow,
 } from './api/creditNoteRefundApi';
-import { CashierDateRangeFilter, todayDateRange } from './components/CashierDateRangeFilter';
+import { CashierDateRangeFilter } from './components/CashierDateRangeFilter';
 import InvoiceVoucherPanel from '../sales-credit-note/InvoiceVoucherPanel';
 
 const { Title, Text } = Typography;
@@ -38,7 +37,7 @@ const SalesCreditNoteCash: React.FC = () => {
   const [payRow, setPayRow] = useState<CreditNoteRefundRow | null>(null);
   const [viewRow, setViewRow] = useState<CreditNoteRefundRow | null>(null);
   const [form] = Form.useForm<{ receiverName: string; narration?: string }>();
-  const payM = usePayCreditNoteRefundCash();
+  const payM = usePayCreditNoteRefund();
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(search.trim()), 400);
@@ -54,7 +53,7 @@ const SalesCreditNoteCash: React.FC = () => {
   const openPay = (r: CreditNoteRefundRow) => {
     form.setFieldsValue({
       receiverName: r.clientName,
-      narration: `Cash refund - Credit Note ${r.creditNoteNo} - ${r.clientName}`,
+      narration: `Refund - Credit Note ${r.creditNoteNo} - ${r.clientName}`,
     });
     setPayRow(r);
   };
@@ -63,30 +62,20 @@ const SalesCreditNoteCash: React.FC = () => {
     if (!payRow) return;
     const v = await form.validateFields();
     try {
-      const res = await payM.mutateAsync({
+      await payM.mutateAsync({
         id: payRow.id,
-        paymentDate: dayjs().format('YYYY-MM-DD'),
         receiverName: v.receiverName.trim(),
         narration: v.narration?.trim() || undefined,
       });
-      message.success('Cash refund recorded and posted to the ledger');
+      message.success('Refund recorded against the original Credit Note Voucher');
       setPayRow(null);
       form.resetFields();
-      const txId = res?.data?.cashTransactionId;
-      if (txId) {
-        try { await printCashPaymentVoucherPdf(txId); }
-        catch (e) { message.warning(e instanceof Error ? e.message : 'Could not open voucher'); }
-      }
     } catch (e: any) {
-      message.error(e?.response?.data?.message || 'Failed to record cash refund');
+      message.error(e?.response?.data?.message || 'Failed to record refund');
     }
   };
 
-  const printVoucher = async (r: CreditNoteRefundRow) => {
-    if (!r.cashTransactionId) return message.warning('No cash transaction for this row');
-    try { await printCashPaymentVoucherPdf(r.cashTransactionId); }
-    catch (e) { message.error(e instanceof Error ? e.message : 'Failed to print voucher'); }
-  };
+
 
   const columns: ColumnsType<CreditNoteRefundRow> = [
     {
@@ -106,7 +95,9 @@ const SalesCreditNoteCash: React.FC = () => {
       title: 'Refund Amount', dataIndex: 'amount', width: 150, align: 'right',
       render: (v: number) => <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>{formatCurrency(v)}</Text>,
     },
+    { title: 'Payment Mode', dataIndex: 'paymentMode', width: 120, render: (v: string) => v || '—' },
     { title: 'Paid By', dataIndex: 'paidByName', width: 140, render: (v: string | null) => v || '—' },
+    { title: 'Receiver', dataIndex: 'receiverName', width: 160, render: (v: string | null) => v || '—' },
     {
       title: 'Status', dataIndex: 'status', width: 100, align: 'center',
       render: (v: string) => <Tag color={v === 'PAID' ? 'green' : 'red'} style={TAG}>{v === 'PAID' ? 'Paid' : 'Unpaid'}</Tag>,
@@ -119,12 +110,10 @@ const SalesCreditNoteCash: React.FC = () => {
             <Button type="text" size="small" style={BTN} icon={<EyeOutlined />} onClick={() => setViewRow(r)} />
           </Tooltip>
           {r.status === 'PAID' ? (
-            <Tooltip title="Print cash payment voucher">
-              <Button type="text" size="small" style={BTN} icon={<PrinterOutlined />} onClick={() => printVoucher(r)} />
-            </Tooltip>
+            <Tag color="green" style={TAG}>Settled</Tag>
           ) : (
             <Button size="small" type="primary" style={BTN} icon={<DollarOutlined />} onClick={() => openPay(r)}>
-              Cash Paid
+              Mark Paid
             </Button>
           )}
         </Space>
@@ -176,13 +165,13 @@ const SalesCreditNoteCash: React.FC = () => {
               showTotal: (t, r) => `${r[0]}-${r[1]} of ${t}`,
               onChange: (p, ps) => { setPage(p); if (ps !== pageSize) setPageSize(ps); },
             }}
-            locale={{ emptyText: q.error ? 'Failed to load. Try Refresh.' : 'No cash credit note refunds' }}
+            locale={{ emptyText: q.error ? 'Failed to load. Try Refresh.' : 'No credit note refunds' }}
           />
         </ConfigProvider>
       </Card>
 
       <Modal
-        title="Confirm Cash Refund" open={!!payRow} centered okText="Cash Paid"
+        title="Confirm Refund Payment" open={!!payRow} centered okText="Mark Paid"
         confirmLoading={payM.isPending} onCancel={() => { setPayRow(null); form.resetFields(); }}
         onOk={submitPay} destroyOnHidden
       >
@@ -196,7 +185,7 @@ const SalesCreditNoteCash: React.FC = () => {
                 <div><Text type="secondary" style={{ fontSize: 12 }}>Invoice {payRow.salesInvoiceNo || '—'}</Text></div>
               </div>
               <div style={{ textAlign: 'right' }}>
-                <Text type="secondary" style={{ fontSize: 12 }}>Cash to pay out</Text>
+                <Text type="secondary" style={{ fontSize: 12 }}>Refund amount to pay</Text>
                 <Title level={4} style={{ margin: '4px 0 0', whiteSpace: 'nowrap' }}>{formatCurrency(payRow.amount)}</Title>
               </div>
             </div>
@@ -204,7 +193,7 @@ const SalesCreditNoteCash: React.FC = () => {
         )}
         <Form form={form} layout="vertical">
           <Form.Item name="receiverName" label="Receiver's Name"
-            rules={[{ required: true, whitespace: true, message: 'Enter who receives the cash' }]}>
+            rules={[{ required: true, whitespace: true, message: 'Enter the receiver name' }]}>
             <Input maxLength={255} autoFocus />
           </Form.Item>
           <Form.Item name="narration" label="Narration"><Input.TextArea rows={3} maxLength={500} showCount /></Form.Item>
@@ -215,7 +204,21 @@ const SalesCreditNoteCash: React.FC = () => {
         open={!!viewRow} width={760} onClose={() => setViewRow(null)} destroyOnHidden
         title={viewRow ? `Credit Note ${viewRow.creditNoteNo} — Invoice ${viewRow.salesInvoiceNo || ''}` : ''}
       >
-        {viewRow && <InvoiceVoucherPanel creditNoteId={viewRow.creditNoteId} invoiceNo={viewRow.salesInvoiceNo} />}
+        {viewRow && (
+          <>
+            <Card size="small" style={{ marginBottom: 12 }}>
+              <Row gutter={[12, 8]}>
+                <Col span={12}><Text type="secondary">Company Key</Text><div>{viewRow.companyKey ?? '—'}</div></Col>
+                <Col span={12}><Text type="secondary">Payment Status</Text><div>{viewRow.status}</div></Col>
+                <Col span={12}><Text type="secondary">Receiver</Text><div>{viewRow.receiverName || '—'}</div></Col>
+                <Col span={12}><Text type="secondary">Paid By</Text><div>{viewRow.paidByName || '—'}</div></Col>
+                <Col span={24}><Text type="secondary">Payment Narration</Text><div>{viewRow.narration || '—'}</div></Col>
+                <Col span={24}><Text type="secondary">Paid At</Text><div>{viewRow.paidAt ? fmtDate(viewRow.paidAt) : 'Not paid yet'}</div></Col>
+              </Row>
+            </Card>
+            <InvoiceVoucherPanel creditNoteId={viewRow.creditNoteId} invoiceNo={viewRow.salesInvoiceNo} />
+          </>
+        )}
       </Drawer>
     </div>
   );

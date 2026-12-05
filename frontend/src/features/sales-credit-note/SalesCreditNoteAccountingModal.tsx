@@ -39,7 +39,7 @@ import {
 import { formatCurrency } from '@/lib/currencyFormatting';
 import InvoiceVoucherPanel from './InvoiceVoucherPanel';
 import CreditNoteRefundFields, { refundIsValid, toRefundPayload, RefundFormState } from './CreditNoteRefundFields';
-import { useReceiptModes } from '@/features/cashier/api/cashierReceiptApi';
+import { useAccountingPaymentModes } from '@/features/cashier/api/cashierReceiptApi';
 
 const { Text } = Typography;
 
@@ -155,8 +155,8 @@ const SalesCreditNoteAccountingModal: React.FC<Props> = ({ creditNoteId, onClose
   const initializedRef = useRef(false);
 
   const [refund, setRefund] = useState<RefundFormState>({});
-  const modesQ = useReceiptModes('CREDIT');
-  const refundCategory = (modesQ.data ?? []).find((m) => m.id === refund.modeId)?.category;
+  const modesQ = useAccountingPaymentModes();
+  const refundMode = (modesQ.data ?? []).find((m) => m.id === refund.modeId);
 
   const isDirect = data?.credit_note.payment_mode_category === 'DIRECT_PAYMENT';
 
@@ -288,6 +288,7 @@ const SalesCreditNoteAccountingModal: React.FC<Props> = ({ creditNoteId, onClose
     !invoiceVoucherBlocked &&
     !accountsLoading &&
     !accountsError &&
+    (!isDirect || refundIsValid(refund, refundMode)) &&
     isBalanced &&
     linesValid &&
     !!narration.trim();
@@ -341,12 +342,15 @@ const SalesCreditNoteAccountingModal: React.FC<Props> = ({ creditNoteId, onClose
           credit: l.drCr === 'Cr' ? Number(l.amount) : 0,
           line_narration: l.narration?.trim() || '',
         })),
+        ...(isDirect ? { refund: toRefundPayload(refund, refundMode) } : {}),
       });
       if (result.status === 'SUCCESS') {
         message.success(
           result.refundStatus === 'PENDING'
-            ? `Credit note ${result.creditNoteNo} posted — cash refund sent to the Cashier`
-            : `Credit note ${result.creditNoteNo} posted — Journal Entry #${result.journalEntryId}`,
+            ? `Credit note ${result.creditNoteNo} posted — refund sent to Cashier for payment confirmation`
+            : result.refundStatus === 'PAID'
+              ? `Credit note ${result.creditNoteNo} posted and refund settled in the same voucher`
+              : `Credit note ${result.creditNoteNo} posted — Journal Entry #${result.journalEntryId}`,
         );
         onPosted?.({ journalEntryId: result.journalEntryId });
         onClose();
@@ -622,6 +626,15 @@ const SalesCreditNoteAccountingModal: React.FC<Props> = ({ creditNoteId, onClose
               </div>
             )}
 
+            {isDirect && !readOnly && !alreadyPosted && (
+              <CreditNoteRefundFields
+                value={refund}
+                onChange={setRefund}
+                disabled={readOnly}
+                amountLabel={fmt(data.credit_note.final_amount)}
+              />
+            )}
+
             <div
               style={{
                 background: '#f8fafc',
@@ -718,12 +731,6 @@ const SalesCreditNoteAccountingModal: React.FC<Props> = ({ creditNoteId, onClose
                 <Button type="dashed" icon={<PlusOutlined />} onClick={addLine}>
                   Add Line
                 </Button>
-                {isDirect && !alreadyPosted && (
-                  <CreditNoteRefundFields
-                    value={refund} onChange={setRefund} disabled={readOnly}
-                    amountLabel={fmt(data.credit_note.final_amount)}
-                  />
-                )}
               </div>
             )}
           </>

@@ -84,6 +84,27 @@ export async function getSalesCreditNoteDetail(
   return res.data;
 }
 
+
+export interface CreditNoteRefundPaymentView {
+  id: number;
+  companyKey: number | null;
+  amount: number;
+  paymentMode: string;
+  modeCategory: string;
+  status: 'PENDING' | 'PAID';
+  receiverName: string | null;
+  narration: string | null;
+  paidByName: string | null;
+  paidAt: string | null;
+}
+
+export async function getCreditNoteRefundPayment(
+  id: number,
+): Promise<CreditNoteRefundPaymentView | null> {
+  const res = await api.get(`/sales-credit-notes/${id}/refund-payment`);
+  return res.data ?? null;
+}
+
 export interface AccountingPreviewLine {
   entry_type: 'DEBIT' | 'CREDIT';
   account_id?: number | null;          // NEW – preferred
@@ -147,6 +168,7 @@ export interface CreditNotePostPayload {
     credit: number;
     line_narration?: string;
   }>;
+  refund?: CreditNoteRefundInput;
 }
 
 export interface CreditNotePostResult {
@@ -157,6 +179,8 @@ export interface CreditNotePostResult {
   appliedToInvoice?: number;
   excessToOnAccount?: number;
   error?: string;
+  refundId?: number;
+  refundStatus?: 'PENDING' | 'PAID';
 }
 
 export async function getCreditNoteAccountingPreview(id: number): Promise<CreditNoteAccountingPreview> {
@@ -191,6 +215,7 @@ export interface InvoiceVoucher {
 
 export interface CreditNoteRefundInput {
   payment_mode_id: number;
+  cashier_payee: boolean;
   ledger_account_id?: number;
   reference_no?: string;
   bank_name?: string;

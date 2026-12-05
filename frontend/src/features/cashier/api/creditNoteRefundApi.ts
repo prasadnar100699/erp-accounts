@@ -39,7 +39,7 @@ export function useCreditNoteRefunds(p: {
     staleTime: 20_000,
     queryFn: async () => {
       const params: Record<string, string | number> = {
-        modeCategory: 'CASH', page: p.page, limit: p.limit, fromDate: p.fromDate, toDate: p.toDate,
+        page: p.page, limit: p.limit, fromDate: p.fromDate, toDate: p.toDate,
       };
       if (p.search) params.search = p.search;
       if (p.status) params.status = p.status;
@@ -54,16 +54,18 @@ export function useCreditNoteRefunds(p: {
   });
 }
 
-export function usePayCreditNoteRefundCash() {
+export function usePayCreditNoteRefund() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (v: {
-      id: number; paymentDate: string; receiverName: string; narration?: string; ledgerAccountId?: number;
+      id: number; receiverName: string; narration?: string;
     }) => {
       const { id, ...body } = v;
-      const { data } = await api.post(`${BASE}/${id}/pay-cash`, body);
+      const { data } = await api.post(`${BASE}/${id}/pay`, body);
       return data as { success: boolean; message: string; data: { cashTransactionId: number } };
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['cashier'] }),
   });
 }
+/** @deprecated Use usePayCreditNoteRefund. */
+export const usePayCreditNoteRefundCash = usePayCreditNoteRefund;
