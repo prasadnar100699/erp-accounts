@@ -17,6 +17,18 @@ export interface ReceiptMode {
   ledgerAccountId: number | null;
 }
 
+/** Active accounting payment modes from GET /payment-modes (not the Cashier-filtered list). */
+export interface AccountingPaymentMode {
+  id: number;
+  name: string;
+  code?: string | null;
+  category: ReceiptModeCategory;
+  ledger_account_id?: number | null;
+  ledger_account?: { id: number; code: string; name: string; full_name: string } | null;
+  is_active: boolean;
+  show_in_cashier: boolean;
+}
+
 export interface MappedBank {
   bank_id: number;
   bank_name: string;
@@ -100,6 +112,34 @@ export function useReceiptModes(clientKind: ClientKind) {
     staleTime: 60_000,
     queryFn: async () => {
       const { data } = await api.get('/cashier/payment-modes', { params: { clientKind } });
+      return (unwrap(data) as ReceiptMode[]).map((m) => ({
+        ...m,
+        category: resolveModeCategory(m),
+      }));
+    },
+  });
+}
+
+/** Payment modes enabled for refunds/payouts; receipt-side client-kind restrictions do not apply. */
+/** Uses the canonical Payment Mode API and its configured category/ledger mapping. */
+export function useAccountingPaymentModes() {
+  return useQuery({
+    queryKey: ['accounting', 'payment-modes'],
+    staleTime: 60_000,
+    queryFn: async () => {
+      const { data } = await api.get('/payment-modes');
+      const rows = (unwrap(data) as AccountingPaymentMode[]) ?? [];
+      return rows.filter((mode) => mode.is_active !== false);
+    },
+  });
+}
+
+export function useRefundPaymentModes() {
+  return useQuery({
+    queryKey: ['cashier', 'refund-payment-modes'],
+    staleTime: 60_000,
+    queryFn: async () => {
+      const { data } = await api.get('/cashier/payment-modes');
       return (unwrap(data) as ReceiptMode[]).map((m) => ({
         ...m,
         category: resolveModeCategory(m),

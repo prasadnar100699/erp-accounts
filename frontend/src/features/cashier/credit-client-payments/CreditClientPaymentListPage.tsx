@@ -52,7 +52,10 @@ const CreditClientPaymentListPage: React.FC = () => {
     const t = setTimeout(() => setDebounced(search.trim()), 400);
     return () => clearTimeout(t);
   }, [search]);
-  useEffect(() => setPage(1), [debounced, status, mode, range, limit]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [debounced, status, mode, range, limit]);
 
   const q = useCreditClientPayments({ search: debounced, status, mode, dateRange: range, page, limit });
   const s = q.data?.summary;
@@ -211,11 +214,14 @@ const CreditClientPaymentListPage: React.FC = () => {
         </ConfigProvider>
       </Card>
 
-      <CreditClientPaymentFormPage
-        open={addPaymentOpen}
-        onClose={() => setAddPaymentOpen(false)}
-        onSuccess={() => { q.refetch(); }}
-      />
+      {/* Mount the form only while open so its hooks/effects don't run (and can't loop) on the list page. */}
+      {addPaymentOpen && (
+        <CreditClientPaymentFormPage
+          open={addPaymentOpen}
+          onClose={() => setAddPaymentOpen(false)}
+          onSuccess={() => { q.refetch(); }}
+        />
+      )}
     </div>
   );
 };

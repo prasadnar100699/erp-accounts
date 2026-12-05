@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
 import { Modal, Descriptions, Table, Tag, Spin, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { getSalesCreditNoteDetail, SalesCreditNoteDetail, SalesCreditNoteLine } from '../../lib/salesCreditNoteApi';
+import {
+  getSalesCreditNoteDetail, getCreditNoteRefundPayment,
+  SalesCreditNoteDetail, SalesCreditNoteLine, CreditNoteRefundPaymentView,
+} from '../../lib/salesCreditNoteApi';
 import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
@@ -27,6 +30,7 @@ interface Props {
 const SalesCreditNoteDetailsModal: React.FC<Props> = ({ creditNoteId, creditNoteNo, onClose }) => {
   const [data, setData] = useState<SalesCreditNoteDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refundPayment, setRefundPayment] = useState<CreditNoteRefundPaymentView | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -86,7 +90,23 @@ const SalesCreditNoteDetailsModal: React.FC<Props> = ({ creditNoteId, creditNote
               <Descriptions.Item label="Note" span={2}>{data.note || '—'}</Descriptions.Item>
             </Descriptions>
 
-            <Table<SalesCreditNoteLine>
+                        {data.payment_mode_category === 'DIRECT_PAYMENT' && (
+              <Descriptions bordered size="small" column={2} style={{ marginBottom: 16 }} title="Refund Payment (read-only)">
+                <Descriptions.Item label="Refund Status">
+                  <Tag color={refundPayment?.status === 'PAID' ? 'green' : 'orange'}>
+                    {refundPayment?.status || 'Not created'}
+                  </Tag>
+                </Descriptions.Item>
+                <Descriptions.Item label="Company Key">{refundPayment?.companyKey ?? data.company_key ?? '—'}</Descriptions.Item>
+                <Descriptions.Item label="Payment Mode">{refundPayment?.paymentMode || '—'}</Descriptions.Item>
+                <Descriptions.Item label="Receiver">{refundPayment?.receiverName || '—'}</Descriptions.Item>
+                <Descriptions.Item label="Paid By">{refundPayment?.paidByName || '—'}</Descriptions.Item>
+                <Descriptions.Item label="Paid At">{refundPayment?.paidAt ? fmtDate(refundPayment.paidAt) : '—'}</Descriptions.Item>
+                <Descriptions.Item label="Payment Narration" span={2}>{refundPayment?.narration || '—'}</Descriptions.Item>
+              </Descriptions>
+            )}
+
+<Table<SalesCreditNoteLine>
               columns={columns}
               dataSource={data.lines}
               rowKey="credit_note_detail_id"
