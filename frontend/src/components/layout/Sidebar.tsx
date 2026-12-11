@@ -26,6 +26,7 @@ import {
   Banknote,
   Ship,
   TrendingUp,
+  Building2,
 } from 'lucide-react';
 import { AppRoute } from '@/types/types';
 
@@ -57,8 +58,8 @@ const SECTIONS: NavSectionConfig[] = [
       { to: AppRoute.GENERAL_LEDGER, icon: <Activity className={ic} />, label: 'General Ledger' },
       { to: '/accounting/vouchers', icon: <FileText className={ic} />, label: 'Vouchers' },
       { to: AppRoute.FX_REVALUATION, icon: <Coins className={ic} />, label: 'FX Revaluation' },
+      { to: '/accounting/fixed-assets', icon: <Building2 className={ic} />, label: 'Fixed Assets' },
       { to: '/accounting/posting-center', icon: <ServerCog className={ic} />, label: 'Posting Center' },
-      { to: '/accounting/sales-credit-notes', icon: <RefreshCcw className={ic} />, label: 'Sales Credit Note' },
     ],
   },
   {
@@ -66,9 +67,10 @@ const SECTIONS: NavSectionConfig[] = [
     label: 'AR Receivables',
     icon: <DollarSign className={sic} />,
     items: [
-      { to: AppRoute.CUSTOMERS, icon: <Users className={ic} />, label: 'Debtors' },
+      // { to: AppRoute.CUSTOMERS, icon: <Users className={ic} />, label: 'Debtors' },
       { to: AppRoute.RECEIPTS, icon: <Receipt className={ic} />, label: 'Receipts' },
       { to: AppRoute.AR_AGING, icon: <History className={ic} />, label: 'AR Aging' },
+      { to: '/accounting/sales-credit-notes', icon: <RefreshCcw className={ic} />, label: 'Sales Credit Note' },
     ],
   },
   {
@@ -89,6 +91,7 @@ const SECTIONS: NavSectionConfig[] = [
     icon: <Banknote className={sic} />,
     items: [
       { to: '/expenses/sti-expenses', icon: <Receipt className={ic} />, label: 'STI Expenses' },
+      { to: '/expenses/exoneration', icon: <FileText className={ic} />, label: 'Exoneration' },
       { to: '/accounting/payroll', icon: <Users className={ic} />, label: 'Payroll' },
       { to: '/accounting/employee-expenses', icon: <DollarSign className={ic} />, label: 'All Expenses' },
     ],
@@ -105,6 +108,7 @@ const SECTIONS: NavSectionConfig[] = [
       { to: '/reports/sales', icon: <TrendingUp className={ic} />, label: 'Cash Sales Report' },
       { to: '/reports/credit-sales', icon: <TrendingUp className={ic} />, label: 'Credit Sales Report' },
       { to: '/reports/expense-payments', icon: <Banknote className={ic} />, label: 'Expense & Payment Report' },
+      { to: '/reports/daily-cash', icon: <Banknote className={ic} />, label: 'Daily Cash Reports' },
     ],
   },
   {
@@ -117,7 +121,7 @@ const SECTIONS: NavSectionConfig[] = [
       { to: '/cashier/cash-expenses', icon: <Banknote className={ic} />, label: 'All Cash Expense' },
       { to: '/cashier/handovers', icon: <Banknote className={ic} />, label: 'Cash Handover' },
       { to: '/cashier/sales-credit-note-cash', icon: <DollarSign className={ic} />, label: 'Sales Credit Note' },
-      { to: '/reports/daily-cash', icon: <Banknote className={ic} />, label: 'Daily Cash Reports' },
+      { to: '/cashier/daily-cash-reports', icon: <Banknote className={ic} />, label: 'Daily Cash Reports' },
       { to: AppRoute.STI_CASH, icon: <Wallet className={ic} />, label: 'STI Cash' },
       { to: '/cashier/cash-importation-expenses', icon: <Truck className={ic} />, label: 'Importation Cash' },
       { to: AppRoute.CASH_HISTORY, icon: <History className={ic} />, label: 'Cash History' },

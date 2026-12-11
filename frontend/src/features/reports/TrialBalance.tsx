@@ -103,7 +103,7 @@ const fmt = (v: number | string | null | undefined): string =>
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const display = (s: string) => (s ? dayjs(s).format('DD-MMM-YYYY') : '—');
+const display = (s: string) => (s ? dayjs(s).format('DD/MM/YYYY') : '—');
 
 function presetRange(
   key: PeriodPreset,
@@ -884,7 +884,7 @@ export const TrialBalance: React.FC = () => {
             disabledDate={(cur) =>
               !!filters.toDate && !!cur && cur.isAfter(dayjs(filters.toDate), 'day')
             }
-            format="DD-MMM-YY"
+            format="DD/MM/YYYY"
             allowClear={false}
             style={{ width: 118 }}
             placeholder="From"
@@ -896,7 +896,7 @@ export const TrialBalance: React.FC = () => {
             disabledDate={(cur) =>
               !!filters.fromDate && !!cur && cur.isBefore(dayjs(filters.fromDate), 'day')
             }
-            format="DD-MMM-YY"
+            format="DD/MM/YYYY"
             allowClear={false}
             style={{ width: 118 }}
             placeholder="To"

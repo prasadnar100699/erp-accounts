@@ -22,3 +22,14 @@
 .purchase-expense-table .ant-table-cell-fix-right {
   background: #fff;
 }
+
+/* Employee expense cashier payment highlighting. */
+.purchase-expense-table .ant-table-tbody > tr.cash-paid-pending-voucher-row > td,
+.purchase-expense-table .ant-table-tbody > tr.cash-paid-pending-voucher-row:hover > td {
+  background-color: #fef9c3 !important;
+}
+
+.purchase-expense-table .ant-table-tbody > tr.cash-paid-with-voucher-row > td,
+.purchase-expense-table .ant-table-tbody > tr.cash-paid-with-voucher-row:hover > td {
+  background-color: #dcfce7 !important;
+}

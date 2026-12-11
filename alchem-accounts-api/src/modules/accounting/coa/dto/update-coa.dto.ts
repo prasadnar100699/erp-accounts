@@ -11,10 +11,7 @@ import {
 import { Transform } from 'class-transformer';
 import { NORMAL_BALANCES } from './create-coa.dto';
 
-/**
- * account_type is intentionally NOT updatable: it is inherited from the parent
- * chain (primary group). Moving an account is only allowed within the same type.
- */
+/** account_type is inherited from the destination primary group during transfer. */
 export class UpdateCoaDto {
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
@@ -51,7 +48,7 @@ export class UpdateCoaDto {
   @MaxLength(10)
   currency?: string | null;
 
-  /** Re-parenting within the same account type. null is rejected by the service. */
+  /** Move this account/group directly under a fixed primary group. null is rejected. */
   @ValidateIf((o) => o.parent_id !== null)
   @IsNumber()
   @IsOptional()

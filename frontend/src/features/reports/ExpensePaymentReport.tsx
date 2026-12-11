@@ -56,7 +56,7 @@ const initialQ = (): Q => ({ range: todayRange(), sources: [], search: '' });
 const fmt = (v: number) =>
   formatCurrencyFromMaster(Number(v || 0));
 const money = (v: number) => (Math.abs(v) < 0.005 ? <span style={{ color: '#d9d9d9' }}>—</span> : fmt(v));
-const formatDate = (v?: string | null) => (v && dayjs(v).isValid() ? dayjs(v).format('DD-MM-YYYY') : v || '—');
+const formatDate = (v?: string | null) => (v && dayjs(v).isValid() ? dayjs(v).format('DD/MM/YYYY') : v || '—');
 const pretty = (v?: string) => (v ? v.replace(/_/g, ' ') : '—');
 
 const PAY_META: Record<PayStatus, { color: string; label: string }> = {
@@ -329,7 +329,7 @@ export const ExpensePaymentReport: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <RangePicker size="small" style={{ width: 225 }} format="DD-MM-YYYY" placeholder={['From date', 'To date']}
+          <RangePicker size="small" style={{ width: 225 }} format="DD/MM/YYYY" placeholder={['From date', 'To date']}
             value={rangeVal(q.range)}
             onChange={(d) => set('range', d && d[0] && d[1] ? [d[0].format('YYYY-MM-DD'), d[1].format('YYYY-MM-DD')] : null)} />
           <Select size="small" mode="multiple" maxTagCount={1} allowClear placeholder="Source" style={{ width: 160 }}

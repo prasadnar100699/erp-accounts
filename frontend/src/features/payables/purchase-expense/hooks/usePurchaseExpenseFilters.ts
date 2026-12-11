@@ -18,7 +18,7 @@ const createDefaultFilters = (): PurchaseExpenseFilters => {
     currencyCode: 'ALL',
     transportMode: 'ALL',
     reimbursement: 'ALL',
-    type: 'ALL',
+    type: 'Purchase Expense',
     status: 'ALL',
     paymentMethod: 'ALL',
     bankKey: 'ALL',

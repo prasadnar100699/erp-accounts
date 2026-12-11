@@ -35,6 +35,11 @@ export class EmployeeExpenseController {
     return this.service.getAdvances(this.resolveCompanyKey(req, companyKey));
   }
 
+  @Get('attachments/:documentKey/download')
+  async downloadAttachment(@Param('documentKey', ParseIntPipe) documentKey: number) {
+    return this.service.downloadAttachment(documentKey);
+  }
+
   /** GET /employee-expenses/advances/:id */
   @Get('advances/:id')
   async getAdvance(@Param('id', ParseIntPipe) id: number) {

@@ -1,5 +1,18 @@
-// src/features/payables/purchase-expense/api/exonerationPaymentApi.ts
 import api from '@/lib/api';
+import { getPurchaseExpenses } from '@/features/payables/purchase-expense/api/purchaseExpenseApi';
+import type { PurchaseExpense } from '@/features/payables/purchase-expense/types/purchaseExpense.types';
+import type { FilterQuery } from '@/features/payables/purchase-expense/types/filters.types';
+
+export async function getExonerations(
+  companyKey: number | null,
+  query: FilterQuery = {},
+): Promise<PurchaseExpense[]> {
+  const res = await getPurchaseExpenses(companyKey, {
+    ...query,
+    type: 'Exoneration',
+  });
+  return (res.items ?? []).filter((item) => item.type === 'Exoneration');
+}
 
 export async function getPaymentIdForExoneration(
   exonerationId: number,

@@ -7,6 +7,7 @@ import { FullSyncService } from './services/full-sync.service';
 import { SalesSyncService } from './services/sales-sync.service';
 import { PurchaseSyncService } from './services/purchase-sync.service';
 import { PostingHistoryService } from './services/posting-history.service';
+import { InventoryAccountingSyncService } from './services/inventory-accounting-sync.service';
 
 import { SalesRepository } from './repositories/sales.repository';
 import { PurchaseRepository } from './repositories/purchase.repository';
@@ -83,6 +84,7 @@ import { AccountingSyncLog } from '../entities/accounting-sync-log.entity';
     PurchaseSyncService,
     FullSyncService,
     PostingHistoryService,
+    InventoryAccountingSyncService,
 
     AgentInvoiceSyncRepository,
     AgentInvoiceSyncService,
@@ -91,6 +93,7 @@ import { AccountingSyncLog } from '../entities/accounting-sync-log.entity';
 
   exports: [
     FullSyncService,
+    InventoryAccountingSyncService,
     AgentInvoiceSyncService,
     ApSyncRepository,
     SalesRepository, // ✅ NEW — CreditNoteSyncService (sales-credit-note module) needs this

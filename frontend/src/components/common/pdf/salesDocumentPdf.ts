@@ -116,10 +116,10 @@ export async function buildSalesDocumentPdf(
       doc.addImage(watermark, 'PNG', (pw - wm) / 2, (ph - wm) / 2, wm, wm);
       doc.setGState(new (doc as any).GState({ opacity: 1 }));
     }
-    const time = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const time = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
     const made = data.salInvDate
       ? new Date(data.salInvDate).toLocaleString('en-GB', {
-          day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+          day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
       : '';
     font('normal', 6, DARK);
     doc.text(`Made at ${made} by ${data.createdBy || ''} | Printed at: ${time}`, pw - 10, ph - 16, { align: 'right' });

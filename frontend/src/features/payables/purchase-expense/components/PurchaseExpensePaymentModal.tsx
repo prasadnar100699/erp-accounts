@@ -237,7 +237,7 @@ const PurchaseExpensePaymentModal: React.FC<Props> = ({
             </Col>
             <Col span={8}>
               <Form.Item name="date" label="Date" rules={[{ required: true }]}>
-                <DatePicker format="DD-MMM-YYYY" style={{ width: '100%' }} />
+                <DatePicker format="DD/MM/YYYY" style={{ width: '100%' }} />
               </Form.Item>
             </Col>
           </Row>

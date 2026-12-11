@@ -82,7 +82,7 @@ const AccountingVoucherPrint: React.FC<AccountingVoucherPrintProps> = ({ open, v
           <div style={{ fontSize: 22, fontWeight: 700 }}>ALCHEM</div>
           <div style={{ textAlign: 'right', fontSize: 11 }}>
             <div>Voucher No: <strong>{voucher.voucherNo}</strong></div>
-            <div>Date: <strong>{dayjs(voucher.voucherDate).format('DD-MMM-YYYY')}</strong></div>
+            <div>Date: <strong>{dayjs(voucher.voucherDate).format('DD/MM/YYYY')}</strong></div>
           </div>
         </div>
 

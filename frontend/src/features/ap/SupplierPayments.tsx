@@ -39,7 +39,7 @@ import { PaymentProgressBadge } from '../../components/ap/PaymentStatusBadges';
 import InvoiceDetailsPopup from './InvoiceDetailsPopup';
 import { useFiscalPeriod } from '../../context/FiscalPeriodContext';
 import { useAuth } from '../../context/AuthContext';
-import { formatDateTimeUtc } from '../../lib/dateFormat';
+import { formatDate, formatDateTimeUtc } from '../../lib/dateFormat';
 import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
@@ -98,13 +98,7 @@ type StatusFilter =
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 const fmtDate = (iso: string): string =>
-  iso
-    ? new Date(iso).toLocaleDateString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      })
-    : '—';
+  formatDate(iso);
 
 const fmtNum = (n: number | null | undefined, decimals = 2): string =>
   (n ?? 0).toLocaleString('en-US', {
@@ -800,6 +794,24 @@ export const SupplierPayments: React.FC = () => {
           ['OVP_SENT', 'BANK_PROCESSING'].includes(bankStatus) &&
           record.ovp_sent &&
           !['PAID', 'REJECTED', 'REJECTED_FROM_BANK'].includes(s);
+        const canComplete = (() => {
+          if (['PAID', 'REJECTED', 'REJECTED_FROM_BANK'].includes(s)) return false;
+          // After the payment has been sent to the bank (OVP), completion is allowed
+          // for both domestic and international payments.
+          if (
+            s === 'OVP_SENT' ||
+            s === 'IN_PROCESS' ||
+            bankStatus === 'OVP_SENT' ||
+            bankStatus === 'BANK_PROCESSING'
+          ) {
+            return true;
+          }
+          // Before sending to the bank (original rules)
+          return (
+            (isDomestic && s === 'PAYMENT_CREATED') ||
+            (!isDomestic && s === 'BANK_SLIP_CREATED')
+          );
+        })();
 
         return (
           <div
@@ -865,8 +877,7 @@ export const SupplierPayments: React.FC = () => {
               </Tooltip>
             )}
 
-            {((isDomestic && s === 'PAYMENT_CREATED') ||
-              (!isDomestic && s === 'BANK_SLIP_CREATED')) && (
+            {canComplete && (
               <Tooltip title="Mark as Completed">
                 <Button
                   type="text"
@@ -1414,7 +1425,7 @@ export const SupplierPayments: React.FC = () => {
             rules={[{ required: true, message: 'Please select sent date' }]}
           >
             <DatePicker
-              format="DD-MMM-YYYY"
+              format="DD/MM/YYYY"
               style={{ width: '100%' }}
               disabledDate={(current) =>
                 current && current > dayjs().endOf('day')

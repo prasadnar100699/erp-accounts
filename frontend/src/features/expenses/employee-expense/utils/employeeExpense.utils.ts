@@ -22,10 +22,6 @@ export function paymentBlockedReason(
     return 'Cash expense – handled by Cashier';
   }
 
-  if (kind === 'claim' && !record.expenseBooked) {
-    return 'Book the expense claim before creating the payment voucher';
-  }
-
   const amount =
     kind === 'advance'
       ? (record as AdvanceExpense).approvedAmount

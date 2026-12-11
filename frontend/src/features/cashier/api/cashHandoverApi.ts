@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 
-export const DENOMINATIONS = [500, 1000, 2000, 5000, 10000] as const;
+export const DENOMINATIONS = [100, 500, 1000, 2000, 5000, 10000] as const;
 export type QtyKey = `qty${(typeof DENOMINATIONS)[number]}`;
 
 export interface HandoverContext {
@@ -30,6 +30,8 @@ export interface CashHandover extends Record<QtyKey, number> {
   todayCash: number;
   totalBefore: number;
   closingBalance: number;
+  /** Derived as totalBefore - handoverAmount; may be negative. */
+  cashDifference: number;
   remarks: string | null;
   status: 'SUBMITTED' | 'CANCELLED';
   cancelReason: string | null;

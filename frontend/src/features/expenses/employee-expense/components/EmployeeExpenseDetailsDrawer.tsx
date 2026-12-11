@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Drawer, Descriptions, Table, Tag, Spin, message } from 'antd';
+import { Drawer, Descriptions, Table, Tag, Spin, message, Button, Space } from 'antd';
+import { DownloadOutlined, EyeOutlined } from '@ant-design/icons';
 import type {
   AdvanceExpense,
   EmployeeExpenseKind,
@@ -9,6 +10,7 @@ import {
   getAdvanceExpenseDetail,
   getExpenseClaimDetail,
 } from '../api/employeeExpenseApi';
+import { AttachmentList } from './EmployeeExpenseAttachments';
 import { formatDate } from '@/features/payables/purchase-expense/utils/formatters';
 import { formatCurrency } from '@/lib/currencyFormatting';
 import {
@@ -67,6 +69,7 @@ export function EmployeeExpenseDetailsDrawer({ open, kind, recordId, onClose }: 
         { key: 'employee', label: 'Employee', children: advance.employeeName ? `${advance.employeeName} (#${advance.employeeId})` : advance.employeeId != null ? `#${advance.employeeId}` : dash },
         { key: 'expense', label: 'Expense', children: advance.expenseName || dash },
         { key: 'purpose', label: 'Purpose', children: advance.purpose || advance.description || dash },
+        { key: 'attachments', label: 'Attachments', children: <AttachmentList items={advance.attachments ?? []} /> },
         { key: 'category', label: 'Category', children: advance.expenseCategory || dash },
         { key: 'approved', label: 'Approved Amount', children: formatCurrency(advance.approvedAmount, { currencyCode: advance.currency }) },
         { key: 'fixed', label: 'Fixed', children: formatCurrency(advance.fixedAmount, { currencyCode: advance.currency }) },
@@ -93,6 +96,7 @@ export function EmployeeExpenseDetailsDrawer({ open, kind, recordId, onClose }: 
         { key: 'employee', label: 'Employee', children: claim.employeeName ? `${claim.employeeName} (#${claim.employeeId})` : claim.employeeId != null ? `#${claim.employeeId}` : dash },
         { key: 'expense', label: 'Expense', children: claim.expenseName || dash },
         { key: 'purpose', label: 'Purpose', children: claim.purpose || dash },
+        { key: 'attachments', label: 'Attachments', children: <AttachmentList items={claim.attachments ?? []} /> },
         { key: 'total', label: 'Claim Total', children: formatCurrency(claim.totalClaimAmount) },
         { key: 'approved', label: 'Approved Total', children: formatCurrency(claim.totalApprovedAmount) },
         { key: 'fixed', label: 'Fixed (Approved)', children: formatCurrency(claim.fixedAmount) },
@@ -109,6 +113,29 @@ export function EmployeeExpenseDetailsDrawer({ open, kind, recordId, onClose }: 
     dataIndex: 'expenseType',
     width: 90,
     render: (v: string | null) => (v ? <Tag color={natureTagColor(v as any)}>{v}</Tag> : dash),
+  };
+
+  const attachmentCell = (path?: string | null, name?: string | null) => {
+    if (!path) return dash;
+    const href = /^https?:\/\//i.test(path) ? path : path.startsWith('/') ? path : `/${path}`;
+    return (
+      <Space size={4}>
+        <Button size="small" type="link" icon={<EyeOutlined />} onClick={() => window.open(href, '_blank', 'noopener,noreferrer')}>
+          View
+        </Button>
+        <Button size="small" type="link" icon={<DownloadOutlined />} onClick={() => {
+          const link = document.createElement('a');
+          link.href = href;
+          link.download = name || 'expense-attachment';
+          link.rel = 'noopener';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }}>
+          Download
+        </Button>
+      </Space>
+    );
   };
 
   return (
@@ -152,6 +179,7 @@ export function EmployeeExpenseDetailsDrawer({ open, kind, recordId, onClose }: 
               },
               { title: 'Date', dataIndex: 'expenseDate', width: 110, render: (v) => formatDate(v) },
               { title: 'Amount', dataIndex: 'amount', align: 'right', width: 120, render: (v, r: any) => formatCurrency(v, { currencyCode: r.currency }) },
+              { title: 'Attachment', key: 'attachment', width: 180, render: (_: unknown, r: any) => attachmentCell(r.attachmentPath, r.attachmentName) },
             ]}
           />
         ) : (
@@ -173,6 +201,7 @@ export function EmployeeExpenseDetailsDrawer({ open, kind, recordId, onClose }: 
               { title: 'Amount (BIF)', dataIndex: 'amountBif', align: 'right', width: 120, render: (v) => formatCurrency(v, { currencyCode: 'BIF' }) },
               { title: 'Approved', dataIndex: 'approvedAmountBif', align: 'right', width: 120, render: (v) => (v == null ? dash : formatCurrency(v, { currencyCode: 'BIF' })) },
               { title: 'Receipt', dataIndex: 'receiptAttached', width: 80, align: 'center', render: (v) => (v ? <Tag color="green">Yes</Tag> : <Tag>No</Tag>) },
+              { title: 'Attachment', key: 'attachment', width: 180, render: (_: unknown, r: any) => attachmentCell(r.attachmentPath, r.attachmentFileName) },
             ]}
           />
         )}

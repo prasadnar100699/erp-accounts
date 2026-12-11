@@ -1,5 +1,10 @@
 export type ExpenseNature = 'FIXED' | 'VARIABLE' | 'MIXED' | 'UNKNOWN';
 
+export interface EmployeeAttachment {
+  documentKey: number;
+  fileName: string;
+}
+
 export interface AdvanceExpenseLine {
   id: number;
   expenseMasterId?: number | null;
@@ -42,6 +47,10 @@ export interface AdvanceExpense {
   variableAmount: number;
   expenseNature: 'FIXED' | 'VARIABLE' | 'MIXED' | 'UNKNOWN';
   paymentMode?: string | null;
+  attachments?: EmployeeAttachment[];
+  /** HRMS payment_status updated by Cashier when cash is marked paid. */
+  cashierStatus?: 'PAID' | 'PENDING';
+  paymentStatus?: string | null;
   lines?: AdvanceExpenseLine[];
   expenseBooked?: boolean;
   expenseVoucherNumber?: string | null;
@@ -100,6 +109,10 @@ export interface ExpenseClaim {
   variableAmount: number;
   expenseNature: ExpenseNature;
   paymentMode?: string | null;
+  attachments?: EmployeeAttachment[];
+  /** HRMS payment_status updated by Cashier when cash is marked paid. */
+  cashierStatus?: 'PAID' | 'PENDING';
+  paymentStatus?: string | null;
   lines?: ExpenseClaimLine[];
   expenseBooked?: boolean;
   expenseVoucherNumber?: string | null;

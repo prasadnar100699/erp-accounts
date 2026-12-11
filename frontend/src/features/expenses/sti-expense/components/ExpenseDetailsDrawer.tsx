@@ -75,7 +75,7 @@ const ExpenseDetailsDrawer: React.FC<ExpenseDetailsDrawerProps> = ({
       dataIndex: 'voucherDate',
       key: 'voucherDate',
       width: 110,
-      render: (d: string) => (d ? dayjs(d).format('DD-MMM-YYYY') : '—'),
+      render: (d: string) => (d ? dayjs(d).format('DD/MM/YYYY') : '—'),
     },
     {
       title: 'Booked',
@@ -182,7 +182,7 @@ const ExpenseDetailsDrawer: React.FC<ExpenseDetailsDrawerProps> = ({
             <Title level={5}>Payment Information</Title>
             <Descriptions column={2} size="small" bordered style={{ marginBottom: 24 }}>
               <Descriptions.Item label="Payment Date">
-                {detail.paymentDate ? dayjs(detail.paymentDate).format('DD-MMM-YYYY') : '—'}
+                {detail.paymentDate ? dayjs(detail.paymentDate).format('DD/MM/YYYY') : '—'}
               </Descriptions.Item>
               <Descriptions.Item label="Confirmed By">{detail.paidByName || '—'}</Descriptions.Item>
               <Descriptions.Item label="Receipt No">{detail.receiptNo || '—'}</Descriptions.Item>
@@ -218,7 +218,7 @@ const ExpenseDetailsDrawer: React.FC<ExpenseDetailsDrawerProps> = ({
                 </Text>
               </Descriptions.Item>
               <Descriptions.Item label="Posted At">
-                {detail.postedAt ? dayjs(detail.postedAt).format('DD-MMM-YYYY HH:mm') : '—'}
+                {detail.postedAt ? dayjs(detail.postedAt).format('DD/MM/YYYY HH:mm:ss') : '—'}
               </Descriptions.Item>
               <Descriptions.Item label="Posted By">{detail.postedByName || '—'}</Descriptions.Item>
               <Descriptions.Item label="Narration" span={2}>
@@ -250,10 +250,10 @@ const ExpenseDetailsDrawer: React.FC<ExpenseDetailsDrawerProps> = ({
             <Title level={5}>System Information</Title>
             <Descriptions column={2} size="small" bordered>
               <Descriptions.Item label="Created At">
-                {detail.createdAt ? dayjs(detail.createdAt).format('DD-MMM-YYYY HH:mm') : '—'}
+                {detail.createdAt ? dayjs(detail.createdAt).format('DD/MM/YYYY HH:mm:ss') : '—'}
               </Descriptions.Item>
               <Descriptions.Item label="Updated At">
-                {detail.updatedAt ? dayjs(detail.updatedAt).format('DD-MMM-YYYY HH:mm') : '—'}
+                {detail.updatedAt ? dayjs(detail.updatedAt).format('DD/MM/YYYY HH:mm:ss') : '—'}
               </Descriptions.Item>
               <Descriptions.Item label="Source System" span={2}>
                 {detail.sourceSystem || '—'}

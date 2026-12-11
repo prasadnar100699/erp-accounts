@@ -1,11 +1,11 @@
 // All Cash Expense: employee advances + claims paid in cash.
 import React, { useEffect, useState } from 'react';
 import {
-  Button, Card, Col, ConfigProvider, Form, Input, message, Modal,
+  Button, Card, Col, ConfigProvider, Input, message, Modal,
   Row, Select, Space, Table, Tabs, Tag, Tooltip, Typography,
 } from 'antd';
 import {
-  DollarOutlined, PrinterOutlined, ReloadOutlined, SearchOutlined,
+  DollarOutlined, ReloadOutlined, SearchOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
@@ -14,16 +14,16 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCompany } from '@/context/CompanyContext';
 import { useCashExpenses } from './hooks/useCashExpenses';
 import { formatCurrency } from '@/lib/currencyFormatting';
-import { confirmEmployeeCashPayment, printCashPaymentVoucherPdf } from './api/cashierApi';
+import { confirmEmployeeCashPayment } from './api/cashierApi';
 import {
   isSettled, STATUS_LABEL,
   type CashStatus, type CashVoucherRow,
 } from './types/cashVoucher.types';
-import { CashierDateRangeFilter, todayDateRange } from './components/CashierDateRangeFilter';
+import { CashierDateRangeFilter } from './components/CashierDateRangeFilter';
 
 const { Title, Text } = Typography;
 
-const fmtDate = (v?: string | null) => (v && dayjs(v).isValid() ? dayjs(v).format('DD MMM YYYY') : '—');
+const fmtDate = (v?: string | null) => (v && dayjs(v).isValid() ? dayjs(v).format('DD/MM/YYYY') : '—');
 const fmtAmount = (n: number, currencyCode?: string | null) =>
   formatCurrency(n, { currencyCode });
 const todayStr = () => dayjs().format('YYYY-MM-DD');
@@ -41,12 +41,12 @@ const CashExpenses: React.FC = () => {
   const [status, setStatus] = useState<CashStatus | null>(null);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [range, setRange] = useState<[string, string]>(todayDateRange);
+  // Load the full approved cash-expense history by default; users can narrow the range.
+  const [range, setRange] = useState<[string, string]>(['2000-01-01', todayStr()]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
   const [payRow, setPayRow] = useState<CashVoucherRow | null>(null);
-  const [form] = Form.useForm<{ receiverName: string; narration?: string }>();
   const payMutation = useMutation({ mutationFn: confirmEmployeeCashPayment });
 
   useEffect(() => {
@@ -67,48 +67,30 @@ const CashExpenses: React.FC = () => {
 
   const s = q.data?.summary;
 
-  const openPay = (row: CashVoucherRow) => {
-    form.resetFields();
-    form.setFieldsValue({
-      receiverName: row.party?.split(' | ')[0] ?? '', // employee name
-      narration: `Being cash paid towards ${row.voucherType} ${row.voucherNo}`,
-    });
-    setPayRow(row);
-  };
+  const openPay = (row: CashVoucherRow) => setPayRow(row);
 
-  const submitPay = async () => {
+  const submitPay = () => {
     if (!payRow) return;
-    const values = await form.validateFields();
     const row = payRow;
     payMutation.mutate(
       {
         kind: row.sourceType === 'EMPLOYEE_ADVANCE' ? 'advance' : 'claim',
         recordId: row.sourceId,
         paymentDate: todayStr(),
-        receiverName: values.receiverName.trim(),
-        narration: values.narration?.trim() || undefined,
+        // Kept for compatibility with the shared request DTO; employee Cashier
+        // confirmation only updates HRMS payment_status and ignores these fields.
+        receiverName: row.party?.split(' | ')[0]?.trim() || 'Employee',
       },
       {
         onSuccess: () => {
-          message.success('Cash payment recorded');
+          message.success('Marked as paid');
           queryClient.invalidateQueries({ queryKey: ['cashier'] });
           setPayRow(null);
-          form.resetFields();
         },
         onError: (e: any) =>
-          message.error(e?.response?.data?.message || (e instanceof Error ? e.message : 'Failed to record cash payment')),
+          message.error(e?.response?.data?.message || (e instanceof Error ? e.message : 'Failed to mark as paid')),
       },
     );
-  };
-
-  const printVoucher = async (row: CashVoucherRow) => {
-    const id = (row.raw as any)?.cashTransactionId;
-    if (!Number.isInteger(id) || id <= 0) return message.warning('No cash transaction for this row');
-    try {
-      await printCashPaymentVoucherPdf(id);
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Failed to print voucher');
-    }
   };
 
   const columns: ColumnsType<CashVoucherRow> = [
@@ -155,16 +137,6 @@ const CashExpenses: React.FC = () => {
       ),
     },
     {
-      title: 'Payment Voucher', key: 'paymentVoucher', width: 145,
-      render: (_, r) => {
-        const pv = (r.raw as any)?.paymentVoucherNumber;
-        return pv ? (
-          <Text strong style={{ fontFamily: 'monospace', fontSize: 12, color: '#389e0d' }}>{pv}</Text>
-        ) : '—';
-      },
-    },
-    { title: 'Paid By', dataIndex: 'preparedBy', width: 140, render: (v: string | null) => v || '—' },
-    {
       title: 'Status', dataIndex: 'status', width: 100, align: 'center',
       render: (st: CashStatus) => (
         <Tag color={isSettled(st) ? 'green' : 'red'} style={{ ...TAG_STYLE, fontWeight: 500 }}>
@@ -176,16 +148,14 @@ const CashExpenses: React.FC = () => {
       title: 'Action', key: 'action', width: 120, align: 'center', fixed: 'right',
       render: (_, r) =>
         isSettled(r.status) ? (
-          <Tooltip title="Print cash payment voucher">
-            <Button type="text" size="small" style={BTN} icon={<PrinterOutlined />} onClick={() => printVoucher(r)} />
-          </Tooltip>
+          <Tag color="green" style={{ ...TAG_STYLE, fontWeight: 600 }}>Paid</Tag>
         ) : (
           <Button
             size="small" type="primary" style={BTN} icon={<DollarOutlined />}
             loading={payMutation.isPending && payRow?.key === r.key}
             onClick={() => openPay(r)}
           >
-            Cash Paid
+            Mark Paid
           </Button>
         ),
     },
@@ -263,53 +233,29 @@ const CashExpenses: React.FC = () => {
       </Card>
 
       <Modal
-        title="Confirm Cash Paid"
+        title="Mark Employee Expense as Paid"
         open={!!payRow}
         centered
-        okText="Cash Paid"
+        okText="Mark Paid"
         confirmLoading={payMutation.isPending}
-        onCancel={() => { setPayRow(null); form.resetFields(); }}
+        onCancel={() => setPayRow(null)}
         onOk={submitPay}
         destroyOnHidden
       >
         {payRow && (
-          <div style={{ marginBottom: 20, padding: '14px 16px', border: '1px solid #e8edf3', borderRadius: 10, background: '#f8fafc' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16 }}>
-              <div style={{ minWidth: 0 }}>
-                <Space size={6}>
-                  <Text type="secondary" style={{ fontSize: 12 }}>{payRow.voucherType}</Text>
-                  {(payRow.raw as any)?.expenseVoucherNumber && (
-                    <Tag color="purple" style={{ margin: 0, fontFamily: 'monospace', fontSize: 11 }}>
-                      JV: {(payRow.raw as any).expenseVoucherNumber}
-                    </Tag>
-                  )}
-                </Space>
-                <div style={{ marginTop: 4, fontWeight: 600 }}>{payRow.voucherNo}</div>
-                <Text type="secondary">{payRow.party}</Text>
-                {(payRow.raw as any)?.purpose && (
-                  <div style={{ fontSize: 12, color: '#667085', marginTop: 4 }}>
-                    Purpose: {(payRow.raw as any).purpose}
-                  </div>
-                )}
-              </div>
-              <div style={{ textAlign: 'right' }}>
-                <Text type="secondary" style={{ fontSize: 12 }}>Amount</Text>
-                <Title level={4} style={{ margin: '4px 0 0', whiteSpace: 'nowrap' }}>
-                  {fmtAmount(payRow.amount, payRow.currency)}
-                </Title>
-              </div>
-            </div>
+          <div style={{ padding: '14px 16px', border: '1px solid #e8edf3', borderRadius: 10, background: '#f8fafc' }}>
+            <Space direction="vertical" size={4} style={{ width: '100%' }}>
+              <Text type="secondary">{payRow.voucherType} · {payRow.voucherNo}</Text>
+              <Text strong>{payRow.party}</Text>
+              <Title level={4} style={{ margin: '4px 0' }}>
+                {fmtAmount(payRow.amount, payRow.currency)}
+              </Title>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                This action only marks the HRMS record as paid. It will not create a payment voucher, journal entry, cash transaction, or ledger impact.
+              </Text>
+            </Space>
           </div>
         )}
-        <Form form={form} layout="vertical">
-          <Form.Item name="receiverName" label="Receiver's Name"
-            rules={[{ required: true, whitespace: true, message: 'Enter the receiver name' }]}>
-            <Input maxLength={255} autoFocus />
-          </Form.Item>
-          <Form.Item name="narration" label="Narration">
-            <Input.TextArea rows={3} maxLength={500} showCount />
-          </Form.Item>
-        </Form>
       </Modal>
     </div>
   );

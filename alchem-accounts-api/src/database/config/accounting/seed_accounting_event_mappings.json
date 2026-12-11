@@ -1,8 +1,7 @@
 {
   "template_name": "Default Accounting Event Mappings",
-  "version": "3.2",
+  "version": "3.3",
   "mappings": [
-
     {
       "event_code": "SALES_INVOICE",
       "lines": [
@@ -519,6 +518,107 @@
           "is_dynamic": true,
           "dynamic_source": "bank_ledger",
           "description": "Credit Bank / Cash Ledger"
+        }
+      ]
+    },
+    {
+      "event_code": "OPENING_STOCK",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": "1161",
+          "source_field": "net_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Stock-in-Hand"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "CREDIT",
+          "account_code": "3110",
+          "source_field": "net_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Opening Balance Clearing"
+        }
+      ]
+    },
+    {
+      "event_code": "STOCK_ADJUSTMENT_IN",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": "1161",
+          "source_field": "net_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Stock-in-Hand Increase"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "CREDIT",
+          "account_code": "4120",
+          "source_field": "net_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Inventory Adjustment Gain"
+        }
+      ]
+    },
+    {
+      "event_code": "STOCK_ADJUSTMENT_OUT",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": "5160",
+          "source_field": "net_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Inventory Adjustment Loss"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "CREDIT",
+          "account_code": "1161",
+          "source_field": "net_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Stock-in-Hand Decrease"
+        }
+      ]
+    },
+    {
+      "event_code": "PURCHASE_MATERIAL_RETURN",
+      "lines": [
+        {
+          "sequence": 10,
+          "entry_type": "DEBIT",
+          "account_code": null,
+          "source_field": "total_amount",
+          "is_dynamic": true,
+          "dynamic_source": "supplier_ledger",
+          "description": "Supplier Ledger"
+        },
+        {
+          "sequence": 20,
+          "entry_type": "CREDIT",
+          "account_code": "1161",
+          "source_field": "net_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Stock-in-Hand Returned"
+        },
+        {
+          "sequence": 30,
+          "entry_type": "CREDIT",
+          "account_code": "1210",
+          "source_field": "tax_amount",
+          "is_dynamic": false,
+          "dynamic_source": null,
+          "description": "Input TVA Reversal"
         }
       ]
     }

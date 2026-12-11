@@ -320,7 +320,7 @@ const InvoiceFXTab: React.FC = () => {
       title: 'Inv Date',
       dataIndex: 'invoice_date',
       key: 'invoice_date',
-      render: (v: string) => dayjs(v).format('DD-MMM-YY'),
+      render: (v: string) => dayjs(v).format('DD/MM/YYYY'),
     },
     {
       title: 'Amount',
@@ -357,7 +357,7 @@ const InvoiceFXTab: React.FC = () => {
       title: 'Pay Date',
       dataIndex: 'payment_date',
       key: 'payment_date',
-      render: (v?: string) => (v ? dayjs(v).format('DD-MMM-YY') : <Text type="secondary">—</Text>),
+      render: (v?: string) => (v ? dayjs(v).format('DD/MM/YYYY') : <Text type="secondary">—</Text>),
     },
     {
       title: 'Inv Rate',
@@ -446,7 +446,7 @@ const InvoiceFXTab: React.FC = () => {
           <Col>
             <RangePicker
               size="small"
-              format="DD-MMM-YY"
+              format="DD/MM/YYYY"
               value={dateRange}
               onChange={(dates) => setDateRange(dates as [dayjs.Dayjs, dayjs.Dayjs] | null)}
               style={{ width: 220 }}
@@ -572,7 +572,7 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
       dataIndex: 'rate_date',
       key: 'rate_date',
       sorter: (a, b) => dayjs(a.rate_date).unix() - dayjs(b.rate_date).unix(),
-      render: (v: string) => <Text strong>{dayjs(v).format('DD-MMM-YYYY')}</Text>,
+      render: (v: string) => <Text strong>{dayjs(v).format('DD/MM/YYYY')}</Text>,
     },
     {
       title: 'Currency',
@@ -618,7 +618,7 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
       title: 'Created At',
       dataIndex: 'created_at',
       key: 'created_at',
-      render: (v: string) => <Text type="secondary">{v ? dayjs(v).format('DD-MMM-YY HH:mm') : '—'}</Text>,
+      render: (v: string) => <Text type="secondary">{v ? dayjs(v).format('DD/MM/YYYY HH:mm:ss') : '—'}</Text>,
     },
     {
       title: '',
@@ -659,7 +659,7 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
               placeholder="Rate Date"
               value={dateFilter}
               onChange={setDateFilter}
-              format="DD-MMM-YYYY"
+              format="DD/MM/YYYY"
             />
             <Button size="small" icon={<ReloadOutlined />} onClick={() => { setCurrencyFilter(undefined); setDateFilter(null); }}>
               Clear
@@ -865,14 +865,14 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
       dataIndex: 'invoice_date',
       key: 'invoice_date',
       width: 100,
-      render: (v?: string) => (v ? dayjs(v).format('DD-MMM-YY') : '-'),
+      render: (v?: string) => (v ? dayjs(v).format('DD/MM/YYYY') : '-'),
     },
     {
       title: 'Pay Date',
       dataIndex: 'payment_date',
       key: 'payment_date',
       width: 100,
-      render: (v?: string) => (v ? dayjs(v).format('DD-MMM-YY') : <Text type="secondary">-</Text>),
+      render: (v?: string) => (v ? dayjs(v).format('DD/MM/YYYY') : <Text type="secondary">-</Text>),
     },
     {
       title: 'Amount',
@@ -998,7 +998,7 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
                 <DatePicker
                   value={revalDate}
                   onChange={(d) => d && setRevalDate(d)}
-                  format="DD-MMM-YYYY"
+                  format="DD/MM/YYYY"
                   allowClear={false}
                   size="small"
                 />

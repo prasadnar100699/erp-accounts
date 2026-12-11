@@ -185,6 +185,10 @@ export class ExpenseAccountingRepository {
   /**
    * Merged STI list: only payments recorded in sti_payment_groups.
    */
+  /**
+   * STI page merged list combines legacy STI groups with PAID groups created by Cashier.
+   * Cashier groups are returned with negative IDs to avoid collisions with legacy IDs.
+   */
   async findMergedStiGroups(q: {
     search?: string;
     fromDate?: string;
@@ -194,73 +198,112 @@ export class ExpenseAccountingRepository {
   }) {
     const page = q.page ?? 1;
     const limit = q.limit ?? 100;
-    const where: string[] = ['1=1'];
-    const params: any[] = [];
-
-    if (q.fromDate) {
-      where.push('DATE(g.payment_date) >= ?');
-      params.push(q.fromDate);
-    }
-    if (q.toDate) {
-      where.push('DATE(g.payment_date) <= ?');
-      params.push(q.toDate);
-    }
+    const manager = this.stiExpenseDetailsRepository.manager;
+    const cashierWhere: string[] = ["cg.status = 'PAID'"];
+    const cashierParams: any[] = [];
+    if (q.fromDate) { cashierWhere.push('DATE(cg.payment_date) >= ?'); cashierParams.push(q.fromDate); }
+    if (q.toDate) { cashierWhere.push('DATE(cg.payment_date) <= ?'); cashierParams.push(q.toDate); }
     if (q.search?.trim()) {
       const s = `%${q.search.trim()}%`;
-      where.push(`(g.group_no LIKE ? OR g.client_name LIKE ? OR g.receiver_name LIKE ?
-        OR EXISTS (SELECT 1 FROM sti_payment_group_items i WHERE i.group_id = g.id AND i.expense_no LIKE ?))`);
-      params.push(s, s, s, s);
+      cashierWhere.push(`(cg.group_no LIKE ? OR cg.client_name LIKE ? OR cg.contact_person_name LIKE ?
+        OR EXISTS (SELECT 1 FROM sti_cashier_payment_group_items ci
+                    WHERE ci.group_id = cg.id AND ci.sti_invoice_no LIKE ?))`);
+      cashierParams.push(s, s, s, s);
     }
-
-    const w = where.join(' AND ');
-    const countRows = await this.stiExpenseDetailsRepository.manager.query(
-      `SELECT COUNT(*) AS c FROM sti_payment_groups g WHERE ${w}`,
-      params,
-    );
-    const total = Number(countRows?.[0]?.c ?? 0);
-
-    const rows = await this.stiExpenseDetailsRepository.manager.query(
-      `SELECT g.*,
-        ct.status AS payment_status,
-        ct.voucher_number AS payment_voucher_number,
-        (SELECT GROUP_CONCAT(i.expense_no ORDER BY i.id SEPARATOR ', ')
-           FROM sti_payment_group_items i WHERE i.group_id = g.id) AS expense_nos,
-        (SELECT COALESCE(SUM(i.amount), 0)
-           FROM sti_payment_group_items i WHERE i.group_id = g.id) AS computed_group_total,
-        (SELECT COALESCE(SUM(a.booked_amount), 0)
-           FROM sti_payment_group_jv_audit a
-          WHERE a.group_id = g.id
-            AND a.entry_status = 'POSTED') AS computed_group_posted,
-        GREATEST(
-          (SELECT COALESCE(SUM(i.amount), 0)
-             FROM sti_payment_group_items i WHERE i.group_id = g.id)
-          - (SELECT COALESCE(SUM(a.booked_amount), 0)
-               FROM sti_payment_group_jv_audit a
-              WHERE a.group_id = g.id
-                AND a.entry_status = 'POSTED'),
-          0
-        ) AS computed_remaining_amount,
-        (SELECT COUNT(*)
-           FROM sti_payment_group_jv_audit a
-          WHERE a.group_id = g.id
-            AND a.entry_status = 'POSTED') AS posted_count
-       FROM sti_payment_groups g
-       LEFT JOIN cash_transactions ct ON ct.id = g.cash_transaction_id
-       WHERE ${w}
-       ORDER BY g.payment_date DESC, g.id DESC
-       LIMIT ? OFFSET ?`,
-       [...params, limit, (page - 1) * limit],
+    const cashierRows = await manager.query(
+      `SELECT cg.id, cg.group_no, cg.client_id, cg.client_name,
+        NULL AS cash_transaction_id, cg.payment_date, cg.invoice_count AS expense_count,
+        cg.total_payable_amount AS total_amount, 'BIF' AS currency_code,
+        cg.contact_person_name AS receiver_name, cg.narration, cg.paid_by_name,
+        'ACTIVE' AS status,
+        (SELECT GROUP_CONCAT(ci.sti_invoice_no ORDER BY ci.id SEPARATOR ', ')
+           FROM sti_cashier_payment_group_items ci WHERE ci.group_id = cg.id) AS expense_nos,
+        cg.total_payable_amount AS computed_group_total,
+        IF(cg.voucher_journal_id IS NULL, 0, cg.total_payable_amount) AS computed_group_posted,
+        IF(cg.voucher_journal_id IS NULL, cg.total_payable_amount, 0) AS computed_remaining_amount,
+        IF(cg.voucher_journal_id IS NULL, 0, 1) AS posted_count, 'PAID' AS payment_status,
+        cg.voucher_number AS payment_voucher_number,
+        cg.voucher_journal_id AS voucher_journal_id,
+        cg.voucher_posted_at AS voucher_posted_at,
+        cg.voucher_posted_by_name AS voucher_posted_by_name,
+        'CASHIER' AS source_type
+       FROM sti_cashier_payment_groups cg
+       WHERE ${cashierWhere.join(' AND ')}
+       ORDER BY cg.payment_date DESC, cg.id DESC`,
+      cashierParams,
     );
 
-    return { rows, total };
+    const combined = cashierRows.map((row: any) => ({ ...row, id: -Number(row.id) }))
+      .sort((a: any, b: any) =>
+        new Date(b.payment_date ?? 0).getTime() - new Date(a.payment_date ?? 0).getTime()
+        || Number(b.id) - Number(a.id),
+      );
+    const total = cashierRows.length;
+    return { rows: combined.slice((page - 1) * limit, page * limit), total };
   }
 
-  /**
-   * Complete details for one Merged STI payment group:
-   * header + all included STI lines + accounting summary + journal audit entries.
-   */
   async findMergedStiGroupDetail(groupId: number) {
     const manager = this.stiExpenseDetailsRepository.manager;
+    if (groupId < 0) {
+      const cashierGroupId = Math.abs(groupId);
+      const [cashierGroup] = await manager.query(
+        `SELECT id, group_no, client_id, client_name, contact_person_id,
+          contact_person_name, invoice_count, total_original_amount,
+          total_payable_amount, payment_date, paid_by, paid_by_name,
+          status, narration, created_at, voucher_journal_id, voucher_number,
+          voucher_posted_at, voucher_posted_by, voucher_posted_by_name
+         FROM sti_cashier_payment_groups WHERE id = ? AND status = 'PAID' LIMIT 1`,
+        [cashierGroupId],
+      );
+      if (!cashierGroup) return null;
+      const items = await manager.query(
+        `SELECT id, sales_sti_invoice_id AS expenseId,
+          sti_invoice_no AS expenseNo, sales_invoice_id AS salesInvoiceId,
+          original_amount AS originalAmount, payable_amount AS amount
+         FROM sti_cashier_payment_group_items
+         WHERE group_id = ? ORDER BY id ASC`,
+        [cashierGroupId],
+      );
+      const totalAmount = Number(cashierGroup.total_payable_amount ?? 0);
+      return {
+        group: {
+          ...cashierGroup,
+          id: groupId,
+          group_no: cashierGroup.group_no,
+          client_id: cashierGroup.client_id,
+          client_name: cashierGroup.client_name,
+          cash_transaction_id: null,
+          payment_date: cashierGroup.payment_date,
+          expense_count: Number(cashierGroup.invoice_count ?? items.length),
+          total_amount: totalAmount,
+          currency_code: 'BIF',
+          receiver_name: cashierGroup.contact_person_name ?? '',
+          paid_by_name: cashierGroup.paid_by_name ?? '',
+          status: 'ACTIVE',
+          computed_group_total: totalAmount,
+          computed_group_posted: cashierGroup.voucher_journal_id ? totalAmount : 0,
+          computed_remaining_amount: cashierGroup.voucher_journal_id ? 0 : totalAmount,
+          source_type: 'CASHIER',
+          payment_status: 'PAID',
+          voucher_journal_id: cashierGroup.voucher_journal_id,
+          payment_voucher_number: cashierGroup.voucher_number,
+          voucher_posted_at: cashierGroup.voucher_posted_at,
+          voucher_posted_by_name: cashierGroup.voucher_posted_by_name,
+        },
+        items: items.map((item: any) => ({
+          id: Number(item.id),
+          expenseId: Number(item.expenseId),
+          expenseNo: item.expenseNo ?? '',
+          salesInvoiceNo: '',
+          contactPerson: cashierGroup.contact_person_name ?? '',
+          expenseType: 'STI',
+          amount: Number(item.amount ?? 0),
+          originalAmount: Number(item.originalAmount ?? item.amount ?? 0),
+          r1: null, r2: null, remarks: null,
+        })),
+        auditEntries: [],
+      };
+    }
     const [group] = await manager.query(
       `SELECT g.*,
         ct.voucher_number AS cash_voucher_no,

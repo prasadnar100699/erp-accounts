@@ -5,7 +5,9 @@ import {
   Logger,
   NotFoundException,
   StreamableFile,
+  BadGatewayException,
 } from '@nestjs/common';
+import * as fs from 'fs';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as fsp from 'fs/promises';
@@ -49,6 +51,19 @@ function resolvePaymentMode(modes: unknown): string | null {
     .filter(Boolean);
   if (list.length === 0) return null;
   return list.length === 1 ? list[0] : 'MIXED';
+}
+
+const csv = (v: string | undefined, fallback: string) =>
+  (v?.trim() || fallback).split(',').map((s) => s.trim()).filter(Boolean);
+
+const ATTACHMENT_CATEGORIES = {
+  ADVANCE: [...new Set([...csv(process.env.EMP_ADVANCE_DOC_CATEGORY, 'EXPENSE_ADVANCE'), 'EXPENSE_ADVANCE'])],
+  CLAIM: [...new Set([...csv(process.env.EMP_CLAIM_DOC_CATEGORY, 'EXPENSE_CLAIM'), 'EXPENSE_CLAIM'])],
+};
+
+export interface EmployeeAttachment {
+  documentKey: number;
+  fileName: string;
 }
 
 /** Booking fields shared by advances and claims. */
@@ -118,6 +133,218 @@ export class EmployeeExpenseService {
     return { ...accounting, ...cashPayment };
   }
 
+  private async attachmentMap(kind: EmployeeExpenseKindDb, ids: number[]) {
+    const out = new Map<number, EmployeeAttachment[]>();
+    try {
+      const rows = await this.repo.findAttachments(ATTACHMENT_CATEGORIES[kind], ids);
+      for (const r of rows) {
+        const recordId = Number(r.transaction_key);
+        const documentKey = Number(r.document_key);
+        if (!Number.isSafeInteger(recordId) || !Number.isSafeInteger(documentKey)) continue;
+        const list = out.get(recordId) ?? [];
+        list.push({ documentKey, fileName: String(r.document_name ?? `document-${documentKey}`) });
+        out.set(recordId, list);
+      }
+    } catch (e) {
+      this.logger.warn(`Attachment lookup failed for ${kind}: ${(e as Error).message}`);
+    }
+    return out;
+  }
+
+
+  async downloadAttachment(documentKey: number): Promise<StreamableFile> {
+    const categories = [
+      ...ATTACHMENT_CATEGORIES.ADVANCE,
+      ...ATTACHMENT_CATEGORIES.CLAIM,
+    ];
+
+    // 1. Fetch document details from database
+    const doc = await this.repo.findAttachmentFile(
+      categories,
+      documentKey,
+    );
+
+    if (!doc) {
+      throw new NotFoundException('Attachment not found.');
+    }
+
+    // 2. Validate document filename
+    const fileName = path.basename(
+      String(doc.document_name ?? '').replace(/[\\/]/g, path.sep),
+    );
+
+    if (!fileName || fileName === '.' || fileName === '..') {
+      throw new BadRequestException(
+        'Attachment has no valid file name.',
+      );
+    }
+
+    // 3. Read stored document path
+    const storedPath = String(doc.file_path ?? '')
+      .trim()
+      .replace(/\\/g, '/');
+
+    if (!storedPath) {
+      throw new NotFoundException(
+        'Attachment file path is empty.',
+      );
+    }
+
+    // 4. Read Tomcat base URL from environment
+    const tomcatBaseUrl = process.env.TOMCAT_DOCUMENT_BASE_URL?.trim();
+
+    if (!tomcatBaseUrl) {
+      throw new InternalServerErrorException(
+        'TOMCAT_DOCUMENT_BASE_URL is not configured.',
+      );
+    }
+
+    let documentUrl: URL;
+
+    try {
+      const baseUrl = new URL(tomcatBaseUrl);
+
+      if (!['http:', 'https:'].includes(baseUrl.protocol)) {
+        throw new Error('Invalid URL protocol.');
+      }
+
+      // Expected filesystem root:
+      // /var/lib/tomcat9/webapps
+      //
+      // Database path:
+      // /var/lib/tomcat9/webapps/uploads/alchem/EXPENSE_CLAIM
+      //
+      // Public URL:
+      // http://alchem.tejgroup.in:8085/uploads/alchem/EXPENSE_CLAIM/file.pdf
+
+      const webappsRoot = '/var/lib/tomcat9/webapps';
+
+      let relativeWebPath: string;
+
+      if (storedPath.startsWith(`${webappsRoot}/`)) {
+        // Convert absolute filesystem path to web application path.
+        relativeWebPath = storedPath.substring(webappsRoot.length);
+      } else if (storedPath.startsWith('/uploads/')) {
+        // Already stored as a web application path.
+        relativeWebPath = storedPath;
+      } else {
+        throw new BadRequestException(
+          `Unsupported attachment path: ${storedPath}`,
+        );
+      }
+
+      // Remove duplicate slashes and validate path segments.
+      const directorySegments = relativeWebPath
+        .split('/')
+        .filter(Boolean);
+
+      if (
+        directorySegments.some(
+          (segment) => segment === '.' || segment === '..',
+        )
+      ) {
+        throw new BadRequestException(
+          'Invalid attachment path.',
+        );
+      }
+
+      // Encode individual URL segments.
+      const encodedPath = [
+        ...directorySegments,
+        fileName,
+      ]
+        .map((segment) => encodeURIComponent(segment))
+        .join('/');
+
+      // Preserve the configured application base path.
+      const basePath = baseUrl.pathname.replace(/\/+$/, '');
+
+      documentUrl = new URL(
+        `${basePath}/${encodedPath}`,
+        baseUrl.origin,
+      );
+
+    } catch (error) {
+      if (
+        error instanceof BadRequestException
+      ) {
+        throw error;
+      }
+
+      this.logger.error(
+        `Failed to construct document URL for ${documentKey}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+
+      throw new InternalServerErrorException(
+        'Unable to construct the Tomcat document URL.',
+      );
+    }
+
+    // 5. Log final URL for debugging
+    this.logger.log(
+      `Downloading employee expense attachment ${documentKey}`,
+    );
+
+    this.logger.debug(
+      `Tomcat document URL: ${documentUrl.toString()}`,
+    );
+
+    // 6. Fetch file from Tomcat
+    let response: Response;
+
+    try {
+      response = await fetch(documentUrl.toString());
+    } catch (error) {
+      this.logger.error(
+        `Tomcat connection failed for document ${documentKey}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+
+      throw new BadGatewayException(
+        'Unable to connect to the Tomcat document server.',
+      );
+    }
+
+    // 7. Handle Tomcat response
+    if (response.status === 404) {
+      throw new NotFoundException(
+        `Document ${documentKey} was not found on the Tomcat server.`,
+      );
+    }
+
+    if (!response.ok) {
+      this.logger.error(
+        `Tomcat returned HTTP ${response.status} for document ${documentKey}`,
+      );
+
+      throw new BadGatewayException(
+        `Tomcat document server returned HTTP ${response.status}.`,
+      );
+    }
+
+    // 8. Read file content
+    const fileBuffer = Buffer.from(
+      await response.arrayBuffer(),
+    );
+
+    if (!fileBuffer.length) {
+      throw new NotFoundException(
+        'The attachment file is empty.',
+      );
+    }
+
+    // 9. Return downloadable file
+    return new StreamableFile(fileBuffer, {
+      disposition: `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+      type:
+        response.headers.get('content-type') ||
+        'application/octet-stream',
+    });
+  }
+
   private async updateHrmsPaymentStatusAfterCommit(
     kind: EmployeeExpenseKindDb,
     recordId: number,
@@ -153,28 +380,71 @@ export class EmployeeExpenseService {
   // ───────────────────────────── Advances ─────────────────────────────
   async getAdvances(companyKey?: number) {
     const rows = await this.repo.findAdvances(companyKey);
-    const accMap = await this.accountingMap(
-      'ADVANCE',
-      rows.map((r) => Number(r.id)),
-    );
-    return rows.map((r) => this.mapAdvance(r, accMap.get(Number(r.id))));
+    const ids = rows.map((r) => Number(r.id));
+    const lineRefs = await this.repo.findAdvanceLineReferences(ids);
+    const documentTransactionIds = [
+      ...ids,
+      ...lineRefs.map((line: any) => Number(line.id)),
+    ];
+
+    const [accMap, attMap] = await Promise.all([
+      this.accountingMap('ADVANCE', ids),
+      this.attachmentMap('ADVANCE', documentTransactionIds),
+    ]);
+
+    const lineIdsByAdvance = new Map<number, number[]>();
+    for (const line of lineRefs) {
+      const advanceId = Number(line.expense_advance_id);
+      const list = lineIdsByAdvance.get(advanceId) ?? [];
+      list.push(Number(line.id));
+      lineIdsByAdvance.set(advanceId, list);
+    }
+
+    return rows.map((r) => {
+      const advanceId = Number(r.id);
+      const attachments = [
+        ...(attMap.get(advanceId) ?? []),
+        ...(lineIdsByAdvance.get(advanceId) ?? []).flatMap(
+          (lineId) => attMap.get(lineId) ?? [],
+        ),
+      ];
+      return this.mapAdvance(r, accMap.get(advanceId), attachments);
+    });
   }
 
   async getAdvanceDetail(id: number) {
     const [row] = await this.repo.findAdvances(undefined, id);
     if (!row) throw new NotFoundException(`Advance expense ${id} not found`);
 
-    const [lines, acc] = await Promise.all([
+    const [lines, acc, advanceAttachmentMap] = await Promise.all([
       this.repo.findAdvanceLines(id),
       this.accountingRecord('ADVANCE', id),
+      this.attachmentMap('ADVANCE', [id]),
     ]);
+
+    // Advance documents are stored against expense_advance_line_item.id
+    // in documents.transaction_key, not against expense_advance_request.id.
+    const lineIds = lines
+      .map((line: any) => Number(line.id))
+      .filter(Number.isSafeInteger);
+    const lineAttachmentMap = await this.attachmentMap('ADVANCE', lineIds);
+    const lineAttachments = lines.flatMap(
+      (line: any) => lineAttachmentMap.get(Number(line.id)) ?? [],
+    );
+    const advanceAttachments = [
+      ...(advanceAttachmentMap.get(id) ?? []),
+      ...lineAttachments,
+    ];
+
     return {
-      ...this.mapAdvance(row, acc),
-      lines: lines.map((l) => this.mapAdvanceLine(l)),
+      ...this.mapAdvance(row, acc, advanceAttachments),
+      lines: lines.map((line: any) =>
+        this.mapAdvanceLine(line, lineAttachmentMap.get(Number(line.id)) ?? []),
+      ),
     };
   }
 
-  private mapAdvance(r: any, acc?: any) {
+  private mapAdvance(r: any, acc?: any, attachments: EmployeeAttachment[] = []) {
     const fixedAmount = num0(r.fixed_amount);
     const variableAmount = num0(r.variable_amount);
 
@@ -183,6 +453,8 @@ export class EmployeeExpenseService {
       advanceId: r.advance_id ?? null,
       advanceStatus: r.advance_status ?? null,
       paymentStatus: r.payment_status ?? 'PENDING',
+      // Independent operational status set by the Cashier module.
+      cashierStatus: up(r.payment_status) === 'PAID' ? 'PAID' : 'PENDING',
       approvalStatus: r.approval_status ?? null,
       approvalDate: dateStr(r.approval_date),
       requestedAmount: num(r.requested_amount),
@@ -207,11 +479,12 @@ export class EmployeeExpenseService {
       variableAmount,
       expenseNature: resolveNature(num0(r.fixed_count), num0(r.variable_count)),
       paymentMode: resolvePaymentMode(r.payment_modes),
+      attachments,
       ...mapBooking(acc),
     };
   }
 
-  private mapAdvanceLine(l: any) {
+  private mapAdvanceLine(l: any, attachments: EmployeeAttachment[] = []) {
     return {
       id: Number(l.id),
       expenseMasterId: num(l.expense_master_id),
@@ -222,8 +495,9 @@ export class EmployeeExpenseService {
       amount: num0(l.amount),
       currency: l.currency ?? null,
       remark: l.remark ?? null,
-      attachmentName: l.attachment_name ?? null,
+      attachmentName: l.attachment_name ?? attachments[0]?.fileName ?? null,
       attachmentPath: l.attachment_path ?? null,
+      attachments,
     };
   }
 
@@ -231,28 +505,67 @@ export class EmployeeExpenseService {
 
   async getClaims(companyKey?: number) {
     const rows = await this.repo.findClaims(companyKey);
-    const accMap = await this.accountingMap(
-      'CLAIM',
-      rows.map((r) => Number(r.id)),
-    );
-    return rows.map((r) => this.mapClaim(r, accMap.get(Number(r.id))));
+    const ids = rows.map((r) => Number(r.id));
+    const lineRefs = await this.repo.findClaimLineReferences(ids);
+    const documentTransactionIds = [
+      ...ids,
+      ...lineRefs.map((line: any) => Number(line.id)),
+    ];
+    const [accMap, attMap] = await Promise.all([
+      this.accountingMap('CLAIM', ids),
+      this.attachmentMap('CLAIM', documentTransactionIds),
+    ]);
+    const lineIdsByClaim = new Map<number, number[]>();
+    for (const line of lineRefs) {
+      const claimId = Number(line.expense_claim_id);
+      const list = lineIdsByClaim.get(claimId) ?? [];
+      list.push(Number(line.id));
+      lineIdsByClaim.set(claimId, list);
+    }
+
+    return rows.map((r) => {
+      const claimId = Number(r.id);
+      const attachments = [
+        ...(attMap.get(claimId) ?? []),
+        ...(lineIdsByClaim.get(claimId) ?? []).flatMap(
+          (lineId) => attMap.get(lineId) ?? [],
+        ),
+      ];
+      return this.mapClaim(r, accMap.get(claimId), attachments);
+    });
   }
 
   async getClaimDetail(id: number) {
     const [row] = await this.repo.findClaims(undefined, id);
     if (!row) throw new NotFoundException(`Expense claim ${id} not found`);
 
-    const [lines, acc] = await Promise.all([
+    const [lines, acc, claimAttachmentMap] = await Promise.all([
       this.repo.findClaimLines(id),
       this.accountingRecord('CLAIM', id),
+      this.attachmentMap('CLAIM', [id]),
     ]);
+
+    // Expense Claim documents are commonly stored against expense_line_item.id
+    // in documents.transaction_key, not against expense_claim.id.
+    const lineIds = lines.map((line: any) => Number(line.id)).filter(Number.isSafeInteger);
+    const lineAttachmentMap = await this.attachmentMap('CLAIM', lineIds);
+    const lineAttachments = lines.flatMap(
+      (line: any) => lineAttachmentMap.get(Number(line.id)) ?? [],
+    );
+    const claimAttachments = [
+      ...(claimAttachmentMap.get(id) ?? []),
+      ...lineAttachments,
+    ];
+
     return {
-      ...this.mapClaim(row, acc),
-      lines: lines.map((l) => this.mapClaimLine(l)),
+      ...this.mapClaim(row, acc, claimAttachments),
+      lines: lines.map((line: any) =>
+        this.mapClaimLine(line, lineAttachmentMap.get(Number(line.id)) ?? []),
+      ),
     };
   }
 
-  private mapClaim(r: any, acc?: any) {
+  private mapClaim(r: any, acc?: any, attachments: EmployeeAttachment[] = []) {
     const fixedAmount = num0(r.fixed_amount);
     const variableAmount = num0(r.variable_amount);
 
@@ -262,6 +575,8 @@ export class EmployeeExpenseService {
       claimDate: dateStr(r.claim_date),
       status: r.status ?? null,
       paymentStatus: r.payment_status ?? 'PENDING',
+      // Independent operational status set by the Cashier module.
+      cashierStatus: up(r.payment_status) === 'PAID' ? 'PAID' : 'PENDING',
       purpose: r.purpose ?? null,
       expenseName: r.expense_name ?? null,
       companyKey: num(r.company_key),
@@ -277,11 +592,12 @@ export class EmployeeExpenseService {
       variableAmount,
       expenseNature: resolveNature(num0(r.fixed_count), num0(r.variable_count)),
       paymentMode: resolvePaymentMode(r.payment_modes),
+      attachments,
       ...mapBooking(acc),
     };
   }
 
-  private mapClaimLine(l: any) {
+  private mapClaimLine(l: any, attachments: EmployeeAttachment[] = []) {
     return {
       id: Number(l.id),
       expenseMasterId: num(l.expense_master_id),
@@ -296,8 +612,9 @@ export class EmployeeExpenseService {
       amountBif: num0(l.amount_bif),
       approvedAmountBif: num(l.approved_amount_bif),
       receiptAttached: flag(l.receipt_attached),
-      attachmentFileName: l.attachment_file_name ?? null,
+      attachmentFileName: l.attachment_file_name ?? attachments[0]?.fileName ?? null,
       attachmentPath: l.attachment_path ?? null,
+      attachments,
     };
   }
 
@@ -338,6 +655,16 @@ export class EmployeeExpenseService {
         journal_entry_id: Number(existing.expense_journal_entry_id),
         voucher_number: existing.expense_voucher_number,
       };
+    }
+
+    // A claim may be paid directly through a Payment Voucher without a prior Expense JV.
+    // If that direct Payment Voucher is already posted, do not create a second Expense JV
+    // afterwards because it could duplicate the expense recognition.
+    const existingPayment = await this.repo.findPaymentByRecord(kind, dto.record_id);
+    if (kind === 'CLAIM' && existingPayment?.journal_entry_id) {
+      throw new BadRequestException(
+        `Payment Voucher ${existingPayment.voucher_number || existingPayment.id} is already posted directly. A separate Expense Journal Voucher is not required.`,
+      );
     }
 
     // 3) Validate lines
@@ -476,13 +803,9 @@ export class EmployeeExpenseService {
       }
     }
 
-    // A claim creates a payable (Cr) that the payment clears (Dr), so it must be booked first.
-    // An advance is paid directly (Dr Employee Advance / Cr Bank|Cash).
-    const acc = await this.repo.findAccounting(kind, dto.record_id);
-    if (kind === 'CLAIM' && !acc?.expense_journal_entry_id) {
-      throw new BadRequestException('Book the expense claim before creating the payment voucher');
-    }
-
+    // Claims can be paid directly: when no Expense JV exists, the Payment Voucher
+    // should debit the appropriate expense ledger and credit the selected bank/cash ledger.
+    // When an Expense JV already exists, the Payment Voucher normally clears Employee Payable.
     const localCurrency = await this.resolveLocalCurrency();
     if (src.currency !== localCurrency) {
       throw new BadRequestException(
@@ -726,3 +1049,4 @@ export class EmployeeExpenseService {
     };
   }
 }
+

@@ -1153,7 +1153,7 @@ const PartyImportPanel: React.FC<PartyPanelProps> = ({
                       rules={[{ required: true, message: 'Required' }]}
                       tooltip="Date used for the single opening-balance journal (if any openings are filled)"
                     >
-                      <DatePicker className="w-full" format="DD-MMM-YYYY" />
+                      <DatePicker className="w-full" format="DD/MM/YYYY" />
                     </Form.Item>
 
                     <Form.Item label="Fiscal period" name="fiscalPeriodId" rules={[{ required: true }]}>
@@ -1552,7 +1552,7 @@ const OpeningBalancePanel: React.FC = () => {
       render: (v) => (v != null && v > 0 ? <span className="font-mono">{fmt(v)}</span> : '—'),
     },
     { title: 'Currency', dataIndex: 'currency', width: 80, render: (v) => v || 'INR' },
-    { title: 'As Of', dataIndex: 'asOfDate', width: 110, render: (v) => (v ? dayjs(v).format('DD-MMM-YYYY') : '—') },
+    { title: 'As Of', dataIndex: 'asOfDate', width: 110,     render: (v) => (v ? dayjs(v).format('DD/MM/YYYY') : '—') },
     {
       title: 'Errors',
       dataIndex: 'errors',
@@ -1641,7 +1641,7 @@ const OpeningBalancePanel: React.FC = () => {
                   >
                     <DatePicker
                       className="w-full"
-                      format="DD-MMM-YYYY"
+                      format="DD/MM/YYYY"
                       disabledDate={(d) => !!d && d.isAfter(dayjs(), 'day')}
                     />
                   </Form.Item>

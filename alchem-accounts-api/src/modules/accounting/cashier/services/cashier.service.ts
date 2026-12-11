@@ -595,20 +595,26 @@ export class CashierService {
     return {
       success: true,
       data: rows.map((row: any) => ({
-        expenseId: Number(row.expenseId),
-        expenseNo: row.expenseNo ?? '',
+        id: Number(row.id),
+        stiInvoiceNo: row.stiInvoiceNo ?? '',
+        salesInvoiceId: row.salesInvoiceId != null ? Number(row.salesInvoiceId) : null,
         salesInvoiceNo: row.salesInvoiceNo ?? '',
         clientId: row.clientId != null ? Number(row.clientId) : null,
         clientName: row.clientName ?? '',
+        contactPersonId: row.contactPersonId != null ? Number(row.contactPersonId) : null,
         contactPersonName: row.contactPersonName ?? '',
-        groupAmount: Number(row.groupAmount ?? 0),
-        allocatedAmount: Number(row.allocatedAmount ?? 0),
-        jvCount: Number(row.jvCount ?? 0),
-        paymentStatus: row.paymentStatus ?? 'PENDING',
+        companyKey: row.companyKey != null ? Number(row.companyKey) : null,
+        commissionAmount: Number(row.commissionAmount ?? 0),
+        invoiceCommissionValue: row.invoiceCommissionValue != null
+          ? Number(row.invoiceCommissionValue) : null,
+        invoiceType: row.invoiceType ?? '',
+        approvalStatus: row.approvalStatus ?? '',
+        invoiceStatus: row.invoiceStatus ?? '',
+        stiInvoicePaymentStatus: row.stiInvoicePaymentStatus ?? '',
+        stiInvoicePaymentDate: row.stiInvoicePaymentDate ?? null,
         paymentDate: row.paymentDate ?? null,
-        paidAt: row.paidAt ?? null,
-        paidByName: row.paidByName ?? null,
-        expenseType: row.expenseType ?? '',
+        createdDate: row.createdDate ?? null,
+        approveDate: row.approveDate ?? null,
       })),
       pagination: {
         page,
@@ -619,79 +625,24 @@ export class CashierService {
     };
   }
 
-  async markStiCashInvoicePaid(
-    expenseId: number,
-    paymentDate: string,
-    user: any,
-  ) {
+
+
+  async createStiCashierGroup(dto: { items: Array<{ invoiceId: number; payableAmount: number }>; narration?: string }) {
+    return { success: true, message: 'STI payment group created as draft.', data: await this.cashierRepository.createStiCashierGroup(dto.items, dto.narration) };
+  }
+
+  async updateStiCashierGroupItem(groupId: number, itemId: number, payableAmount: number) {
+    if (!Number.isFinite(payableAmount) || payableAmount <= 0) throw new BadRequestException('Payable amount must be greater than zero.');
+    return { success: true, data: await this.cashierRepository.updateStiCashierGroupItem(groupId, itemId, payableAmount) };
+  }
+
+  async markStiCashierGroupPaid(groupId: number, user: any) {
     const actor = await this.resolveActor(user);
-    const data = await this.cashierRepository.markStiCashInvoicePaid(expenseId, {
-      paymentDate,
-      paidBy: actor.id,
-      paidByName: actor.name,
-    });
-    return {
-      success: true,
-      message: 'STI invoice marked as paid.',
-      data,
-    };
+    return { success: true, message: 'STI group marked as paid. No accounting or ledger entries were created.', data: await this.cashierRepository.markStiCashierGroupPaid(groupId, actor) };
   }
 
-  async getStiCashHistory(q: {
-    search?: string;
-    fromDate?: string;
-    toDate?: string;
-    clientId?: number;
-    page: number;
-    limit: number;
-  }) {
-    const { rows, total } = await this.cashierRepository.findStiPaymentGroups(q);
-    return {
-      success: true,
-      data: rows.map((r: any) => ({
-        id: Number(r.id),
-        groupNo: r.group_no,
-        clientId: r.client_id,
-        clientName: r.client_name,
-        cashTransactionId:
-          r.cash_transaction_id != null ? Number(r.cash_transaction_id) : null,
-        paymentDate: r.payment_date,
-        count: Number(r.expense_count),
-        totalAmount: Number(r.computed_group_total ?? r.total_amount ?? 0),
-        postedAmount: Number(r.computed_group_posted ?? r.posted_amount ?? 0),
-        currency: r.currency_code,
-        receiverName: r.receiver_name,
-        narration: r.narration,
-        paidByName: r.paid_by_name,
-        status: r.status,
-        expenseNos: r.expense_nos ?? '',
-        remainingAmount: Number(
-          r.computed_remaining_amount ?? r.remaining_amount ?? 0,
-        ),
-        postedCount: Number(r.posted_count ?? 0),
-        accountingStatus:
-          Number(r.computed_remaining_amount ?? r.remaining_amount ?? 0) <= 0.01 ? 'POSTED'
-          : Number(r.posted_count) > 0 ? 'PARTIAL'
-          : 'PENDING',
-      })),
-      pagination: {
-        page: q.page,
-        limit: q.limit,
-        total,
-        pages: Math.ceil(total / q.limit) || 0,
-      },
-    };
+  async listStiCashierGroups() {
+    return { success: true, data: await this.cashierRepository.listStiCashierGroups() };
   }
 
-  async getStiCashHistoryItems(groupId: number) {
-    const rows = await this.cashierRepository.findStiPaymentGroupItems(groupId);
-    return rows.map((i: any) => ({
-      id: Number(i.id),
-      expenseNo: i.expense_no,
-      salesInvoiceNo: i.sales_invoice_no,
-      contactPerson: i.contact_person_name,
-      expenseType: i.expense_type,
-      amount: Number(i.amount),
-    }));
-  }
 }

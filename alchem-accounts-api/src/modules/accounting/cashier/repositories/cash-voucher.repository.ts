@@ -616,7 +616,8 @@ export class CashVoucherRepository {
           r.employee_id,
           CONCAT_WS(' ', u.first_name, NULLIF(u.middle_name, ''), u.last_name) AS employee_name,
           l.expense_names,
-          r.purpose
+          r.purpose,
+          r.payment_status
         FROM ${h}.expense_advance_request r
         JOIN (
           SELECT
@@ -649,7 +650,8 @@ export class CashVoucherRepository {
           c.employee_id,
           CONCAT_WS(' ', u.first_name, NULLIF(u.middle_name, ''), u.last_name) AS employee_name,
           COALESCE(l.expense_names, c.purpose) AS expense_names,
-          c.purpose
+          c.purpose,
+          c.payment_status
         FROM ${h}.expense_claim c
         JOIN (
           SELECT
@@ -676,28 +678,8 @@ export class CashVoucherRepository {
     return { sql, params };
   }
 
-  /** One cash-only employee expense, for the confirm step. Null if not eligible or not booked. */
+  /** One approved cash-only employee expense from HRMS. Cashier confirmation does not require accounting records. */
   async findEmployeeCashSource(kind: 'ADVANCE' | 'CLAIM', id: number) {
-    // 1) Must have a booked expense journal voucher in Accounts DB first
-    const accRows = await this.accountsDs.query(
-      `
-      SELECT
-        expense_journal_entry_id,
-        expense_voucher_number,
-        payment_id,
-        payment_journal_entry_id
-      FROM employee_expense_accounting
-      WHERE expense_kind = ?
-        AND record_id = ?
-        AND expense_journal_entry_id IS NOT NULL
-      LIMIT 1
-      `,
-      [kind, id],
-    );
-    const acc = accRows?.[0];
-    if (!acc) return null;
-
-    // 2) Must be an approved cash-only employee expense in HRMS
     const { sql, params } = this.employeeCashSql(kind, undefined, id);
     const rows = await this.inventoryDs.query(sql, params);
     const r = rows?.[0];
@@ -713,15 +695,11 @@ export class CashVoucherRepository {
       amount: Number(r.amount ?? 0),
       currency: String(r.currency_code || 'BIF').toUpperCase(),
       companyKey: r.company_key != null ? Number(r.company_key) : null,
-      expenseJournalEntryId: Number(acc.expense_journal_entry_id),
-      expenseVoucherNumber: acc.expense_voucher_number ?? null,
-      paymentId: acc.payment_id != null ? Number(acc.payment_id) : null,
-      paymentJournalEntryId:
-        acc.payment_journal_entry_id != null ? Number(acc.payment_journal_entry_id) : null,
+      paymentStatus: String(r.payment_status ?? '').trim().toUpperCase(),
     };
   }
 
-  /** Cash employee advances + claims where expense JV is created, merged with the cash book. */
+  /** All approved cash-only employee advances + claims, whether or not an expense JV exists yet. */
   async findEmployeeExpensePaymentRows(companyKey?: number): Promise<CashVoucherItemDto[]> {
     const out: CashVoucherItemDto[] = [];
 
@@ -746,7 +724,8 @@ export class CashVoucherRepository {
       const ids = docs.map((d) => Number(d.source_id));
       const ph = ids.map(() => '?').join(',');
 
-      // 2) Accounts DB: keep ONLY records whose expense Journal Voucher is already created
+      // 2) Accounting metadata is optional: approved HRMS expenses must reach Cashier
+      // even before the expense JV has been created.
       const accMap = new Map<number, any>();
       try {
         const accRows = await this.accountsDs.query(
@@ -762,7 +741,6 @@ export class CashVoucherRepository {
           FROM employee_expense_accounting
           WHERE expense_kind = ?
             AND record_id IN (${ph})
-            AND expense_journal_entry_id IS NOT NULL
           `,
           [kind, ...ids],
         );
@@ -771,15 +749,12 @@ export class CashVoucherRepository {
         }
       } catch (e) {
         this.logger.error(
-          `Employee ${kind} accounting fetch failed: ${(e as Error).message}`,
+          `Employee ${kind} accounting metadata fetch failed: ${(e as Error).message}`,
         );
-        continue;
+        // Keep the approved HRMS rows visible; absent accounting metadata is not a reason to hide them.
       }
 
-      docs = docs.filter((d) => accMap.has(Number(d.source_id)));
-      if (!docs.length) continue;
-
-      // 3) Accounts DB: cash_transactions for booked cash expenses
+      // 3) Accounts DB: cash_transactions for any already-paid employee expenses
       const bookedList = docs.map((d) => Number(d.source_id));
       let cashRows: any[] = [];
       try {
@@ -820,7 +795,10 @@ export class CashVoucherRepository {
         const id = Number(d.source_id);
         const acc = accMap.get(id);
         const cash = cashMap.get(id);
-        const paid = !!cash || acc?.payment_journal_entry_id != null;
+        const paid =
+          String(d.payment_status ?? '').trim().toUpperCase() === 'PAID' ||
+          !!cash ||
+          acc?.payment_journal_entry_id != null;
         const party = [d.employee_name, d.expense_names]
           .map((v) => String(v ?? '').trim())
           .filter(Boolean)
@@ -853,16 +831,14 @@ export class CashVoucherRepository {
           remarks: cash?.narration || d.purpose || null,
         });
 
-        item.expenseJournalEntryId = Number(acc.expense_journal_entry_id);
-        item.expenseVoucherNumber = acc.expense_voucher_number ?? null;
-        item.expenseBookedAt = acc.expense_booked_at
-          ? this.toYmd(acc.expense_booked_at)
-          : null;
-        item.paymentJournalEntryId =
-          acc.payment_journal_entry_id != null
-            ? Number(acc.payment_journal_entry_id)
-            : null;
-        item.paymentVoucherNumber = acc.payment_voucher_number ?? null;
+        item.expenseJournalEntryId = acc?.expense_journal_entry_id != null
+          ? Number(acc.expense_journal_entry_id) : null;
+        item.expenseVoucherNumber = acc?.expense_voucher_number ?? null;
+        item.expenseBookedAt = acc?.expense_booked_at
+          ? this.toYmd(acc.expense_booked_at) : null;
+        item.paymentJournalEntryId = acc?.payment_journal_entry_id != null
+          ? Number(acc.payment_journal_entry_id) : null;
+        item.paymentVoucherNumber = acc?.payment_voucher_number ?? null;
         item.purpose = d.purpose ?? null;
 
         out.push(item);

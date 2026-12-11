@@ -6,7 +6,24 @@ export type EmployeeExpenseKindDb = 'ADVANCE' | 'CLAIM';
 
 @Injectable()
 export class EmployeeExpenseRepository {
+  private readonly userDb = process.env.USER_DB_NAME?.trim() || 'alchem_user_service';
   private readonly hrmsDb = process.env.HRMS_DB_NAME?.trim() || 'alchem_hrms';
+  private advanceRequestColumnsPromise?: Promise<Set<string>>;
+
+  /** HRMS production schemas may lag behind newer optional advance status flags. */
+  private getAdvanceRequestColumns(): Promise<Set<string>> {
+    if (!this.advanceRequestColumnsPromise) {
+      this.advanceRequestColumnsPromise = this.hrmsDataSource
+        .query(
+          `SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
+          [this.hrmsDb, 'expense_advance_request'],
+        )
+        .then((rows: Array<{ COLUMN_NAME?: string; column_name?: string }>) =>
+          new Set(rows.map((row) => String(row.COLUMN_NAME ?? row.column_name ?? '').toLowerCase())),
+        );
+    }
+    return this.advanceRequestColumnsPromise;
+  }
 
   constructor(
     /** HRMS data */
@@ -15,12 +32,18 @@ export class EmployeeExpenseRepository {
     /** Accounts DB (booking records live here) */
     @InjectDataSource()
     private readonly accountsDataSource: DataSource,
+    /** User service DB (documents and document categories live here) */
+    @InjectDataSource('users')
+    private readonly usersDataSource: DataSource,
   ) {}
 
   // ───────────────────────── Advances ─────────────────────────
 
   async findAdvances(companyKey?: number, id?: number): Promise<any[]> {
     const db = `\`${this.hrmsDb}\``;
+    const columns = await this.getAdvanceRequestColumns();
+    const closedFlagExpr = columns.has('closed_flag') ? '(r.closed_flag + 0)' : '0';
+    const overdueFlagExpr = columns.has('overdue_flag') ? '(r.overdue_flag + 0)' : '0';
     let sql = `
       SELECT
         r.id,
@@ -44,8 +67,8 @@ export class EmployeeExpenseRepository {
         r.expense_category,
         r.expense_master_id,
         r.expense_type,
-        (r.closed_flag + 0)                              AS closed_flag,
-        (r.overdue_flag + 0)                             AS overdue_flag,
+        ${closedFlagExpr}                                AS closed_flag,
+        ${overdueFlagExpr}                               AS overdue_flag,
         COALESCE(l.line_count, 0)                        AS line_count,
         COALESCE(l.cash_count, 0)                        AS cash_count,
         COALESCE(l.non_cash_count, 0)                    AS non_cash_count,
@@ -144,6 +167,19 @@ export class EmployeeExpenseRepository {
       ORDER BY l.expense_date, l.id
       `,
       [advanceId],
+    );
+  }
+
+  /** Expense advance line IDs are used as documents.transaction_key values. */
+  async findAdvanceLineReferences(advanceIds: number[]): Promise<any[]> {
+    if (!advanceIds.length) return [];
+    const db = `\`${this.hrmsDb}\``;
+    return this.hrmsDataSource.query(
+      `SELECT id, expense_advance_id
+       FROM ${db}.expense_advance_line_item
+       WHERE expense_advance_id IN (${advanceIds.map(() => '?').join(',')})
+       ORDER BY expense_advance_id, id`,
+      advanceIds,
     );
   }
 
@@ -255,6 +291,19 @@ export class EmployeeExpenseRepository {
       ORDER BY l.expense_date, l.id
       `,
       [claimId],
+    );
+  }
+
+  /** Expense claim line IDs are also used as documents.transaction_key values. */
+  async findClaimLineReferences(claimIds: number[]): Promise<any[]> {
+    if (!claimIds.length) return [];
+    const db = `\`${this.hrmsDb}\``;
+    return this.hrmsDataSource.query(
+      `SELECT id, expense_claim_id
+       FROM ${db}.expense_line_item
+       WHERE expense_claim_id IN (${claimIds.map(() => '?').join(',')})
+       ORDER BY expense_claim_id, id`,
+      claimIds,
     );
   }
 
@@ -434,11 +483,41 @@ export class EmployeeExpenseRepository {
     await this.hrmsDataSource.query(
       `UPDATE ${db}.${table}
       SET payment_status = ?
-      WHERE id = ?`,
-      [status, recordId],
+      WHERE id = ?
+        AND (? = 'PAID' OR UPPER(TRIM(COALESCE(payment_status, ''))) <> 'PAID')`,
+      [status, recordId, status],
     );
 
     // TypeORM/MySQL driver may return affectedRows differently;
     // do not assume an unchanged value means the record is missing.
+  }
+
+  async findAttachments(categories: string[], ids: number[]): Promise<any[]> {
+    if (!ids.length || !categories.length) return [];
+    const db = `\`${this.userDb}\``;
+    return this.usersDataSource.query(
+      `SELECT d.document_key, d.document_name, d.transaction_key
+        FROM ${db}.documents d
+        JOIN ${db}.document_category dc ON dc.category_key = d.doc_category_key
+        WHERE dc.doc_category IN (${categories.map(() => '?').join(',')})
+          AND d.transaction_key IN (${ids.map(() => '?').join(',')})
+        ORDER BY d.document_key ASC`,
+      [...categories, ...ids],
+    );
+  }
+
+  /** One file, restricted to the allowed categories. */
+  async findAttachmentFile(categories: string[], documentKey: number): Promise<any | null> {
+    const db = `\`${this.userDb}\``;
+    const rows = await this.usersDataSource.query(
+      `SELECT d.file_path, d.document_name
+        FROM ${db}.documents d
+        JOIN ${db}.document_category dc ON dc.category_key = d.doc_category_key
+        WHERE d.document_key = ?
+          AND dc.doc_category IN (${categories.map(() => '?').join(',')})
+        LIMIT 1`,
+      [documentKey, ...categories],
+    );
+    return rows?.[0] ?? null;
   }
 }

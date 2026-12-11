@@ -11,6 +11,7 @@ import {
 export type CoaAuditAction =
   | 'CREATE'
   | 'UPDATE'
+  | 'TRANSFER'
   | 'ACTIVATE'
   | 'DEACTIVATE'
   | 'LOCK'

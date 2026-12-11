@@ -22,6 +22,7 @@ import AgentPaymentConfirmationModal from './AgentPaymentConfirmationModal';
 import api from '../../lib/api';
 import { openPdfPrintPreview } from '../../lib/pdfPrintPreview';
 import { formatCurrency as formatCurrencyFromMaster } from '../../lib/currencyFormatting';
+import { formatDate as formatDisplayDate } from '../../lib/dateFormat';
 
 const { Text } = Typography;
 
@@ -30,12 +31,7 @@ const { Text } = Typography;
 const actionBtnStyle = (color: string): React.CSSProperties => ({ color });
 
 function formatDate(val: string | null | undefined): string {
-  if (!val) return '—';
-  try {
-    return new Date(val).toLocaleDateString('en-GB', {
-      day: '2-digit', month: 'short', year: 'numeric',
-    });
-  } catch { return val; }
+  return formatDisplayDate(val);
 }
 
 function formatAmount(

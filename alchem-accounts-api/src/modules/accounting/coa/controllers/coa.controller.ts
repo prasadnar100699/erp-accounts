@@ -54,6 +54,20 @@ export class CoaController {
     return this.coaService.create(dto, actor);
   }
 
+  /** Move a group, sub-group, or ledger hierarchy to another fixed primary group. */
+  @Post(':id/transfer')
+  transferToPrimaryGroup(
+    @Param('id', ParseIntPipe) id: number,
+    @Body('parent_id') destinationPrimaryGroupId: number,
+    @Actor() actor: AuditActor,
+  ) {
+    return this.coaService.transferToPrimaryGroup(
+      id,
+      Number(destinationPrimaryGroupId),
+      actor,
+    );
+  }
+
   @Patch(':id')
   update(
     @Param('id') id: string,

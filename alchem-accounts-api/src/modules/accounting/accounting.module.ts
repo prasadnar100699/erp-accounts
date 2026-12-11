@@ -39,6 +39,7 @@ import { PayrollModule } from './payroll/payroll.module';
 import { EmployeeExpenseModule } from './employee-expense/employee-expense.module';
 import { SalesReportsModule } from './sales-reports/sales-reports.module';
 import { DashboardModule } from './dashboard/dashboard.module';
+import { FixedAssetsHrmsModule } from './fixed-assets/fixed-assets-hrms.module';
 
 
 @Module({
@@ -73,7 +74,8 @@ import { DashboardModule } from './dashboard/dashboard.module';
     EmployeeExpenseModule,
     DocumentsModule,
     SalesReportsModule,
-    DashboardModule ,
+    DashboardModule,
+    FixedAssetsHrmsModule,
 
     // Multi-database feature modules
     TypeOrmModule.forFeature([SalesHead, ClientMaster], 'sales'),
@@ -111,6 +113,7 @@ import { DashboardModule } from './dashboard/dashboard.module';
     PayrollModule,
     SalesReportsModule,
     DashboardModule,
+    FixedAssetsHrmsModule,
   ],
 })
 export class AccountingModule {}

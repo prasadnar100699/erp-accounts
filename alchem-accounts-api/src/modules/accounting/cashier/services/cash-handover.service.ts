@@ -22,9 +22,9 @@ import {
   CreateCashHandoverDto,
 } from '../dto/cash-handover.dto';
 import { CashierService } from './cashier.service';
-import { Between, DataSource, LessThan, LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm';
+import { Between, DataSource, EntityManager, LessThan, LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm';
 
-export const DENOMINATIONS = [500, 1000, 2000, 5000, 10000] as const;
+export const DENOMINATIONS = [100, 500, 1000, 2000, 5000, 10000] as const;
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -73,6 +73,7 @@ export class CashHandoverService {
 
     // Never trust a total sent by the browser.
     const amount =
+      dto.qty100 * 100 +
       dto.qty500 * 500 +
       dto.qty1000 * 1000 +
       dto.qty2000 * 2000 +
@@ -97,20 +98,12 @@ export class CashHandoverService {
     const todayCash = round2(Number(b.todayCash));
     const totalBefore = round2(openingCash + todayCash);
 
-    if (totalBefore < 0) {
-      throw new BadRequestException(
-        `Today's net cash movement (${todayCash}) exceeds the available opening cash (${openingCash}). Reconcile cash transactions before handover.`,
-      );
-    }
-
-    if (amount > totalBefore) {
-      throw new BadRequestException(
-        `Handover amount (${amount}) exceeds the cash available (${totalBefore}).`,
-      );
-    }
-    // Never accept closingBalance from the client. It is derived from the
-    // verified opening, today's net movement and denomination count.
-    const closingBalance = round2(totalBefore - amount);
+    // Cash difference is intentionally allowed to be negative. Sometimes the
+    // physical cash counted at handover is greater than the calculated cash
+    // position; save the count and preserve the signed difference for review.
+    // Never accept closingBalance from the client.
+    const cashDifference = round2(totalBefore - amount);
+    const closingBalance = cashDifference;
 
     try {
       return await this.repo.manager.transaction(async (m) => {
@@ -123,6 +116,7 @@ export class CashHandoverService {
             cashierName: actor.name,
             handedOverToKey: dto.handedOverToKey ?? null,
             handedOverToName: receiver,
+            qty100: dto.qty100,
             qty500: dto.qty500,
             qty1000: dto.qty1000,
             qty2000: dto.qty2000,
@@ -141,6 +135,12 @@ export class CashHandoverService {
         );
         row.handoverNo = `CH-${dto.handoverDate.replace(/-/g, '')}-${String(row.id).padStart(5, '0')}`;
         await m.update(CashHandover, row.id, { handoverNo: row.handoverNo });
+
+        // Create the immutable Daily Cash Report snapshot in the SAME database
+        // transaction as the handover. If report creation fails, the handover
+        // is rolled back too. This writes reporting tables only; no ledger,
+        // voucher, journal, or cash balance tables are modified.
+        await this.createDailyCashReportSnapshot(m, row, actor.id, b.cashReceived, b.cashPaid);
         return row;
       });
     } catch (e: any) {
@@ -188,12 +188,20 @@ export class CashHandoverService {
     const reason = dto.reason.trim();
     if (!reason) throw new BadRequestException('Cancellation reason is required.');
 
-    await this.repo.update(row.id, {
-      status: 'CANCELLED',
-      activeFlag: null,
-      cancelledBy: actor.id,
-      cancelledAt: new Date(),
-      cancelReason: reason,
+    await this.repo.manager.transaction(async (manager) => {
+      await manager.update(CashHandover, row.id, {
+        status: 'CANCELLED',
+        activeFlag: null,
+        cancelledBy: actor.id,
+        cancelledAt: new Date(),
+        cancelReason: reason,
+      });
+      await manager.query(
+        `UPDATE daily_cash_reports
+         SET status = 'CANCELLED', cancelled_at = CURRENT_TIMESTAMP
+         WHERE handover_id = ?`,
+        [row.id],
+      );
     });
     return this.findOne(id);
   }
@@ -215,6 +223,73 @@ export class CashHandoverService {
       userKey: Number(r.user_key),
       name: r.full_name || r.username,
     }));
+  }
+
+
+  private async createDailyCashReportSnapshot(
+    manager: EntityManager,
+    handover: CashHandover,
+    generatedBy: number,
+    cashReceived: number,
+    cashPaid: number,
+  ): Promise<void> {
+    const result: any = await manager.query(
+      `INSERT INTO daily_cash_reports
+       (report_no, handover_id, company_key, report_date, cashier_key, cashier_name,
+        handed_over_to_key, handed_over_to_name, opening_cash, cash_received, cash_paid,
+        today_cash, total_before, actual_cash, handover_amount, cash_difference,
+        currency_code, status, remarks, generated_by, generated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BIF', 'GENERATED', ?, ?, CURRENT_TIMESTAMP)`,
+      [
+        `TMP-DCR-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+        handover.id,
+        handover.companyKey,
+        handover.handoverDate,
+        handover.cashierKey,
+        handover.cashierName,
+        handover.handedOverToKey,
+        handover.handedOverToName,
+        handover.openingCash,
+        cashReceived,
+        cashPaid,
+        handover.todayCash,
+        handover.totalBefore,
+        handover.totalBefore,
+        handover.handoverAmount,
+        round2(Number(handover.totalBefore) - Number(handover.handoverAmount)),
+        handover.remarks,
+        generatedBy,
+      ],
+    );
+    const reportId = Number(result.insertId);
+    const reportNo = `DCR-${handover.handoverDate.replace(/-/g, '')}-${String(reportId).padStart(6, '0')}`;
+    await manager.query(`UPDATE daily_cash_reports SET report_no = ? WHERE id = ?`, [reportNo, reportId]);
+
+    // Snapshot only BIF cash movements that are included in the handover
+    // balance calculation. Non-cash modes and cancelled transactions are out.
+    await manager.query(
+      `INSERT INTO daily_cash_report_lines
+       (report_id, cash_transaction_id, transaction_direction, source_type, source_id,
+        source_ref, transaction_date, amount, currency_code, narration, receiver_name,
+        voucher_number, payment_mode_name)
+       SELECT ?, ct.id, ct.direction, ct.source_type, ct.source_id, ct.source_ref,
+              ct.payment_date, COALESCE(ct.local_amount, ct.amount),
+              COALESCE(ct.local_currency, ct.currency_code, 'BIF'), ct.narration,
+              ct.receiver_name, ct.voucher_number, pm.name
+       FROM cash_transactions ct
+       LEFT JOIN payment_mode pm ON pm.id = ct.payment_mode_id
+       WHERE (ct.company_key = ? OR ct.company_key IS NULL)
+         AND ct.status <> 'CANCELLED'
+         AND COALESCE(ct.local_currency, 'BIF') = 'BIF'
+         AND (ct.payment_mode_id IS NULL OR ct.payment_mode_id IN (
+           SELECT id FROM payment_mode
+           WHERE UPPER(category) = 'CASH' OR UPPER(code) = 'CASH'
+              OR LOWER(TRIM(name)) = 'cash'))
+         AND ct.payment_date >= ?
+         AND ct.payment_date < DATE_ADD(?, INTERVAL 1 DAY)
+       ORDER BY ct.payment_date, ct.id`,
+      [reportId, handover.companyKey, handover.handoverDate, handover.handoverDate],
+    );
   }
 
   // ─────────────────────────────────────────────────────────────

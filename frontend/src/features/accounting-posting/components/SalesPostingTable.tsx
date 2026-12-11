@@ -157,7 +157,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
       { header: 'Tax Amount', accessor: (r) => fmt(r.tax_amount) },
       { header: 'Posting Status', accessor: (r) => r.posting_status },
       { header: 'Voucher Number', accessor: (r) => r.voucher_number ?? '' },
-      { header: 'Posted At', accessor: (r) => (r.posted_at ? dayjs(r.posted_at).format('DD/MM/YYYY HH:mm') : '') },
+      { header: 'Posted At', accessor: (r) => (r.posted_at ? dayjs(r.posted_at).format('DD/MM/YYYY HH:mm:ss') : '') },
     ]);
   };
 
@@ -262,7 +262,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         width: 160,
         render: (v?: string) =>
           v ? (
-            <Text type="secondary">{dayjs(v).format('DD/MM/YYYY HH:mm')}</Text>
+            <Text type="secondary">{dayjs(v).format('DD/MM/YYYY HH:mm:ss')}</Text>
           ) : (
             <Text type="secondary">—</Text>
           ),

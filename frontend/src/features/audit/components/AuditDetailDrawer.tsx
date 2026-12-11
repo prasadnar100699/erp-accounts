@@ -50,7 +50,7 @@ const AuditDetailDrawer: React.FC<Props> = ({ open, loading, entry, onClose }) =
             <Title level={5} style={{ marginBottom: 12 }}>General Information</Title>
             <Descriptions column={2} size="small" bordered>
               <Descriptions.Item label="Timestamp" span={2}>
-                {dayjs(entry.timestamp).format('DD MMM YYYY, HH:mm:ss')}
+                {dayjs(entry.timestamp).format('DD/MM/YYYY HH:mm:ss')}
               </Descriptions.Item>
               <Descriptions.Item label="User">{entry.user}</Descriptions.Item>
               <Descriptions.Item label="Module"><ModuleTag module={entry.module} /></Descriptions.Item>
@@ -140,7 +140,7 @@ const AuditDetailDrawer: React.FC<Props> = ({ open, loading, entry, onClose }) =
                     <>
                       <div style={{ fontWeight: 600, fontSize: 13 }}>{step.label}</div>
                       <Text type="secondary" style={{ fontSize: 11 }}>
-                        {dayjs(step.timestamp).format('DD MMM YYYY, HH:mm:ss')}
+                        {dayjs(step.timestamp).format('DD/MM/YYYY HH:mm:ss')}
                       </Text>
                     </>
                   ),

@@ -6,14 +6,33 @@ const PRINT_STYLE = `
   #gl-print-region, #gl-print-region * { visibility: visible !important; }
   #gl-print-region {
     display: block !important;
-    position: fixed !important;
-    inset: 0 !important;
+    position: static !important;
+    inset: auto !important;
     width: 100% !important;
     background: #fff !important;
     padding: 24px 32px !important;
     box-sizing: border-box !important;
     overflow: visible !important;
   }
+  .gl-print-company-header { display: grid !important; grid-template-columns: 110px 1fr 150px; align-items: center; gap: 12px; min-height: 76px; border-bottom: 1px solid #334155; padding-bottom: 10px; }
+  .gl-print-logo { display: flex; align-items: center; justify-content: flex-start; }
+  .gl-print-logo img { max-width: 100px; max-height: 64px; object-fit: contain; }
+  .gl-print-company-details { text-align: center; color: #334155; font-size: 9px; line-height: 1.5; }
+  .gl-print-company-details h1 { margin: 0 0 3px; font-size: 15px; font-weight: 700; color: #0f172a; }
+  .gl-print-document-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 9px; color: #475569; }
+  .gl-print-ledger-heading { text-align: center; padding: 10px 0 12px; border-bottom: 1px solid #cbd5e1; margin-bottom: 12px; color: #334155; font-size: 10px; }
+  .gl-print-ledger-heading h2 { margin: 0 0 3px; font-size: 14px; font-weight: 700; color: #0f172a; }
+  .print-table thead { display: table-header-group; }
+  .print-table tr { break-inside: avoid; page-break-inside: avoid; }
+  .gl-print-summary-page { break-before: page; page-break-before: always; padding-top: 12mm; color: #0f172a; }
+  .gl-print-summary-page h2 { text-align: center; font-size: 16px; margin: 0 0 20px; }
+  .gl-print-summary-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 24px; font-size: 10px; margin-bottom: 20px; }
+  .gl-print-summary-table { width: 100%; max-width: 680px; margin: 0 auto; border-collapse: collapse; font-size: 11px; }
+  .gl-print-summary-table th, .gl-print-summary-table td { border: 1px solid #cbd5e1; padding: 10px 14px; }
+  .gl-print-summary-table th { text-align: left; background: #f1f5f9 !important; }
+  .gl-print-summary-table td { text-align: right; font-family: monospace; }
+  .gl-print-summary-table .closing th, .gl-print-summary-table .closing td { font-weight: 700; border-top: 2px solid #334155; }
+  .gl-print-summary-note { text-align: center; margin-top: 18px; font-size: 9px; color: #64748b; }
   .print-header { display: flex !important; justify-content: space-between; align-items: flex-start; margin-bottom: 16px; padding-bottom: 10px; border-bottom: 2px solid #1e293b; }
   .print-header-left h1 { font-size: 15px; font-weight: 700; color: #0f172a; margin: 0 0 2px 0; }
   .print-header-left p { font-size: 10px; color: #64748b; margin: 0; }

@@ -1,4 +1,3 @@
-// src/modules/accounting/entities/cash-handover.entity.ts
 import {
   Column,
   CreateDateColumn,
@@ -42,6 +41,9 @@ export class CashHandover {
 
   @Column({ name: 'handed_over_to_name', type: 'varchar', length: 150 })
   handedOverToName: string;
+
+  @Column({ name: 'qty_100', type: 'int', unsigned: true, default: 0 })
+  qty100: number;
 
   @Column({ name: 'qty_500', type: 'int', unsigned: true, default: 0 })
   qty500: number;

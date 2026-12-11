@@ -291,7 +291,7 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
                 rules={[{ required: true }]}
               >
                 <DatePicker
-                  format="DD-MMM-YYYY"
+                  format="DD/MM/YYYY"
                   style={{ width: '100%' }}
                 />
               </Form.Item>

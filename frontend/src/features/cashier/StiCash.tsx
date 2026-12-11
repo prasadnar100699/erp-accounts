@@ -1,160 +1,253 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  Alert, Button, Card, Input, message, Modal, Space, Table, Tabs, Tag, Typography,
+  Alert, Button, Card, Divider, Input, InputNumber, Modal, Popconfirm, Space,
+  Table, Tabs, Tag, Typography, message,
 } from 'antd';
-import { CheckCircleOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import type { ColumnsType } from 'antd/es/table';
+import { CheckCircleOutlined, ReloadOutlined, SearchOutlined, TeamOutlined } from '@ant-design/icons';
+import type { ColumnsType, TableRowSelection } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { formatCurrency } from '@/lib/currencyFormatting';
 import { CashierDateRangeFilter } from './components/CashierDateRangeFilter';
 import {
-  useMarkStiInvoicePaid,
   useStiInvoicesForPayment,
+  useStiCashierGroups,
+  useCreateStiCashierGroup,
+  useUpdateStiCashierGroupItem,
+  useMarkStiCashierGroupPaid,
   type StiCashInvoice,
-  type StiCashPaymentStatus,
+  type StiCashGroup,
+  type StiCashGroupItem,
 } from './api/stiCashApi';
 
 const { Text } = Typography;
 
+type StiTab = 'ALL_STI' | 'PAYMENT_GROUPS';
+
+const canBeGrouped = (row: StiCashInvoice) =>
+  row.companyKey != null && row.clientId != null && row.contactPersonId != null &&
+  (row.stiInvoicePaymentStatus || '').toUpperCase() !== 'PAID' &&
+  !['PAID', 'CANCELLED', 'CANCELED'].includes((row.invoiceStatus || '').toUpperCase());
+const groupingKey = (row: StiCashInvoice) => `${row.companyKey ?? ''}:${row.clientId ?? ''}:${row.contactPersonId ?? ''}`;
+
 const StiCash: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<StiTab>('ALL_STI');
   const [search, setSearch] = useState('');
   const [range, setRange] = useState<[string, string]>(['2000-01-01', dayjs().format('YYYY-MM-DD')]);
-  const [status, setStatus] = useState<StiCashPaymentStatus | 'ALL'>('PENDING');
-  const query = useStiInvoicesForPayment(search.trim(), range, status);
-  const markPaid = useMarkStiInvoicePaid();
+  const [selectedIds, setSelectedIds] = useState<React.Key[]>([]);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [draftAmounts, setDraftAmounts] = useState<Record<number, number>>({});
+  const [narration, setNarration] = useState('');
+  const [editedAmounts, setEditedAmounts] = useState<Record<number, number>>({});
+  const invoicesQuery = useStiInvoicesForPayment(search, range);
+  const groupsQuery = useStiCashierGroups();
+  const createGroup = useCreateStiCashierGroup();
+  const updateItem = useUpdateStiCashierGroupItem();
+  const markPaid = useMarkStiCashierGroupPaid();
 
-  const confirmPaid = (row: StiCashInvoice) => {
-    Modal.confirm({
-      title: 'Confirm STI invoice payment',
-      content: (
-        <div>
-          <p>Mark <strong>{row.expenseNo}</strong> as Paid?</p>
-          <p>Client: {row.clientName || '—'}</p>
-          <p>Group item amount: <strong>{formatCurrency(row.groupAmount)}</strong></p>
-          <p>Group JV total: <strong>{formatCurrency(row.groupJvTotal)}</strong></p>
-          <Text type="secondary">
-            This updates only the STI invoice payment status. It does not create a cash transaction or accounting entry.
-          </Text>
-        </div>
-      ),
-      okText: 'Mark Paid',
-      cancelText: 'Cancel',
-      onOk: async () => {
-        try {
-          await markPaid.mutateAsync({
-            expenseId: row.id,
-            paymentDate: dayjs().format('YYYY-MM-DD'),
-          });
-          message.success(`${row.expenseNo} marked as Paid.`);
-        } catch (error: any) {
-          message.error(error?.response?.data?.message ?? 'Could not update STI payment status.');
-          throw error;
-        }
-      },
-    });
+  const selectedInvoices = useMemo(
+    () => (invoicesQuery.data ?? []).filter((row) => selectedIds.includes(row.id)),
+    [invoicesQuery.data, selectedIds],
+  );
+  const selectedAnchor = selectedInvoices[0];
+  const groupedInvoiceIds = new Set((groupsQuery.data ?? []).flatMap((group) => (group.items ?? []).map((item) => Number(item.invoiceId))));
+  const groupCount = groupsQuery.data?.length ?? 0;
+  const draftCount = (groupsQuery.data ?? []).filter((g) => g.status === 'DRAFT').length;
+
+  const invoiceColumns: ColumnsType<StiCashInvoice> = [
+    { title: 'STI Invoice No.', dataIndex: 'stiInvoiceNo', width: 145, fixed: 'left', render: (v: string, row) => <Space><Text strong code>{v || '—'}</Text>{groupedInvoiceIds.has(row.id) && <Tag color="blue">GROUPED</Tag>}</Space> },
+    { title: 'Sales Invoice No.', dataIndex: 'salesInvoiceNo', width: 150 },
+    { title: 'Client', dataIndex: 'clientName', width: 180, ellipsis: true },
+    { title: 'Contact Person', dataIndex: 'contactPersonName', width: 170, render: (v: string) => v || '—' },
+    { title: 'Commission Amount', dataIndex: 'commissionAmount', width: 155, align: 'right', render: (v: number) => <Text strong>{formatCurrency(v)}</Text> },
+    { title: 'Invoice Type', dataIndex: 'invoiceType', width: 140 },
+    { title: 'Approval', dataIndex: 'approvalStatus', width: 110, render: () => <Tag color="green">APPROVED</Tag> },
+    { title: 'Verified', key: 'verified', width: 90, render: () => <Tag color="green">YES</Tag> },
+    { title: 'Invoice Status', dataIndex: 'invoiceStatus', width: 115, render: (v: string) => v || '—' },
+    { title: 'Payment Status', dataIndex: 'stiInvoicePaymentStatus', width: 130, render: (v: string) => <Tag color={(v || '').toUpperCase() === 'PAID' ? 'green' : 'default'}>{(v || 'UNPAID').toUpperCase()}</Tag> },
+    { title: 'Created Date', dataIndex: 'createdDate', width: 125, render: (v: string | null) => v ? dayjs(v).format('DD/MM/YYYY') : '—' },
+  ];
+
+  const rowSelection: TableRowSelection<StiCashInvoice> = {
+    selectedRowKeys: selectedIds,
+    onChange: (keys) => setSelectedIds(keys),
+    getCheckboxProps: (record) => ({
+      disabled: !canBeGrouped(record) || groupedInvoiceIds.has(record.id) || (!!selectedAnchor && groupingKey(record) !== groupingKey(selectedAnchor)),
+    }),
   };
 
-  const columns: ColumnsType<StiCashInvoice> = [
+  const openCreateGroup = () => {
+    if (selectedInvoices.length < 2) return;
+    const amounts: Record<number, number> = {};
+    selectedInvoices.forEach((row) => { amounts[row.id] = Number(row.commissionAmount || 0); });
+    setDraftAmounts(amounts);
+    setNarration('');
+    setCreateOpen(true);
+  };
+
+  const submitCreateGroup = async () => {
+    try {
+      const result = await createGroup.mutateAsync({
+        items: selectedInvoices.map((row) => ({ invoiceId: row.id, payableAmount: Number(draftAmounts[row.id] ?? row.commissionAmount) })),
+        narration: narration.trim() || undefined,
+      });
+      message.success(`Draft group ${result.groupNo} created. Review its amounts, then mark it paid.`);
+      setCreateOpen(false);
+      setSelectedIds([]);
+      setActiveTab('PAYMENT_GROUPS');
+    } catch (error: any) {
+      message.error(error?.response?.data?.message || 'Unable to create STI payment group.');
+    }
+  };
+
+  const saveEditedAmount = async (group: StiCashGroup, item: StiCashGroupItem) => {
+    const value = Number(editedAmounts[item.itemId] ?? item.payableAmount);
+    if (!Number.isFinite(value) || value <= 0) { message.error('Payable amount must be greater than zero.'); return; }
+    if (value === Number(item.payableAmount)) return;
+    try {
+      await updateItem.mutateAsync({ groupId: group.id, itemId: item.itemId, payableAmount: value });
+      message.success('Payable amount updated.');
+    } catch (error: any) {
+      message.error(error?.response?.data?.message || 'Unable to update payable amount.');
+    }
+  };
+
+  const groupColumns: ColumnsType<StiCashGroup> = [
+    { title: 'Group No.', dataIndex: 'groupNo', width: 175, render: (v: string) => <Text strong code>{v}</Text> },
+    { title: 'Client', dataIndex: 'clientName', width: 180 },
+    { title: 'Contact Person', dataIndex: 'contactPersonName', width: 170 },
+    { title: 'Invoices', dataIndex: 'invoiceCount', width: 85, align: 'center' },
+    { title: 'Original Total', dataIndex: 'totalOriginalAmount', width: 145, align: 'right', render: (v: number) => formatCurrency(Number(v)) },
+    { title: 'Payable Total', dataIndex: 'totalPayableAmount', width: 145, align: 'right', render: (v: number) => <Text strong>{formatCurrency(Number(v))}</Text> },
+    { title: 'Status', dataIndex: 'status', width: 100, render: (v: string) => <Tag color={v === 'PAID' ? 'green' : v === 'DRAFT' ? 'orange' : 'default'}>{v}</Tag> },
+    { title: 'Payment Date', dataIndex: 'paymentDate', width: 135, render: (v: string | null) => v ? dayjs(v).format('DD/MM/YYYY HH:mm:ss') : '—' },
+    { title: 'Paid By', dataIndex: 'paidByName', width: 140, render: (v: string) => v || '—' },
     {
-      title: 'STI No.',
-      dataIndex: 'expenseNo',
-      width: 145,
-      fixed: 'left',
-      render: (v: string) => <Text strong style={{ fontFamily: 'monospace' }}>{v}</Text>,
-    },
-    { title: 'Sales Invoice', dataIndex: 'salesInvoiceNo', width: 150 },
-    { title: 'Client', dataIndex: 'clientName', width: 190, ellipsis: true },
-    { title: 'Contact Person', dataIndex: 'contactPerson', width: 150, render: (v: string) => v || '—' },
-    {
-      title: 'Group Amount',
-      dataIndex: 'groupAmount',
-      width: 140,
-      align: 'right',
-      render: (v: number) => <Text strong>{formatCurrency(v)}</Text>,
-    },
-    {
-      title: 'Group JV Total',
-      dataIndex: 'groupJvTotal',
-      width: 140,
-      align: 'right',
-      render: (v: number) => formatCurrency(v),
-    },
-    { title: 'No. of JVs', dataIndex: 'jvCount', width: 90, align: 'center' },
-    {
-      title: 'Payment Status',
-      dataIndex: 'paymentStatus',
-      width: 120,
-      align: 'center',
-      render: (v: string) => <Tag color={v === 'PAID' ? 'green' : v === 'CANCELLED' ? 'red' : 'orange'}>{v}</Tag>,
-    },
-    { title: 'Paid Date', dataIndex: 'paidAt', width: 125, render: (v: string | null) => v ? dayjs(v).format('DD-MMM-YYYY') : '—' },
-    { title: 'Paid By', dataIndex: 'paidByName', width: 140, render: (v: string | null) => v || '—' },
-    {
-      title: 'Action',
-      key: 'action',
-      width: 115,
-      fixed: 'right',
-      align: 'center',
-      render: (_: unknown, row) => row.paymentStatus === 'PENDING' ? (
-        <Button
-          size="small"
-          type="primary"
-          icon={<CheckCircleOutlined />}
-          loading={markPaid.isPending}
-          onClick={() => confirmPaid(row)}
+      title: 'Action', key: 'action', width: 145, fixed: 'right',
+      render: (_, group) => group.status === 'DRAFT' ? (
+        <Popconfirm
+          title="Mark this STI group as paid?"
+          description="This updates STI payment status in Sales DB only. No voucher, JV, cash transaction or ledger entry will be created."
+          okText="Mark as Paid" cancelText="Cancel"
+          onConfirm={async () => {
+            try { await markPaid.mutateAsync(group.id); message.success(`${group.groupNo} marked as paid. No ledger impact.`); }
+            catch (error: any) { message.error(error?.response?.data?.message || 'Unable to mark group paid.'); }
+          }}
         >
-          Mark Paid
-        </Button>
+          <Button type="primary" size="small" icon={<CheckCircleOutlined />} loading={markPaid.isPending}>Mark as Paid</Button>
+        </Popconfirm>
       ) : <Tag color="green">Completed</Tag>,
     },
   ];
 
+  const allStiContent = (
+    <>
+      {invoicesQuery.error && <Alert type="error" showIcon message="Unable to load approved and verified STI invoices from Sales DB." style={{ margin: 8 }} />}
+      <Table<StiCashInvoice>
+        rowKey="id" size="small" loading={invoicesQuery.isLoading} dataSource={invoicesQuery.data ?? []} columns={invoiceColumns}
+        rowSelection={rowSelection} scroll={{ x: 1600 }} pagination={{ pageSize: 20, size: 'small', showSizeChanger: true }}
+        locale={{ emptyText: 'No approved and verified STI invoices found.' }}
+      />
+    </>
+  );
+
+  const paymentGroupsContent = (
+    <>
+      {groupsQuery.error && <Alert type="error" showIcon message="Unable to load STI cashier payment groups." style={{ margin: 8 }} />}
+      <Table<StiCashGroup>
+        rowKey="id" size="small" loading={groupsQuery.isLoading} dataSource={groupsQuery.data ?? []} columns={groupColumns}
+        scroll={{ x: 1450 }} pagination={{ pageSize: 10, size: 'small', showSizeChanger: true }}
+        expandable={{
+          expandedRowRender: (group) => (
+            <div style={{ padding: 8 }}>
+              <Text type="secondary">Original invoice amount is retained separately. Only the payable amount is editable while the group is in DRAFT.</Text>
+              <Table<StiCashGroupItem>
+                rowKey="itemId" size="small" pagination={false} dataSource={group.items ?? []}
+                columns={[
+                  { title: 'STI Invoice', dataIndex: 'stiInvoiceNo' },
+                  { title: 'Original Amount', dataIndex: 'originalAmount', align: 'right', render: (v: number) => formatCurrency(Number(v)) },
+                  { title: 'Payable Amount', dataIndex: 'payableAmount', align: 'right', render: (v: number, item) => group.status === 'DRAFT' ? (
+                    <InputNumber min={0.01} precision={2} style={{ width: 160 }} defaultValue={Number(v)} onChange={(value) => setEditedAmounts((prev) => ({ ...prev, [item.itemId]: Number(value ?? 0) }))} onBlur={() => saveEditedAmount(group, item)} />
+                  ) : formatCurrency(Number(v)) },
+                ]}
+              />
+            </div>
+          ),
+        }}
+        locale={{ emptyText: 'No STI payment groups created yet.' }}
+      />
+    </>
+  );
+
   return (
     <div style={{ background: '#f5f6f8', minHeight: '100%' }}>
-      <Card size="small" style={{ marginBottom: 8, borderRadius: 8 }} bodyStyle={{ padding: 10 }}>
-        <Space wrap>
-          <Input
-            allowClear
-            prefix={<SearchOutlined />}
-            placeholder="Search STI, invoice or client"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            style={{ width: 280 }}
-          />
-          <CashierDateRangeFilter value={range} onChange={setRange} />
-          <Button icon={<ReloadOutlined />} onClick={() => query.refetch()} loading={query.isFetching}>
-            Refresh
-          </Button>
-        </Space>
-      </Card>
-
-      <Card size="small" style={{ marginBottom: 8, borderRadius: 8 }} bodyStyle={{ padding: 0 }}>
+      <Card size="small" style={{ marginBottom: 8, borderRadius: 8 }} styles={{ body: { padding: 0 } }}>
         <Tabs
           size="small"
-          activeKey={status}
-          onChange={(key) => setStatus(key as StiCashPaymentStatus | 'ALL')}
+          activeKey={activeTab}
+          onChange={(k) => setActiveTab(k as StiTab)}
           tabBarStyle={{ margin: 0, padding: '0 12px' }}
           items={[
-            { key: 'PENDING', label: 'Pending Payment' },
-            { key: 'PAID', label: 'Paid' },
-            { key: 'ALL', label: 'All JV-linked STIs' },
+            { key: 'ALL_STI', label: 'ALL STI' },
+            {
+              key: 'PAYMENT_GROUPS',
+              label: `STI Cashier Payment Groups (${groupCount}${draftCount ? ` · ${draftCount} draft` : ''})`,
+            },
           ]}
         />
       </Card>
 
-      {query.error && <Alert type="error" showIcon message="Unable to load JV-linked STI invoices." style={{ marginBottom: 8 }} />}
-      <Card size="small" style={{ borderRadius: 8 }} bodyStyle={{ padding: 0 }}>
-        <Table<StiCashInvoice>
-          rowKey="id"
-          size="small"
-          loading={query.isLoading}
-          dataSource={query.data ?? []}
-          columns={columns}
-          scroll={{ x: 1450 }}
-          pagination={{ pageSize: 20, size: 'small', showSizeChanger: true }}
-          locale={{ emptyText: 'No STI invoices in groups with posted JVs found.' }}
-        />
+      <Card size="small" style={{ marginBottom: 8, borderRadius: 8 }} styles={{ body: { padding: 10 } }}>
+        <Space wrap>
+          {activeTab === 'ALL_STI' && (
+            <>
+              <Input allowClear prefix={<SearchOutlined />} placeholder="Search STI, sales invoice, client or contact" value={search} onChange={(e) => setSearch(e.target.value)} style={{ width: 310 }} />
+              <CashierDateRangeFilter value={range} onChange={setRange} />
+            </>
+          )}
+          <Button
+            icon={<ReloadOutlined />}
+            onClick={() => { invoicesQuery.refetch(); groupsQuery.refetch(); }}
+            loading={invoicesQuery.isFetching || groupsQuery.isFetching}
+          >
+            Refresh
+          </Button>
+          {activeTab === 'ALL_STI' && (
+            <Button type="primary" icon={<TeamOutlined />} disabled={selectedInvoices.length < 2} onClick={openCreateGroup}>
+              Create Merge Group ({selectedInvoices.length})
+            </Button>
+          )}
+        </Space>
+        {activeTab === 'ALL_STI' && selectedAnchor && (
+          <div style={{ marginTop: 8 }}>
+          </div>
+        )}
       </Card>
+
+      <Card size="small" style={{ borderRadius: 8 }} styles={{ body: { padding: 0 } }}>
+        {activeTab === 'ALL_STI' ? allStiContent : paymentGroupsContent}
+      </Card>
+
+      <Modal
+        title="Create STI Merge Payment Group" open={createOpen} width={850} onCancel={() => setCreateOpen(false)}
+        onOk={submitCreateGroup} okText="Create Draft Group" confirmLoading={createGroup.isPending}
+      >
+        <Alert type="info" showIcon message="All selected invoices belong to the same company, client and contact person." description="You can edit each payable amount independently. Creating this group does not mark invoices paid. Mark as Paid is a separate step." />
+        <Divider />
+        <Space direction="vertical" style={{ width: '100%' }}>
+          <Input placeholder="Narration (optional)" value={narration} onChange={(e) => setNarration(e.target.value)} />
+          <Table<StiCashInvoice>
+            rowKey="id" size="small" pagination={false} dataSource={selectedInvoices}
+            columns={[
+              { title: 'STI Invoice', dataIndex: 'stiInvoiceNo' },
+              { title: 'Original Amount', dataIndex: 'commissionAmount', align: 'right', render: (v: number) => formatCurrency(v) },
+              { title: 'Payable Amount', dataIndex: 'id', align: 'right', render: (id: number, row) => (
+                <InputNumber min={0.01} precision={2} style={{ width: 170 }} value={draftAmounts[id] ?? row.commissionAmount} onChange={(v) => setDraftAmounts((prev) => ({ ...prev, [id]: Number(v ?? 0) }))} />
+              ) },
+            ]}
+          />
+          <div style={{ textAlign: 'right' }}><Text strong>Group Payable Total: {formatCurrency(selectedInvoices.reduce((sum, row) => sum + Number(draftAmounts[row.id] ?? row.commissionAmount), 0))}</Text></div>
+        </Space>
+      </Modal>
     </div>
   );
 };

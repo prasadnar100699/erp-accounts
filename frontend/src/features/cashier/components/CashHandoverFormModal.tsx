@@ -33,6 +33,7 @@ const money = (n: number) =>
   Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
 
 const emptyQty = (): Record<QtyKey, number> => ({
+  qty100: 0,
   qty500: 0,
   qty1000: 0,
   qty2000: 0,
@@ -124,16 +125,14 @@ export const CashHandoverFormModal: React.FC<CashHandoverFormModalProps> = ({
   const openingCash =
     ctx?.openingEditable && opening != null ? opening : (ctx?.openingCash ?? 0);
   const totalBefore = openingCash + (ctx?.todayCash ?? 0);
-  const expectedClosing = Math.round((totalBefore - total) * 100) / 100;
-  const exceeds = !!ctx && total > totalBefore;
+  const cashDifference = Math.round((totalBefore - total) * 100) / 100;
+  const exceeds = !!ctx && cashDifference < 0;
   const canSave =
     !!companyKey &&
     !!ctx &&
     !ctx.blockedReason &&
     !!receiver.trim() &&
     total > 0 &&
-    totalBefore >= 0 &&
-    !exceeds &&
     !ctxQ.isLoading &&
     !ctxQ.isFetching;
 
@@ -341,26 +340,23 @@ export const CashHandoverFormModal: React.FC<CashHandoverFormModalProps> = ({
                 </Text>
               </div>
             )}
-            <Line label="Today's Cash">{money(ctx?.todayCash ?? 0)}</Line>
+            <Line label="Actual Cash to be Handed Over" strong>{money(totalBefore)}</Line>
             <div style={{ ...cell, textAlign: 'right' }}>
               <Text type="secondary" style={{ fontSize: 12 }}>
                 Received {money(ctx?.cashReceived ?? 0)} − Paid{' '}
                 {money(ctx?.cashPaid ?? 0)}
               </Text>
             </div>
-            <Line label="Total Cash Before Handover" strong>
-              {money(totalBefore)}
-            </Line>
             <Line label="Cash Handed Over" strong>{money(total)}</Line>
-            <Line label="Closing Balance After Handover" strong>
-              {money(Math.max(0, expectedClosing))}
+            <Line label="Cash Difference" strong>
+              {money(cashDifference)}
             </Line>
             {exceeds && (
               <Alert
                 type="error"
                 showIcon
                 style={{ marginTop: 8 }}
-                message="Handover exceeds the cash available."
+                message={`Handover is greater than the actual cash position by BIF ${money(Math.abs(cashDifference))}. You can still save this handover; the negative cash difference will be recorded.`}
               />
             )}
             <Input.TextArea

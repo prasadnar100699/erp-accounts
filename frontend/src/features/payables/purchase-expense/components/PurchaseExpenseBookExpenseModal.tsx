@@ -31,7 +31,7 @@ import { bookPurchaseExpense } from '../api/purchaseExpensePaymentApi';
 import CreateCoaAccountModal, {
   type CreatedCoaAccount,
 } from '@/components/coa/CreateCoaAccountModal';
-import { bookExonerationExpense } from '../api/exonerationPaymentApi';
+import { bookExonerationExpense } from '@/features/expenses/exoneration/api/exonerationApi';
 import { formatAmount } from '../utils/formatters';
 
 const { Title, Text } = Typography;

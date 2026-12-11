@@ -43,7 +43,7 @@ const CreditClientPaymentViewPage: React.FC = () => {
             <Button size="small" icon={<ArrowLeftOutlined />} onClick={() => navigate(CREDIT_PAYMENT_BASE)}>
               Back
             </Button>
-            <Title level={5} style={{ margin: 0 }}>Credit Client Payment</Title>
+            <Title level={5} style={{ margin: 0 }}>Credit Client Receipt</Title>
             {d && <Tag color="blue" style={{ fontFamily: 'monospace', margin: 0 }}>{d.receipt_no}</Tag>}
             {d && <Tag color={statusColor(d.receipt_status)} style={{ margin: 0 }}>{statusLabel(d.receipt_status)}</Tag>}
           </Space>

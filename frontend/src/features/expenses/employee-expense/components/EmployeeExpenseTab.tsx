@@ -24,6 +24,7 @@ import {
   type ExpenseFilters,
 } from '../utils/employeeExpense.utils';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import { useFillHeight } from '../hooks/useFillHeight';
 
 const { Text } = Typography;
 const { RangePicker } = DatePicker;
@@ -104,12 +105,14 @@ export function EmployeeExpenseTab({
   }, [rows, kind]);
 
   const dirty = !isDefaultFilters(filters) || !!search;
+  const { ref: tableWrapRef, y: tableY } = useFillHeight();
 
   const table =
     kind === 'advance' ? (
       <AdvanceExpenseTable
         data={rows as AdvanceExpense[]}
         loading={loading}
+        scrollY={tableY}
         onView={onView}
         onBookExpense={onBookExpense}
         onCreatePayment={onCreatePayment}
@@ -119,6 +122,7 @@ export function EmployeeExpenseTab({
       <ExpenseClaimTable
         data={rows as ExpenseClaim[]}
         loading={loading}
+        scrollY={tableY}
         onView={onView}
         onBookExpense={onBookExpense}
         onCreatePayment={onCreatePayment}
@@ -249,7 +253,7 @@ export function EmployeeExpenseTab({
         ))}
       </div>
 
-      {table}
+      <div ref={tableWrapRef}>{table}</div>
     </div>
   );
 }

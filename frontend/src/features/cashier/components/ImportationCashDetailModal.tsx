@@ -33,9 +33,9 @@ interface Props {
 }
 
 const fmtDate = (v?: string | null) =>
-  v && dayjs(v).isValid() ? dayjs(v).format('DD MMM YYYY') : '—';
+  v && dayjs(v).isValid() ? dayjs(v).format('DD/MM/YYYY') : '—';
 const fmtDateTime = (v?: string | null) =>
-  v && dayjs(v).isValid() ? dayjs(v).format('DD MMM YYYY HH:mm') : '—';
+  v && dayjs(v).isValid() ? dayjs(v).format('DD/MM/YYYY HH:mm:ss') : '—';
 
 export const ImportationCashDetailModal: React.FC<Props> = ({
   open,

@@ -42,9 +42,19 @@ export class StiInvoice {
   @Column({ type: 'datetime', name: 'created_date', nullable: true })
   createdDate: Date | null;
 
-  // Optional but useful – present in the table
-  @Column({ type: 'varchar', length: 50, name: 'approval_status', nullable: true })
+  // Approval and verification are stored on the STI invoice itself.
+
+  @Column({ type: 'decimal', precision: 19, scale: 2, name: 'invoice_commission_value', nullable: true })
+  invoiceCommissionValue: number | null;
+
+  @Column({ type: 'varchar', length: 255, name: 'approval_status', nullable: true })
   approvalStatus: string | null;
+
+  @Column({ type: 'bit', name: 'verified', nullable: true })
+  verified: Buffer | boolean | null;
+
+  @Column({ type: 'datetime', name: 'approve_date', nullable: true })
+  approveDate: Date | null;
 
   @Column({ type: 'varchar', length: 255, name: 'r1', nullable: true })
   r1: string | null;

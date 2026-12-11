@@ -54,6 +54,9 @@ export class CreateCashHandoverDto {
   handedOverToKey?: number;
 
   @Type(() => Number) @IsInt() @Min(0) @Max(MAX_NOTES)
+  qty100: number;
+
+  @Type(() => Number) @IsInt() @Min(0) @Max(MAX_NOTES)
   qty500: number;
 
   @Type(() => Number) @IsInt() @Min(0) @Max(MAX_NOTES)

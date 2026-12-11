@@ -48,23 +48,6 @@ export function PurchaseExpenseTable({
 }: Props) {
   const columns: ColumnsType<PurchaseExpense> = [
     {
-      title: 'Type',
-      key: 'type',
-      width: 130,
-      fixed: 'left',
-      render: (_, r) => {
-        const isExo = r.type === 'Exoneration';
-        return (
-          <Tag
-            color={isExo ? 'orange' : 'blue'}
-            style={{ fontSize: 11, margin: 0 }}
-          >
-            {isExo ? 'Exoneration' : 'Purchase Expense'}
-          </Tag>
-        );
-      },
-    },
-    {
       title: 'Invoice / Voucher',
       key: 'invoice',
       width: 150,
@@ -384,11 +367,7 @@ export function PurchaseExpenseTable({
         <Table<PurchaseExpense>
           columns={columns}
           dataSource={data}
-          rowKey={(r) =>
-            r.type === 'Exoneration'
-              ? `EXO-${r.exonerationId ?? Math.abs(r.expenseId)}`
-              : `PE-${r.expenseId}`
-          }
+          rowKey={(r) => `PE-${r.expenseId}`}
           loading={loading}
           size="small"
           tableLayout="fixed"

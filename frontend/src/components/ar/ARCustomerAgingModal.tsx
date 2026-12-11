@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Download, ChevronDown, ChevronUp } from 'lucide-react';
 import api from '@/lib/api';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import { formatDate } from '@/lib/dateFormat';
 
 interface Props {
   isOpen: boolean;
@@ -106,7 +107,7 @@ export const ARCustomerAgingModal: React.FC<Props> = ({
     const rows = invoices.map((inv) => [
       customerInfo.customer_name,
       inv.invoice_number,
-      new Date(inv.invoice_date).toLocaleDateString('en-IN'),
+      formatDate(inv.invoice_date),
       inv.days_old,
       inv.outstanding_amount,
       inv.aging_bucket,
@@ -252,7 +253,7 @@ export const ARCustomerAgingModal: React.FC<Props> = ({
                                 {inv.invoice_number}
                               </div>
                               <div className="text-neutral-500 mt-0.5">
-                                {new Date(inv.invoice_date).toLocaleDateString('en-IN')} ({inv.days_old}d)
+                                {formatDate(inv.invoice_date)} ({inv.days_old}d)
                               </div>
                             </div>
                             <div className="text-right font-semibold text-neutral-900">

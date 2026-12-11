@@ -121,6 +121,7 @@ export class CashHandoverPrintService {
       };
       row('DENOMINATION (BIF)', 'NO. OF NOTES', 'AMOUNT (BIF)', { bold: true, fill: '#eeeeee' });
       const lines: Array<[number, number]> = [
+        [100, h.qty100],
         [500, h.qty500],
         [1000, h.qty1000],
         [2000, h.qty2000],
@@ -154,13 +155,11 @@ export class CashHandoverPrintService {
         y += 21;
       };
       balance('Opening Cash', h.openingCash);
-      balance("Today's Cash (received - paid)", h.todayCash);
-      balance('Total Cash Before Handover', h.totalBefore, true);
+      balance("Today's Net Cash Movement (received - paid)", h.todayCash);
+      balance('Actual Cash to be Handed Over', h.totalBefore, true);
       balance('Less: Amount Handed Over', h.handoverAmount);
-      balance('Closing Balance After Handover', h.closingBalance, true);
-      const diff =
-        Math.round((Number(h.closingBalance) - (Number(h.totalBefore) - Number(h.handoverAmount))) * 100) / 100;
-      if (diff !== 0) balance(diff < 0 ? 'Shortage' : 'Excess', Math.abs(diff));
+      const cashDifference = Math.round((Number(h.totalBefore) - Number(h.handoverAmount)) * 100) / 100;
+      balance('Cash Difference (Actual Cash - Handover)', cashDifference, true);
 
       // Remarks
       y += 16;

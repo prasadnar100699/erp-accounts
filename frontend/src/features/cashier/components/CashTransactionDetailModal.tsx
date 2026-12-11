@@ -81,7 +81,7 @@ export const CashTransactionDetailModal: React.FC<Props> = ({
       return formatCurrency(Number(value), { currencyCode: data?.currency });
     }
     if (type === 'date') {
-      return dayjs(value).isValid() ? dayjs(value).format('DD MMM YYYY') : '—';
+      return dayjs(value).isValid() ? dayjs(value).format('DD/MM/YYYY') : '—';
     }
     return String(value);
   };
@@ -162,7 +162,7 @@ export const CashTransactionDetailModal: React.FC<Props> = ({
                 </Descriptions.Item>
                 <Descriptions.Item label="Date">
                   {dayjs(data.paymentDate).isValid()
-                    ? dayjs(data.paymentDate).format('DD MMM YYYY HH:mm')
+                    ? dayjs(data.paymentDate).format('DD/MM/YYYY HH:mm:ss')
                     : '—'}
                 </Descriptions.Item>
                 <Descriptions.Item label="Amount">

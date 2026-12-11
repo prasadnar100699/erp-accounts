@@ -14,6 +14,7 @@ import {
   Typography,
 } from 'antd';
 import api from '@/lib/api';
+import { formatDateTime } from '@/lib/dateFormat';
 
 const { Text } = Typography;
 
@@ -62,9 +63,7 @@ interface Props {
 }
 
 function formatDate(value: string | null | undefined): string {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return formatDateTime(value);
 }
 
 function formatValue(value: unknown): string {
@@ -77,6 +76,7 @@ function formatValue(value: unknown): string {
 function actionColor(action: string): string {
   if (action.includes('CREATE')) return 'green';
   if (action === 'UPDATE' || action === 'IMPORT_UPDATE') return 'blue';
+  if (action === 'TRANSFER') return 'purple';
   if (action === 'DEACTIVATE' || action === 'LOCK') return 'orange';
   if (action === 'SYSTEM_SYNC') return 'purple';
   return 'default';
