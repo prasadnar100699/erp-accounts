@@ -34,7 +34,7 @@ const AuditTable: React.FC<Props> = ({ data, total, loading, page, pageSize, onV
       sorter: true,
       render: (v: string) => (
         <div>
-          <div style={{ fontSize: 12 }}>{dayjs(v).format('DD MMM YYYY')}</div>
+          <div style={{ fontSize: 12 }}>{dayjs(v).format('DD/MM/YYYY')}</div>
           <Text type="secondary" style={{ fontSize: 11 }}>{dayjs(v).format('HH:mm:ss')}</Text>
         </div>
       ),

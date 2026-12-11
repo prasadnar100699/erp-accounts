@@ -311,7 +311,7 @@ const CreditClientPaymentFormPage: React.FC<CreditClientPaymentFormPageProps> = 
 
   return (
     <Modal
-      title="Add Credit Client Payment"
+      title="Add Credit Client Receipt"
       open={open}
       onCancel={onClose}
       footer={null}

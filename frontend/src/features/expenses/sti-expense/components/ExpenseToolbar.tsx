@@ -72,7 +72,7 @@ const ExpenseToolbar: React.FC<ExpenseToolbarProps> = ({
           size="small"
           value={dateRange}
           onChange={(vals) => onDateRangeChange(vals && vals[0] && vals[1] ? [vals[0], vals[1]] : null)}
-          format="DD-MMM-YYYY"
+          format="DD/MM/YYYY"
           style={{ width: 220 }}
         />
         <Select

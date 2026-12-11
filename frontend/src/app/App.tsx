@@ -94,6 +94,7 @@ const AddPayment                = lazy(() => import('../features/ap/AddPayment')
 const AgentInvoices             = lazy(() => import('../features/payables/AgentInvoices'));
 const PurchaseExpenses          = lazy(() => import('../features/payables/purchase-expense/PurchaseExpenses'));
 const STIExpensesPage           = lazy(() => import('../features/expenses/sti-expense/STIExpenses'));
+const ExonerationPage           = lazy(() => import('../features/expenses/exoneration/Exoneration'));
 const ProfitAndLoss             = lazy(() => import('../features/reports/ProfitAndLoss'));
 const BalanceSheet              = lazy(() => import('../features/reports/BalanceSheet'));
 const CashFlowStatement         = lazy(() => import('../features/reports/CashFlowStatement'));
@@ -101,6 +102,7 @@ const SalesReport               = lazy(() => import('../features/sales-reports/C
 const CreditSalesReport         = lazy(() => import('../features/sales-reports/CreditSalesReport'));
 const BankPayroll               = lazy(() => import('../features/payroll/BankPayroll'));
 const EmployeeExpenses          = lazy(() => import('../features/expenses/employee-expense/EmployeeExpenses'));
+const FixedAssets                = lazy(() => import('../features/fixed-assets/FixedAssets'));
 
 const SupplierRedirect = () => {
   const { id } = useParams();
@@ -171,6 +173,7 @@ const App: React.FC = () => {
               {/* ── NEW: Accounting Posting Center ── */}
               <Route path="posting-center"   element={<AccountingPostingCenter />} />
               <Route path="sales-credit-notes" element={<SalesCreditNotes />} />
+              <Route path="fixed-assets" element={<FixedAssets />} />
 
               {/* ── NEW: Payroll ── */}
               <Route path="payroll"          element={<BankPayroll />} />
@@ -212,6 +215,7 @@ const App: React.FC = () => {
             {/* ── Expenses ────────────────────────────────────────────────── */}
             <Route path="/expenses">
               <Route path="sti-expenses"   element={<STIExpensesPage />} />  
+              <Route path="exoneration"    element={<ExonerationPage />} />
             </Route>
 
             {/* ── Cashier ─────────────────────────────────────────────────── */}
@@ -222,6 +226,7 @@ const App: React.FC = () => {
               <Route path="sti-cash"       element={<StiCash />} />
               <Route path="cash-importation-expenses" element={<CashImportationExpenses />} />
               <Route path="handovers" element={<CashHandoverPage />} />
+              <Route path="daily-cash-reports" element={<DailyCashReport />} />
               <Route path="sales-credit-note-cash" element={<SalesCreditNoteCashPage />} />
               <Route path="customer-receipts" element={<CreditClientPaymentListPage />} />
               <Route path="credit-client-payments">

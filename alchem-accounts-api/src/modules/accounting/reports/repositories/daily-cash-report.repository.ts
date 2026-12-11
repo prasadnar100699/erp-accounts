@@ -34,11 +34,13 @@ export class DailyCashReportRepository {
   private readonly userDb = process.env.USER_DB_NAME?.trim() || 'alchem_user_service';
   /** ASSUMPTION: change if your sales-return / credit-note table is named differently. */
   private readonly returnTable = process.env.SALES_RETURN_TABLE?.trim() || 'sales_return_head';
+  private readonly hrmsDb = process.env.HRMS_DB_NAME?.trim() || 'alchem_hrms';
 
   constructor(
     @InjectDataSource() private readonly accountsDs: DataSource,
     @InjectDataSource('sales') private readonly salesDs: DataSource,
     @InjectDataSource('users') private readonly usersDs: DataSource,
+    @InjectDataSource('inventory') private readonly hrmsDataSource: DataSource,
   ) {}
 
   /** Cash book rows (Accounts DB) for one direction. */
@@ -113,6 +115,78 @@ export class DailyCashReportRepository {
        WHERE department_key IN (${ph(ids)})`, ids);
     for (const r of rows) out.set(Number(r.department_key), String(r.department_name ?? ''));
     return out;
+  }
+
+
+  /** Credit-client invoices issued during the selected period (not cash receipts). */
+  async creditClientSales(from: string, to: string, companyKey?: number) {
+    const params: any[] = [from, to];
+    let sql = `
+      SELECT sh.sales_inv_id AS invoice_id, sh.sales_inv_no AS invoice_no,
+             COALESCE(sh.invoice_date, sh.entry_date) AS invoice_date,
+             sh.department_id, COALESCE(sh.final_total, 0) AS sale_amount,
+             COALESCE(sh.tax_amount, 0) AS tax_amount,
+             COALESCE(NULLIF(sh.final_amount, 0), COALESCE(sh.final_total,0) + COALESCE(sh.tax_amount,0)) AS invoice_total
+      FROM sales_head sh
+      WHERE UPPER(TRIM(COALESCE(sh.client_payment_mode,''))) <> 'CASH'
+        AND DATE(COALESCE(sh.invoice_date, sh.entry_date)) BETWEEN ? AND ?
+        AND UPPER(TRIM(COALESCE(sh.approval_status,''))) = 'APPROVED'`;
+    if (companyKey != null) { sql += ` AND sh.company_key = ?`; params.push(companyKey); }
+    sql += ` ORDER BY COALESCE(sh.invoice_date, sh.entry_date), sh.sales_inv_id`;
+    return this.salesDs.query(sql, params);
+  }
+
+  /** HRMS expense details joined to paid cash-book source records. */
+  async hrmsExpenseDetails(kind: 'ADVANCE' | 'CLAIM', ids: number[]) {
+    if (!ids.length) return [];
+    const db = `\`${this.hrmsDb}\``;
+    const table = kind === 'CLAIM' ? 'expense_claim' : 'expense_advance_request';
+    const idColumn = kind === 'CLAIM' ? 'id' : 'id';
+    const lineTable = kind === 'CLAIM' ? 'expense_line_item' : 'expense_advance_line_item';
+    const fk = kind === 'CLAIM' ? 'expense_claim_id' : 'expense_advance_id';
+    const lineName = kind === 'CLAIM'
+      ? `COALESCE(NULLIF(TRIM(li.expense_name),''), NULLIF(TRIM(li.expense_category),''), NULLIF(TRIM(li.description),''))`
+      : `COALESCE(NULLIF(TRIM(li.expense_name),''), NULLIF(TRIM(li.remark),''))`;
+    const lineDesc = kind === 'CLAIM' ? `li.description` : `li.remark`;
+    const schemaRows = await this.hrmsDataSource.query(
+      `SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
+      [this.hrmsDb, table],
+    );
+    const columns = new Set(schemaRows.map((r: any) => String(r.COLUMN_NAME ?? r.column_name).toLowerCase()));
+    const approverCol = ['approved_by','approver_id','approved_by_user_id'].find((c) => columns.has(c));
+    const approvedBy = approverCol ? `r.\`${approverCol}\`` : `NULL`;
+    const rows = await this.hrmsDataSource.query(
+      `SELECT r.id, ${approvedBy} AS approved_by,
+              GROUP_CONCAT(DISTINCT ${lineName} ORDER BY li.id SEPARATOR ', ') AS expense_name,
+              GROUP_CONCAT(DISTINCT NULLIF(TRIM(${lineDesc}), '') ORDER BY li.id SEPARATOR '; ') AS expense_description
+       FROM ${db}.${table} r
+       LEFT JOIN ${db}.${lineTable} li ON li.${fk} = r.${idColumn}
+       WHERE r.id IN (${ph(ids)}) GROUP BY r.id`, ids,
+    );
+    const keys: number[] = rows
+      .map((r: any) => String(r.approved_by ?? '').trim())
+      .filter((v: string) => /^\d+$/.test(v))
+      .map((v: string) => Number(v));
+    const uniqueKeys: number[] = Array.from(new Set<number>(keys));
+    const names = await fetchUserNames(this.usersDs, uniqueKeys);
+    return rows.map((r: any) => ({ ...r, approved_by: /^\d+$/.test(String(r.approved_by ?? '').trim()) ? names.get(Number(r.approved_by)) ?? String(r.approved_by) : r.approved_by }));
+  }
+
+  async hrmsExpenseAttachments(kind: 'ADVANCE' | 'CLAIM', ids: number[]) {
+    if (!ids.length) return [];
+    const categories = kind === 'CLAIM' ? ['EXPENSE_CLAIM'] : ['EXPENSE_ADVANCE'];
+    const lineTable = kind === 'CLAIM' ? 'expense_line_item' : 'expense_advance_line_item';
+    const fk = kind === 'CLAIM' ? 'expense_claim_id' : 'expense_advance_id';
+    const rows = await this.usersDs.query(
+      `SELECT d.document_key, d.document_name, d.transaction_key,
+              COALESCE(li.${fk}, d.transaction_key) AS expense_id
+       FROM \`${this.userDb}\`.documents d
+       JOIN \`${this.userDb}\`.document_category dc ON dc.category_key = d.doc_category_key
+       LEFT JOIN \`${this.hrmsDb}\`.${lineTable} li ON li.id = d.transaction_key
+       WHERE dc.doc_category = ? AND (d.transaction_key IN (${ph(ids)}) OR li.${fk} IN (${ph(ids)}))
+       ORDER BY d.document_key`, [categories[0], ...ids, ...ids],
+    );
+    return rows;
   }
 
   /**

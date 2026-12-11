@@ -165,7 +165,14 @@ export class PostingService {
     );
 
     let glCount = 0;
-    const postingDate = new Date();
+    // GL date must match the journal's accounting posting date, never the
+    // journal creation timestamp or the source transaction date.
+    const postingDate = journal.date
+      ? new Date(`${String(journal.date).slice(0, 10)}T12:00:00.000Z`)
+      : new Date();
+    if (Number.isNaN(postingDate.getTime())) {
+      throw new BadRequestException(`Invalid journal posting date for journal ${journalId}`);
+    }
 
     for (const line of lines) {
       const debit = Number(line.debit || 0);

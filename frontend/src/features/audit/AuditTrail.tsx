@@ -274,7 +274,7 @@ const AuditTrail: React.FC = () => {
           </Col>
           <Col>
             <Text type="secondary" style={{ fontSize: 11 }}>
-              Last synchronized {summary ? dayjs(summary.last_synchronized).format('DD MMM YYYY, HH:mm:ss') : '—'}
+              Last synchronized {summary ? dayjs(summary.last_synchronized).format('DD/MM/YYYY HH:mm:ss') : '—'}
             </Text>
           </Col>
         </Row>

@@ -26,7 +26,7 @@ import {
   NumberOutlined,
 } from '@ant-design/icons';
 import api from '@/lib/api';
-import { formatDateTimeUtc } from '../../lib/dateFormat';
+import { formatDateTime, formatDateTimeUtc } from '../../lib/dateFormat';
 import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 
 const { Text, Title } = Typography;
@@ -605,12 +605,12 @@ export default function InvoiceDetailsPopup({
                   )}
                   {createdAt && (
                     <span className="font-mono text-slate-600">
-                      {new Date(createdAt).toLocaleString('en-GB')}
+                      {formatDateTime(createdAt)}
                     </span>
                   )}
                   {slipDownloadDateTime && (
                     <span className="text-emerald-600">
-                      Slip: {new Date(slipDownloadDateTime).toLocaleString('en-GB')}
+                      Slip: {formatDateTime(slipDownloadDateTime)}
                     </span>
                   )}
                 </Space>

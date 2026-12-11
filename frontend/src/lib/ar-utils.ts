@@ -37,7 +37,7 @@ export const formatNumber = (value: number | null | undefined): string => {
 };
 
 /**
- * Safely formats a date string or Date object to "18 Feb 2024" format.
+ * Safely formats a date string or Date object to "DD/MM/YYYY" format.
  * Handles null, undefined, invalid dates, and partial ISO strings gracefully.
  * @param dateInput Any date-like value (string, Date, null, etc.)
  * @returns Formatted date or '—' if invalid/missing
@@ -62,11 +62,9 @@ export const formatDate = (dateInput: any): string => {
     return '—';
   }
 
-  return new Intl.DateTimeFormat('en-IN', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  }).format(date);
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  return `${day}/${month}/${date.getFullYear()}`;
 };
 
 /**

@@ -1,6 +1,6 @@
 {
   "template_name": "Default Accounting Events",
-  "version": "2.1",
+  "version": "2.2",
   "events": [
     {
       "event_code": "SALES_INVOICE",
@@ -67,14 +67,14 @@
       "event_name": "Agent Payment",
       "description": "Triggered when a payment is made against an agent / supporting-account invoice"
     },
-    { 
-      "event_code": "SALARY_ACCRUAL", 
-      "event_name": "Salary Accrual (Payroll)", 
+    {
+      "event_code": "SALARY_ACCRUAL",
+      "event_name": "Salary Accrual (Payroll)",
       "description": "Triggered when salary accruals are recorded"
     },
-    { 
-      "event_code": "SALARY_PAYMENT", 
-      "event_name": "Salary Payment (Payroll Disbursement)", 
+    {
+      "event_code": "SALARY_PAYMENT",
+      "event_name": "Salary Payment (Payroll Disbursement)",
       "description": "Triggered when salary payments are made"
     },
     {
@@ -86,6 +86,26 @@
       "event_code": "PURCHASE_EXPENSE_PAYMENT",
       "event_name": "Purchase Expense Payment",
       "description": "Triggered when a payment is made against a purchase expense"
+    },
+    {
+      "event_code": "OPENING_STOCK",
+      "event_name": "Opening Stock",
+      "description": "Opening inventory valuation posted to the general ledger"
+    },
+    {
+      "event_code": "STOCK_ADJUSTMENT_IN",
+      "event_name": "Stock Adjustment Increase",
+      "description": "Approved inventory quantity/value increase"
+    },
+    {
+      "event_code": "STOCK_ADJUSTMENT_OUT",
+      "event_name": "Stock Adjustment Decrease",
+      "description": "Approved inventory quantity/value decrease"
+    },
+    {
+      "event_code": "PURCHASE_MATERIAL_RETURN",
+      "event_name": "Supplier Material Return",
+      "description": "Approved supplier material return reflected in inventory"
     }
   ]
 }

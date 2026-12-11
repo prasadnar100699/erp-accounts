@@ -107,7 +107,7 @@ const PostingHistoryTable: React.FC<PostingHistoryTableProps> = ({
       return;
     }
     exportToCsv('posting-history', records, [
-      { header: 'Posting Date', accessor: (r) => dayjs(r.postingDate).format('DD/MM/YYYY HH:mm') },
+      { header: 'Posting Date', accessor: (r) => dayjs(r.postingDate).format('DD/MM/YYYY HH:mm:ss') },
       { header: 'Reference Type', accessor: (r) => r.referenceType },
       { header: 'Reference No', accessor: (r) => r.referenceNumber ?? '' },
       { header: 'Voucher Number', accessor: (r) => r.voucherNumber ?? '' },
@@ -125,7 +125,7 @@ const PostingHistoryTable: React.FC<PostingHistoryTableProps> = ({
       key: 'postingDate',
       width: 140,
       render: (v: string) => (
-        <Text strong>{dayjs(v).format('DD/MM/YYYY HH:mm')}</Text>
+        <Text strong>{dayjs(v).format('DD/MM/YYYY HH:mm:ss')}</Text>
       ),
       sorter: true,
     },

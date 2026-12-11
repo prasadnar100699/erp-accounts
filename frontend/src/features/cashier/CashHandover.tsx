@@ -196,6 +196,16 @@ const CashHandover: React.FC = () => {
     amountColumn('Opening (BIF)', 'openingCash'),
     amountColumn("Today's Net Cash (BIF)", 'todayCash'),
     amountColumn('Handed Over (BIF)', 'handoverAmount', true),
+    {
+      title: 'Cash Difference (BIF)',
+      key: 'cashDifference',
+      align: 'right',
+      width: 150,
+      render: (_, row) => {
+        const difference = Number(row.totalBefore ?? 0) - Number(row.handoverAmount ?? 0);
+        return <Text strong style={mono}>{money(difference)}</Text>;
+      },
+    },
     amountColumn('Closing (BIF)', 'closingBalance'),
     {
       title: 'Remarks',

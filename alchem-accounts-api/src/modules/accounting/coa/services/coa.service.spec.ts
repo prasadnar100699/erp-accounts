@@ -23,6 +23,7 @@ describe('CoaService', () => {
       findChildren: jest.fn().mockResolvedValue([]),
       findActiveChildren: jest.fn().mockResolvedValue([]),
       findOne: jest.fn(),
+      findAllForHierarchy: jest.fn().mockResolvedValue([]),
       getAncestorIds: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
@@ -139,11 +140,60 @@ describe('CoaService', () => {
       await expect(service.update(10, { parent_id: null } as any)).rejects.toThrow(BadRequestException);
     });
 
-    it('rejects moving across account types', async () => {
+    it('transfers a group across primary groups and reclassifies its descendants', async () => {
+      const source = acc({ id: 10, parent_id: 1 });
+      const sourcePrimary = primary({ id: 1, account_type: 'ASSET' });
+      const destination = primary({ id: 2, name: 'CURRENT LIABILITIES', account_type: 'LIABILITY' });
       repo.findOne
-        .mockResolvedValueOnce(acc() as any) // the account
-        .mockResolvedValueOnce(primary({ id: 2, account_type: 'LIABILITY' }) as any); // new parent
-      await expect(service.update(10, { parent_id: 2 } as any)).rejects.toThrow(BadRequestException);
+        .mockResolvedValueOnce(source as any)
+        .mockResolvedValueOnce(destination as any);
+      repo.getAncestorIds.mockResolvedValue([2]);
+      const childLedger = acc({
+        id: 11,
+        code: '1110',
+        name: 'Cash Ledger',
+        parent_id: 10,
+        is_group: false,
+        allow_posting: true,
+      });
+      repo.findAllForHierarchy.mockResolvedValue([sourcePrimary, source, childLedger, destination] as any);
+      repo.update.mockImplementation(async (id: number, patch: any) => ({
+        ...(id === 10 ? source : childLedger), ...patch,
+      }) as any);
+
+      await service.transferToPrimaryGroup(10, 2);
+
+      expect(repo.update).toHaveBeenCalledWith(10, expect.objectContaining({
+        parent_id: 2,
+        account_type: 'LIABILITY',
+      }), manager);
+      expect(repo.update).toHaveBeenCalledWith(11, expect.objectContaining({
+        account_type: 'LIABILITY',
+        normal_balance: 'CREDIT',
+      }), manager);
+      expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+        action: 'TRANSFER',
+        summary: expect.stringContaining('CURRENT LIABILITIES'),
+      }), manager);
+    });
+
+    it('transfers a standalone ledger across account types', async () => {
+      const ledger = acc({ id: 20, is_group: false, allow_posting: true });
+      const destination = primary({ id: 3, name: 'CAPITAL & EQUITY', account_type: 'EQUITY' });
+      repo.findOne
+        .mockResolvedValueOnce(ledger as any)
+        .mockResolvedValueOnce(destination as any);
+      repo.getAncestorIds.mockResolvedValue([3]);
+      repo.findAllForHierarchy.mockResolvedValue([primary(), ledger, destination] as any);
+      repo.update.mockImplementation(async (_id: number, patch: any) => ({ ...ledger, ...patch }) as any);
+
+      await service.transferToPrimaryGroup(20, 3);
+
+      expect(repo.update).toHaveBeenCalledWith(20, expect.objectContaining({
+        parent_id: 3,
+        account_type: 'EQUITY',
+        normal_balance: 'CREDIT',
+      }), manager);
     });
 
     it('rejects a circular hierarchy', async () => {

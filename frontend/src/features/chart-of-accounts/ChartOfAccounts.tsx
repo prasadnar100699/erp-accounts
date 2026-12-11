@@ -15,6 +15,7 @@ import {
   message,
   Tooltip,
   Space,
+  Select,
 } from 'antd';
 import {
   PlusOutlined,
@@ -31,6 +32,7 @@ import {
   CheckCircleOutlined,
   UndoOutlined,
   HistoryOutlined,
+  SwapOutlined,
 } from '@ant-design/icons';
 import api from '@/lib/api';
 import CoaHistoryDrawer from './CoaHistoryDrawer';
@@ -142,6 +144,7 @@ interface AccountModalProps {
   onSuccess: () => void;
   editAccount?: Account | null;
   parentAccount?: Account | null;
+  forceGroup?: boolean;
 }
 
 const AccountModal: React.FC<AccountModalProps> = ({
@@ -150,6 +153,7 @@ const AccountModal: React.FC<AccountModalProps> = ({
   onSuccess,
   editAccount,
   parentAccount,
+  forceGroup = false,
 }) => {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
@@ -168,8 +172,8 @@ const AccountModal: React.FC<AccountModalProps> = ({
     }
 
     form.resetFields();
-    form.setFieldsValue({ code: '', is_group: false });
-  }, [isOpen, editAccount, form]);
+    form.setFieldsValue({ code: '', is_group: forceGroup });
+  }, [isOpen, editAccount, form, forceGroup]);
 
   const handleSubmit = async () => {
     try {
@@ -179,8 +183,8 @@ const AccountModal: React.FC<AccountModalProps> = ({
       const payload: Record<string, any> = {
         name: values.name.trim(),
         description: values.description?.trim() || null,
-        is_group: !!values.is_group,
-        allow_posting: !values.is_group, // ledgers can post, groups cannot
+        is_group: forceGroup || !!values.is_group,
+        allow_posting: !(forceGroup || !!values.is_group), // ledgers can post, groups cannot
         currency: COA_CURRENCY,
       };
 
@@ -224,7 +228,7 @@ const AccountModal: React.FC<AccountModalProps> = ({
 
   const title = editAccount
     ? 'Edit Account'
-    : `New Account under "${parentAccount?.name}"`;
+    : `${forceGroup ? 'New Group' : 'New Account'} under "${parentAccount?.name}"`;
 
   const inheritedType = editAccount?.account_type ?? parentAccount?.account_type;
 
@@ -273,7 +277,7 @@ const AccountModal: React.FC<AccountModalProps> = ({
         </Form.Item>
 
         <Form.Item name="is_group" valuePropName="checked">
-          <Checkbox>This is a Group (can have sub-accounts)</Checkbox>
+          <Checkbox disabled={forceGroup}>This is a Group (can have sub-accounts)</Checkbox>
         </Form.Item>
       </Form>
     </Modal>
@@ -287,14 +291,16 @@ interface AccountRowProps {
   level: number;
   isOpen: boolean;
   catColor: string;
+  primaryGroupName: string;
   searchQ: string;
   onToggle: (id: number) => void;
   onEdit: (acc: Account) => void;
   onDelete: (acc: Account) => void;
   onRestore: (acc: Account) => void;
   onLock: (acc: Account) => void;
-  onAddChild: (parent: Account) => void;
+  onAddChild: (parent: Account, asGroup?: boolean) => void;
   onHistory: (acc: Account) => void;
+  onMove: (acc: Account) => void;
 }
 
 const AccountRow: React.FC<AccountRowProps> = ({
@@ -302,6 +308,7 @@ const AccountRow: React.FC<AccountRowProps> = ({
   level,
   isOpen,
   catColor,
+  primaryGroupName,
   searchQ,
   onToggle,
   onEdit,
@@ -310,6 +317,7 @@ const AccountRow: React.FC<AccountRowProps> = ({
   onLock,
   onAddChild,
   onHistory,
+  onMove,
 }) => {
   const hasKids = !!(account.children && account.children.length > 0);
   // ── FIX: canDelete now checks the real `system_account` field (see Account
@@ -320,9 +328,9 @@ const AccountRow: React.FC<AccountRowProps> = ({
   const isPrimary = isRoot && !!account.system_account;
   const isLegacy = isRoot && !account.system_account;
   const canDelete = !isRoot && !account.is_locked && !account.system_account;
-  // ── FIX: editing is blocked by the backend for locked AND system
-  // accounts — the button should match that, not just `!is_locked`. ──
-  const canEdit = !isRoot && !account.is_locked && !account.system_account;
+  // Edit is available for every account row, including locked/system rows.
+  // Backend permissions and accounting safeguards remain authoritative.
+  const canEdit = true;
 
   return (
     <div
@@ -381,11 +389,18 @@ const AccountRow: React.FC<AccountRowProps> = ({
         {searchQ ? highlightText(account.name, searchQ) : account.name}
       </span>
 
-      {isPrimary && (
+      {/* Primary group (top-level ancestor) */}
+      <div className="flex-shrink-0 truncate px-2" style={{ width: 190 }}>
+        <Tag color="geekblue" style={{ margin: 0, fontSize: 10, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {primaryGroupName || '—'}
+        </Tag>
+      </div>
+
+      {/* {isPrimary && (
         <Tag color="geekblue" style={{ fontSize: 10, lineHeight: '14px', padding: '0 4px', margin: '0 4px', flexShrink: 0 }}>
           Primary
         </Tag>
-      )}
+      )} */}
       {isLegacy && (
         <Tooltip title="Not one of the 7 primary groups. Re-parent its accounts under a primary group.">
           <Tag color="warning" style={{ fontSize: 10, lineHeight: '14px', padding: '0 4px', margin: '0 4px', flexShrink: 0 }}>
@@ -455,8 +470,13 @@ const AccountRow: React.FC<AccountRowProps> = ({
       {/* Hover actions */}
       <div
         className="flex items-center gap-0.5 flex-shrink-0 justify-end"
-        style={{ width: 170 }}
+        style={{ width: 210 }}
       >
+        {!isRoot && (
+          <Tooltip title="Move to another primary group">
+            <Button type="text" size="small" style={{ padding: '0 4px', height: 22 }} icon={<SwapOutlined style={{ fontSize: 12, color: '#7c3aed' }} />} onClick={(e) => { e.stopPropagation(); onMove(account); }} />
+          </Tooltip>
+        )}
         <Tooltip title="History">
           <Button
             type="text"
@@ -486,7 +506,14 @@ const AccountRow: React.FC<AccountRowProps> = ({
             state). That made it impossible to add anything under exactly the
             accounts you'd lock — your important top-level groups — via the
             UI, even though the API always allowed it. ── */}
-        {account.is_active && account.is_group && !isLegacy && (
+        {isPrimary && account.is_active && (
+          <Tooltip title="Add a group directly under this primary group">
+            <Button type="text" size="small" style={{ padding: '0 4px', height: 22, fontSize: 11, color: '#16a34a' }} onClick={(e) => { e.stopPropagation(); onAddChild(account, true); }}>
+              <PlusOutlined /> Group
+            </Button>
+          </Tooltip>
+        )}
+        {!isPrimary && account.is_active && account.is_group && !isLegacy && (
           <Tooltip title="Add sub-account">
             <Button
               type="text"
@@ -502,7 +529,7 @@ const AccountRow: React.FC<AccountRowProps> = ({
           </Tooltip>
         )}
 
-        {account.is_active && canEdit && (
+        {canEdit && (
           <Tooltip title="Edit">
             <Button
               type="text"
@@ -584,6 +611,10 @@ const ChartOfAccounts: React.FC = () => {
   const [editAccount, setEditAccount] = useState<Account | null>(null);
   const [parentForNew, setParentForNew] = useState<Account | null>(null);
   const [historyAccount, setHistoryAccount] = useState<Account | null>(null);
+  const [forceGroup, setForceGroup] = useState(false);
+  const [moveAccount, setMoveAccount] = useState<Account | null>(null);
+  const [moveTargetId, setMoveTargetId] = useState<number | undefined>(undefined);
+  const [moving, setMoving] = useState(false);
 
   const navigate = useNavigate();
 
@@ -648,23 +679,25 @@ const ChartOfAccounts: React.FC = () => {
     level: number;
     isOpen: boolean;
     catColor: string;
+    primaryGroupName: string;
   }
 
   const flatRows = useMemo((): FlatRow[] => {
     const q = search.trim().toLowerCase();
     const rows: FlatRow[] = [];
 
-    function walk(nodes: Account[], level: number, catColor: string) {
+    function walk(nodes: Account[], level: number, catColor: string, primaryGroupName = '') {
       for (const node of nodes) {
         if (activeCat && level === 0 && node.name !== activeCat) continue;
         if (!matchesSearch(node, q)) continue;
 
         const isOpen = q ? true : openNodes.has(node.id);
-        rows.push({ account: node, level, isOpen, catColor });
+        const rootName = level === 0 ? (node.system_account ? node.name : 'Unassigned (legacy)') : primaryGroupName;
+        rows.push({ account: node, level, isOpen, catColor, primaryGroupName: rootName });
 
         if (node.children && isOpen) {
           const color = level === 0 ? getCategoryColor(node.name) : catColor;
-          walk(node.children, level + 1, color);
+          walk(node.children, level + 1, color, rootName);
         }
       }
     }
@@ -725,15 +758,39 @@ const ChartOfAccounts: React.FC = () => {
     }
   };
 
-  const openNewChild = (parent: Account) => {
+  const openNewChild = (parent: Account, asGroup = false) => {
     setEditAccount(null);
     setParentForNew(parent);
+    setForceGroup(asGroup);
     setModalOpen(true);
+  };
+
+  const openMove = (account: Account) => {
+    setMoveAccount(account);
+    setMoveTargetId(undefined);
+  };
+
+  const handleMove = async () => {
+    if (!moveAccount || !moveTargetId) return;
+    try {
+      setMoving(true);
+      await api.post(`/accounting/coa/${moveAccount.id}/transfer`, { parent_id: moveTargetId });
+      message.success(`"${moveAccount.name}" transferred successfully. Its complete hierarchy has been retained.`);
+      setMoveAccount(null);
+      setMoveTargetId(undefined);
+      await fetchAccounts();
+    } catch (err: any) {
+      const nestMsg = err.response?.data?.message;
+      message.error(Array.isArray(nestMsg) ? nestMsg[0] : nestMsg || 'Unable to transfer account/group');
+    } finally {
+      setMoving(false);
+    }
   };
 
   const openEdit = (acc: Account) => {
     setEditAccount(acc);
     setParentForNew(null);
+    setForceGroup(false);
     setModalOpen(true);
   };
 
@@ -742,6 +799,7 @@ const ChartOfAccounts: React.FC = () => {
     setTimeout(() => {
       setEditAccount(null);
       setParentForNew(null);
+      setForceGroup(false);
     }, 200);
   };
 
@@ -902,7 +960,10 @@ const ChartOfAccounts: React.FC = () => {
               Code
             </div>
             <div className="flex-1 text-xs font-semibold text-gray-400 uppercase tracking-wide ml-1">
-              Name
+              Account / Group
+            </div>
+            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide px-2" style={{ width: 190 }}>
+              Primary Group
             </div>
             {/* <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-center" style={{ width: 64 }}>
               Currency
@@ -913,7 +974,7 @@ const ChartOfAccounts: React.FC = () => {
             <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-center" style={{ width: 64 }}>
               Status
             </div>
-            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-right" style={{ width: 170 }}>
+            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-right" style={{ width: 210 }}>
               Actions
             </div>
           </div>
@@ -933,13 +994,14 @@ const ChartOfAccounts: React.FC = () => {
                   }
                 />
               ) : (
-                flatRows.map(({ account, level, isOpen, catColor }) => (
+                flatRows.map(({ account, level, isOpen, catColor, primaryGroupName }) => (
                   <AccountRow
                     key={account.id}
                     account={account}
                     level={level}
                     isOpen={isOpen}
                     catColor={catColor}
+                    primaryGroupName={primaryGroupName}
                     searchQ={search.trim().toLowerCase()}
                     onToggle={toggleNode}
                     onEdit={openEdit}
@@ -948,6 +1010,7 @@ const ChartOfAccounts: React.FC = () => {
                     onLock={handleLock}
                     onAddChild={openNewChild}
                     onHistory={setHistoryAccount}
+                    onMove={openMove}
                   />
                 ))
               )}
@@ -972,7 +1035,50 @@ const ChartOfAccounts: React.FC = () => {
         onSuccess={fetchAccounts}
         editAccount={editAccount}
         parentAccount={parentForNew}
+        forceGroup={forceGroup}
       />
+
+      <Modal
+        title={`Move ${moveAccount?.is_group ? 'Group / Sub-group' : 'Ledger Account'} to another Primary Group`}
+        open={!!moveAccount}
+        onCancel={() => { if (!moving) { setMoveAccount(null); setMoveTargetId(undefined); } }}
+        onOk={handleMove}
+        okText="Transfer"
+        confirmLoading={moving}
+        okButtonProps={{ disabled: !moveTargetId }}
+        destroyOnHidden
+      >
+        <div className="py-2 space-y-3">
+          <div className="text-sm text-gray-600">{moveAccount?.code} · {moveAccount?.name}</div>
+          <div className="text-xs text-gray-500">Current primary group: {(() => {
+            if (!moveAccount) return '—';
+            let current: Account | undefined = moveAccount;
+            const map = new Map<number, Account>();
+            const index = (nodes: Account[]) => nodes.forEach((node) => { map.set(node.id, node); if (node.children) index(node.children); });
+            index(accounts);
+            const seen = new Set<number>();
+            while (current?.parent_id != null && !seen.has(current.id)) { seen.add(current.id); current = map.get(current.parent_id); }
+            return current?.name ?? 'Unknown';
+          })()}</div>
+          <Select
+            className="w-full"
+            placeholder="Select destination primary group"
+            value={moveTargetId}
+            onChange={setMoveTargetId}
+            options={primaryGroups.filter((group) => {
+              if (!moveAccount) return true;
+              let current: Account | undefined = moveAccount;
+              const map = new Map<number, Account>();
+              const index = (nodes: Account[]) => nodes.forEach((node) => { map.set(node.id, node); if (node.children) index(node.children); });
+              index(accounts);
+              const seen = new Set<number>();
+              while (current?.parent_id != null && !seen.has(current.id)) { seen.add(current.id); current = map.get(current.parent_id); }
+              return current?.id !== group.id;
+            }).map((group) => ({ value: group.id, label: group.name }))}
+          />
+          <div className="text-xs text-amber-700 bg-amber-50 rounded p-2">Works for groups, sub-groups and ledger accounts. Moving a group/sub-group also moves its complete descendant hierarchy. Cross-type transfers (for example ASSET to EQUITY) are supported; account IDs and transaction references remain unchanged, while account type and normal balance are reclassified to the destination primary group.</div>
+        </div>
+      </Modal>
 
       <CoaHistoryDrawer account={historyAccount} onClose={() => setHistoryAccount(null)} />
     </div>

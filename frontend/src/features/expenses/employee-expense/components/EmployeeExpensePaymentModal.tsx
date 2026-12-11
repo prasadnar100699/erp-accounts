@@ -355,7 +355,9 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
           <Title level={5} style={{ margin: '4px 0 0' }}>Journal Lines</Title>
           <Text type="secondary" style={{ fontSize: 12 }}>
             {kind === 'claim'
-              ? 'Dr Employee Payable / Cr Bank or Cash ledger.'
+              ? record?.expenseBooked || record?.expenseJournalEntryId
+                ? 'Expense already booked: Dr Employee Payable / Cr Bank or Cash ledger.'
+                : 'Direct payment: Dr the appropriate Expense Ledger / Cr Bank or Cash ledger. No prior Expense JV is required.'
               : 'Dr Employee Advance / Cr Bank or Cash ledger.'}
           </Text>
 

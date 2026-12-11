@@ -506,7 +506,7 @@ export const CreditSalesReport: React.FC = () => {
             size="small"
             allowClear
             style={{ width: 215 }}
-            format="DD-MM-YYYY"
+            format="DD/MM/YYYY"
             placeholder={['From date', 'To date']}
             value={invRangeVal}
             onChange={onDateRangeChange}

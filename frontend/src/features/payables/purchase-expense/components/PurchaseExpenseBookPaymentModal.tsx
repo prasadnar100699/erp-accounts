@@ -26,7 +26,7 @@ import {
 import dayjs from 'dayjs';
 import api from '@/lib/api';
 import type { PurchaseExpense } from '../types/purchaseExpense.types';
-import { createExonerationPayment } from '../api/exonerationPaymentApi';
+import { createExonerationPayment } from '@/features/expenses/exoneration/api/exonerationApi';
 import CreateCoaAccountModal, {
   type CreatedCoaAccount,
 } from '@/components/coa/CreateCoaAccountModal';

@@ -15,6 +15,8 @@ import { SalesHead } from '../integration/entities/sales-head.entity';
 import { ClientMaster } from '../integration/entities/client-master.entity';
 import { ClientContactDetails } from '../integration/entities/client-contact-details.entity';
 import { StiExpenseDetails } from '../entities/sti_expense_details.entity';
+import { StiCashierPaymentGroup } from '../entities/sti-cashier-payment-group.entity';
+import { StiCashierPaymentGroupItem } from '../entities/sti-cashier-payment-group-item.entity';
 import { CashTransaction } from '../entities/cash-transaction.entity';
 import { JwtAuthGuard } from '../../../common/guards/jwt.guard';
 import { CashVoucherPrintService } from './services/cash-voucher-print.service';
@@ -41,6 +43,8 @@ import { CashHandoverService } from './services/cash-handover.service';
 import { CashHandoverPrintService } from './services/cash-handover-print.service';
 import { VoucherModule } from '../voucher/voucher.module';
 import { FiscalPeriodModule } from '../fiscal-period/fiscal-period.module';
+import { DailyCashReportLine } from '../entities/daily-cash-report-line.entity';
+import { DailyCashReport } from '../entities/daily-cash-report.entity';
 
 
 
@@ -49,11 +53,15 @@ import { FiscalPeriodModule } from '../fiscal-period/fiscal-period.module';
     TypeOrmModule.forFeature([StiInvoice, SalesHead, ClientMaster, ClientContactDetails], 'sales'),
     TypeOrmModule.forFeature([
       StiExpenseDetails,
+      StiCashierPaymentGroup,
+      StiCashierPaymentGroupItem,
       CashTransaction,
       ARReceipt,
       ARReceiptAllocation,
       ARInvoiceState,
       CashHandover,
+      DailyCashReport,
+      DailyCashReportLine,
     ]),
     VoucherModule,
     FiscalPeriodModule,

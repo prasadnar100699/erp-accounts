@@ -17,7 +17,7 @@ import { CashierDateRangeFilter } from './components/CashierDateRangeFilter';
 import InvoiceVoucherPanel from '../sales-credit-note/InvoiceVoucherPanel';
 
 const { Title, Text } = Typography;
-const fmtDate = (v?: string | null) => (v && dayjs(v).isValid() ? dayjs(v).format('DD MMM YYYY') : '—');
+const fmtDate = (v?: string | null) => (v && dayjs(v).isValid() ? dayjs(v).format('DD/MM/YYYY') : '—');
 const TAG: React.CSSProperties = { margin: 0, fontSize: 11, lineHeight: '18px', padding: '0 6px', fontWeight: 500 };
 const BTN: React.CSSProperties = { height: 22, padding: '0 8px', fontSize: 12 };
 

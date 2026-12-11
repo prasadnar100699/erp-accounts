@@ -267,7 +267,12 @@ export interface MergedStiGroupDetail {
   narration: string;
   paidByName: string | null;
   status: string;
+  sourceType?: 'LEGACY' | 'CASHIER';
   paymentStatus?: string;
+  paymentVoucherNumber?: string | null;
+  voucherJournalId?: number | null;
+  voucherPostedAt?: string | null;
+  voucherPostedByName?: string | null;
   accountingStatus: 'PENDING' | 'PARTIAL' | 'POSTED';
   voucherNumber: string | null;
   postedByName: string | null;
@@ -281,6 +286,7 @@ export interface MergedStiGroupDetail {
     contactPerson: string;
     expenseType: string;
     amount: number;
+    originalAmount?: number | null;
     r1: string | null;
     r2: string | null;
     remarks: string | null;
@@ -331,6 +337,10 @@ export interface MergedStiGroup {
   paymentPosted?: boolean;
   paymentStatus?: string | null;
   paymentVoucherNumber?: string | null;
+  voucherJournalId?: number | null;
+  voucherPostedAt?: string | null;
+  voucherPostedByName?: string | null;
+  sourceType?: 'LEGACY' | 'CASHIER';
 }
 
 export function useMergedStiGroups(p: {
@@ -371,6 +381,10 @@ export function useMergedStiGroups(p: {
           paymentPosted: !!r.paymentPosted,
           paymentStatus: r.paymentStatus ?? null,
           paymentVoucherNumber: r.paymentVoucherNumber ?? null,
+          voucherJournalId: r.voucherJournalId != null ? Number(r.voucherJournalId) : null,
+          voucherPostedAt: r.voucherPostedAt ?? null,
+          voucherPostedByName: r.voucherPostedByName ?? null,
+          sourceType: r.sourceType ?? 'LEGACY',
         };
       }) as MergedStiGroup[];
     },
@@ -629,4 +643,37 @@ export async function createStiGroupPayment(
     payload,
   );
   return data;
+}
+
+
+export interface CreateCashierStiVoucherRequest {
+  voucher_date: string;
+  fiscal_period_id: number;
+  narration: string;
+  lines: Array<{
+    account_id: number;
+    debit: number;
+    credit: number;
+    line_narration?: string;
+  }>;
+}
+
+export async function createCashierStiVoucher(groupId: number, payload: CreateCashierStiVoucherRequest) {
+  const { data } = await api.post(
+    `/accounting/sti/groups/${groupId}/cash-payment-voucher`,
+    payload,
+  );
+  return data;
+}
+
+export function useCreateCashierStiVoucher() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ groupId, payload }: { groupId: number; payload: CreateCashierStiVoucherRequest }) =>
+      createCashierStiVoucher(groupId, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['expense', 'sti-merged'] });
+      queryClient.invalidateQueries({ queryKey: ['expense', 'sti-merged', 'detail'] });
+    },
+  });
 }

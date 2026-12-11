@@ -137,9 +137,9 @@ const CreditClientPaymentListPage: React.FC = () => {
     <div style={{ background: '#f5f6f8', minHeight: '100%' }}>
       <Card size="small" style={{ marginBottom: 4, borderRadius: 8 }} styles={{ body: { padding: '8px 12px' } }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <Title level={5} style={{ margin: 0 }}>Credit Client Payments</Title>
+          <Title level={5} style={{ margin: 0 }}>Credit Client Receipts</Title>
           <Button type="primary" size="small" icon={<PlusOutlined />} onClick={() => setAddPaymentOpen(true)}>
-            Add Payment
+            Add Receipt
           </Button>
         </div>
       </Card>

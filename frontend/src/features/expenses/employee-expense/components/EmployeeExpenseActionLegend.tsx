@@ -6,7 +6,7 @@ const { Text } = Typography;
 const items = [
   { icon: <EyeOutlined />, label: 'View details', color: '#64748B' },
   { icon: <FileTextOutlined />, label: 'Book expense (disabled once booked)', color: '#722ED1' },
-  { icon: <PlusOutlined />, label: 'Create payment voucher (claims: after booking)', color: '#1677FF' },
+  { icon: <PlusOutlined />, label: 'Create payment voucher directly or after booking', color: '#1677FF' },
   { icon: <FileDoneOutlined />, label: 'Voucher print preview', color: '#13C2C2' },
 ];
 

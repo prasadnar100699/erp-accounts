@@ -26,6 +26,7 @@ import PurchasePostingTable from './components/PurchasePostingTable';
 import SalesPostingTable from './components/SalesPostingTable';
 import PostingHistoryTable from './components/PostingHistoryTable';
 import AgentInvoicePostingTable from './components/AgentInvoicePostingTable';
+import InventoryPostingTable from './components/InventoryPostingTable';
 import PostingDetailsDrawer from './components/PostingDetailsDrawer';
 
 import { fetchPostingStatus } from './api/accountingPostingApi';
@@ -89,7 +90,7 @@ const AccountingPostingCenter: React.FC = () => {
       { header: 'Total Pending', accessor: (r) => r.total_pending ?? '' },
       {
         header: 'Last Posting Time',
-        accessor: (r) => (r.last_posting_time ? dayjs(r.last_posting_time).format('DD/MM/YYYY HH:mm') : ''),
+        accessor: (r) => (r.last_posting_time ? dayjs(r.last_posting_time).format('DD/MM/YYYY HH:mm:ss') : ''),
       },
       { header: 'System Status', accessor: (r) => r.system_status ?? '' },
     ]);
@@ -207,6 +208,16 @@ const AccountingPostingCenter: React.FC = () => {
       ),
     },
     {
+      key: 'inventory',
+      label: 'Inventory Transactions',
+      children: (
+        <InventoryPostingTable
+          refreshTrigger={refreshTrigger}
+          onPosted={() => { setRefreshTrigger((n) => n + 1); loadStatus(); }}
+        />
+      ),
+    },
+    {
       key: 'history',
       label: 'Posting History',
       children: (
@@ -268,7 +279,6 @@ const AccountingPostingCenter: React.FC = () => {
         style={{
           flex: 1,
           overflow: 'auto',
-          padding: '16px 24px',
           display: 'flex',
           flexDirection: 'column',
           gap: 16,

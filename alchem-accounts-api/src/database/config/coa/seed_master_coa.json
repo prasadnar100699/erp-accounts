@@ -1,8 +1,7 @@
 {
   "template_name": "Tally Compatible Master COA",
-  "version": "1.0",
+  "version": "1.1",
   "accounts": [
-
     {
       "code": "3000",
       "name": "Capital Account",
@@ -18,7 +17,6 @@
       "parent_code": null,
       "is_default_control": false
     },
-
     {
       "code": "3100",
       "name": "Reserves & Surplus",
@@ -34,7 +32,6 @@
       "parent_code": "3000",
       "is_default_control": false
     },
-
     {
       "code": "3200",
       "name": "Branch and Divisions",
@@ -50,7 +47,6 @@
       "parent_code": null,
       "is_default_control": false
     },
-
     {
       "code": "1000",
       "name": "Current Assets",
@@ -66,7 +62,6 @@
       "parent_code": null,
       "is_default_control": false
     },
-
     {
       "code": "1110",
       "name": "Cash-in-Hand",
@@ -82,7 +77,6 @@
       "parent_code": "1000",
       "is_default_control": true
     },
-
     {
       "code": "1120",
       "name": "Bank Accounts",
@@ -98,7 +92,6 @@
       "parent_code": "1000",
       "is_default_control": false
     },
-
     {
       "code": "1130",
       "name": "Deposits (Asset)",
@@ -108,7 +101,6 @@
       "is_group": true,
       "parent_code": "1000"
     },
-
     {
       "code": "1140",
       "name": "Duties & Taxes",
@@ -118,7 +110,6 @@
       "is_group": true,
       "parent_code": "1000"
     },
-
     {
       "code": "1210",
       "name": "Input TVA",
@@ -128,7 +119,6 @@
       "is_group": false,
       "parent_code": "1140"
     },
-
     {
       "code": "1310",
       "name": "Output TVA",
@@ -138,7 +128,6 @@
       "is_group": false,
       "parent_code": "1140"
     },
-
     {
       "code": "1150",
       "name": "Loans & Advances (Asset)",
@@ -148,8 +137,7 @@
       "is_group": true,
       "parent_code": "1000"
     },
-
-   {
+    {
       "code": "1160",
       "name": "Inventory",
       "account_type": "ASSET",
@@ -158,7 +146,6 @@
       "is_group": true,
       "parent_code": "1000"
     },
-
     {
       "code": "1161",
       "name": "Stock-in-Hand",
@@ -168,7 +155,6 @@
       "is_group": false,
       "parent_code": "1160"
     },
-
     {
       "code": "1200",
       "name": "Sundry Debtors",
@@ -180,7 +166,6 @@
       "parent_code": "1000",
       "is_default_control": true
     },
-
     {
       "code": "1300",
       "name": "Fixed Assets",
@@ -190,7 +175,6 @@
       "is_group": true,
       "parent_code": null
     },
-
     {
       "code": "1400",
       "name": "Investments",
@@ -200,7 +184,6 @@
       "is_group": true,
       "parent_code": null
     },
-
     {
       "code": "1500",
       "name": "Misc. Expenses (ASSET)",
@@ -210,7 +193,6 @@
       "is_group": true,
       "parent_code": null
     },
-
     {
       "code": "2000",
       "name": "Current Liabilities",
@@ -220,7 +202,6 @@
       "is_group": true,
       "parent_code": null
     },
-
     {
       "code": "2100",
       "name": "Sundry Creditors",
@@ -232,7 +213,6 @@
       "parent_code": "2000",
       "is_default_control": true
     },
-
     {
       "code": "2200",
       "name": "Taxes Payable",
@@ -242,7 +222,6 @@
       "is_group": false,
       "parent_code": "2000"
     },
-
     {
       "code": "2210",
       "name": "Employee Social Security Payable",
@@ -252,7 +231,6 @@
       "is_group": false,
       "parent_code": "2000"
     },
-
     {
       "code": "2211",
       "name": "Employer Social Security Payable",
@@ -262,7 +240,6 @@
       "is_group": false,
       "parent_code": "2000"
     },
-
     {
       "code": "2220",
       "name": "IPR / TDS Payable",
@@ -272,7 +249,6 @@
       "is_group": false,
       "parent_code": "2000"
     },
-
     {
       "code": "2300",
       "name": "Provisions",
@@ -282,7 +258,6 @@
       "is_group": true,
       "parent_code": "2000"
     },
-
     {
       "code": "2400",
       "name": "Loans (Liability)",
@@ -292,7 +267,6 @@
       "is_group": true,
       "parent_code": null
     },
-
     {
       "code": "2410",
       "name": "Secured Loans",
@@ -302,7 +276,6 @@
       "is_group": true,
       "parent_code": "2400"
     },
-
     {
       "code": "2420",
       "name": "Unsecured Loans",
@@ -312,7 +285,6 @@
       "is_group": true,
       "parent_code": "2400"
     },
-
     {
       "code": "2430",
       "name": "Bank OD A/c",
@@ -322,7 +294,6 @@
       "is_group": true,
       "parent_code": "2400"
     },
-
     {
       "code": "4000",
       "name": "Direct Incomes",
@@ -332,7 +303,6 @@
       "is_group": true,
       "parent_code": null
     },
-
     {
       "code": "4100",
       "name": "Sales Revenue",
@@ -342,7 +312,6 @@
       "is_group": true,
       "parent_code": "4000"
     },
-
     {
       "code": "4110",
       "name": "Sales Account",
@@ -357,7 +326,6 @@
       "parent_code": "4100",
       "is_default_control": false
     },
-
     {
       "code": "4300",
       "name": "Indirect Incomes",
@@ -367,7 +335,6 @@
       "is_group": true,
       "parent_code": null
     },
-
     {
       "code": "4001",
       "name": "Exchange Gain",
@@ -377,7 +344,6 @@
       "is_group": false,
       "parent_code": "4300"
     },
-
     {
       "code": "5000",
       "name": "Direct Expenses",
@@ -387,7 +353,6 @@
       "is_group": true,
       "parent_code": null
     },
-
     {
       "code": "5100",
       "name": "Purchase Accounts",
@@ -397,7 +362,6 @@
       "is_group": true,
       "parent_code": "5000"
     },
-
     {
       "code": "5110",
       "name": "Medicine Purchase",
@@ -407,7 +371,6 @@
       "is_group": false,
       "parent_code": "5100"
     },
-
     {
       "code": "5150",
       "name": "Cost of Goods Sold",
@@ -423,7 +386,6 @@
       "parent_code": "5100",
       "is_default_control": false
     },
-
     {
       "code": "5200",
       "name": "Freight & Clearing Charges",
@@ -433,7 +395,6 @@
       "is_group": false,
       "parent_code": "5000"
     },
-
     {
       "code": "5300",
       "name": "Indirect Expenses",
@@ -443,7 +404,6 @@
       "is_group": true,
       "parent_code": null
     },
-
     {
       "code": "5001",
       "name": "Exchange Loss",
@@ -453,7 +413,6 @@
       "is_group": false,
       "parent_code": "5300"
     },
-
     {
       "code": "5310",
       "name": "Discount Allowed",
@@ -468,7 +427,6 @@
       "parent_code": "5300",
       "is_default_control": false
     },
-
     {
       "code": "2700",
       "name": "Suspense A/c",
@@ -581,6 +539,48 @@
       "is_active": true,
       "currency": "BIF",
       "parent_code": "5300",
+      "is_default_control": false
+    },
+    {
+      "code": "3110",
+      "name": "Opening Balance Clearing",
+      "description": "Contra account for opening inventory balances",
+      "account_type": "EQUITY",
+      "normal_balance": "CREDIT",
+      "allow_posting": true,
+      "is_group": false,
+      "is_locked": false,
+      "system_account": false,
+      "is_active": true,
+      "parent_code": "3100",
+      "is_default_control": false
+    },
+    {
+      "code": "4120",
+      "name": "Inventory Adjustment Gain",
+      "description": "Income account for approved stock increases",
+      "account_type": "INCOME",
+      "normal_balance": "CREDIT",
+      "allow_posting": true,
+      "is_group": false,
+      "is_locked": false,
+      "system_account": false,
+      "is_active": true,
+      "parent_code": "4100",
+      "is_default_control": false
+    },
+    {
+      "code": "5160",
+      "name": "Inventory Adjustment Loss",
+      "description": "Expense account for approved stock decreases",
+      "account_type": "EXPENSE",
+      "normal_balance": "DEBIT",
+      "allow_posting": true,
+      "is_group": false,
+      "is_locked": false,
+      "system_account": false,
+      "is_active": true,
+      "parent_code": "5100",
       "is_default_control": false
     }
   ]

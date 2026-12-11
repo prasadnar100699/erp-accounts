@@ -47,6 +47,7 @@ import dayjs from 'dayjs';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import api from '@/lib/api';
+import { formatDateTime } from '@/lib/dateFormat';
 import { useFiscalPeriod } from '@/context/FiscalPeriodContext';
 import NewReceiptVoucher from './NewReceiptVoucher';
 import NewPaymentVoucher from './NewPaymentVoucher';
@@ -1042,7 +1043,7 @@ const VouchersList: React.FC = () => {
               />
             )}
             <div className="text-xs text-slate-500 text-right">
-              Last sync: {new Date().toLocaleString()}
+              Last sync: {formatDateTime(new Date())}
             </div>
           </div>
         ) : null}

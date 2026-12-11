@@ -8,6 +8,9 @@ export interface PostingContext {
 
   invoice_date?: Date;
 
+  /** Accounting effective date used for journal and GL posting; takes precedence over source transaction dates. */
+  posting_date?: Date | string;
+
   // company_key is a free-form business identifier (e.g. "ABC").
   // NEVER coerce this to Number() anywhere in the codebase — it is not
   // guaranteed to be numeric and doing so silently corrupts data

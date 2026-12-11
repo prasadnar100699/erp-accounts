@@ -4,16 +4,12 @@ import { useEffect, useState } from 'react';
 import { X, Loader2, AlertCircle, Banknote, ArrowRightLeft, FileText, Package } from 'lucide-react';
 import { getAgentInvoiceDetail, AgentInvoiceDetail } from '../../lib/agentInvoiceApi';
 import { formatCurrency as formatCurrencyFromMaster } from '../../lib/currencyFormatting';
+import { formatDate as formatDisplayDate } from '../../lib/dateFormat';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function formatDate(val: string | null | undefined): string {
-  if (!val) return '—';
-  try {
-    return new Date(val).toLocaleDateString('en-GB', {
-      day: '2-digit', month: 'short', year: 'numeric',
-    });
-  } catch { return val; }
+  return formatDisplayDate(val);
 }
 
 function formatAmount(val: string | number | null | undefined, currency?: string | null): string {

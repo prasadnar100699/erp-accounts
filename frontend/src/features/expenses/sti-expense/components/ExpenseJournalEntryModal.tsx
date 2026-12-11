@@ -550,7 +550,7 @@ const ExpenseJournalEntryModal: React.FC<ExpenseJournalEntryModalProps> = ({
             {expense.expenseNo}
           </Descriptions.Item>
           <Descriptions.Item label="Expense Date">
-            {dayjs(expense.expenseDate).format('DD-MMM-YYYY')}
+            {dayjs(expense.expenseDate).format('DD/MM/YYYY')}
           </Descriptions.Item>
           <Descriptions.Item label="Client">{expense.client}</Descriptions.Item>
           <Descriptions.Item label="Amount">

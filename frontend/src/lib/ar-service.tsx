@@ -18,6 +18,7 @@
 
 import axios, { AxiosInstance } from 'axios';
 import { getApiBaseUrl } from './apiConfig';
+import { formatDateTime } from './dateFormat';
 import { formatCurrency } from './currencyFormatting';
 
 // ========================================
@@ -739,7 +740,7 @@ export function ReceiptAuditTrail({ receipt_id }: { receipt_id: number }) {
       <timeline>
         {logs.map((log) => (
           <timeline-item key={log.log_id}>
-            <div className="timestamp">{new Date(log.performed_at).toLocaleString()}</div>
+            <div className="timestamp">{formatDateTime(log.performed_at)}</div>
             <div className="action">{log.action}</div>
             <div className="user">{log.performed_by}</div>
             {log.change_description && (

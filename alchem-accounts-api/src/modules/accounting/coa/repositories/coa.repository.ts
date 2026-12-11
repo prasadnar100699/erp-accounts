@@ -69,6 +69,10 @@ export class CoaRepository {
     return ancestorIds;
   }
 
+  async findAllForHierarchy(manager?: EntityManager): Promise<ChartOfAccount[]> {
+    return this.r(manager).find({ order: { code: 'ASC' } });
+  }
+
   async findTree(): Promise<any[]> {
     const accounts = await this.repo.find({ order: { code: 'ASC' } });
     return this.buildTree(accounts);

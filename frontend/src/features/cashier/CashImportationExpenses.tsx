@@ -50,7 +50,7 @@ import { CashierDateRangeFilter, todayDateRange } from './components/CashierDate
 const { Title, Text } = Typography;
 
 const fmtDate = (v?: string | null) =>
-  v && dayjs(v).isValid() ? dayjs(v).format('DD MMM YYYY') : '—';
+  v && dayjs(v).isValid() ? dayjs(v).format('DD/MM/YYYY') : '—';
 const fmtAmount = (n: number, currencyCode?: string | null) =>
   formatCurrency(n, { currencyCode });
 const todayStr = () => dayjs().format('YYYY-MM-DD');

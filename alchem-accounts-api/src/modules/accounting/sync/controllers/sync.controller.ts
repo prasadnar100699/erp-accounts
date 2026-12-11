@@ -1,5 +1,6 @@
 import {
   Controller,
+  BadRequestException,
   Post,
   Get,
   Param,
@@ -23,6 +24,8 @@ import { IsEnum, IsInt, IsNotEmpty } from 'class-validator';
 import { FullSyncService, SyncReferenceType } from '../services/full-sync.service';
 import { AgentInvoiceSyncService } from '../services/agent-invoice-sync.service';
 import { PostingHistoryService } from '../services/posting-history.service';
+import { InventoryAccountingSyncService } from '../services/inventory-accounting-sync.service';
+import type { InventorySourceType } from '../services/inventory-accounting-sync.service';
 
 export class SyncReferenceDto {
   @IsEnum(SyncReferenceType)
@@ -42,6 +45,7 @@ export class SyncController {
     private readonly fullSyncService: FullSyncService,
     private readonly postingHistoryService: PostingHistoryService,
     private readonly agentInvoiceSyncService: AgentInvoiceSyncService,
+    private readonly inventoryAccountingSyncService: InventoryAccountingSyncService,
   ) {}
 
   // ============================================================
@@ -323,4 +327,46 @@ export class SyncController {
       referenceId,
     );
   }
+
+  // ============================================================
+  // INVENTORY ACCOUNTING (Opening Stock / Adjustments / Supplier Returns)
+  // ============================================================
+  @Get('inventory/queue')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get inventory transactions awaiting accounting posting' })
+  public async getInventoryPostingQueue(@Query('sourceType') sourceType?: InventorySourceType) {
+    return this.inventoryAccountingSyncService.getQueue(sourceType);
+  }
+
+  @Post('inventory/post/pending')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Post all eligible inventory transactions' })
+  public async postPendingInventory(
+    @Query('sourceType') sourceType?: InventorySourceType,
+    @Query('limit') limit?: string,
+    @Query('postingDate') postingDate?: string,
+  ) {
+    return this.inventoryAccountingSyncService.postPending(sourceType, Number(limit || 100), postingDate);
+  }
+
+  @Post('inventory/:sourceType/:sourceId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Post one inventory transaction to the general ledger' })
+  public async postInventoryRecord(
+    @Param('sourceType') sourceType: InventorySourceType,
+    @Param('sourceId', ParseIntPipe) sourceId: number,
+    @Query('postingDate') postingDate?: string,
+  ) {
+    const allowed = ['OPENING_STOCK', 'STOCK_ADJUSTMENT', 'SUPPLIER_MATERIAL_RETURN'];
+    if (!allowed.includes(sourceType)) throw new BadRequestException(`Unsupported inventory source type: ${sourceType}`);
+    return this.inventoryAccountingSyncService.postOneById(sourceType, sourceId, postingDate);
+  }
+
+  @Get('inventory/history')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get inventory accounting posting history stored in Accounts DB' })
+  public async getInventoryPostingHistory(@Query() query: any) {
+    return this.inventoryAccountingSyncService.getHistory(query);
+  }
+
 }

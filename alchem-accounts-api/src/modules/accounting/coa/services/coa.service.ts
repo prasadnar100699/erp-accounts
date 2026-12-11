@@ -152,21 +152,8 @@ export class CoaService {
       throw new NotFoundException('Account not found');
     }
 
-    if (this.isPrimary(account)) {
-      throw new BadRequestException(
-        'Primary groups are fixed and cannot be edited.',
-      );
-    }
-    if (account.is_locked) {
-      throw new BadRequestException(
-        'This account is locked and cannot be edited. Unlock it first.',
-      );
-    }
-    if (account.system_account) {
-      throw new BadRequestException(
-        'This is a system account and cannot be edited.',
-      );
-    }
+    // Lock/system flags do not hide or disable Edit/Move. Keep structural
+    // safeguards (primary-root rules, cycles, and destination validation).
 
     const patch: Partial<ChartOfAccount> = {};
 
@@ -184,9 +171,12 @@ export class CoaService {
         throw new BadRequestException('An account cannot be its own parent.');
       }
       const parent = await this.resolveParent(newParentId);
-      if (parent.account_type !== account.account_type) {
+      // Transfers are intentionally between the seven fixed primary groups.
+      // This prevents a move into an arbitrary nested group and keeps the
+      // destination predictable for accounting users.
+      if (!this.isPrimary(parent) || !parent.system_account) {
         throw new BadRequestException(
-          `Cannot move a ${account.account_type} account under a ${parent.account_type} group.`,
+          'Choose one of the seven fixed primary groups as the destination.',
         );
       }
       const ancestors = await this.coaRepo.getAncestorIds(newParentId);
@@ -222,6 +212,9 @@ export class CoaService {
 
     // ── group / ledger ──
     if (dto.is_group !== undefined && dto.is_group !== account.is_group) {
+      if (this.isPrimary(account) && !dto.is_group) {
+        throw new BadRequestException('A primary group must remain a group.');
+      }
       if (!dto.is_group) {
         const kids = await this.coaRepo.findChildren(id);
         if (kids.length > 0) {
@@ -250,6 +243,77 @@ export class CoaService {
     if (dto.is_active !== undefined && dto.is_active !== account.is_active) {
       if (!dto.is_active) await this.assertSafeToDeactivate(id);
       patch.is_active = dto.is_active;
+    }
+
+    // A parent change is a hierarchy transfer. Reclassify every descendant
+    // to the destination primary group's account type in one DB transaction;
+    // IDs, parent-child links, normal balances and postings remain untouched.
+    if (patch.parent_id !== undefined && patch.parent_id !== null) {
+      const destination = await this.coaRepo.findOne(patch.parent_id);
+      if (!destination) throw new BadRequestException('Destination primary group was not found.');
+
+      const all = await this.coaRepo.findAllForHierarchy();
+      const byId = new Map(all.map((row) => [row.id, row]));
+      const descendants: ChartOfAccount[] = [];
+      const queue = [id];
+      const visited = new Set<number>();
+      while (queue.length) {
+        const currentId = queue.shift()!;
+        if (visited.has(currentId)) {
+          throw new BadRequestException('The account hierarchy contains a circular relationship.');
+        }
+        visited.add(currentId);
+        const current = byId.get(currentId);
+        if (!current) continue;
+        descendants.push(current);
+        all.filter((row) => row.parent_id === currentId).forEach((child) => queue.push(child.id));
+      }
+      // Locked/system descendants move with their parent as part of the
+      // same hierarchy transfer; lock status is preserved unchanged.
+
+      const sourcePrimary = (() => {
+        let current: ChartOfAccount | undefined = account;
+        const seen = new Set<number>();
+        while (current?.parent_id != null && !seen.has(current.id)) {
+          seen.add(current.id);
+          current = byId.get(current.parent_id);
+        }
+        return current?.name ?? 'Unknown primary group';
+      })();
+
+      return this.dataSource.transaction(async (manager) => {
+        let movedRoot: ChartOfAccount | null = null;
+        for (const row of descendants) {
+          const rowPatch: Partial<ChartOfAccount> = {};
+          if (row.id === id) rowPatch.parent_id = destination.id;
+          if (row.account_type !== destination.account_type) {
+            rowPatch.account_type = destination.account_type;
+          }
+          const destinationNormalBalance =
+            destination.normal_balance ?? defaultNormalBalance(destination.account_type);
+          if (row.normal_balance !== destinationNormalBalance) {
+            rowPatch.normal_balance = destinationNormalBalance;
+          }
+          if (row.id === id) Object.assign(rowPatch, patch, { parent_id: destination.id });
+          const { changed: rowChanged } = diffTracked(row as any, { ...row, ...rowPatch });
+          if (!rowChanged.length) continue;
+          const updated = await this.coaRepo.update(row.id, rowPatch, manager);
+          const after = updated ?? { ...row, ...rowPatch };
+          await this.audit.record(
+            {
+              account: after,
+              action: 'TRANSFER',
+              before: row as any,
+              after: after as any,
+              actor,
+              summary: `Transferred ${row.is_group ? 'group' : 'ledger'} "${row.name}" from "${sourcePrimary}" to "${destination.name}"${row.id === id ? ' (hierarchy root)' : ' (inherited reclassification)'}`,
+            },
+            manager,
+          );
+          if (row.id === id) movedRoot = updated ?? after;
+        }
+        return movedRoot ?? this.coaRepo.findOne(id, manager);
+      });
     }
 
     // Nothing actually changed -> no write, no audit noise.
@@ -283,6 +347,27 @@ export class CoaService {
       console.error('COA UPDATE ERROR:', error);
       throw error;
     }
+  }
+
+  /**
+   * Explicit hierarchy transfer endpoint. Accepts any movable non-primary
+   * account (group, sub-group, or ledger) and moves it beneath one of the
+   * seven fixed primary groups. update() performs the transactional subtree
+   * reclassification so cross-type moves (ASSET -> EQUITY, etc.) are valid.
+   */
+  async transferToPrimaryGroup(
+    id: number,
+    destinationPrimaryGroupId: number,
+    actor?: AuditActor,
+  ) {
+    if (!Number.isInteger(destinationPrimaryGroupId) || destinationPrimaryGroupId <= 0) {
+      throw new BadRequestException('A valid destination primary group is required.');
+    }
+    return this.update(
+      id,
+      { parent_id: destinationPrimaryGroupId } as UpdateCoaDto,
+      actor,
+    );
   }
 
   /* ───────────────────────── activate / lock / delete ───────────────────────── */

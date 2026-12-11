@@ -96,7 +96,9 @@ export class JournalBuilderService {
 
       const journalLine = new JournalLine();
       journalLine.account_id = targetAccount.id;
-      journalLine.line_description = lineConfig.description || context.description || event.eventName;
+      journalLine.line_description = context.use_narration_for_line_description
+        ? (context.narration || context.description || lineConfig.description || event.eventName)
+        : (lineConfig.description || context.description || event.eventName);
       journalLine.fiscal_period_id = fiscalPeriodId;
 
       if (lineConfig.entryType === 'DEBIT') {
@@ -117,18 +119,34 @@ export class JournalBuilderService {
     const totalDebit = compiledLines.reduce((acc, l) => acc + Number(l.debit || 0), 0);
     const totalCredit = compiledLines.reduce((acc, l) => acc + Number(l.credit || 0), 0);
 
+    // Accounting posting date takes precedence over the source transaction date.
+    // Source dates remain available for reference/audit, not journal dating.
+    const selectedPostingDate = context.posting_date;
+    if (
+      ['OPENING_STOCK', 'STOCK_ADJUSTMENT', 'PURCHASE_DEBIT_NOTE', 'SUPPLIER_MATERIAL_RETURN'].includes(eventCode) &&
+      !selectedPostingDate
+    ) {
+      throw new BadRequestException(
+        `Accounting posting date is required for ${eventCode}; source transaction date cannot be used as a fallback.`,
+      );
+    }
     let transactionDate: Date;
 
-    if (context.invoice_date) {
-      transactionDate =
-        context.invoice_date instanceof Date
-          ? context.invoice_date
-          : new Date(context.invoice_date);
+    if (selectedPostingDate) {
+      transactionDate = selectedPostingDate instanceof Date
+        ? selectedPostingDate
+        : new Date(`${String(selectedPostingDate).slice(0, 10)}T12:00:00.000Z`);
+      if (Number.isNaN(transactionDate.getTime())) {
+        throw new BadRequestException('Invalid posting date. Expected YYYY-MM-DD.');
+      }
+    } else if (context.invoice_date) {
+      transactionDate = context.invoice_date instanceof Date
+        ? context.invoice_date
+        : new Date(context.invoice_date);
     } else if (context.receipt_date) {
-      transactionDate =
-        context.receipt_date instanceof Date
-          ? context.receipt_date
-          : new Date(context.receipt_date);
+      transactionDate = context.receipt_date instanceof Date
+        ? context.receipt_date
+        : new Date(context.receipt_date);
     } else {
       transactionDate = new Date();
     }
@@ -139,7 +157,11 @@ export class JournalBuilderService {
       await this.voucherNumberService.generateVoucherNumber(computedVoucherType, transactionDate, queryRunner);
 
     const journalHeader = new JournalEntry();
-    journalHeader.date = transactionDate.toISOString().split('T')[0];
+    journalHeader.date = selectedPostingDate
+      ? (selectedPostingDate instanceof Date
+          ? selectedPostingDate.toISOString().slice(0, 10)
+          : String(selectedPostingDate).slice(0, 10))
+      : transactionDate.toISOString().slice(0, 10);
     journalHeader.description = context.narration || context.description || `${event.eventName} - ${context.reference_no || context.invoice_number}`;
     journalHeader.currency = context.currency ||
       (await this.companyService.getDefaultCurrency(context.company_key));
@@ -365,14 +387,26 @@ export class JournalBuilderService {
       );
     }
 
-    const transactionDate = new Date();
+    const selectedPostingDate = aggregateContext.posting_date;
+    const transactionDate = selectedPostingDate
+      ? selectedPostingDate instanceof Date
+        ? selectedPostingDate
+        : new Date(`${String(selectedPostingDate).slice(0, 10)}T12:00:00.000Z`)
+      : new Date();
+    if (Number.isNaN(transactionDate.getTime())) {
+      throw new BadRequestException('Invalid posting date. Expected YYYY-MM-DD.');
+    }
     const computedVoucherType = this.mapEventCodeToVoucherType(eventCode, aggregateContext);
     const assignedVoucherNumber =
       aggregateContext.voucher_number ||
       (await this.voucherNumberService.generateVoucherNumber(computedVoucherType, transactionDate, queryRunner));
 
     const journalHeader = new JournalEntry();
-    journalHeader.date = transactionDate.toISOString().split('T')[0];
+    journalHeader.date = selectedPostingDate
+      ? (selectedPostingDate instanceof Date
+          ? selectedPostingDate.toISOString().slice(0, 10)
+          : String(selectedPostingDate).slice(0, 10))
+      : transactionDate.toISOString().slice(0, 10);
     journalHeader.description =
       aggregateContext.narration || aggregateContext.description || `${event.eventName} - ${aggregateContext.reference_no}`;
     journalHeader.currency = aggregateContext.currency ||

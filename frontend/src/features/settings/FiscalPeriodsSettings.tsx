@@ -123,7 +123,7 @@ const FiscalPeriodsSettings: React.FC = () => {
       key: 'period',
       render: (_, p) => (
         <Text type="secondary" className="whitespace-nowrap">
-          {dayjs(p.start_date).format('DD MMM YY')} – {dayjs(p.end_date).format('DD MMM YY')}
+          {dayjs(p.start_date).format('DD/MM/YYYY')} – {dayjs(p.end_date).format('DD/MM/YYYY')}
         </Text>
       ),
     },

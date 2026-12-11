@@ -64,6 +64,13 @@ export async function getExpenseClaimDetail(id: number): Promise<ExpenseClaim> {
   return res.data;
 }
 
+export async function fetchEmployeeAttachment(documentKey: number): Promise<Blob> {
+  const res = await api.get(`/employee-expenses/attachments/${documentKey}/download`, {
+    responseType: 'blob',
+  });
+  return res.data;
+}
+
 export async function bookEmployeeExpense(payload: BookEmployeeExpensePayload) {
   const res = await api.post('/employee-expenses/book-expense', payload);
   return res.data;

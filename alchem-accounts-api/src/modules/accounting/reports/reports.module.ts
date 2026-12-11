@@ -24,6 +24,7 @@ import { CashierModule } from '../cashier/cashier.module';
 import { DailyCashReportController } from './controllers/daily-cash-report.controller';
 import { DailyCashReportRepository } from './repositories/daily-cash-report.repository';
 import { DailyCashReportService } from './services/daily-cash-report.service';
+import { DailyCashReportPrintService } from './services/daily-cash-report-print.service';
 
 @Module({
   imports: [FiscalPeriodModule, forwardRef(() => CashierModule)],
@@ -45,7 +46,8 @@ import { DailyCashReportService } from './services/daily-cash-report.service';
     ReportsService,
     ExpensePaymentReportService,
     DailyCashReportRepository, 
-    DailyCashReportService
+    DailyCashReportService,
+    DailyCashReportPrintService,
   ],
   exports: [
     TrialBalanceService,

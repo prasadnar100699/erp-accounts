@@ -85,6 +85,20 @@ export class CompanyService {
     return rows?.[0]?.company_key != null ? String(rows[0].company_key) : null;
   }
 
+  async getCompanyKeyForUserIdentity(identity: string): Promise<string | null> {
+    const normalizedIdentity = identity.trim();
+    if (!normalizedIdentity) return null;
+
+    const rows = await this.userDb.query(
+      `SELECT u.company_key
+      FROM users u
+      WHERE u.username = ? OR u.email_id = ?
+      LIMIT 1`,
+      [normalizedIdentity, normalizedIdentity],
+    );
+    return rows?.[0]?.company_key != null ? String(rows[0].company_key) : null;
+  }
+
   /**
    * Returns the company default currency CODE (e.g. "INR", "USD").
    * company_master.default_currency stores currency_key — we resolve it

@@ -21,6 +21,7 @@ import { CreateJournalVoucherDto } from '../../voucher/dto/create-journal-vouche
 
 import { ExpenseAccountingRepository } from '../repositories/sti-accounting.repository';
 import { BookExpenseDto } from '../dto/book-sti.dto';
+import { CreateCashierStiVoucherDto } from '../dto/create-cashier-sti-voucher.dto';
 import { BookExpenseResponseDto } from '../dto/book-sti-response.dto';
 import {
   AccountingStatus,
@@ -312,6 +313,119 @@ export class ExpenseAccountingService {
     }
   }
 
+
+  /**
+   * Creates and posts exactly one full-value Cash Payment Voucher for a
+   * Cashier-paid STI group. The group row lock and voucher link make this
+   * operation idempotent under concurrent requests.
+   */
+  async createCashierGroupVoucher(
+    groupId: number,
+    dto: CreateCashierStiVoucherDto,
+    currentUser: CurrentUser,
+  ) {
+    if (groupId >= 0) {
+      throw new BadRequestException('Cash Payment Vouchers are available only for Cashier-paid STI groups.');
+    }
+    const cashierGroupId = Math.abs(groupId);
+    const debitLines = (dto.lines || []).filter((line) => Number(line.debit) > 0);
+    const creditLines = (dto.lines || []).filter((line) => Number(line.credit) > 0);
+    if (debitLines.length < 1 || creditLines.length !== 1) {
+      throw new BadRequestException('Add one or more expense debit lines and exactly one Cash/Bank credit line.');
+    }
+    if (dto.lines.some((line) => Number(line.debit) < 0 || Number(line.credit) < 0 ||
+      (Number(line.debit) > 0 && Number(line.credit) > 0) ||
+      (Number(line.debit) <= 0 && Number(line.credit) <= 0))) {
+      throw new BadRequestException('Each voucher line must contain either a positive debit or a positive credit.');
+    }
+    const totalDebit = debitLines.reduce((sum, line) => sum + Number(line.debit), 0);
+    const totalCredit = creditLines.reduce((sum, line) => sum + Number(line.credit), 0);
+    if (Math.abs(totalDebit - totalCredit) > 0.01) {
+      throw new BadRequestException('Total debit must equal total credit.');
+    }
+
+    const runner = this.dataSource.createQueryRunner();
+    await runner.connect();
+    await runner.startTransaction();
+    try {
+      const rows = await runner.manager.query(
+        `SELECT id, group_no, status, total_payable_amount, voucher_journal_id, voucher_number
+         FROM sti_cashier_payment_groups WHERE id = ? FOR UPDATE`,
+        [cashierGroupId],
+      );
+      const group = rows?.[0];
+      if (!group) throw new NotFoundException('Cashier STI payment group not found.');
+      if (group.status !== 'PAID') throw new BadRequestException('Only PAID Cashier groups can be accounted.');
+      if (group.voucher_journal_id || group.voucher_number) {
+        throw new ConflictException(`A Cash Payment Voucher (${group.voucher_number || group.voucher_journal_id}) already exists for this group.`);
+      }
+      const [itemTotals] = await runner.manager.query(
+        `SELECT COALESCE(SUM(payable_amount), 0) AS payable_total,
+                COUNT(*) AS item_count
+         FROM sti_cashier_payment_group_items WHERE group_id = ?`,
+        [cashierGroupId],
+      );
+      const expectedTotal = Number(itemTotals?.payable_total ?? 0);
+      if (Number(itemTotals?.item_count ?? 0) < 1 ||
+          Math.abs(expectedTotal - Number(group.total_payable_amount || 0)) > 0.01) {
+        throw new ConflictException('Cashier group header total does not match its invoice payable amounts. Reconcile the group before posting.');
+      }
+      if (expectedTotal <= 0 || Math.abs(totalDebit - expectedTotal) > 0.01) {
+        throw new BadRequestException(`Expense debit lines must total the full group payable amount (${expectedTotal.toFixed(2)}).`);
+      }
+
+      // A single credit line must be a postable Cash/Bank asset ledger.
+      const creditAccount = await runner.manager.query(
+        `SELECT id, name, account_type, is_group, allow_posting
+         FROM chart_of_accounts WHERE id = ? LIMIT 1`,
+        [creditLines[0].account_id],
+      );
+      const cashBank = creditAccount?.[0];
+      if (!cashBank || Number(cashBank.is_group) || !Number(cashBank.allow_posting) ||
+          String(cashBank.account_type || '').toUpperCase() !== 'ASSET' ||
+          !/(cash|bank)/i.test(String(cashBank.name || ''))) {
+        throw new BadRequestException('The credit ledger must be a valid Cash/Bank posting account.');
+      }
+
+      const journal = await this.voucherService.createManualJournal({
+        date: dto.voucher_date,
+        fiscal_period_id: dto.fiscal_period_id,
+        narration: dto.narration,
+        reference: group.group_no,
+        voucher_type: 'CASH_PAYMENT',
+        lines: dto.lines,
+      } as CreateJournalVoucherDto, runner);
+
+      await this.postingService.postJournalWithManager(
+        journal.id, runner.manager, currentUser.id, currentUser.name,
+      );
+      await runner.manager.query(
+        `UPDATE sti_cashier_payment_groups
+         SET voucher_journal_id = ?, voucher_number = ?, voucher_posted_at = NOW(),
+             voucher_posted_by = ?, voucher_posted_by_name = ?
+         WHERE id = ? AND status = 'PAID' AND voucher_journal_id IS NULL`,
+        [journal.id, journal.voucher_number, currentUser.id || null, currentUser.name, cashierGroupId],
+      );
+      await runner.commitTransaction();
+      return {
+        success: true,
+        message: 'Cash Payment Voucher created and posted successfully.',
+        data: {
+          groupId, groupNo: group.group_no, journalId: journal.id,
+          voucherNumber: journal.voucher_number, amount: expectedTotal,
+          status: 'VOUCHER_POSTED',
+        },
+      };
+    } catch (error) {
+      await runner.rollbackTransaction();
+      if (error instanceof HttpException) throw error;
+      this.logger.error(`Cashier STI voucher failed for group ${cashierGroupId}: ${(error as Error).message}`, (error as Error).stack);
+      throw new InternalServerErrorException('Could not create Cash Payment Voucher for this STI group.');
+    } finally {
+      await runner.release();
+    }
+  }
+
   async getSinglePaidExpenses(query: {
     search?: string;
     clientId?: string;
@@ -395,9 +509,13 @@ export class ExpenseAccountingService {
           clientName: r.client_name ?? '',
           cashTransactionId:
             r.cash_transaction_id != null ? Number(r.cash_transaction_id) : null,
-          paymentPosted: r.cash_transaction_id != null,
+          paymentPosted: r.source_type === 'CASHIER' ? !!r.voucher_journal_id : r.cash_transaction_id != null,
           paymentStatus: r.payment_status ?? null,
           paymentVoucherNumber: r.payment_voucher_number ?? null,
+          voucherJournalId: r.voucher_journal_id != null ? Number(r.voucher_journal_id) : null,
+          voucherPostedAt: r.voucher_posted_at ?? null,
+          voucherPostedByName: r.voucher_posted_by_name ?? null,
+          sourceType: r.source_type ?? 'LEGACY',
           paymentDate: r.payment_date,
           count: Number(r.expense_count ?? 0),
           totalAmount: totalAmt,
@@ -451,9 +569,12 @@ export class ExpenseAccountingService {
           group.cash_transaction_id != null
             ? Number(group.cash_transaction_id)
             : null,
-        paymentPosted: group.cash_transaction_id != null,
+        paymentPosted: group.source_type === 'CASHIER' ? !!group.voucher_journal_id : group.cash_transaction_id != null,
         paymentStatus: group.cash_tx_status ?? null,
-        paymentVoucherNumber: group.cash_voucher_no ?? null,
+        paymentVoucherNumber: group.payment_voucher_number ?? group.cash_voucher_no ?? null,
+        voucherJournalId: group.voucher_journal_id != null ? Number(group.voucher_journal_id) : null,
+        voucherPostedAt: group.voucher_posted_at ?? null,
+        voucherPostedByName: group.voucher_posted_by_name ?? null,
         receiptNo: group.cash_voucher_no ?? '',
         paymentDate: group.payment_date,
         count: Number(group.expense_count ?? items.length),
@@ -466,6 +587,7 @@ export class ExpenseAccountingService {
         paidBy: group.paid_by != null ? Number(group.paid_by) : null,
         paidByName: group.paid_by_name ?? '',
         status: group.status ?? 'ACTIVE',
+        sourceType: group.source_type ?? 'LEGACY',
         accountingStatus,
         voucherNumber: latestVoucher?.voucherNumber ?? null,
         postedByName: latestVoucher?.postedByName ?? null,
@@ -479,6 +601,7 @@ export class ExpenseAccountingService {
           contactPerson: x.contactPerson ?? '',
           expenseType: x.expenseType ?? '',
           amount: Number(x.amount ?? 0),
+          originalAmount: x.originalAmount != null ? Number(x.originalAmount) : null,
           r1: x.r1 ?? null,
           r2: x.r2 ?? null,
           remarks: x.remarks ?? null,
