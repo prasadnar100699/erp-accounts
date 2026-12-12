@@ -52,8 +52,8 @@ export class EmployeeExpenseRepository {
         r.payment_status,
         r.approval_status,
         r.approval_date,
-        r.advance_amount                                 AS requested_amount,
-        COALESCE(r.approved_amount, r.advance_amount, 0) AS approved_amount,
+        r.expense_amount                                 AS requested_amount,
+        COALESCE(r.approved_amount, r.expense_amount, 0) AS approved_amount,
         COALESCE(r.amount_utilised, 0)                   AS amount_utilised,
         COALESCE(r.outstanding_balance, 0)               AS outstanding_balance,
         r.currency,
@@ -62,7 +62,7 @@ export class EmployeeExpenseRepository {
         r.department                                     AS department_id,
         r.employee_id,
         CONCAT_WS(' ', u.first_name, NULLIF(u.middle_name, ''), u.last_name) AS employee_name,
-        r.purpose,
+        r.description AS purpose,
         r.description,
         r.expense_category,
         r.expense_master_id,
@@ -80,7 +80,7 @@ export class EmployeeExpenseRepository {
           WHEN em.expense_id IS NOT NULL THEN em.expense_name
           ELSE COALESCE(NULLIF(TRIM(r.description), ''),
                         NULLIF(TRIM(r.expense_category), ''),
-                        NULLIF(TRIM(r.purpose), ''))
+                        NULL)
         END                                              AS expense_name,
 
         /* Counts drive the nature; header is used only when there are no lines */
@@ -91,10 +91,10 @@ export class EmployeeExpenseRepository {
 
         CASE WHEN COALESCE(l.line_count, 0) > 0 THEN l.fixed_amount
              WHEN em.expense_id IS NOT NULL
-               THEN COALESCE(r.approved_amount, r.advance_amount, 0) ELSE 0 END AS fixed_amount,
+               THEN COALESCE(r.approved_amount, r.expense_amount, 0) ELSE 0 END AS fixed_amount,
         CASE WHEN COALESCE(l.line_count, 0) > 0 THEN l.variable_amount
              WHEN em.expense_id IS NULL
-               THEN COALESCE(r.approved_amount, r.advance_amount, 0) ELSE 0 END AS variable_amount
+               THEN COALESCE(r.approved_amount, r.expense_amount, 0) ELSE 0 END AS variable_amount
       FROM ${db}.expense_advance_request r
       LEFT JOIN \`alchem_user_service\`.users u ON u.user_key = r.employee_id
       LEFT JOIN ${db}.expense_master em ON em.expense_id = r.expense_master_id
