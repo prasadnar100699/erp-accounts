@@ -139,6 +139,42 @@ export class DailyCashReportService {
       this.repo.openingCash(from, q.companyKey),
     ]);
     const saleRows = ins.filter((r) => r.source_type === 'CASH_SALES_INVOICE');
+    // Dedicated Cash Sales receipt report: only actual receipts posted by the Cash Sales
+    // cashier flow are included. Credit-client AR receipts and other cash receipts are excluded.
+    const cashSalesReceiptRows = saleRows.flatMap((r) => {
+      const mode = modeOf(r);
+      if (mode !== 'CASH' && mode !== 'WALLET') return [];
+      return [{
+        id: Number(r.id),
+        date: ymd(r.payment_date),
+        invoiceNo: r.source_ref ?? '',
+        receiptNo: r.voucher_number ?? '',
+        receivedFrom: r.receiver_name ?? '',
+        paymentMode: mode === 'WALLET' ? 'IBB M Plus' as const : 'Cash' as const,
+        amount: r2(Number(r.amount)),
+        currencyCode: r.currency_code ?? 'BIF',
+      }];
+    });
+
+    const cashSalesReceiptTotals = cashSalesReceiptRows.reduce(
+      (totals, row) => {
+        totals.total += row.amount;
+        totals.count += 1;
+        if (row.paymentMode === 'Cash') {
+          totals.cash += row.amount;
+          totals.cashCount += 1;
+        } else {
+          totals.ibbMPlus += row.amount;
+          totals.ibbMPlusCount += 1;
+        }
+        return totals;
+      },
+      { cash: 0, ibbMPlus: 0, total: 0, count: 0, cashCount: 0, ibbMPlusCount: 0 },
+    );
+    cashSalesReceiptTotals.cash = r2(cashSalesReceiptTotals.cash);
+    cashSalesReceiptTotals.ibbMPlus = r2(cashSalesReceiptTotals.ibbMPlus);
+    cashSalesReceiptTotals.total = r2(cashSalesReceiptTotals.total);
+
     const arRows = ins.filter((r) => r.source_type === 'AR_RECEIPT');
     // AR receipts are actual collections and belong in Other Cash Received, not in Credit Sale.
     const otherRows = ins.filter((r) => r.source_type !== 'CASH_SALES_INVOICE');
@@ -232,6 +268,10 @@ export class DailyCashReportService {
     const cashAfterExpenses = r2(totalCollected - totalExpenses);
     return { success: true, data: {
       range: { fromDate: from, toDate: to }, cashSales: cashSection, creditSales: creditSection,
+      cashSalesReceipts: {
+        rows: cashSalesReceiptRows,
+        totals: cashSalesReceiptTotals,
+      },
       otherCashReceived: { rows: otherReceived, total: otherCashTotal },
       expenses: { groups, total: totalExpenses, withBills, withoutBills: r2(totalExpenses - withBills) },
       cashSummary: { openingCashBalance: r2(opening), netTotalSalesCash: cashSection.totals.totalSaleCash,

@@ -60,6 +60,13 @@ export class DailyCashReportPrintService {
       section('Cash Sale - Cash Client');
       (r.cashSales?.rows ?? []).forEach((x: any) => row(x.department, x.cashInHand - x.creditNote));
       row('TOTAL CASH SALE', r.cashSales?.totals?.totalSaleCash, true);
+      section('Cash Sales Receipts by Payment Mode');
+      row(`Cash Receipts (${r.cashSalesReceipts?.totals?.cashCount ?? 0})`, r.cashSalesReceipts?.totals?.cash, true);
+      row(`IBB M Plus Receipts (${r.cashSalesReceipts?.totals?.ibbMPlusCount ?? 0})`, r.cashSalesReceipts?.totals?.ibbMPlus, true);
+      row(`TOTAL CASH SALES RECEIPTS (${r.cashSalesReceipts?.totals?.count ?? 0})`, r.cashSalesReceipts?.totals?.total, true);
+      (r.cashSalesReceipts?.rows ?? []).forEach((x: any) =>
+        row(`${x.date} | ${x.invoiceNo} | ${x.receiptNo} | ${x.receivedFrom} | ${x.paymentMode}`, x.amount),
+      );
       section('Credit Sale - Credit Client (Not Included in Cash in Hand)');
       (r.creditSales?.rows ?? []).forEach((x: any) => row(x.department, x.creditSaleAmount));
       row('TOTAL CREDIT SALES', r.creditSales?.totals?.creditSaleAmount, true);

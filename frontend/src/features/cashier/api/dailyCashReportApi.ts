@@ -147,6 +147,29 @@ export interface DailyCashOtherReceipt {
   amount: number;
 }
 
+export interface DailyCashSalesReceiptRow {
+  id: number;
+  date: string;
+  invoiceNo: string;
+  receiptNo: string;
+  receivedFrom: string;
+  paymentMode: 'Cash' | 'IBB M Plus';
+  amount: number;
+  currencyCode: string;
+}
+
+export interface DailyCashSalesReceiptSummary {
+  rows: DailyCashSalesReceiptRow[];
+  totals: {
+    cash: number;
+    ibbMPlus: number;
+    total: number;
+    count: number;
+    cashCount: number;
+    ibbMPlusCount: number;
+  };
+}
+
 export interface DailyCashExpenseRow {
   id: number;
   date: string;
@@ -172,6 +195,7 @@ export interface DailyCashFlowReport {
   range: { fromDate: string; toDate: string };
   cashSales: DailyCashDepartmentSection;
   creditSales: DailyCashDepartmentSection;
+  cashSalesReceipts: DailyCashSalesReceiptSummary;
   otherCashReceived: { rows: DailyCashOtherReceipt[]; total: number };
   expenses: {
     groups: DailyCashExpenseGroup[];

@@ -30,6 +30,7 @@ import {
   type DailyCashExpenseRow,
   type DailyCashFlowReport,
   type DailyCashOtherReceipt,
+  type DailyCashSalesReceiptRow,
 } from '@/features/cashier/api/dailyCashReportApi';
 
 const { Text, Title } = Typography;
@@ -127,6 +128,26 @@ const DailyCashReport: React.FC = () => {
     { title: 'Credit Client Sale (BIF)', dataIndex: 'creditSaleAmount', align: 'right', width: 190, render: money },
   ];
 
+  const cashSalesReceiptColumns: ColumnsType<DailyCashSalesReceiptRow> = [
+    { title: 'Receipt Date', dataIndex: 'date', width: 110, render: dateText },
+    { title: 'Sales Invoice No.', dataIndex: 'invoiceNo', width: 175 },
+    { title: 'Receipt / Voucher No.', dataIndex: 'receiptNo', width: 175 },
+    { title: 'Received From', dataIndex: 'receivedFrom', width: 190 },
+    {
+      title: 'Payment Mode',
+      dataIndex: 'paymentMode',
+      width: 130,
+      render: (value: string) => <Text strong>{value}</Text>,
+    },
+    {
+      title: 'Amount',
+      dataIndex: 'amount',
+      align: 'right',
+      width: 160,
+      render: (value: number, row) => `${money(value)} ${row.currencyCode || 'BIF'}`,
+    },
+  ];
+
   const otherReceiptColumns: ColumnsType<DailyCashOtherReceipt> = [
     { title: 'Date', dataIndex: 'date', width: 105, render: dateText },
     { title: 'Type', dataIndex: 'type', width: 160 },
@@ -181,6 +202,13 @@ const DailyCashReport: React.FC = () => {
       );
       addRow(2, 'Total', Number(report.cashSales?.totals?.cashInHand ?? 0), Number(report.cashSales?.totals?.creditNote ?? 0));
       addRow(2, 'Total Sale Cash', Number(report.cashSales?.totals?.totalSaleCash ?? 0));
+      addRow(2);
+      addRow(2, 'CASH SALES RECEIPTS BY PAYMENT MODE');
+      addRow(2, 'Cash Receipts', Number(report.cashSalesReceipts?.totals?.cash ?? 0), 'IBB M Plus Receipts', Number(report.cashSalesReceipts?.totals?.ibbMPlus ?? 0), 'Total Receipts', Number(report.cashSalesReceipts?.totals?.total ?? 0));
+      addRow(2, 'Receipt Date', 'Sales Invoice No.', 'Receipt / Voucher No.', 'Received From', 'Payment Mode', 'Amount', 'Currency');
+      (report.cashSalesReceipts?.rows ?? []).forEach((row) =>
+        addRow(2, row.date, row.invoiceNo, row.receiptNo, row.receivedFrom, row.paymentMode, Number(row.amount), row.currencyCode),
+      );
       addRow(2);
       addRow(2, 'Credit Sale', 'Cash In Hand', 'Credit Note', 'Credit Client Sale');
       (report.creditSales?.rows ?? []).forEach((row) =>
@@ -347,6 +375,59 @@ const DailyCashReport: React.FC = () => {
           {renderDepartmentSection('Cash Sale', report?.cashSales, 'cash')}
           {renderDepartmentSection('Credit Sale', report?.creditSales, 'credit')}
         </div>
+      </Card>
+
+      <Card
+        size="small"
+        title="Daily Cash Sales Receipts by Payment Mode"
+        style={{ marginBottom: 6, borderRadius: 8 }}
+        styles={{ body: { padding: 8 } }}
+      >
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 8, marginBottom: 8 }}>
+          <Card size="small" style={{ borderRadius: 6 }}>
+            <Statistic
+              title={`Cash Receipts (${report?.cashSalesReceipts?.totals?.cashCount ?? 0})`}
+              value={report?.cashSalesReceipts?.totals?.cash ?? 0}
+              precision={2}
+              suffix="BIF"
+            />
+          </Card>
+          <Card size="small" style={{ borderRadius: 6 }}>
+            <Statistic
+              title={`IBB M Plus Receipts (${report?.cashSalesReceipts?.totals?.ibbMPlusCount ?? 0})`}
+              value={report?.cashSalesReceipts?.totals?.ibbMPlus ?? 0}
+              precision={2}
+              suffix="BIF"
+            />
+          </Card>
+          <Card size="small" style={{ borderRadius: 6 }}>
+            <Statistic
+              title={`Total Cash Sales Receipts (${report?.cashSalesReceipts?.totals?.count ?? 0})`}
+              value={report?.cashSalesReceipts?.totals?.total ?? 0}
+              precision={2}
+              suffix="BIF"
+            />
+          </Card>
+        </div>
+        <Table
+          size="small"
+          rowKey="id"
+          columns={cashSalesReceiptColumns}
+          dataSource={report?.cashSalesReceipts?.rows ?? []}
+          pagination={{ pageSize: 10, size: 'small', showSizeChanger: false }}
+          scroll={{ x: 900 }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No Cash Sales receipts for this date range" /> }}
+          summary={() => (
+            <Table.Summary.Row>
+              <Table.Summary.Cell index={0} colSpan={5}>
+                <Text strong>Total Cash Sales Receipts</Text>
+              </Table.Summary.Cell>
+              <Table.Summary.Cell index={5} align="right">
+                <Text strong>{money(report?.cashSalesReceipts?.totals?.total ?? 0)} BIF</Text>
+              </Table.Summary.Cell>
+            </Table.Summary.Row>
+          )}
+        />
       </Card>
 
       <Card
