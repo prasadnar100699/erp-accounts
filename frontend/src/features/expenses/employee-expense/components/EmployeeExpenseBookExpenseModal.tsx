@@ -24,6 +24,7 @@ import {
   DeleteOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import api from '@/lib/api';
 import type { AdvanceExpense, ExpenseClaim } from '../types/employeeExpense.types';
 import CreateCoaAccountModal, {
@@ -164,7 +165,7 @@ export function EmployeeExpenseBookExpenseModal({
 
     const rawDate = adv ? adv.approvalDate : clm?.approvedDate || clm?.claimDate;
     form.setFieldsValue({
-      date: rawDate ? dayjs(rawDate).format('YYYY-MM-DD') : dayjs().format('YYYY-MM-DD'),
+      date: rawDate ? dayjs(rawDate).format('YYYY-MM-DD') : todayYmd(),
       reference: refNo,
       narration: `${
         kind === 'advance' ? 'Employee advance expense booking' : 'Employee expense claim booking'

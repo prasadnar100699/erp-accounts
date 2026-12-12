@@ -44,6 +44,7 @@ import { printVoucherPdf } from '../utils/printVoucherPdf';
 
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import api from '@/lib/api';
@@ -168,8 +169,8 @@ const VouchersList: React.FC = () => {
   const [search, setSearch] = useState('');
   const [voucherTypeFilter, setVoucherTypeFilter] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState<string | null>(null);
-  const [fromDate, setFromDate] = useState<dayjs.Dayjs | null>(() => dayjs());
-  const [toDate, setToDate] = useState<dayjs.Dayjs | null>(() => dayjs());
+  const [fromDate, setFromDate] = useState<dayjs.Dayjs | null>(() => dayjs(todayYmd()));
+  const [toDate, setToDate] = useState<dayjs.Dayjs | null>(() => dayjs(todayYmd()));
   const [statusFilter, setStatusFilter] = useState<'all' | 'draft' | 'posted'>('all');
 
   // Sync
@@ -640,7 +641,7 @@ const VouchersList: React.FC = () => {
       const link = document.createElement('a');
 
       link.href = url;
-      link.download = `vouchers-${dayjs().format('YYYY-MM-DD-HHmmss')}.csv`;
+      link.download = `vouchers-${todayYmd()}-${dayjs().format('HHmmss')}.csv`;
 
       document.body.appendChild(link);
       link.click();

@@ -22,7 +22,7 @@ import AgentPaymentConfirmationModal from './AgentPaymentConfirmationModal';
 import api from '../../lib/api';
 import { openPdfPrintPreview } from '../../lib/pdfPrintPreview';
 import { formatCurrency as formatCurrencyFromMaster } from '../../lib/currencyFormatting';
-import { formatDate as formatDisplayDate } from '../../lib/dateFormat';
+import { formatDate as formatDisplayDate, todayYmd } from '../../lib/dateFormat';
 
 const { Text } = Typography;
 
@@ -195,7 +195,7 @@ const AgentInvoices: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `agent-invoices-${new Date().toISOString().split('T')[0]}.csv`;
+    a.download = `agent-invoices-${todayYmd()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

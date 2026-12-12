@@ -24,6 +24,7 @@ import {
 import dayjs, { Dayjs } from 'dayjs';
 import { getARAgingCustomers, getARAgingCustomerInvoices } from '../../lib/api';
 import { formatCurrency } from '@/lib/ar-utils';
+import { todayYmd } from '@/lib/dateFormat';
 
 const { Text } = Typography;
 
@@ -109,7 +110,7 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
   const [agingFilter, setAgingFilter] = useState<AgingBucket>('all');
   const [sortBy, setSortBy]           = useState<'outstanding' | 'name' | 'oldest'>('outstanding');
   const [sortOrder, setSortOrder]     = useState<'desc' | 'asc'>('desc');
-  const [asOfDate, setAsOfDate]       = useState<Dayjs | null>(() => dayjs());
+  const [asOfDate, setAsOfDate]       = useState<Dayjs | null>(() => dayjs(todayYmd()));
   const [minOutstanding, setMinOutstanding] = useState<number | undefined>(undefined);
 
   const [loading, setLoading] = useState(false);
@@ -214,7 +215,7 @@ export const ARAgingPage: React.FC<ARAgingPageProps> = ({ onCustomerClick: _onCu
     const blob = new Blob([csv], { type: 'text/csv' });
     const url  = URL.createObjectURL(blob);
     const a    = document.createElement('a');
-    a.href = url; a.download = `ar-aging-${new Date().toISOString().split('T')[0]}.csv`; a.click();
+    a.href = url; a.download = `ar-aging-${todayYmd()}.csv`; a.click();
     URL.revokeObjectURL(url);
   };
 

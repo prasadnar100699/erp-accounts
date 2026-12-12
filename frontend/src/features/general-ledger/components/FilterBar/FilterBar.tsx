@@ -2,6 +2,7 @@
 import React from 'react';
 import { DatePicker, Select } from 'antd';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import { SlidersHorizontal } from 'lucide-react';
 import { VOUCHER_TYPE_OPTIONS } from '../../constants';
 import { countActiveFilters } from '../../utils/filterHelpers';
@@ -43,7 +44,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         placeholder="From date"
         style={{ width: 128 }}
         size="small"
-        disabledDate={(current) => !!current && current.isAfter(dayjs(), 'day')}
+        disabledDate={(current) => !!current && current.isAfter(dayjs(todayYmd()), 'day')}
       />
       <span className="text-slate-300">—</span>
       <DatePicker
@@ -53,7 +54,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         placeholder="To date"
         style={{ width: 128 }}
         size="small"
-        disabledDate={(current) => !!current && current.isAfter(dayjs(), 'day')}
+        disabledDate={(current) => !!current && current.isAfter(dayjs(todayYmd()), 'day')}
       />
 
       <Select

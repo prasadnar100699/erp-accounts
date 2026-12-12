@@ -30,6 +30,12 @@ export interface MasterCoaSeedConfig extends SeedMetadata {
 export interface PaymentModeSeed {
   sequence?: number;
   name: string;
+  code?: string;
+  category?: 'CASH' | 'BANK' | 'CHEQUE' | 'WALLET';
+  auto_post?: boolean;
+  allow_cash_client?: boolean;
+  allow_credit_client?: boolean;
+  show_in_cashier?: boolean;
   description?: string;
   is_active?: boolean;
 }

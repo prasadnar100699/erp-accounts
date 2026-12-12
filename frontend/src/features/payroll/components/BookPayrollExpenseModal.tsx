@@ -24,6 +24,7 @@ import {
   DeleteOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import api from '@/lib/api';
 import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 import { payrollApi } from '../api/payrollApi';
@@ -176,7 +177,7 @@ export default function BookPayrollExpenseModal({
     setPreviewLoading(true);
     setPreview(null);
     form.setFieldsValue({
-      date: dayjs().format('YYYY-MM-DD'),
+      date: todayYmd(),
       voucherNo: 'SAL-BOOK-XXXX',
       reference: `SAL-BATCH-${year}-${String(month).padStart(2, '0')}`,
       narration: `Salary book expense — ${MONTH_NAMES[month]} ${year}`,

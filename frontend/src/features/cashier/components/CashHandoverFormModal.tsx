@@ -17,6 +17,7 @@ import {
 } from 'antd';
 import { SaveOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 
 import {
   DENOMINATIONS,
@@ -89,7 +90,7 @@ export const CashHandoverFormModal: React.FC<CashHandoverFormModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const [date, setDate] = useState(dayjs().format('YYYY-MM-DD'));
+  const [date, setDate] = useState(todayYmd());
   const [receiver, setReceiver] = useState('');
   const [receiverKey, setReceiverKey] = useState<number>();
   const [qty, setQty] = useState<Record<QtyKey, number>>(emptyQty);
@@ -99,7 +100,7 @@ export const CashHandoverFormModal: React.FC<CashHandoverFormModalProps> = ({
   // Reset form state every time the popup opens
   useEffect(() => {
     if (!open) return;
-    setDate(dayjs().format('YYYY-MM-DD'));
+    setDate(todayYmd());
     setReceiver('');
     setReceiverKey(undefined);
     setQty(emptyQty());
@@ -226,7 +227,7 @@ export const CashHandoverFormModal: React.FC<CashHandoverFormModalProps> = ({
               format="DD/MM/YYYY"
               allowClear={false}
               value={dayjs(date)}
-              disabledDate={(d) => d.isAfter(dayjs(), 'day')}
+              disabledDate={(d) => d.isAfter(dayjs(todayYmd()), 'day')}
               onChange={(d) => d && setDate(d.format('YYYY-MM-DD'))}
             />
           </Col>

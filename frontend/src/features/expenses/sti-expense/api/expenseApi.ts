@@ -1,6 +1,7 @@
 // src/features/expenses/sti-expense/api/expenseApi.ts
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { todayYmd } from '@/lib/dateFormat';
 import type { SIExpense, SIExpenseDetail, ExpenseFilters, ExpenseStatistics, PaymentStatus } from '../types/expense.types';
 
 // ── Response shape from GET /cashier/si-expenses/paid ────────────────────
@@ -179,7 +180,7 @@ async function fetchExpenses(
 
 async function fetchStatistics(): Promise<ExpenseStatistics> {
   const expenses = await fetchExpenses({});
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmd();
 
   return {
     confirmedPayments: expenses.filter((e) => e.paymentStatus === 'PAID')

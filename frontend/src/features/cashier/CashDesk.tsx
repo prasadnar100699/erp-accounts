@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useCompany } from '@/context/CompanyContext';
 import {
+  Alert,
   Button,
   Card,
   Col,
@@ -29,10 +30,12 @@ import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useSalesDocumentPrint } from '@/components/common/pdf/useSalesDocumentPrint';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 import {
   printCashSalesReceiveVoucherPdf,
   receiveCashSalesInvoice,
 } from './api/cashierApi';
+import { useReceiptModes } from './api/cashierReceiptApi';
 import { useCashSalesReceives, useCashSalesReceiveFilters } from './hooks/useCashSalesReceives';
 import {
   isSettled,
@@ -48,7 +51,7 @@ const fmtDate = (v?: string | null) =>
   v && dayjs(v).isValid() ? dayjs(v).format('DD/MM/YYYY') : '—';
 const fmtAmount = (n: number, currencyCode?: string | null) =>
   formatCurrency(n, { currencyCode });
-const todayStr = () => dayjs().format('YYYY-MM-DD');
+const todayStr = todayYmd;
 const TAG_STYLE: React.CSSProperties = {
   margin: 0,
   fontSize: 11,
@@ -77,11 +80,16 @@ const CashDesk: React.FC = () => {
   const [range, setRange] = useState<[string, string]>(todayDateRange);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [recvRow, setRecvRow] = useState<CashVoucherRow | null>(null);
-  const [recvForm] = Form.useForm<{ receivedFrom: string; narration?: string }>();
+  const [recvForm] = Form.useForm<{
+    paymentModeId: number;
+    receivedFrom: string;
+    narration?: string;
+  }>();
 
   const company = useCompany();
   const companyKey = company?.company_key ?? undefined;
   const queryClient = useQueryClient();
+  const receiptModesQ = useReceiptModes('CASH');
   const receiveMutation = useMutation({ mutationFn: receiveCashSalesInvoice });
   const recvFilters = useCashSalesReceiveFilters(companyKey);
   const recvQ = useCashSalesReceives({
@@ -96,6 +104,10 @@ const CashDesk: React.FC = () => {
   });
   const summary = recvQ.data?.summary;
   const rows = recvQ.data?.rows ?? [];
+  const allowedCashSalesModes = ['CASH', 'IBB M PLUS'];
+  const receiptModes = (receiptModesQ.data ?? []).filter((mode) =>
+    allowedCashSalesModes.includes(mode.name.trim().toUpperCase()),
+  );
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search.trim()), 400);
@@ -105,6 +117,12 @@ const CashDesk: React.FC = () => {
   useEffect(() => {
     setPage(1);
   }, [departmentIds, clientIds, status, range, debouncedSearch, pageSize]);
+
+  useEffect(() => {
+    if (!recvRow || !receiptModes.length || recvForm.getFieldValue('paymentModeId')) return;
+    const first = receiptModes.find((mode) => mode.category === 'CASH') ?? receiptModes[0];
+    recvForm.setFieldValue('paymentModeId', first.id);
+  }, [recvRow, receiptModes, recvForm]);
 
   const openReceive = (row: CashVoucherRow) => {
     recvForm.resetFields();
@@ -125,6 +143,7 @@ const CashDesk: React.FC = () => {
         invoiceId: row.sourceId,
         receiptDate: todayStr(),
         receivedFrom: values.receivedFrom.trim(),
+        paymentModeId: values.paymentModeId,
         narration: values.narration?.trim() || undefined,
       },
       {
@@ -450,6 +469,7 @@ const CashDesk: React.FC = () => {
         centered
         okText="Receive Sales Cash"
         confirmLoading={!!(recvRow && busyKey === recvRow.key)}
+        okButtonProps={{ disabled: receiptModesQ.isLoading || receiptModes.length === 0 }}
         onCancel={() => {
           setRecvRow(null);
           recvForm.resetFields();
@@ -492,7 +512,40 @@ const CashDesk: React.FC = () => {
             </div>
           </div>
         )}
+        {receiptModesQ.isError && (
+          <Alert
+            type="error"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message="Could not load payment modes. Close and try again."
+          />
+        )}
+        {!receiptModesQ.isLoading && !receiptModesQ.isError && receiptModes.length === 0 && (
+          <Alert
+            type="error"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message="No allowed payment mode is enabled for the cashier."
+          />
+        )}
         <Form form={recvForm} layout="vertical">
+          <Form.Item
+            name="paymentModeId"
+            label="Payment mode"
+            rules={[{ required: true, message: 'Select the payment mode' }]}
+          >
+            <Select
+              loading={receiptModesQ.isLoading}
+              placeholder="Select payment mode"
+              options={receiptModes.map((mode) => ({
+                value: mode.id,
+                label:
+                  mode.name.trim().toUpperCase() === 'IBB M PLUS'
+                    ? 'IBB M Plus'
+                    : 'Cash',
+              }))}
+            />
+          </Form.Item>
           <Form.Item
             name="receivedFrom"
             label="Received From"

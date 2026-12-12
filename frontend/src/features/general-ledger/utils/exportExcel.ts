@@ -1,5 +1,6 @@
 // frontend/src/features/general-ledger/utils/exportExcel.ts
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import type { LedgerEntry, SelectedAccount } from '../types';
 import { formatCurrency, getCurrencySymbol } from '@/lib/currencyFormatting';
 
@@ -70,7 +71,7 @@ export function exportLedgerToExcel(
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `GL_${account.code}_${dayjs().format('YYYYMMDD_HHmm')}.xls`;
+  a.download = `GL_${account.code}_${todayYmd().replace(/-/g, '')}_${dayjs().format('HHmm')}.xls`;
   document.body.appendChild(a);
   a.click();
   a.remove();

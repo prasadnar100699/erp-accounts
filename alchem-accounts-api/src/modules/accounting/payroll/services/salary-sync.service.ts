@@ -9,6 +9,7 @@ import { SalarySyncRepository } from '../repositories/salary-sync.repository';
 import { EventPostingService } from '../../posting/services/event-posting.service';
 import { PostingContext } from '../../posting/interfaces/posting-context.interface';
 import { PostingResult } from '../../posting/interfaces/posting-result.interface';
+import { getBusinessToday } from '../../../../common/date/business-date.util';
 
 function isMysqlDeadlock(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
@@ -769,7 +770,7 @@ export class SalarySyncService {
       amount: netAmount,
       paymentMode: 'BANK',
       paidBy: paidBy ?? null,
-      paymentDate: new Date().toISOString().slice(0, 10),
+      paymentDate: getBusinessToday(),
     };
   }
 

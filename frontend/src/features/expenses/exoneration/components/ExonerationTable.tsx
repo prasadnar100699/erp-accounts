@@ -134,9 +134,7 @@ export function ExonerationTable({
       width: 120,
       render: (val) => (
         <span style={{ fontSize: 12 }} className="text-slate-600">
-          {val
-            ? formatDate(typeof val === 'string' ? val : val.toISOString())
-            : '—'}
+          {val ? formatDate(val) : '—'}
         </span>
       ),
     },

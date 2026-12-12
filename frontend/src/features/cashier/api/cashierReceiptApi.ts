@@ -78,6 +78,7 @@ export interface ReceiveCashInvoicePayload {
   invoiceId: number;
   receiptDate: string;
   receivedFrom: string;
+  paymentModeId: number;
   narration?: string;
 }
 

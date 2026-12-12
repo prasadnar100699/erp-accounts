@@ -5,6 +5,7 @@ import { Repository, QueryRunner } from 'typeorm';
 
 import { FiscalPeriod } from '../entities/fiscal-period.entity';
 import { CompanyFiscalSettings } from '../entities/company-fiscal-settings.entity';
+import { getBusinessToday } from '../../../../common/date/business-date.util';
 
 @Injectable()
 export class FiscalPeriodRepository {
@@ -36,7 +37,7 @@ export class FiscalPeriodRepository {
 
     // Fallback:
     // Find the fiscal period containing today's date
-    const today = new Date();
+    const today = getBusinessToday();
 
     const currentPeriod = await this.fiscalRepo
       .createQueryBuilder('fp')

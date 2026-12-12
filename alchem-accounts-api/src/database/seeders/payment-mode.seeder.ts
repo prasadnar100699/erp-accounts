@@ -67,6 +67,18 @@ export class PaymentModeSeeder extends BaseSeeder {
       entity.description = mode.description ?? undefined;
 
       entity.isActive = mode.is_active ?? true;
+      if (mode.code !== undefined) entity.code = mode.code;
+      if (mode.category !== undefined) entity.category = mode.category;
+      if (mode.auto_post !== undefined) entity.autoPost = mode.auto_post;
+      if (mode.allow_cash_client !== undefined) {
+        entity.allowCashClient = mode.allow_cash_client;
+      }
+      if (mode.allow_credit_client !== undefined) {
+        entity.allowCreditClient = mode.allow_credit_client;
+      }
+      if (mode.show_in_cashier !== undefined) {
+        entity.showInCashier = mode.show_in_cashier;
+      }
 
       await this.paymentModeRepository.save(entity);
     }

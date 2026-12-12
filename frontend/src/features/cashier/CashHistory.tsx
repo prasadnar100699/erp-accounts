@@ -34,6 +34,7 @@ import dayjs from 'dayjs';
 import { useCompany } from '@/context/CompanyContext';
 import { useSalesDocumentPrint } from '@/components/common/pdf/useSalesDocumentPrint';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 import {
   printCashPaymentVoucherPdf,
   printCashSalesReceiveVoucherPdf,
@@ -317,7 +318,7 @@ const CashHistory: React.FC = () => {
     );
     const a = document.createElement('a');
     a.href = url;
-    a.download = `cash-${tab === 'IN' ? 'received' : 'paid'}-history-${dayjs().format('YYYY-MM-DD')}.csv`;
+    a.download = `cash-${tab === 'IN' ? 'received' : 'paid'}-history-${todayYmd()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

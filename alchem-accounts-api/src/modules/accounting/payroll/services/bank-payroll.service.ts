@@ -10,6 +10,7 @@ import { DataSource } from 'typeorm';
 import { SalarySyncRepository } from '../repositories/salary-sync.repository';
 import { EventPostingService } from '../../posting/services/event-posting.service';
 import { PostingContext } from '../../posting/interfaces/posting-context.interface';
+import { getBusinessToday } from '../../../../common/date/business-date.util';
 
 @Injectable()
 export class BankPayrollService {
@@ -147,7 +148,7 @@ export class BankPayrollService {
       paymentMode: 'BANK' as const,
       paidBy: paidBy ?? null,
       paymentDate:
-        body.date || new Date().toISOString().slice(0, 10),
+        body.date || getBusinessToday(),
     };
   }
 
@@ -178,7 +179,7 @@ export class BankPayrollService {
         `Bank salary payment — ${s.employee_name} (${period})` +
           (paidBy ? ` — Paid by ${paidBy}` : ''),
       description: `Bank salary payment ${s.employee_name} ${period}`,
-      ...(date ? { receipt_date: new Date(date) } : {}),
+      ...(date ? { receipt_date: date } : {}),
     };
   }
 

@@ -29,6 +29,7 @@ import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 
 import { useCompany } from '@/context/CompanyContext';
+import { todayYmd } from '@/lib/dateFormat';
 import { CashierDateRangeFilter } from './components/CashierDateRangeFilter';
 import { CashHandoverFormModal } from './components/CashHandoverFormModal';
 import {
@@ -62,10 +63,10 @@ const CashHandover: React.FC = () => {
     ? Number(company.company_key)
     : undefined;
 
-  const [range, setRange] = useState<[string, string]>(() => [
-    dayjs().startOf('month').format('YYYY-MM-DD'),
-    dayjs().format('YYYY-MM-DD'),
-  ]);
+  const [range, setRange] = useState<[string, string]>(() => {
+    const today = dayjs(todayYmd());
+    return [today.startOf('month').format('YYYY-MM-DD'), today.format('YYYY-MM-DD')];
+  });
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'SUBMITTED' | 'CANCELLED' | null>(null);
   const [page, setPage] = useState(1);

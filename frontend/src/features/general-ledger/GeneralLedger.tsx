@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Menu } from 'lucide-react';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 
 import VoucherDetailModal from '../vouchers/voucher-drilldown/components/VoucherDetailModal';
 import { useFiscalPeriod } from '@/context/FiscalPeriodContext';
@@ -45,8 +46,8 @@ export const GeneralLedger: React.FC = () => {
   /* ── Filters ────────────────────────────────────────────────────────── */
   const [filters, setFilters] = useState<FilterState>(() => ({
     ...DEFAULT_FILTERS,
-    from: dayjs().format('YYYY-MM-DD'),
-    to: dayjs().format('YYYY-MM-DD'),
+    from: todayYmd(),
+    to: todayYmd(),
   }));
   const filtersRef = useRef(filters);
   useEffect(() => {
@@ -186,11 +187,11 @@ export const GeneralLedger: React.FC = () => {
   /* ════ Derived values ═══════════════════════════════════════════════════ */
 
   const dialogDefaultFrom = useMemo(
-    () => dayjs().format('YYYY-MM-DD'),
+    () => todayYmd(),
     [],
   );
   const dialogDefaultTo = useMemo(
-    () => dayjs().format('YYYY-MM-DD'),
+    () => todayYmd(),
     [],
   );
 

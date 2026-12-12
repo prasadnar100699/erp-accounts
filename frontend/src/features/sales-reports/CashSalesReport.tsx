@@ -1,5 +1,6 @@
 // frontend/src/features/sales-reports/CashSalesReport.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { todayYmd } from '@/lib/dateFormat';
 import api from '@/lib/api';
 import {
   Button, DatePicker, Descriptions, Drawer, Input, Select, Space,
@@ -49,7 +50,7 @@ interface Q {
 }
 
 const createDefaultQ = (): Q => {
-  const today = dayjs().format('YYYY-MM-DD');
+  const today = todayYmd();
   return {
     departmentIds: [],
     clientIds: [],
@@ -157,7 +158,7 @@ export const CashSalesReport: React.FC = () => {
     setPage(1);
   };
   const activeCount = useMemo(() => {
-    const today = dayjs().format('YYYY-MM-DD');
+    const today = todayYmd();
     return (Object.entries(q) as [keyof Q, any][]).filter(([key, value]) => {
       if (key === 'invoiceDateRange') {
         return !Array.isArray(value) || value[0] !== today || value[1] !== today;
@@ -216,7 +217,7 @@ export const CashSalesReport: React.FC = () => {
       const worksheet = XLSX.utils.json_to_sheet(sheetData);
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, 'Cash Sales');
-      XLSX.writeFile(workbook, `cash-sales-report_${dayjs().format('YYYY-MM-DD')}.xlsx`);
+      XLSX.writeFile(workbook, `cash-sales-report_${todayYmd()}.xlsx`);
     } catch {
       message.error('Export failed');
     } finally {

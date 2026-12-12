@@ -29,6 +29,7 @@ import { useAuth } from '@/context/AuthContext';
 import api from '@/lib/api';
 import { useCompanyCurrency } from '@/hooks/useCompanyCurrency';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 
 const { Title, Text } = Typography;
 
@@ -569,8 +570,8 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
           form={form}
           layout="vertical"
           initialValues={{
-            date: dayjs(),
-            instrumentDate: dayjs(),
+            date: dayjs(todayYmd()),
+            instrumentDate: dayjs(todayYmd()),
             mode: 'Cash',
           }}
         >

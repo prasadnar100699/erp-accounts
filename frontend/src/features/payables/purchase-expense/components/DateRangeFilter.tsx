@@ -1,5 +1,6 @@
 import { DatePicker } from 'antd';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import { API_DATE_FORMAT, DISPLAY_DATE_FORMAT } from '../utils/filters.utils';
 
 const { RangePicker } = DatePicker;
@@ -12,7 +13,7 @@ interface Props {
 
 /** Mandatory date range (cannot be cleared), shown as DD/MM/YYYY. */
 export function DateRangeFilter({ from, to, onChange }: Props) {
-  const today = dayjs();
+  const today = dayjs(todayYmd());
   const lastMonth = today.subtract(1, 'month');
 
   return (

@@ -4,6 +4,8 @@ import { EntityManager, QueryRunner, Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 
 import { JournalEntry } from '../../entities/journal-entry.entity';
+import { getBusinessToday } from '../../../../common/date/business-date.util';
+import { parseDateOnly } from '../../../../common/date/date-only.util';
 
 @Injectable()
 export class VoucherNumberService {
@@ -17,15 +19,27 @@ export class VoucherNumberService {
     voucherDate: Date | string,
     qr?: QueryRunner,
   ): Promise<string> {
-
-    if (!(voucherDate instanceof Date)) {
-      voucherDate = new Date(voucherDate);
-    }
-
-    if (isNaN(voucherDate.getTime())) {
-      throw new BadRequestException(
-        `Invalid voucher date: ${voucherDate}`,
-      );
+    let year: number;
+    if (voucherDate instanceof Date) {
+      if (Number.isNaN(voucherDate.getTime())) {
+        throw new BadRequestException('Invalid voucher date.');
+      }
+      year = Number(getBusinessToday(voucherDate).slice(0, 4));
+    } else {
+      const dateOnly = /^(\d{4}-\d{2}-\d{2})(?:$|[ T])/.exec(voucherDate);
+      if (dateOnly && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(voucherDate)) {
+        try {
+          year = parseDateOnly(dateOnly[1]).year;
+        } catch {
+          throw new BadRequestException(`Invalid voucher date: ${voucherDate}`);
+        }
+      } else {
+        const instant = new Date(voucherDate);
+        if (Number.isNaN(instant.getTime())) {
+          throw new BadRequestException(`Invalid voucher date: ${voucherDate}`);
+        }
+        year = Number(getBusinessToday(instant).slice(0, 4));
+      }
     }
 
     const manager: EntityManager = qr
@@ -33,7 +47,6 @@ export class VoucherNumberService {
       : this.journalRepo.manager;
 
     const prefix = this.getPrefix(voucherType);
-    const year = voucherDate.getFullYear();
     const likePattern = `${prefix}-%-${year}`;
 
     const journalRows: { voucher_number: string }[] = await manager

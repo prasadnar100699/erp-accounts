@@ -28,6 +28,7 @@ import jsPDF from 'jspdf';
 import api from '@/lib/api';
 import { openPdfPrintPreview } from '@/lib/pdfPrintPreview';
 import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 import toast from 'react-hot-toast';
 import { useFiscalPeriod } from '@/context/FiscalPeriodContext';
 
@@ -240,10 +241,10 @@ export default function Receipts() {
   const [pageSize, setPageSize] = useState(20);
 
   // Filter state (passed directly to API)
-  const [dateFrom, setDateFrom] = useState(() => dayjs().format('YYYY-MM-DD'));
-  const [dateTo, setDateTo] = useState(() => dayjs().format('YYYY-MM-DD'));
+  const [dateFrom, setDateFrom] = useState(todayYmd);
+  const [dateTo, setDateTo] = useState(todayYmd);
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
-    () => [dayjs(), dayjs()],
+    () => [dayjs(todayYmd()), dayjs(todayYmd())],
   );
   const [modeFilter, setModeFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
@@ -313,7 +314,7 @@ export default function Receipts() {
     }
 
     const [from, to] = vals as [dayjs.Dayjs, dayjs.Dayjs];
-    const today = dayjs().startOf('day');
+    const today = dayjs(todayYmd()).startOf('day');
 
     // 1. Future dates not allowed
     if (from.isAfter(today, 'day') || to.isAfter(today, 'day')) {
@@ -398,7 +399,7 @@ export default function Receipts() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Receipts_${dayjs().format('YYYY-MM-DD_HH-mm')}.csv`;
+    a.download = `Receipts_${todayYmd()}_${dayjs().format('HH-mm')}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     toast.success(`Exported ${filteredReceipts.length} receipts`);
@@ -552,7 +553,7 @@ export default function Receipts() {
           style={{ minWidth: 230 }}
           disabledDate={(current) => {
             // Block any date after today
-            return !!current && current.isAfter(dayjs(), 'day');
+            return !!current && current.isAfter(dayjs(todayYmd()), 'day');
           }}
         />
 

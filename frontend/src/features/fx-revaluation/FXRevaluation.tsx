@@ -1,6 +1,7 @@
 // frontend/src/features/fx-revaluation/FXRevaluation.tsx
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import axios from 'axios';
+import { todayYmd } from '@/lib/dateFormat';
 import {
   Alert,
   Badge,
@@ -237,7 +238,7 @@ const InvoiceFXTab: React.FC = () => {
   const [currencyFilter, setCurrencyFilter] = useState<string | undefined>();
   const [statusFilter, setStatusFilter] = useState<InvoiceStatus | undefined>();
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
-    () => [dayjs(), dayjs()],
+    () => [dayjs(todayYmd()), dayjs(todayYmd())],
   );
 
   const fetchInvoices = useCallback(
@@ -510,7 +511,7 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
   const [total, setTotal] = useState(0);
   const [pagination, setPagination] = useState({ current: 1, pageSize: 20 });
   const [currencyFilter, setCurrencyFilter] = useState<string>();
-  const [dateFilter, setDateFilter] = useState<dayjs.Dayjs | null>(() => dayjs());
+  const [dateFilter, setDateFilter] = useState<dayjs.Dayjs | null>(() => dayjs(todayYmd()));
   const [dailyRatesModalOpen, setDailyRatesModalOpen] = useState(false);
 
   const fetchRates = useCallback(
@@ -744,7 +745,7 @@ const SuccessPanel: React.FC<{
 );
 
 const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMapping }) => {
-  const [revalDate, setRevalDate] = useState<dayjs.Dayjs>(dayjs());
+  const [revalDate, setRevalDate] = useState<dayjs.Dayjs>(() => dayjs(todayYmd()));
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [showModal, setShowModal] = useState(false);

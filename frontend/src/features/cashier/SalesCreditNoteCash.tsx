@@ -10,6 +10,7 @@ import dayjs from 'dayjs';
 
 import { useCompany } from '@/context/CompanyContext';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 import {
   useCreditNoteRefunds, usePayCreditNoteRefund, type CreditNoteRefundRow,
 } from './api/creditNoteRefundApi';
@@ -29,7 +30,7 @@ const SalesCreditNoteCash: React.FC = () => {
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
   const [range, setRange] = useState<[string, string]>(() => [
-    dayjs().startOf('month').format('YYYY-MM-DD'), dayjs().format('YYYY-MM-DD'),
+    dayjs(todayYmd()).startOf('month').format('YYYY-MM-DD'), todayYmd(),
   ]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);

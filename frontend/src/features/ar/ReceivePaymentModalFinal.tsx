@@ -427,7 +427,7 @@ const ReceiptForm: React.FC<Props & { customer: ARCustomer }> = ({
                   { required: true, message: 'Date is required' },
                   {
                     validator: (_, v?: Dayjs) =>
-                      isCash && v?.isAfter(dayjs(), 'day')
+                      isCash && v?.isAfter(dayjs(todayYmd()), 'day')
                         ? Promise.reject(new Error('Cash receipt cannot be future-dated'))
                         : Promise.resolve(),
                   },

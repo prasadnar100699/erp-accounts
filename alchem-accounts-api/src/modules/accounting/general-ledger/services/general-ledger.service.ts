@@ -4,7 +4,8 @@ import { GeneralLedgerRepository } from '../repositories/general-ledger.reposito
 import { CoaRepository } from '../../coa/repositories/coa.repository';
 import { FiscalPeriodRepository } from '../../fiscal-period/repositories/fiscal-period.repository';
 import { GeneralLedgerQueryDto } from '../dto/general-ledger-query.dto';
-import { subDays } from 'date-fns';
+import { addDaysToDateOnly } from '../../../../common/date/date-only.util';
+import { getBusinessToday } from '../../../../common/date/business-date.util';
 
 @Injectable()
 export class GeneralLedgerService {
@@ -103,12 +104,13 @@ export class GeneralLedgerService {
     let endDate = query.to;
 
     if (!startDate && !endDate) {
+      const today = getBusinessToday();
       if (query.period === 'last_30') {
-        startDate = subDays(new Date(), 30).toISOString().split('T')[0];
-        endDate = new Date().toISOString().split('T')[0];
+        startDate = addDaysToDateOnly(today, -30);
+        endDate = today;
       } else if (query.period === 'last_quarter') {
-        startDate = subDays(new Date(), 90).toISOString().split('T')[0];
-        endDate = new Date().toISOString().split('T')[0];
+        startDate = addDaysToDateOnly(today, -90);
+        endDate = today;
       }
     }
 

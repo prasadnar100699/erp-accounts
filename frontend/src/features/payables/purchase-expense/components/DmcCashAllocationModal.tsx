@@ -17,6 +17,7 @@ import {
 } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import api from '@/lib/api';
 import type { Dmc } from '../types/dmc.types';
 import { allocateDmcCash } from '../api/dmcApi';
@@ -141,7 +142,7 @@ export default function DmcCashAllocationModal({
     setDate(
       dmc.dmcDate
         ? dayjs(dmc.dmcDate).format('YYYY-MM-DD')
-        : dayjs().format('YYYY-MM-DD'),
+        : todayYmd(),
     );
     setNarration(
       `${typeLabel} - DMC ${dmc.dmcNumber || dmc.dmcId}${

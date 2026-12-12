@@ -21,6 +21,7 @@ import type { ColumnsType } from 'antd/es/table';
 import dayjs, { Dayjs } from 'dayjs';
 import * as XLSX from 'xlsx';
 import { useCompany } from '@/context/CompanyContext';
+import { todayYmd } from '@/lib/dateFormat';
 import {
   fetchDailyCashFlowReport,
   printDailyCashFlowReport,
@@ -44,8 +45,10 @@ const DailyCashReport: React.FC = () => {
   const company = useCompany();
   const companyKey = company?.company_key ? Number(company.company_key) : undefined;
 
-  const [fromDate, setFromDate] = useState<Dayjs>(dayjs().startOf('month'));
-  const [toDate, setToDate] = useState<Dayjs>(dayjs());
+  const [fromDate, setFromDate] = useState<Dayjs>(() =>
+    dayjs(todayYmd()).startOf('month'),
+  );
+  const [toDate, setToDate] = useState<Dayjs>(() => dayjs(todayYmd()));
   const [report, setReport] = useState<DailyCashFlowReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);

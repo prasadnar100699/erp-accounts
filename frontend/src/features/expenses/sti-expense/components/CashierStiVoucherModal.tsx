@@ -18,6 +18,7 @@ import {
 } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import api from '@/lib/api';
 import CreateCoaAccountModal, {
   type CreatedCoaAccount,
@@ -144,7 +145,7 @@ export default function CashierStiVoucherModal({
     setDate(
       group.paymentDate
         ? dayjs(group.paymentDate).format('YYYY-MM-DD')
-        : dayjs().format('YYYY-MM-DD'),
+        : todayYmd(),
     );
     setNarration(
       `Cash Payment - STI Group ${group.groupNo}${

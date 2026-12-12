@@ -13,6 +13,8 @@ import { UpdateBankStatusDto } from '../dto/update-bank-status.dto';
 import { RejectPaymentDto } from '../dto/reject-payment.dto';
 import { PaymentRejectionType } from '../enums/payment-rejection-type.enum';
 import { ApSwiftDocumentRepository } from '../repositories/ap-swift-document.repository';
+import { getBusinessToday } from '../../../../common/date/business-date.util';
+import { formatDatabaseDateOnly } from '../../../../common/date/date-only.util';
 
 @Injectable()
 export class PaymentWorkflowService {
@@ -434,12 +436,12 @@ export class PaymentWorkflowService {
   }
 
   private assertNotFuture(d: string) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getBusinessToday();
     if (d.slice(0, 10) > today) throw new BadRequestException('OVP sent date cannot be in the future.');
   }
 
   private fmtDate(d: unknown): string | null {
     if (!d) return null;
-    return typeof d === 'string' ? d.slice(0, 10) : (d as Date).toISOString().slice(0, 10);
+    return formatDatabaseDateOnly(d as Date | string) ?? '';
   }
 }

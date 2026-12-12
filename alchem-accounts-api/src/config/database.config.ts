@@ -16,6 +16,7 @@ console.log('Logging =', logging);
 
 export const getAccountsDbConfig = (): TypeOrmModuleOptions => ({
   type: 'mysql',
+  dateStrings: ['DATE'],
 
   host: process.env.DATABASE_HOST,
   port: Number(process.env.DATABASE_PORT),
@@ -37,6 +38,7 @@ export const getAccountsDbConfig = (): TypeOrmModuleOptions => ({
 export const getUserDbConfig = (): TypeOrmModuleOptions => ({
   name: 'users',
   type: 'mysql',
+  dateStrings: ['DATE'],
 
   host: process.env.USER_DB_HOST,
   port: Number(process.env.USER_DB_PORT),
@@ -58,6 +60,7 @@ export const getUserDbConfig = (): TypeOrmModuleOptions => ({
 export const getInventoryDbConfig = (): TypeOrmModuleOptions => ({
   name: 'inventory',
   type: 'mysql',
+  dateStrings: ['DATE'],
 
   host: process.env.INVENTORY_DB_HOST,
   port: Number(process.env.INVENTORY_DB_PORT),
@@ -79,6 +82,7 @@ export const getInventoryDbConfig = (): TypeOrmModuleOptions => ({
 export const getSalesDbConfig = (): TypeOrmModuleOptions => ({
   name: 'sales',
   type: 'mysql',
+  dateStrings: ['DATE'],
 
   host: process.env.SALES_DB_HOST,
   port: Number(process.env.SALES_DB_PORT),
@@ -100,6 +104,7 @@ export const getSalesDbConfig = (): TypeOrmModuleOptions => ({
 export const getHrmsDbConfig = (): TypeOrmModuleOptions => ({
   name: 'hrms',
   type: 'mysql',
+  dateStrings: ['DATE'],
 
   host: process.env.HRMS_DB_HOST,
   port: Number(process.env.HRMS_DB_PORT),

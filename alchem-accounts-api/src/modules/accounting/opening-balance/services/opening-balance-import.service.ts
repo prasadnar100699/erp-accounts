@@ -2,6 +2,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import * as XLSX from 'xlsx';
 
+import { formatDatabaseDateOnly } from '../../../../common/date/date-only.util';
 import { CoaRepository } from '../../coa/repositories/coa.repository';
 import { OpeningBalanceRepository } from '../repositories/opening-balance.repository';
 import { OpeningBalanceRowInputDto, OpeningBalanceRowResultDto } from '../dto/opening-balance-row.dto';
@@ -170,7 +171,7 @@ export class OpeningBalanceImportService {
 
   private cellDate(v: unknown): string | undefined {
     if (v == null || v === '') return undefined;
-    if (v instanceof Date) return v.toISOString().split('T')[0];
+    if (v instanceof Date) return formatDatabaseDateOnly(v) ?? undefined;
     return String(v).trim();
   }
 }

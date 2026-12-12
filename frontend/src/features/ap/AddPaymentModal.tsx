@@ -17,6 +17,7 @@ import {
   Tag,
 } from 'antd';
 import dayjs, { Dayjs } from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import { ArrowRightOutlined } from '@ant-design/icons';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api from '@/lib/api';
@@ -109,7 +110,7 @@ const AddPaymentModal: React.FC<Props> = ({
     .toUpperCase();
 
   const selectedDate: Dayjs | undefined = Form.useWatch('date', form);
-  const rateDate = selectedDate?.format('YYYY-MM-DD') ?? dayjs().format('YYYY-MM-DD');
+  const rateDate = selectedDate?.format('YYYY-MM-DD') ?? todayYmd();
 
   // ── Mapped banks (when invoice has no bank) ──
   const { data: mappedBanksData, isLoading: banksLoading, isError: banksError } =
@@ -243,7 +244,7 @@ const AddPaymentModal: React.FC<Props> = ({
   useEffect(() => {
     if (!open || !paymentData) return;
     form.setFieldsValue({
-      date: dayjs(),
+      date: dayjs(todayYmd()),
       amount: paymentData.remaining_amount,
       narration: `Being amount paid towards ${paymentData.supplier_name} - Invoice ${paymentData.invoice_number}`,
     });

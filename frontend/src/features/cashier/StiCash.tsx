@@ -7,6 +7,7 @@ import { CheckCircleOutlined, ReloadOutlined, SearchOutlined, TeamOutlined } fro
 import type { ColumnsType, TableRowSelection } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 import { CashierDateRangeFilter } from './components/CashierDateRangeFilter';
 import {
   useStiInvoicesForPayment,
@@ -32,7 +33,7 @@ const groupingKey = (row: StiCashInvoice) => `${row.companyKey ?? ''}:${row.clie
 const StiCash: React.FC = () => {
   const [activeTab, setActiveTab] = useState<StiTab>('ALL_STI');
   const [search, setSearch] = useState('');
-  const [range, setRange] = useState<[string, string]>(['2000-01-01', dayjs().format('YYYY-MM-DD')]);
+  const [range, setRange] = useState<[string, string]>(['2000-01-01', todayYmd()]);
   const [selectedIds, setSelectedIds] = useState<React.Key[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [draftAmounts, setDraftAmounts] = useState<Record<number, number>>({});

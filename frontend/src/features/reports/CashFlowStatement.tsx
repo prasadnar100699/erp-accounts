@@ -1,5 +1,6 @@
 // frontend/src/features/reports/CashFlowStatement.tsx
 import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react';
+import { todayYmd } from '@/lib/dateFormat';
 import {
   Table,
   Button,
@@ -171,7 +172,7 @@ function presetRange(
   key: PeriodPreset,
   fiscal: { from: string; to: string } | null,
 ): { from: string; to: string } | null {
-  const now = new Date();
+  const now = new Date(`${todayYmd()}T12:00:00`);
   switch (key) {
     case 'fiscal':
       return fiscal;
@@ -563,8 +564,8 @@ const KpiCard: React.FC<{
 export const CashFlowStatement: React.FC = () => {
   const [filters, setFilters] = useState<CFFilters>(() => ({
     ...DEFAULT_FILTERS,
-    fromDate: dayjs().format('YYYY-MM-DD'),
-    toDate: dayjs().format('YYYY-MM-DD'),
+    fromDate: todayYmd(),
+    toDate: todayYmd(),
     period: 'custom',
   }));
   const [fiscalRange, setFiscalRange] = useState<{ from: string; to: string } | null>(null);

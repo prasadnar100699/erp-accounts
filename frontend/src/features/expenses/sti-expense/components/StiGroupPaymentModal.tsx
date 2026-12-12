@@ -5,6 +5,7 @@ import {
 } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import { useQueryClient } from '@tanstack/react-query';
 import api from '../../../../lib/api';
 import { createStiGroupPayment, useMergedStiGroupDetail } from '../api/expenseApi';
@@ -53,7 +54,7 @@ const StiGroupPaymentModal: React.FC<Props> = ({ open, groupId, onClose, onSucce
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountsLoading, setAccountsLoading] = useState(false);
   const [lines, setLines] = useState<PayLine[]>([]);
-  const [date, setDate] = useState(dayjs().format('YYYY-MM-DD'));
+  const [date, setDate] = useState(todayYmd());
   const [mode, setMode] = useState<PaymentMode>('CASH');
   const [reference, setReference] = useState('');
   const [narration, setNarration] = useState('');
@@ -110,7 +111,7 @@ const StiGroupPaymentModal: React.FC<Props> = ({ open, groupId, onClose, onSucce
   // initialise when detail arrives
   useEffect(() => {
     if (!open || !detail) return;
-    setDate(dayjs().format('YYYY-MM-DD'));
+    setDate(todayYmd());
     setMode('CASH');
     setReference('');
     setNarration(`STI merged group payment - ${detail.groupNo} / ${detail.clientName}`);

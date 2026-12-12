@@ -33,6 +33,8 @@ import { NormalizeCashTransactionUserFields20261112175000 } from './database/mig
 
         APP_NAME: Joi.string().required(),
         APP_VERSION: Joi.string().required(),
+        APP_TIMEZONE: Joi.string().trim().min(1).optional(),
+        CASHIER_TIMEZONE: Joi.string().trim().min(1).optional(),
 
         PORT: Joi.number().required(),
         API_PREFIX: Joi.string().required(),
@@ -112,6 +114,7 @@ import { NormalizeCashTransactionUserFields20261112175000 } from './database/mig
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
         type: 'mysql',
+        dateStrings: ['DATE'],
 
         host: config.get<string>('DATABASE_HOST'),
         port: Number(config.get<number>('DATABASE_PORT')),
@@ -153,6 +156,7 @@ import { NormalizeCashTransactionUserFields20261112175000 } from './database/mig
         name: 'users',
 
         type: 'mysql',
+        dateStrings: ['DATE'],
 
         host: config.get<string>('USER_DB_HOST'),
         port: Number(config.get<number>('USER_DB_PORT')),
@@ -188,6 +192,7 @@ import { NormalizeCashTransactionUserFields20261112175000 } from './database/mig
         name: 'inventory',
 
         type: 'mysql',
+        dateStrings: ['DATE'],
 
         host: config.get<string>('INVENTORY_DB_HOST'),
         port: Number(config.get<number>('INVENTORY_DB_PORT')),
@@ -223,6 +228,7 @@ import { NormalizeCashTransactionUserFields20261112175000 } from './database/mig
         name: 'sales',
 
         type: 'mysql',
+        dateStrings: ['DATE'],
 
         host: config.get<string>('SALES_DB_HOST'),
         port: Number(config.get<number>('SALES_DB_PORT')),
@@ -259,6 +265,7 @@ import { NormalizeCashTransactionUserFields20261112175000 } from './database/mig
         name: 'hrms',
 
         type: 'mysql',
+        dateStrings: ['DATE'],
 
         host: config.get<string>('HRMS_DB_HOST'),
         port: Number(config.get<number>('HRMS_DB_PORT')),

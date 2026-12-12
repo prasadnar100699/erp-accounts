@@ -12,6 +12,7 @@ import {
 import type { UploadFile, RcFile } from 'antd/es/upload/interface';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs, { Dayjs } from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import api from '@/lib/api';
 import { useFiscalPeriod } from '@/context/FiscalPeriodContext';
 import { formatCurrency, getCurrencySymbol } from '@/lib/currencyFormatting';
@@ -682,7 +683,7 @@ const PartyImportPanel: React.FC<PartyPanelProps> = ({
       defaultCurrency: 'INR',
       voucherDate: currentFiscalPeriod?.start_date
         ? dayjs(currentFiscalPeriod.start_date)
-        : dayjs().startOf('year'),
+        : dayjs(todayYmd()).startOf('year'),
       fiscalPeriodId: currentFiscalPeriod?.id,
     });
   };
@@ -1103,7 +1104,7 @@ const PartyImportPanel: React.FC<PartyPanelProps> = ({
                   defaultCurrency: 'INR',
                   voucherDate: currentFiscalPeriod?.start_date
                     ? dayjs(currentFiscalPeriod.start_date)
-                    : dayjs().startOf('year'),
+                    : dayjs(todayYmd()).startOf('year'),
                   fiscalPeriodId: currentFiscalPeriod?.id,
                 }}
               >
@@ -1415,7 +1416,7 @@ const OpeningBalancePanel: React.FC = () => {
     setCurrentStep(0);
     form.resetFields();
     form.setFieldsValue({
-      asOfDate: currentFiscalPeriod?.start_date ? dayjs(currentFiscalPeriod.start_date) : dayjs().startOf('year'),
+      asOfDate: currentFiscalPeriod?.start_date ? dayjs(currentFiscalPeriod.start_date) : dayjs(todayYmd()).startOf('year'),
       fiscalPeriodId: currentFiscalPeriod?.id,
       voucherNumberMode: 'AUTO',
       overwriteExisting: false,
@@ -1570,7 +1571,7 @@ const OpeningBalancePanel: React.FC = () => {
   ];
 
   const initialValues: Partial<ObFormValues> = {
-    asOfDate: currentFiscalPeriod?.start_date ? dayjs(currentFiscalPeriod.start_date) : dayjs().startOf('year'),
+    asOfDate: currentFiscalPeriod?.start_date ? dayjs(currentFiscalPeriod.start_date) : dayjs(todayYmd()).startOf('year'),
     fiscalPeriodId: currentFiscalPeriod?.id,
     voucherNumberMode: 'AUTO',
     overwriteExisting: false,
@@ -1642,7 +1643,7 @@ const OpeningBalancePanel: React.FC = () => {
                     <DatePicker
                       className="w-full"
                       format="DD/MM/YYYY"
-                      disabledDate={(d) => !!d && d.isAfter(dayjs(), 'day')}
+                      disabledDate={(d) => !!d && d.isAfter(dayjs(todayYmd()), 'day')}
                     />
                   </Form.Item>
 

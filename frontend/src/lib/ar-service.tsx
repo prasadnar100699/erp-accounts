@@ -18,7 +18,7 @@
 
 import axios, { AxiosInstance } from 'axios';
 import { getApiBaseUrl } from './apiConfig';
-import { formatDateTime } from './dateFormat';
+import { formatDateTime, todayYmd } from './dateFormat';
 import { formatCurrency } from './currencyFormatting';
 
 // ========================================
@@ -542,7 +542,7 @@ export function ReceivePaymentModal({
 }: ReceivePaymentModalProps) {
   const { createReceipt, loading, error } = useCreateReceipt();
   const [formData, setFormData] = useState({
-    receipt_date: new Date().toISOString().split('T')[0],
+    receipt_date: todayYmd(),
     receipt_amount: invoice.outstanding_amount || 0,
     currency_code: 'BIF',
     exchange_rate: 1.0,

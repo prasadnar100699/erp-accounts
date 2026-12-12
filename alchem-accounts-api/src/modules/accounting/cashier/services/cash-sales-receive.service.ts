@@ -29,6 +29,7 @@ import { ReceiveCashInvoiceDto } from '../dto/receive-cash-invoice.dto';
 import { EventPostingService } from '../../posting/services/event-posting.service';
 import { PostingContext } from '../../posting/interfaces/posting-context.interface';
 import { ApSyncRepository } from '../../sync/repositories/ap-sync.repository';
+import { PaymentModeRulesService } from './payment-mode-rules.service';
 
 /** Cash-sales posting identifiers live here, not in the generic posting engine. */
 const CASH_SALES_EVENT_CODE = 'CASH_SALES_INVOICE';
@@ -46,6 +47,7 @@ export class CashSalesReceiveService {
     private readonly cashierService: CashierService,
     private readonly apSyncRepository: ApSyncRepository,
     private readonly stiTriggerService: StiTriggerService,
+    private readonly paymentModeRules: PaymentModeRulesService,
     @Inject(forwardRef(() => EventPostingService))
     private readonly eventPostingService: EventPostingService,
   ) {}
@@ -53,6 +55,13 @@ export class CashSalesReceiveService {
   async receive(invoiceId: number, dto: ReceiveCashInvoiceDto, user: any, authToken?: string) {
     try {
       const actor = await this.cashierService.resolveActor(user);
+      const mode = await this.paymentModeRules.getActiveMode(dto.paymentModeId);
+      this.paymentModeRules.assertAllowed(mode, 'CASH');
+      if (!['CASH', 'IBB M PLUS'].includes(mode.name.trim().toUpperCase())) {
+        throw new BadRequestException(
+          'Only Cash and IBB M Plus are allowed for Cash Sales receipts.',
+        );
+      }
 
       const inv = await this.cashSalesRepo.findPostingData(invoiceId);
       if (!inv) {
@@ -112,6 +121,7 @@ export class CashSalesReceiveService {
               dto.narration?.trim() || `Cash received - Sales Invoice ${inv.invoiceNo}`,
             receiver_name: dto.receivedFrom.trim(),
             paid_by: actor.id,
+            payment_mode_id: mode.id,
           },
           qr,
         );
@@ -162,6 +172,7 @@ export class CashSalesReceiveService {
             cashTransactionId: cashTxId,
             journalEntryId: posting.journalEntryId,
             voucherNumber,
+            receiptDate: dto.receiptDate,
             amount,
             currency: localCurrency,
             stiTriggered,
@@ -208,8 +219,8 @@ export class CashSalesReceiveService {
       payment_mode: 'CASH',
       voucher_type: CASH_SALES_VOUCHER_TYPE,
 
-      // Journal date = invoice date (as before). Use new Date(dto.receiptDate)
-      invoice_date: dto.receiptDate ? new Date(dto.receiptDate) : new Date(),
+      // Preserve the selected date-only value for the posting pipeline.
+      invoice_date: dto.receiptDate,
       due_date: new Date(),
       client_id: inv.clientId,
       customer_id: inv.clientId,

@@ -30,6 +30,7 @@ import {
 } from '@ant-design/icons';
 import { toast } from 'react-hot-toast';
 import { formatCurrency } from '../../lib/ar-utils';
+import { todayYmd } from '@/lib/dateFormat';
 import { useFiscalPeriod } from '../../context/FiscalPeriodContext';
 import api from '../../lib/api';
 import { ReceivePaymentModalFinal } from './ReceivePaymentModalFinal';
@@ -271,7 +272,7 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
       const a = document.createElement('a');
       a.href = url;
-      a.download = `receivables-${new Date().toISOString().split('T')[0]}.csv`;
+      a.download = `receivables-${todayYmd()}.csv`;
       a.click();
       URL.revokeObjectURL(url);
     } catch {

@@ -35,6 +35,7 @@ import { BookPurchaseExpenseDto } from '../dto/purchase-expense/book-purchase-ex
 import { PostingService } from '../../voucher/services/posting.service';
 import { CashAllocationFilterDto } from '../dto/filters/cash-allocation-filter.dto';
 import { assertDateRange } from '../utils/filter.util';
+import { getBusinessToday } from '../../../../common/date/business-date.util';
 
 const PE_PAYMENT_EVENT_CODE = 'PURCHASE_EXPENSE_PAYMENT';
 
@@ -786,7 +787,7 @@ export class PurchaseExpensePaymentService {
           company_key:
             expense.company_key != null ? Number(expense.company_key) : null,
           payment_date:
-            dto.payment_date || new Date().toISOString().slice(0, 10),
+            dto.payment_date || getBusinessToday(),
           amount,
           currency_code: currency,
           local_currency: localCurrency,

@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import dayjs, { Dayjs } from 'dayjs';
 import { getDefaultCurrencyCode } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 
 import {
   Modal,
@@ -58,7 +59,7 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const [rateDate, setRateDate] = useState<Dayjs>(dayjs());
+  const [rateDate, setRateDate] = useState<Dayjs>(() => dayjs(todayYmd()));
 
   const [rows, setRows] = useState<CurrencyRateRow[]>([]);
 

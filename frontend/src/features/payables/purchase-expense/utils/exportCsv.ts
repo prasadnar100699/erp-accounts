@@ -3,6 +3,7 @@ import { formatCurrency } from '@/lib/currencyFormatting';
 import { formatAmount, formatDate } from './formatters';
 import { getReimbursementLabel, isForeignCurrency } from './purchaseExpense.utils';
 import { downloadBlob } from './download';
+import { todayYmd } from '@/lib/dateFormat';
 
 const HEADERS = [
   'Invoice No',
@@ -59,6 +60,6 @@ export function exportPurchaseExpensesCsv(rows: PurchaseExpense[]): void {
 
   downloadBlob(
     new Blob([csv], { type: 'text/csv;charset=utf-8;' }),
-    `purchase-expenses-${new Date().toISOString().split('T')[0]}.csv`,
+    `purchase-expenses-${todayYmd()}.csv`,
   );
 }

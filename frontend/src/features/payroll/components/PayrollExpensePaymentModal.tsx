@@ -24,6 +24,7 @@ import {
   BankOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import api from '@/lib/api';
 import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 import { payrollApi } from '../api/payrollApi';
@@ -174,7 +175,7 @@ export default function PayrollExpensePaymentModal({
     setPreviewLoading(true);
     setPreview(null);
     form.setFieldsValue({
-      date: dayjs().format('YYYY-MM-DD'),
+      date: todayYmd(),
       voucherNo: 'BP-XXXXXX',
       reference: `SALBANK-${year}-${String(month).padStart(2, '0')}`,
       narration: `Salary Bank Payment Voucher — ${MONTH_NAMES[month]} ${year}`,

@@ -25,6 +25,7 @@ import {
   DeleteOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import api from '@/lib/api';
 import type { PurchaseExpense } from '../types/purchaseExpense.types';
 import { bookPurchaseExpense } from '../api/purchaseExpensePaymentApi';
@@ -212,7 +213,7 @@ export default function PurchaseExpenseBookExpenseModal({
     form.setFieldsValue({
       date: expense.date
         ? dayjs(expense.date).format('YYYY-MM-DD')
-        : dayjs().format('YYYY-MM-DD'),
+        : todayYmd(),
 
       voucherNo: 'JV-XXXX',
 

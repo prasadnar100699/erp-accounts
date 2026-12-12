@@ -17,6 +17,7 @@ import {
 } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import api from '@/lib/api';
 import type { PendingAllocation } from '../types/cashAllocation.types';
 import CreateCoaAccountModal, {
@@ -135,7 +136,7 @@ export default function PurchaseExpenseCashAllocationModal({
     setDate(
       row.paymentDate
         ? dayjs(row.paymentDate).format('YYYY-MM-DD')
-        : dayjs().format('YYYY-MM-DD'),
+        : todayYmd(),
     );
     setNarration(
       row.narration ||

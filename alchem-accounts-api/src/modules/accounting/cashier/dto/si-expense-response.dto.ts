@@ -1,5 +1,6 @@
 // src/modules/accounting/cashier/dto/si-expense-response.dto.ts
 import { SiExpenseRaw } from '../interfaces/si-expense.interface';
+import { formatDatabaseDateOnly } from '../../../../common/date/date-only.util';
 
 /**
  * Business-facing SI Expense shape returned by the Cashier API.
@@ -68,10 +69,7 @@ export class SiExpenseResponseDto {
   }
 
   private static toDateString(value: Date | string | null): string {
-    if (!value) return '';
-    const date = value instanceof Date ? value : new Date(value);
-    if (Number.isNaN(date.getTime())) return '';
-    return date.toISOString().slice(0, 10);
+    return formatDatabaseDateOnly(value) ?? '';
   }
 }
 
