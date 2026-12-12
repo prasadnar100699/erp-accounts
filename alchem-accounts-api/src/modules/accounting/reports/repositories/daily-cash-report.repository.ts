@@ -20,6 +20,7 @@ export interface CashBookRow {
   source_ref: string | null;
   payment_date: Date | string;
   amount: number;
+  currency_code?: string | null;
   narration: string | null;
   receiver_name: string | null;
   voucher_number: string | null;
@@ -48,7 +49,9 @@ export class DailyCashReportRepository {
     const params: any[] = [direction, from, to];
     let sql = `
       SELECT ct.id, ct.source_type, ct.direction, ct.source_id, ct.source_ref, ct.payment_date,
-             COALESCE(ct.local_amount, ct.amount) AS amount, ct.narration, ct.receiver_name,
+             COALESCE(ct.local_amount, ct.amount) AS amount,
+             COALESCE(ct.local_currency, ct.currency_code) AS currency_code,
+             ct.narration, ct.receiver_name,
              ct.voucher_number, pm.code AS pm_code, pm.name AS pm_name, pm.category AS pm_category
       FROM cash_transactions ct
       LEFT JOIN payment_mode pm ON pm.id = ct.payment_mode_id
