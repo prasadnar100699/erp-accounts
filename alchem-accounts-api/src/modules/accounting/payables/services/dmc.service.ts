@@ -19,6 +19,7 @@ import { PostingService } from '../../voucher/services/posting.service';
 import { fetchUserNames } from '../../../../common/utils/user-key.util';
 import { DmcFilterDto } from '../dto/filters/dmc-filter.dto';
 import { assertDateRange, toBit } from '../utils/filter.util';
+import { getBusinessToday } from '../../../../common/date/business-date.util';
 
 
 const toNumberOrNull = (value: unknown): number | null =>
@@ -723,7 +724,7 @@ export class DmcService {
           company_key:
             header.company_key != null ? Number(header.company_key) : null,
           payment_date:
-            dto.payment_date || new Date().toISOString().slice(0, 10),
+            dto.payment_date || getBusinessToday(),
           amount,
           currency_code: currency,
           local_currency: localCurrency,
@@ -907,7 +908,7 @@ export class DmcService {
       total_amount: totalAmount,
       reimbursable_amount: reimbursableAmount,
       scale,
-      suggested_date: new Date().toISOString().slice(0, 10),
+      suggested_date: getBusinessToday(),
       suggested_narration: `Reimbursement (reverse of ${journal.voucher_number || 'payment'}) - DMC ${
         header.dmc_number || dmcId
       }${header.payment_purpose ? ` / ${header.payment_purpose}` : ''}`,

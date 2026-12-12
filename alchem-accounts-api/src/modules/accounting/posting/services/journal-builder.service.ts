@@ -12,6 +12,8 @@ import { JournalLine } from '../../entities/journal-line.entity';
 import { CompanyFiscalSettings } from '../../fiscal-period/entities/company-fiscal-settings.entity';
 import { PostingHelper } from '../helpers/posting.helper';
 import { CompanyService } from '../../company/company.service';
+import { getBusinessToday } from '../../../../common/date/business-date.util';
+import { dateOnlyAtUtcNoon, formatDateOnly } from '../../../../common/date/date-only.util';
 
 export interface PreparedJournal {
   journal: JournalEntry;
@@ -28,6 +30,31 @@ export interface BatchPreviewLine {
   amount: number;
   description?: string;
   is_employee_line: boolean;
+}
+
+function postingDateValues(value: Date | string): { instant: Date; dateOnly: string } {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) {
+      throw new BadRequestException('Invalid posting date.');
+    }
+    return { instant: value, dateOnly: getBusinessToday(value) };
+  }
+
+  const dateMatch = /^(\d{4}-\d{2}-\d{2})(?:$|[ T])/.exec(value);
+  if (dateMatch && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) {
+    try {
+      const dateOnly = formatDateOnly(dateMatch[1]);
+      return { instant: dateOnlyAtUtcNoon(dateOnly), dateOnly };
+    } catch {
+      throw new BadRequestException('Invalid posting date. Expected a valid YYYY-MM-DD date.');
+    }
+  }
+
+  const instant = new Date(value);
+  if (Number.isNaN(instant.getTime())) {
+    throw new BadRequestException('Invalid posting date.');
+  }
+  return { instant, dateOnly: getBusinessToday(instant) };
 }
 
 @Injectable()
@@ -130,38 +157,20 @@ export class JournalBuilderService {
         `Accounting posting date is required for ${eventCode}; source transaction date cannot be used as a fallback.`,
       );
     }
-    let transactionDate: Date;
-
-    if (selectedPostingDate) {
-      transactionDate = selectedPostingDate instanceof Date
-        ? selectedPostingDate
-        : new Date(`${String(selectedPostingDate).slice(0, 10)}T12:00:00.000Z`);
-      if (Number.isNaN(transactionDate.getTime())) {
-        throw new BadRequestException('Invalid posting date. Expected YYYY-MM-DD.');
-      }
-    } else if (context.invoice_date) {
-      transactionDate = context.invoice_date instanceof Date
-        ? context.invoice_date
-        : new Date(context.invoice_date);
-    } else if (context.receipt_date) {
-      transactionDate = context.receipt_date instanceof Date
-        ? context.receipt_date
-        : new Date(context.receipt_date);
-    } else {
-      transactionDate = new Date();
-    }
+    const postingDateValue =
+      selectedPostingDate || context.invoice_date || context.receipt_date;
+    const normalizedDate = postingDateValue
+      ? postingDateValues(postingDateValue)
+      : { instant: new Date(), dateOnly: getBusinessToday() };
+    const transactionDate = normalizedDate.instant;
 
     const computedVoucherType = this.mapEventCodeToVoucherType(eventCode, context);
 
     const assignedVoucherNumber = context.voucher_number ||
-      await this.voucherNumberService.generateVoucherNumber(computedVoucherType, transactionDate, queryRunner);
+      await this.voucherNumberService.generateVoucherNumber(computedVoucherType, normalizedDate.dateOnly, queryRunner);
 
     const journalHeader = new JournalEntry();
-    journalHeader.date = selectedPostingDate
-      ? (selectedPostingDate instanceof Date
-          ? selectedPostingDate.toISOString().slice(0, 10)
-          : String(selectedPostingDate).slice(0, 10))
-      : transactionDate.toISOString().slice(0, 10);
+    journalHeader.date = normalizedDate.dateOnly;
     journalHeader.description = context.narration || context.description || `${event.eventName} - ${context.reference_no || context.invoice_number}`;
     journalHeader.currency = context.currency ||
       (await this.companyService.getDefaultCurrency(context.company_key));
@@ -388,25 +397,17 @@ export class JournalBuilderService {
     }
 
     const selectedPostingDate = aggregateContext.posting_date;
-    const transactionDate = selectedPostingDate
-      ? selectedPostingDate instanceof Date
-        ? selectedPostingDate
-        : new Date(`${String(selectedPostingDate).slice(0, 10)}T12:00:00.000Z`)
-      : new Date();
-    if (Number.isNaN(transactionDate.getTime())) {
-      throw new BadRequestException('Invalid posting date. Expected YYYY-MM-DD.');
-    }
+    const normalizedDate = selectedPostingDate
+      ? postingDateValues(selectedPostingDate)
+      : { instant: new Date(), dateOnly: getBusinessToday() };
+    const transactionDate = normalizedDate.instant;
     const computedVoucherType = this.mapEventCodeToVoucherType(eventCode, aggregateContext);
     const assignedVoucherNumber =
       aggregateContext.voucher_number ||
-      (await this.voucherNumberService.generateVoucherNumber(computedVoucherType, transactionDate, queryRunner));
+      (await this.voucherNumberService.generateVoucherNumber(computedVoucherType, normalizedDate.dateOnly, queryRunner));
 
     const journalHeader = new JournalEntry();
-    journalHeader.date = selectedPostingDate
-      ? (selectedPostingDate instanceof Date
-          ? selectedPostingDate.toISOString().slice(0, 10)
-          : String(selectedPostingDate).slice(0, 10))
-      : transactionDate.toISOString().slice(0, 10);
+    journalHeader.date = normalizedDate.dateOnly;
     journalHeader.description =
       aggregateContext.narration || aggregateContext.description || `${event.eventName} - ${aggregateContext.reference_no}`;
     journalHeader.currency = aggregateContext.currency ||

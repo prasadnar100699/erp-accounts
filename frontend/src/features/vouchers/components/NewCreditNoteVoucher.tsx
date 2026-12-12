@@ -22,6 +22,7 @@ import {
 } from 'antd';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import { ArrowRightOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import api from '@/lib/api';
 import { formatCurrency } from '@/lib/currencyFormatting';
@@ -628,8 +629,8 @@ const NewCreditNoteVoucher: React.FC<NewCreditNoteVoucherProps> = ({
           layout="vertical"
           size="middle"
           initialValues={{
-            date:          dayjs(),
-            postingDate:   dayjs(),
+            date:          dayjs(todayYmd()),
+            postingDate:   dayjs(todayYmd()),
             currency:      BASE_CURRENCY,
             fxRate:        1,
             referenceType: 'INVOICE',

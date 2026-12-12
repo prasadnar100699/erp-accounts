@@ -62,9 +62,7 @@ export function ExonerationDetailsDrawer({ open, exoneration, onClose }: Props) 
             label: 'Expiry Date',
             children: exoneration.exonerationExpiryDate
               ? formatDate(
-                  typeof exoneration.exonerationExpiryDate === 'string'
-                    ? exoneration.exonerationExpiryDate
-                    : exoneration.exonerationExpiryDate.toISOString(),
+                  exoneration.exonerationExpiryDate,
                 )
               : dash,
           },

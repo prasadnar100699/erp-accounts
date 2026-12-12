@@ -16,6 +16,7 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import { DownloadOutlined, EyeOutlined, FileTextOutlined, ReloadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import { fetchPostingHistory } from '../api/accountingPostingApi';
 import { exportToCsv, postingStatusTag } from '../utils/postingUtils';
 import type { PostingHistoryRecord, ReferenceType } from '../types/posting.types';
@@ -38,7 +39,7 @@ const PostingHistoryTable: React.FC<PostingHistoryTableProps> = ({
   const [total, setTotal] = useState(0);
   const [pagination, setPagination] = useState({ current: 1, pageSize: 20 });
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
-    () => [dayjs(), dayjs()],
+    () => [dayjs(todayYmd()), dayjs(todayYmd())],
   );
   const [typeFilter, setTypeFilter] = useState<string | undefined>();
 

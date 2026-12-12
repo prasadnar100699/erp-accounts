@@ -5,6 +5,7 @@ import {
 } from 'antd';
 import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import { useQueryClient } from '@tanstack/react-query';
 import api from '../../../../lib/api';
 import { bookStiGroup, useMergedStiGroupDetail } from '../api/expenseApi';
@@ -45,7 +46,7 @@ const StiGroupJournalModal: React.FC<Props> = ({ open, groupId, onClose, onSucce
   } = useFiscalPeriod();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountsLoading, setAccountsLoading] = useState(false);
-  const [voucherDate, setVoucherDate] = useState(dayjs());
+  const [voucherDate, setVoucherDate] = useState(dayjs(todayYmd()));
   const [narration, setNarration] = useState('');
   const [lines, setLines] = useState<JournalLine[]>(EMPTY_LINES);
   const [saving, setSaving] = useState(false);
@@ -66,7 +67,7 @@ const StiGroupJournalModal: React.FC<Props> = ({ open, groupId, onClose, onSucce
 
   useEffect(() => {
     if (!open) return;
-    setVoucherDate(dayjs());
+    setVoucherDate(dayjs(todayYmd()));
     setNarration('');
     setLines(EMPTY_LINES.map((line) => ({ ...line })));
   }, [open, groupId]);

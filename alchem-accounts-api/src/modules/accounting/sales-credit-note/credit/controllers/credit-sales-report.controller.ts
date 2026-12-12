@@ -13,6 +13,7 @@ import {
 import type { Response } from 'express';
 
 import { JwtAuthGuard } from '../../../../../common/guards/jwt.guard';
+import { getBusinessToday } from '../../../../../common/date/business-date.util';
 import { CreditSalesReportQueryDto } from '../dto/credit-sales-report.dto';
 import { CreditSalesReportService } from '../services/credit-sales-report.service';
 
@@ -38,7 +39,7 @@ export class CreditSalesReportController {
   @Get('export')
   async export(@Query() q: CreditSalesReportQueryDto, @Res() res: Response) {
     const csv = await this.service.exportCsv(q);
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = getBusinessToday();
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="credit-sales-report_${stamp}.csv"`);
     res.send(csv);

@@ -2,6 +2,7 @@ import React from 'react';
 import { Button, Checkbox, Col, DatePicker, Input, Row, Select, Space, message } from 'antd';
 import { DownloadOutlined, ReloadOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 
 const { RangePicker } = DatePicker;
 const { Option } = Select;
@@ -66,7 +67,7 @@ const PostingToolbar: React.FC<PostingToolbarProps> = ({
     }
 
     const [from, to] = range;
-    const today = dayjs().startOf('day');
+    const today = dayjs(todayYmd()).startOf('day');
 
     if (from.isAfter(today, 'day') || to.isAfter(today, 'day')) {
       message.error('Future dates are not allowed');
@@ -168,7 +169,7 @@ const PostingToolbar: React.FC<PostingToolbarProps> = ({
             value={dateRange}
             onChange={handleRangeChange}
             style={{ width: 240 }}
-            disabledDate={(current) => !!current && current.isAfter(dayjs(), 'day')}
+            disabledDate={(current) => !!current && current.isAfter(dayjs(todayYmd()), 'day')}
           />
         </Col>
 

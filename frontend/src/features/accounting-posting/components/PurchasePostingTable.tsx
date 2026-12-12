@@ -3,6 +3,7 @@ import { Button, Card, Space, Table, Tag, Tooltip, Typography, message } from 'a
 import type { ColumnsType } from 'antd/es/table';
 import { EyeOutlined, SyncOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 
 import PostingToolbar from './PostingToolbar';
 import { fetchPurchaseInvoices, syncPurchaseInvoice } from '../api/accountingPostingApi';
@@ -38,7 +39,7 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
   const [searchSupplier, setSearchSupplier] = useState('');
   const [statusFilter, setStatusFilter] = useState<string | undefined>();
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
-    () => [dayjs(), dayjs()],
+    () => [dayjs(todayYmd()), dayjs(todayYmd())],
   );
 
   const fetchData = useCallback(async () => {

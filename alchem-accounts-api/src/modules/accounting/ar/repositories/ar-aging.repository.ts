@@ -5,14 +5,16 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { ARAgingQueryDto } from '../dto/ar-aging-query.dto';
 import { parseCreditDays, getAgingBucket, AgingBucket } from '../utils/aging.util';
 import { notCashPaymentModeSql } from '../utils/payment-mode.util';
+import { getBusinessToday } from '../../../../common/date/business-date.util';
+import { addDaysToDateOnly, formatDatabaseDateOnly, formatDateOnly, parseDateOnly } from '../../../../common/date/date-only.util';
 
 interface RawInvoiceRow {
   sales_inv_id: number;
   sales_inv_no: string | null;
   client_id: number;
   client_name: string | null;
-  invoice_date: Date | null;
-  entry_date: Date | null;
+  invoice_date: Date | string | null;
+  entry_date: Date | string | null;
   final_amount: number;
   received_amount: number;
   credit_period: string | null;
@@ -87,25 +89,23 @@ export class ARAgingRepository {
     return this.salesDataSource.query(sql, params);
   }
 
-  private computeLine(row: RawInvoiceRow, asOfDate: Date): AgingInvoiceLine {
-    const invoiceDateRaw = row.invoice_date || row.entry_date || asOfDate;
+  private computeLine(row: RawInvoiceRow, asOfDate: string): AgingInvoiceLine {
+    const invoiceDateRaw = formatDatabaseDateOnly(row.invoice_date || row.entry_date) ?? asOfDate;
     const creditDays = parseCreditDays(row.credit_period);
-    const dueDate = new Date(invoiceDateRaw);
-    dueDate.setDate(dueDate.getDate() + creditDays);
-
-    const msPerDay = 1000 * 60 * 60 * 24;
-    // Normalize both to midnight so "today" doesn't shift buckets intraday
-    const asOfMidnight = new Date(asOfDate.getFullYear(), asOfDate.getMonth(), asOfDate.getDate());
-    const dueMidnight = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
-    const daysOverdue = Math.floor((asOfMidnight.getTime() - dueMidnight.getTime()) / msPerDay);
+    const dueDate = addDaysToDateOnly(invoiceDateRaw, creditDays);
+    const asOf = parseDateOnly(asOfDate);
+    const due = parseDateOnly(dueDate);
+    const asOfOrdinal = Date.UTC(asOf.year, asOf.month - 1, asOf.day) / 86_400_000;
+    const dueOrdinal = Date.UTC(due.year, due.month - 1, due.day) / 86_400_000;
+    const daysOverdue = asOfOrdinal - dueOrdinal;
 
     const outstanding = Math.max(0, Number(row.final_amount || 0) - Number(row.received_amount || 0));
 
     return {
       invoice_state_id: row.sales_inv_id,
       invoice_no: row.sales_inv_no || `INV-${row.sales_inv_id}`,
-      invoice_date: invoiceDateRaw ? new Date(invoiceDateRaw).toISOString().split('T')[0] : null,
-      due_date: dueDate.toISOString().split('T')[0],
+      invoice_date: invoiceDateRaw,
+      due_date: dueDate,
       outstanding_amount: outstanding,
       days_overdue: daysOverdue,
       aging_bucket: getAgingBucket(daysOverdue),
@@ -113,7 +113,7 @@ export class ARAgingRepository {
   }
 
   async getAgingSummary(query: ARAgingQueryDto): Promise<AgingCustomerRow[]> {
-    const asOfDate = query.as_of_date ? new Date(query.as_of_date) : new Date();
+    const asOfDate = query.as_of_date ? formatDateOnly(query.as_of_date) : getBusinessToday();
     const rows = await this.loadOpenInvoices({ search: query.search });
 
     const byClient = new Map<number, AgingCustomerRow>();
@@ -189,7 +189,7 @@ export class ARAgingRepository {
   }
 
   async getClientInvoices(clientId: number, asOfDateStr?: string): Promise<AgingInvoiceLine[]> {
-    const asOfDate = asOfDateStr ? new Date(asOfDateStr) : new Date();
+    const asOfDate = asOfDateStr ? formatDateOnly(asOfDateStr) : getBusinessToday();
     const rows = await this.loadOpenInvoices({ clientId });
 
     return rows

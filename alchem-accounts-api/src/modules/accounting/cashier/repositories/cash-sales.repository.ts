@@ -13,7 +13,8 @@ const DISCOUNT_SQL = `COALESCE(
       AND spd.sales_inv_details = sh.sales_inv_id),
   0)`;
 const IS_POSTED_SQL = `COALESCE(sh.accounting_posted, 0) = 1`;
-const INVOICE_DATE_SQL = `COALESCE(sh.invoice_date, sh.entry_date)`;
+const INVOICE_DATE_SQL =
+  `COALESCE(sh.receipt_date, sh.payment_date, sh.invoice_date, sh.entry_date)`;
 const AMOUNT_SQL = `(COALESCE(sh.final_total, 0) + COALESCE(sh.tax_amount, 0))`;
 
 

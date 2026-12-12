@@ -1,5 +1,6 @@
 // frontend/src/features/sales-reports/CreditSalesReport.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { todayYmd } from '@/lib/dateFormat';
 import api from '@/lib/api';
 import {
   Button, DatePicker, Descriptions, Drawer, Input, InputNumber, Progress, Segmented, Select,
@@ -60,7 +61,7 @@ interface Q {
 }
 
 const createDefaultQ = (): Q => {
-  const today = dayjs().format('YYYY-MM-DD');
+  const today = todayYmd();
   return {
     departmentIds: [],
     clientIds: [],
@@ -240,7 +241,7 @@ export const CreditSalesReport: React.FC = () => {
   };
 
   const pickAging = (bucket: string) => {
-    const today = dayjs().format('YYYY-MM-DD');
+    const today = todayYmd();
     const isDefaultToday =
       Array.isArray(q.invRange) && q.invRange[0] === today && q.invRange[1] === today;
 
@@ -274,7 +275,7 @@ export const CreditSalesReport: React.FC = () => {
 
   const activeCount = useMemo(() => {
     let n = 0;
-    const today = dayjs().format('YYYY-MM-DD');
+    const today = todayYmd();
     (Object.entries(q) as [keyof Q, any][]).forEach(([k, v]) => {
       if (k === 'approvalStatus') { if (v !== 'APPROVED') n += 1; return; }
       if (k === 'agingBucket') { if (v !== 'ALL') n += 1; return; }
@@ -341,7 +342,7 @@ export const CreditSalesReport: React.FC = () => {
       const ws = XLSX.utils.json_to_sheet(sheet);
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Credit Sales');
-      XLSX.writeFile(wb, `credit-sales-report_${dayjs().format('YYYY-MM-DD')}.xlsx`);
+      XLSX.writeFile(wb, `credit-sales-report_${todayYmd()}.xlsx`);
     } catch {
       message.error('Export failed');
     } finally { setExporting(false); }

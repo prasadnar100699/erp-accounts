@@ -3,6 +3,7 @@ import { Button, Card, Space, Table, Tag, Tooltip, Typography, message } from 'a
 import type { ColumnsType } from 'antd/es/table';
 import { EyeOutlined, SyncOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import PostingToolbar from './PostingToolbar';
 import { fetchSalesInvoices, syncSalesInvoice } from '../api/accountingPostingApi';
 import { exportToCsv, postingStatusTag } from '../utils/postingUtils';
@@ -56,7 +57,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
   const [searchInvoice, setSearchInvoice] = useState('');
   const [searchCustomer, setSearchCustomer] = useState('');
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
-    () => [dayjs(), dayjs()],
+    () => [dayjs(todayYmd()), dayjs(todayYmd())],
   );
   const [amountTypes, setAmountTypes] = useState<AmountType[]>([]);
 

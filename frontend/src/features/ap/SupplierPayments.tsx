@@ -32,6 +32,7 @@ import {
   CloseCircleOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import api from '../../lib/api';
 import { openPdfPrintPreview } from '../../lib/pdfPrintPreview';
 import { CompletePaymentModal } from '../../components/ap/CompletePaymentModal';
@@ -334,7 +335,7 @@ export const SupplierPayments: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `supplier-payments-${new Date().toISOString().split('T')[0]}.csv`;
+    a.download = `supplier-payments-${todayYmd()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -379,7 +380,7 @@ export const SupplierPayments: React.FC = () => {
     setSendToBankPayment(record);
     setOvpFile(null);
     ovpForm.setFieldsValue({
-      sent_date: record.ovp_sent_date ? dayjs(record.ovp_sent_date) : dayjs(),
+      sent_date: record.ovp_sent_date ? dayjs(record.ovp_sent_date) : dayjs(todayYmd()),
       reference_number: record.ovp_reference_no || '',
       remarks: '',
     });
@@ -1428,7 +1429,7 @@ export const SupplierPayments: React.FC = () => {
               format="DD/MM/YYYY"
               style={{ width: '100%' }}
               disabledDate={(current) =>
-                current && current > dayjs().endOf('day')
+                current && current > dayjs(todayYmd()).endOf('day')
               }
             />
           </Form.Item>

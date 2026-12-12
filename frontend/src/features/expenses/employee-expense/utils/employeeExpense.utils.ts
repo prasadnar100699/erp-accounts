@@ -1,4 +1,5 @@
 import dayjs from 'dayjs';
+import { todayYmd as businessTodayYmd } from '@/lib/dateFormat';
 import type {
   AdvanceExpense,
   ExpenseClaim,
@@ -138,7 +139,7 @@ export type ExpenseFilters = {
   to: string | null;
 };
 
-const todayYmd = () => dayjs().format('YYYY-MM-DD');
+const todayYmd = businessTodayYmd;
 
 export const defaultFilters: ExpenseFilters = {
   nature: 'ALL',

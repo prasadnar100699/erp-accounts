@@ -6,6 +6,7 @@
 import React from 'react';
 import { DatePicker, Select } from 'antd';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import { VOUCHER_TYPE_OPTIONS, ENTRY_SIDE_OPTIONS } from '../../constants';
 import type { ColPrefs, FilterState } from '../../types';
 
@@ -59,7 +60,7 @@ export const LedgerFilterFields: React.FC<LedgerFilterFieldsProps> = ({
               format="DD/MM/YYYY"
               className="w-full"
               allowClear={false}
-              disabledDate={(current) => !!current && current.isAfter(dayjs(), 'day')}
+              disabledDate={(current) => !!current && current.isAfter(dayjs(todayYmd()), 'day')}
             />
           </div>
           <div>
@@ -72,7 +73,7 @@ export const LedgerFilterFields: React.FC<LedgerFilterFieldsProps> = ({
               format="DD/MM/YYYY"
               className="w-full"
               allowClear={false}
-              disabledDate={(current) => !!current && current.isAfter(dayjs(), 'day')}
+              disabledDate={(current) => !!current && current.isAfter(dayjs(todayYmd()), 'day')}
             />
           </div>
         </div>

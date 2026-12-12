@@ -18,6 +18,7 @@
 // UI-only until draft persistence is implemented on the backend.
 
 import React, { useEffect, useRef, useState } from 'react';
+import { todayYmd } from '@/lib/dateFormat';
 import {
   Modal,
   Form,
@@ -105,7 +106,7 @@ const ExpenseJournalEntryModal: React.FC<ExpenseJournalEntryModalProps> = ({
   useEffect(() => {
     if (open && expense) {
       form.setFieldsValue({
-        voucherDate: dayjs().format('YYYY-MM-DD'),
+        voucherDate: todayYmd(),
         narration: expense.narration || '',
         receivedByName: '',           // or a default if you have one
       });

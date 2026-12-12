@@ -195,7 +195,7 @@ export class ExpenseAccountingService {
         contactPersonName: lockedExpense.contactPersonName,
         journalEntryId: journal.id,
         voucherNumber: journal.voucher_number,
-        voucherDate: new Date(dto.voucher_date),
+        voucherDate: dto.voucher_date,
         fiscalPeriodId: dto.fiscal_period_id,
         bookedAmount: bookingAmount,
         remainingAmount: Math.max(provisionalRemaining, 0),

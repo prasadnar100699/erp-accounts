@@ -35,6 +35,7 @@ import dayjs from 'dayjs';
 import api from '@/lib/api';
 import { useCompany } from '@/context/CompanyContext';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 import { PaymentProgressBadge } from '@/components/ap/PaymentStatusBadges';
 import {
   CASHIER_API_DATE_FORMAT,
@@ -264,7 +265,7 @@ const PurchaseInvoices: React.FC = () => {
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
       const a = document.createElement('a');
       a.href = url;
-      a.download = `purchase-invoices-${dayjs().format('YYYY-MM-DD')}.csv`;
+      a.download = `purchase-invoices-${todayYmd()}.csv`;
       a.click();
       URL.revokeObjectURL(url);
     } catch {
@@ -425,7 +426,7 @@ const PurchaseInvoices: React.FC = () => {
     </Col>
   );
 
-  const today = dayjs();
+  const today = dayjs(todayYmd());
   const lastMonth = today.subtract(1, 'month');
 
   return (

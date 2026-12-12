@@ -23,6 +23,7 @@ import {
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/context/AuthContext';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import {
   ArrowRightOutlined,
   InfoCircleOutlined,
@@ -1338,8 +1339,8 @@ const companyKey = user?.company?.company_key;
           layout="vertical"
           size="middle"
           initialValues={{
-            date:          dayjs(),
-            postingDate:   dayjs(),
+            date:          dayjs(todayYmd()),
+            postingDate:   dayjs(todayYmd()),
             currency:      baseCurrency || undefined,
             fxRate:        1,
             referenceType: 'INVOICE',

@@ -1,5 +1,6 @@
 import { DatePicker } from 'antd';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 
 const { RangePicker } = DatePicker;
 
@@ -7,7 +8,7 @@ export const CASHIER_API_DATE_FORMAT = 'YYYY-MM-DD';
 export const CASHIER_DISPLAY_DATE_FORMAT = 'DD/MM/YYYY';
 
 export const todayDateRange = (): [string, string] => {
-  const today = dayjs().format(CASHIER_API_DATE_FORMAT);
+  const today = todayYmd();
   return [today, today];
 };
 
@@ -19,7 +20,7 @@ interface Props {
 
 /** Mandatory date range (cannot be cleared), displayed as DD/MM/YYYY with quick presets. */
 export function CashierDateRangeFilter({ value, onChange, width = 240 }: Props) {
-  const today = dayjs();
+  const today = dayjs(todayYmd());
   const lastMonth = today.subtract(1, 'month');
 
   return (

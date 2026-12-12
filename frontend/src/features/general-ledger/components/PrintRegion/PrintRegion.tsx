@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import api from '@/lib/api';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import type { ColPrefs, LedgerEntry, SelectedAccount } from '../../types';
 import { formatCurrency, getCurrencySymbol } from '@/lib/currencyFormatting';
 
@@ -61,7 +62,7 @@ export const PrintRegion: React.FC<PrintRegionProps> = ({
         </div>
         <div className="gl-print-document-meta">
           <strong>GENERAL LEDGER</strong>
-          <span>Printed: {dayjs().format('DD/MM/YYYY')}</span>
+          <span>Printed: {dayjs(todayYmd()).format('DD/MM/YYYY')}</span>
         </div>
       </div>
       <div className="gl-print-ledger-heading">

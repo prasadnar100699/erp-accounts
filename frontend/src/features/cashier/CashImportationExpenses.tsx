@@ -31,6 +31,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { useCompany } from '@/context/CompanyContext';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 import { useCashImportationExpenses } from './hooks/useCashImportationExpenses';
 import {
   downloadCashAttachment,
@@ -53,7 +54,7 @@ const fmtDate = (v?: string | null) =>
   v && dayjs(v).isValid() ? dayjs(v).format('DD/MM/YYYY') : '—';
 const fmtAmount = (n: number, currencyCode?: string | null) =>
   formatCurrency(n, { currencyCode });
-const todayStr = () => dayjs().format('YYYY-MM-DD');
+const todayStr = todayYmd;
 const TAG_STYLE: React.CSSProperties = {
   margin: 0,
   fontSize: 11,

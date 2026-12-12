@@ -6,6 +6,7 @@ import {
 } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import api from '@/lib/api';
 import CreateCoaAccountModal, {
   type CreatedCoaAccount,
@@ -120,7 +121,7 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
 
   useEffect(() => {
     if (!open || !record) return;
-    setDate(dayjs().format('YYYY-MM-DD'));
+    setDate(todayYmd());
     setMode(cashPaid ? 'CASH' : normalizePaymentMode(record.paymentMode) ?? 'BANK_TRANSFER');
     setReference('');
     setNarration(

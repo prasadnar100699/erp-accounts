@@ -8,6 +8,7 @@ import {
 } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 
 import { useCompany } from '@/context/CompanyContext';
 import { formatCurrency } from '@/lib/currencyFormatting';
@@ -343,7 +344,7 @@ const CreditClientPaymentFormPage: React.FC<CreditClientPaymentFormPageProps> = 
             form={form}
             layout="vertical"
             requiredMark
-            initialValues={{ date: dayjs() }}
+            initialValues={{ date: dayjs(todayYmd()) }}
             onValuesChange={handleValuesChange}
             onFinish={onFinish}
             scrollToFirstError
@@ -383,7 +384,7 @@ const CreditClientPaymentFormPage: React.FC<CreditClientPaymentFormPageProps> = 
                     format="DD/MM/YYYY"
                     style={{ width: '100%' }}
                     allowClear={false}
-                    disabledDate={(d) => !!d && d.isAfter(dayjs(), 'day')}
+                    disabledDate={(d) => !!d && d.isAfter(dayjs(todayYmd()), 'day')}
                   />
                 </Form.Item>
               </Col>
@@ -465,7 +466,7 @@ const CreditClientPaymentFormPage: React.FC<CreditClientPaymentFormPageProps> = 
                     </Form.Item>
                   </Col>
                   <Col {...col}>
-                    <Form.Item name="chequeDate" label="Cheque Date" initialValue={dayjs()} rules={[{ required: true, message: 'Select the cheque date' }]}>
+                    <Form.Item name="chequeDate" label="Cheque Date" initialValue={dayjs(todayYmd())} rules={[{ required: true, message: 'Select the cheque date' }]}>
                       <DatePicker format="DD/MM/YYYY" style={{ width: '100%' }} />
                     </Form.Item>
                   </Col>

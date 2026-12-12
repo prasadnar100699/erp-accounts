@@ -18,6 +18,7 @@ import { StiInvoice } from '../../integration/entities/sti-invoice.entity';
 import { SalesHead } from '../../integration/entities/sales-head.entity';
 import { ClientMaster } from '../../integration/entities/client-master.entity';
 import { ClientContactDetails } from '../../integration/entities/client-contact-details.entity';
+import { formatDatabaseDateOnly } from '../../../../common/date/date-only.util';
 import {
   CashVoucherAttachmentDto,
   CashSourceType,
@@ -1030,22 +1031,8 @@ export class CashVoucherRepository {
     };
   }
 
-  /**
-   * Returns YYYY-MM-DD using LOCAL date parts. MySQL DATE/DATETIME values
-   * arrive as JS Date objects in server-local time; toISOString() would
-   * convert to UTC and shift the day back in timezones ahead of UTC (e.g. IST).
-   */
   private toYmd(v: Date | string | null | undefined): string {
-    if (!v) return '';
-    if (v instanceof Date) {
-      if (Number.isNaN(v.getTime())) return '';
-      const y = v.getFullYear();
-      const m = String(v.getMonth() + 1).padStart(2, '0');
-      const d = String(v.getDate()).padStart(2, '0');
-      return `${y}-${m}-${d}`;
-    }
-    const s = String(v);
-    return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : s;
+    return formatDatabaseDateOnly(v) ?? '';
   }
 
   /** department_master lookup (Users DB). */

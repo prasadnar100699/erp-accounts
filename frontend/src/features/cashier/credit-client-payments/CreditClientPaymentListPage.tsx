@@ -7,6 +7,7 @@ import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 
 import { formatCurrency } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 import { useReceiptModes } from '../api/cashierReceiptApi';
 import { CashierDateRangeFilter } from '../components/CashierDateRangeFilter';
 import CreditClientPaymentFormPage from './CreditClientPaymentFormPage';
@@ -39,8 +40,8 @@ const CreditClientPaymentListPage: React.FC = () => {
   const [status, setStatus] = useState<string | null>(null);
   const [mode, setMode] = useState<string | null>(null);
   const [range, setRange] = useState<[string, string]>(() => [
-    dayjs().startOf('month').format('YYYY-MM-DD'),
-    dayjs().format('YYYY-MM-DD'),
+    dayjs(todayYmd()).startOf('month').format('YYYY-MM-DD'),
+    todayYmd(),
   ]);
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);

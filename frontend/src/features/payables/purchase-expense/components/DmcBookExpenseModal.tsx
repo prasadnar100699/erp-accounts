@@ -24,6 +24,7 @@ import {
   DeleteOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import api from '@/lib/api';
 import type { Dmc } from '../types/dmc.types';
 import CreateCoaAccountModal, {
@@ -160,7 +161,7 @@ export default function DmcBookExpenseModal({
     form.setFieldsValue({
       date: dmc.dmcDate
         ? dayjs(dmc.dmcDate).format('YYYY-MM-DD')
-        : dayjs().format('YYYY-MM-DD'),
+        : todayYmd(),
       reference: dmc.dmcNumber || dmc.voucherNumber || '',
       narration:
         mode === 'reimbursement'

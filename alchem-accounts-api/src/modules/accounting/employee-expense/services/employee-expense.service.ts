@@ -22,6 +22,7 @@ import { CreateEmployeeExpensePaymentDto } from '../dto/create-employee-expense-
 import { VoucherService } from '../../voucher/services/voucher.service';
 import { PostingService } from '../../voucher/services/posting.service';
 import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
+import { getBusinessToday } from '../../../../common/date/business-date.util';
 
 export type ExpenseNature = 'FIXED' | 'VARIABLE' | 'MIXED' | 'UNKNOWN';
 
@@ -827,7 +828,7 @@ export class EmployeeExpenseService {
 
     const isCash = up(dto.payment_mode) === 'CASH';
     const voucherType = isCash ? 'CASH_PAYMENT' : 'BANK_PAYMENT';
-    const voucherDate = dto.date ?? new Date().toISOString().slice(0, 10);
+    const voucherDate = dto.date ?? getBusinessToday();
 
     // 1) Reserve the payment row (UNIQUE key blocks a concurrent double-pay)
     const qr = this.accountsDataSource.createQueryRunner();

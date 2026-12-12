@@ -2,6 +2,7 @@ import React from 'react';
 import { Alert, Checkbox, DatePicker, Form, Input, Select, Typography } from 'antd';
 import dayjs from 'dayjs';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 import type { CashLedger, MappedBank, ReceiptMode } from '../api/cashierReceiptApi';
 
 const { Text } = Typography;
@@ -124,7 +125,7 @@ export const PaymentModeFormFields: React.FC<Props> = ({
       <Form.Item
         name="chequeDate"
         label="Cheque date"
-        initialValue={dayjs()}
+        initialValue={dayjs(todayYmd())}
         rules={[{ required: true, message: 'Select the cheque date' }]}
       >
         <DatePicker style={{ width: '100%' }} format="DD/MM/YYYY" />

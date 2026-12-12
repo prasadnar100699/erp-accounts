@@ -14,6 +14,7 @@ import {
 } from 'antd';
 import dayjs from 'dayjs';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 import {
   useCashLedgers,
   useCustomerOpenInvoices,
@@ -108,7 +109,12 @@ const ReceiveForm: React.FC<Props> = ({ clientKind, invoice, client, onClose, on
   const cashMutation = useReceiveCashInvoice();
   const creditMutation = useReceiveCustomerPayment();
 
-  const modes = modesQ.data ?? [];
+  const allowedCashSalesModes = ['CASH', 'IBB M PLUS'];
+  const modes = (modesQ.data ?? []).filter((m) => {
+    if (!isCash) return true;
+
+    return allowedCashSalesModes.includes(m.name.trim().toUpperCase());
+  });
   const banks = banksQ.data ?? [];
   const cashLedgers = ledgersQ.data ?? [];
   const invoices = openQ.data?.invoices ?? [];
@@ -366,7 +372,7 @@ const ReceiveForm: React.FC<Props> = ({ clientKind, invoice, client, onClose, on
         layout="vertical"
         requiredMark
         initialValues={{
-          receiptDate: dayjs(),
+          receiptDate: dayjs(todayYmd()),
           paymentType: 'AGAINST_INVOICE',
           receivedFrom: isCash ? invoice?.clientName : client?.name,
           narration: isCash
@@ -398,16 +404,21 @@ const ReceiveForm: React.FC<Props> = ({ clientKind, invoice, client, onClose, on
           <Select
             loading={modesQ.isLoading}
             placeholder="Select payment mode"
-            options={modes.map((m) => ({ value: m.id, label: m.name }))}
+            options={modes.map((m) => ({
+              value: m.id,
+              label: m.name.trim().toUpperCase() === 'IBB M PLUS' ? 'IBB M Plus' : 'Cash',
+            }))}
           />
         </Form.Item>
 
-        <PaymentModeFormFields
-          mode={mode}
-          banks={banks}
-          cashLedgers={cashLedgers}
-          banksLoading={banksQ.isLoading}
-        />
+        {!isCash && (
+          <PaymentModeFormFields
+            mode={mode}
+            banks={banks}
+            cashLedgers={cashLedgers}
+            banksLoading={banksQ.isLoading}
+          />
+        )}
 
         <Form.Item
           name="receivedFrom"
@@ -426,7 +437,7 @@ const ReceiveForm: React.FC<Props> = ({ clientKind, invoice, client, onClose, on
             <DatePicker
               style={{ width: '100%' }}
               format="DD/MM/YYYY"
-              disabledDate={(d) => !!d && d.isAfter(dayjs(), 'day')}
+              disabledDate={(d) => !!d && d.isAfter(dayjs(todayYmd()), 'day')}
               allowClear={false}
             />
           </Form.Item>
@@ -514,7 +525,7 @@ const ReceiveForm: React.FC<Props> = ({ clientKind, invoice, client, onClose, on
         </Form.Item>
       </Form>
 
-      {mode && !mode.autoPost && (
+      {!isCash && mode && !mode.autoPost && (
         <Alert
           type="warning"
           showIcon

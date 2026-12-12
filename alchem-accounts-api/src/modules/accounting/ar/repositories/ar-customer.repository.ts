@@ -8,6 +8,7 @@ import { ARCustomerResponseDto, PaginatedARCustomersResponse } from '../dto/ar-c
 import { ARCustomerDetailResponseDto, DebtorDetailDto, CustomerInvoiceItemDto } from '../dto/ar-customer-detail-response.dto';
 import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
 import { notCashPaymentModeSql } from '../utils/payment-mode.util';
+import { addDaysToDateOnly, formatDatabaseDateOnly } from '../../../../common/date/date-only.util';
 
 
 @Injectable()
@@ -431,14 +432,8 @@ export class ARCustomerRepository {
       const dateToUse = inv.invoice_date || inv.entry_date || inv.approve_date;
 
       if (dateToUse) {
-        try {
-          const parsedInvDate = new Date(dateToUse);
-          invoiceDate = parsedInvDate.toISOString().split('T')[0];
-
-          const parsedDueDate = new Date(parsedInvDate);
-          parsedDueDate.setDate(parsedDueDate.getDate() + creditDays);
-          dueDate = parsedDueDate.toISOString().split('T')[0];
-        } catch (e) {}
+        invoiceDate = formatDatabaseDateOnly(dateToUse);
+        if (invoiceDate) dueDate = addDaysToDateOnly(invoiceDate, creditDays);
       }
 
       return {

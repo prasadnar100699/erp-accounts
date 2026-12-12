@@ -11,6 +11,7 @@ import type { SorterResult } from 'antd/es/table/interface';
 import dayjs, { Dayjs } from 'dayjs';
 import * as XLSX from 'xlsx';
 import { formatCurrency as formatCurrencyFromMaster } from '@/lib/currencyFormatting';
+import { todayYmd } from '@/lib/dateFormat';
 
 const { Text } = Typography;
 const { RangePicker } = DatePicker;
@@ -47,7 +48,7 @@ interface Q {
 }
 
 const todayRange = (): [string, string] => {
-  const today = dayjs().format('YYYY-MM-DD');
+  const today = todayYmd();
   return [today, today];
 };
 const initialQ = (): Q => ({ range: todayRange(), sources: [], search: '' });
@@ -243,7 +244,7 @@ export const ExpensePaymentReport: React.FC = () => {
       const ws = XLSX.utils.json_to_sheet(sheet);
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Expense Payments');
-      XLSX.writeFile(wb, `expense-payment-report_${dayjs().format('YYYY-MM-DD')}.xlsx`);
+      XLSX.writeFile(wb, `expense-payment-report_${todayYmd()}.xlsx`);
     } catch { message.error('Export failed'); } finally { setExporting(false); }
   };
 

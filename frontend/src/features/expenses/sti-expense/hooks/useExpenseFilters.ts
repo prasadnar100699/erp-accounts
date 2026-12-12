@@ -1,6 +1,7 @@
 // src/features/expense/hooks/useExpenseFilters.ts
 import { useMemo, useState } from 'react';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import type { ExpenseFilters, PaymentStatus } from '../types/expense.types';
 
 export function useExpenseFilters() {
@@ -8,7 +9,7 @@ export function useExpenseFilters() {
   const [status, setStatus] = useState<PaymentStatus | 'All'>('All');
   const [client, setClient] = useState<string | null>(null);
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
-    () => [dayjs(), dayjs()],
+    () => [dayjs(todayYmd()), dayjs(todayYmd())],
   );
 
   const filters: Partial<ExpenseFilters> = useMemo(

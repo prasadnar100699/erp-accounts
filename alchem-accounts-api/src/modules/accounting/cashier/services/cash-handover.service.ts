@@ -23,6 +23,8 @@ import {
 } from '../dto/cash-handover.dto';
 import { CashierService } from './cashier.service';
 import { Between, DataSource, EntityManager, LessThan, LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm';
+import { getBusinessToday } from '../../../../common/date/business-date.util';
+import { addDaysToDateOnly } from '../../../../common/date/date-only.util';
 
 export const DENOMINATIONS = [100, 500, 1000, 2000, 5000, 10000] as const;
 
@@ -38,14 +40,9 @@ export class CashHandoverService {
     private readonly cashierService: CashierService,
   ) {}
 
-  /** Business date in Burundi, independent of the server's timezone. */
+  /** Business date, independent of the server's timezone. */
   today(): string {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: process.env.CASHIER_TIMEZONE || 'Africa/Bujumbura',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date());
+    return getBusinessToday();
   }
 
   async context(companyKey: number, date: string | undefined, user: any) {
@@ -284,7 +281,8 @@ export class CashHandoverService {
          AND (ct.payment_mode_id IS NULL OR ct.payment_mode_id IN (
            SELECT id FROM payment_mode
            WHERE UPPER(category) = 'CASH' OR UPPER(code) = 'CASH'
-              OR LOWER(TRIM(name)) = 'cash'))
+              OR UPPER(TRIM(name)) = 'CASH'
+              OR UPPER(TRIM(name)) = 'IBB M PLUS'))
          AND ct.payment_date >= ?
          AND ct.payment_date < DATE_ADD(?, INTERVAL 1 DAY)
        ORDER BY ct.payment_date, ct.id`,
@@ -369,7 +367,9 @@ export class CashHandoverService {
          AND COALESCE(local_currency, 'BIF') = 'BIF'
          AND (payment_mode_id IS NULL OR payment_mode_id IN (
            SELECT id FROM payment_mode
-           WHERE UPPER(category) = 'CASH' OR UPPER(code) = 'CASH' OR LOWER(TRIM(name)) = 'cash'))
+           WHERE UPPER(category) = 'CASH' OR UPPER(code) = 'CASH'
+              OR UPPER(TRIM(name)) = 'CASH'
+              OR UPPER(TRIM(name)) = 'IBB M PLUS'))
          ${fromSql}
          AND payment_date < DATE_ADD(?, INTERVAL 1 DAY)`,
       params,
@@ -380,8 +380,6 @@ export class CashHandoverService {
   }
 
   private addDays(date: string, days: number): string {
-    const d = new Date(`${date}T00:00:00Z`);
-    d.setUTCDate(d.getUTCDate() + days);
-    return d.toISOString().slice(0, 10);
+    return addDaysToDateOnly(date, days);
   }
 }

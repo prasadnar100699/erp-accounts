@@ -3,6 +3,7 @@ import { Table, Input, Button, Tag, Typography, Space, Tooltip, DatePicker } fro
 import type { ColumnsType } from 'antd/es/table';
 import { SearchOutlined, ReloadOutlined, DownloadOutlined, EyeOutlined, BookOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import { getSalesCreditNotes, SalesCreditNote } from '../../lib/salesCreditNoteApi';
 import SalesCreditNoteDetailsModal from './SalesCreditNoteDetailsModal';
 import SalesCreditNoteAccountingModal from './SalesCreditNoteAccountingModal';
@@ -27,7 +28,7 @@ const SalesCreditNotes: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
-    () => [dayjs(), dayjs()],
+    () => [dayjs(todayYmd()), dayjs(todayYmd())],
   );
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -102,7 +103,7 @@ const SalesCreditNotes: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `sales-credit-notes-${new Date().toISOString().split('T')[0]}.csv`;
+    a.download = `sales-credit-notes-${todayYmd()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

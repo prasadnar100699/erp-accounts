@@ -24,6 +24,7 @@ import {
   DollarOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import api from '@/lib/api';
 import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 import { payrollApi } from '../api/payrollApi';
@@ -194,7 +195,7 @@ export default function CashPaymentModal({
     setExpected(0);
 
     form.setFieldsValue({
-      date: dayjs().format('YYYY-MM-DD'),
+      date: todayYmd(),
       voucherNo: 'CP-XXXXXX',   // was SAL-CASH-XXXX
       reference: `SALCASH-${year}-${String(month).padStart(2, '0')}`,
       narration: `Cash salary payment — ${MONTH_NAMES[month]} ${year}`,

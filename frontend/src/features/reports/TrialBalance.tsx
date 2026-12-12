@@ -18,6 +18,7 @@ import {
   Tooltip,
   Dropdown,
 } from 'antd';
+import { todayYmd } from '@/lib/dateFormat';
 import {
   ReloadOutlined,
   SearchOutlined,
@@ -109,7 +110,7 @@ function presetRange(
   key: PeriodPreset,
   fiscal: { from: string; to: string } | null,
 ): { from: string; to: string } | null {
-  const now = new Date();
+  const now = new Date(`${todayYmd()}T12:00:00`);
   switch (key) {
     case 'fiscal':
       return fiscal;
@@ -281,8 +282,8 @@ const FormulaModal: React.FC<FormulaModalProps> = ({ open, onClose, fromDate, to
 export const TrialBalance: React.FC = () => {
   const [filters, setFilters] = useState<TBFilters>(() => ({
     ...DEFAULT_FILTERS,
-    fromDate: dayjs().format('YYYY-MM-DD'),
-    toDate: dayjs().format('YYYY-MM-DD'),
+    fromDate: todayYmd(),
+    toDate: todayYmd(),
     period: 'custom',
   }));
   const [fiscalRange, setFiscalRange] = useState<{ from: string; to: string } | null>(null);

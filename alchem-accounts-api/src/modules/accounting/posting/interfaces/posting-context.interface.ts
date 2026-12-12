@@ -6,7 +6,7 @@ export interface PostingContext {
 
   invoice_number?: string;
 
-  invoice_date?: Date;
+  invoice_date?: Date | string;
 
   /** Accounting effective date used for journal and GL posting; takes precedence over source transaction dates. */
   posting_date?: Date | string;
@@ -57,7 +57,7 @@ export interface PostingContext {
 
   voucher_number?: string;
 
-  receipt_date?: Date;
+  receipt_date?: Date | string;
 
   receipt_amount?: number;
 

@@ -13,6 +13,7 @@ import {
 } from 'antd';
 import { UploadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import api from '@/lib/api';
 
 const { TextArea } = Input;
@@ -109,7 +110,7 @@ const AgentPaymentConfirmationModal: React.FC<Props> = ({
         form={form}
         layout="vertical"
         initialValues={{
-          transaction_date: dayjs(),
+          transaction_date: dayjs(todayYmd()),
         }}
       >
         <Form.Item

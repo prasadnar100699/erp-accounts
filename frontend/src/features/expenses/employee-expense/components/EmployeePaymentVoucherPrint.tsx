@@ -3,6 +3,7 @@ import React, { useRef } from 'react';
 import { Modal, Button, message } from 'antd';
 import { PrinterOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 import { openPdfPrintPreview } from '@/lib/pdfPrintPreview';
@@ -48,7 +49,7 @@ const EmployeePaymentVoucherPrint: React.FC<Props> = ({ open, voucher, onClose }
   const isCheque = (voucher.paymentMode || '').toUpperCase() === 'CHEQUE';
   const title = isCash ? 'CASH PAYMENT VOUCHER' : 'BANK PAYMENT VOUCHER';
   const kindLabel = voucher.kind === 'advance' ? 'Employee Advance' : 'Expense Claim';
-  const date = voucher.paymentDate ? dayjs(voucher.paymentDate).format('DD/MM/YYYY') : dayjs().format('DD/MM/YYYY');
+  const date = voucher.paymentDate ? dayjs(voucher.paymentDate).format('DD/MM/YYYY') : dayjs(todayYmd()).format('DD/MM/YYYY');
   const cur = voucher.currency;
   const voucherNo = voucher.voucherNumber || `EMP-PAY-${voucher.paymentId}`;
 

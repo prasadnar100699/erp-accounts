@@ -25,6 +25,7 @@ import { JournalEntry } from '../../entities/journal-entry.entity';
 import { JournalLine } from '../../entities/journal-line.entity';
 import { ChartOfAccount } from '../../entities/coa.entity';
 import * as crypto from 'crypto';
+import { getBusinessToday } from '../../../../common/date/business-date.util';
 
 @Injectable()
 export class VoucherService {
@@ -492,7 +493,7 @@ export class VoucherService {
       const voucherNumber =
         await this.voucherNumService.generateVoucherNumber(
           voucherType,
-          new Date(dto.date),
+          dto.date,
         );
 
       // =====================================================
@@ -825,7 +826,7 @@ export class VoucherService {
       const voucherNumber =
         await this.voucherNumService.generateVoucherNumber(
           voucherType,
-          new Date(dto.date),
+          dto.date,
         );
 
       const narration =
@@ -1157,7 +1158,7 @@ export class VoucherService {
       const voucherNumber =
         await this.voucherNumService.generateVoucherNumber(
           voucherType,
-          new Date(dto.date),
+          dto.date,
         );
 
       const narration =
@@ -1757,7 +1758,7 @@ export class VoucherService {
     }
 
     const randomSuffix = crypto.randomBytes(2).toString('hex').toUpperCase();
-    const today = new Date();
+    const today = getBusinessToday();
 
     const generatedVoucherNo = await this.voucherNumService.generateVoucherNumber(
       'REVERSAL',
@@ -1772,7 +1773,7 @@ export class VoucherService {
 
     try {
       const reversalJournal = queryRunner.manager.create(JournalEntry, {
-        date: today.toISOString().split('T')[0],
+        date: today,
         voucher_number: generatedVoucherNo,
         voucher_type: 'REVERSAL',
         description: `Reversal of journal #${original.id}`,

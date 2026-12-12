@@ -28,6 +28,7 @@ import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { fetchUserNames } from '../../../../common/utils/user-key.util';
 import { MergeConfirmPaymentDto } from '../dto/merge-confirm-payment.dto';
+import { formatDatabaseDateOnly } from '../../../../common/date/date-only.util';
 import { StiCashEligibleInvoicesQueryDto } from '../dto/sti-cash-query.dto';
 import { CompanyService } from '../../company/company.service';
 
@@ -268,9 +269,7 @@ export class CashierService {
       const auditRows = await this.cashierRepository.findAuditEntriesByExpenseId(expenseId);
 
       const toDate = (v: Date | string | null): string => {
-        if (!v) return '';
-        const d = v instanceof Date ? v : new Date(v);
-        return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+        return formatDatabaseDateOnly(v) ?? '';
       };
       const toDateTime = (v: Date | string | null): string => {
         if (!v) return '';
@@ -358,9 +357,7 @@ export class CashierService {
       }
 
       const toDate = (v: Date | string | null): string => {
-        if (!v) return '';
-        const d = v instanceof Date ? v : new Date(v);
-        return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+        return formatDatabaseDateOnly(v) ?? '';
       };
 
       return new VoucherPrintResponseDto({

@@ -122,7 +122,7 @@ export class StiExpenseEntriesAudit {
     type: 'date',
     name: 'voucher_date',
   })
-  voucherDate: Date;
+  voucherDate: string;
 
   @Column({
     type: 'bigint',

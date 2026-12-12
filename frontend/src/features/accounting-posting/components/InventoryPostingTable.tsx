@@ -24,6 +24,7 @@ import {
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import {
   fetchInventoryPostingQueue,
   postInventoryRecord,
@@ -88,7 +89,7 @@ const InventoryPostingTable: React.FC<{ refreshTrigger?: number; onPosted?: () =
   const [loading, setLoading] = useState(false);
   const [posting, setPosting] = useState(false);
   const [historyRows, setHistoryRows] = useState<any[]>([]);
-  const [postingDate, setPostingDate] = useState(dayjs());
+  const [postingDate, setPostingDate] = useState(dayjs(todayYmd()));
   const [activeSource, setActiveSource] = useState<InventoryTabKey>('ALL');
 
   const load = useCallback(async () => {

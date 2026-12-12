@@ -14,6 +14,7 @@ import {
   Col,
 } from 'antd';
 import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import { ArrowRightOutlined } from '@ant-design/icons';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api from '@/lib/api';
@@ -114,7 +115,7 @@ const AgentInvoicePaymentModal: React.FC<Props> = ({
 
     const values: any = {
       amount: paymentData.remaining_amount,
-      date: dayjs(),
+      date: dayjs(todayYmd()),
       narration: `Agent payment for invoice ${paymentData.invoice_number || ''}`,
     };
 

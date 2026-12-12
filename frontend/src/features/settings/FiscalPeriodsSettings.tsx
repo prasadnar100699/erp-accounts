@@ -8,6 +8,7 @@ import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useFiscalPeriod } from '@/context/FiscalPeriodContext';
 import { fiscalPeriodAPI } from '@/lib/fiscal_period_api';
+import { todayYmd } from '@/lib/dateFormat';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -34,10 +35,6 @@ const buildDate = (y: number, m: number, d: number): dayjs.Dayjs | null => {
 
 const FiscalPeriodsSettings: React.FC = () => {
   const { currentFiscalPeriod, allFiscalPeriods, companyKey, loading, refreshFiscalPeriod } = useFiscalPeriod();
-  console.log('companyKey →', companyKey);
-  console.log('allFiscalPeriods →', allFiscalPeriods);
-  console.log('currentFiscalPeriod →', currentFiscalPeriod);
-  console.log('loading →', loading);
   const [form] = Form.useForm<FormValues>();
   const [showModal, setShowModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -46,7 +43,7 @@ const FiscalPeriodsSettings: React.FC = () => {
 
   const openModal = () => {
     form.setFieldsValue({
-      year: new Date().getFullYear() + 1,
+      year: Number(todayYmd().slice(0, 4)) + 1,
       startMonth: 1,
       startDay: 1,
       endMonth: 12,

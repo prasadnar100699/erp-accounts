@@ -1,4 +1,4 @@
-import dayjs from 'dayjs';
+import { todayYmd } from '@/lib/dateFormat';
 import type { FilterQuery } from '../types/filters.types';
 
 /** Format sent to the API. */
@@ -6,7 +6,7 @@ export const API_DATE_FORMAT = 'YYYY-MM-DD';
 /** Format shown to users. */
 export const DISPLAY_DATE_FORMAT = 'DD/MM/YYYY';
 
-export const todayForApi = () => dayjs().format(API_DATE_FORMAT);
+export const todayForApi = todayYmd;
 
 /** Drops empty and 'ALL' values so only active filters reach the backend. */
 export function toFilterQuery(
