@@ -1,55 +1,94 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  Alert,
-  Button,
-  Card,
-  DatePicker,
-  Empty,
-  Space,
-  Statistic,
-  Table,
-  Typography,
-  message,
-} from 'antd';
-import {
-  DownloadOutlined,
-  ReloadOutlined,
-  PrinterOutlined,
-  PaperClipOutlined,
-} from '@ant-design/icons';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Alert, Button, Table, Tag, Typography, message } from 'antd';
+import { DownloadOutlined, ReloadOutlined, PrinterOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
-import dayjs, { Dayjs } from 'dayjs';
+import dayjs from 'dayjs';
 import * as XLSX from 'xlsx';
 import { useCompany } from '@/context/CompanyContext';
 import { todayYmd } from '@/lib/dateFormat';
 import {
   fetchDailyCashFlowReport,
   printDailyCashFlowReport,
-  openDailyCashExpenseAttachment,
   type DailyCashDepartmentRow,
-  type DailyCashExpenseRow,
   type DailyCashFlowReport,
-  type DailyCashOtherReceipt,
-  type DailyCashSalesReceiptRow,
+  type DailyCashTypeSummary,
 } from '@/features/cashier/api/dailyCashReportApi';
 
-const { Text, Title } = Typography;
-const money = (value: number | string | null | undefined) =>
+const { Text } = Typography;
+
+const fmt = (value: number | string | null | undefined) =>
   Number(value ?? 0).toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-const dateText = (value?: string) =>
-  value ? dayjs(value).format('DD/MM/YYYY') : '—';
+
+const money = (value: number | string | null | undefined) => {
+  const n = Number(value ?? 0);
+  return Math.abs(n) < 0.005 ? (
+    <span style={{ color: '#d9d9d9' }}>—</span>
+  ) : (
+    <span className="tabular-nums">{fmt(n)}</span>
+  );
+};
+
+const formatDate = (v?: string | null) =>
+  v && dayjs(v).isValid() ? dayjs(v).format('DD MM YYYY') : v || '—';
+
+const Kpi: React.FC<{
+  label: string;
+  value: string;
+  sub?: string;
+  color?: string;
+  accent?: string;
+}> = ({ label, value, sub, color, accent }) => (
+  <div
+    className="bg-white border rounded"
+    style={{
+      padding: '4px 10px',
+      minWidth: 130,
+      flex: '1 1 130px',
+      borderLeft: `3px solid ${accent || '#d9d9d9'}`,
+    }}
+  >
+    <Text
+      type="secondary"
+      style={{ fontSize: 10, textTransform: 'uppercase', lineHeight: 1.2, display: 'block' }}
+    >
+      {label}
+    </Text>
+    <div className="tabular-nums" style={{ fontSize: 14, fontWeight: 600, color, lineHeight: 1.3 }}>
+      {value}
+    </div>
+    {sub && (
+      <Text type="secondary" style={{ fontSize: 10, lineHeight: 1.1 }}>
+        {sub}
+      </Text>
+    )}
+  </div>
+);
+
+const SectionCard: React.FC<{
+  title: string;
+  badge?: React.ReactNode;
+  children: React.ReactNode;
+}> = ({ title, badge, children }) => (
+  <div className="bg-white border rounded overflow-hidden flex flex-col min-w-0">
+    <div
+      className="flex items-center justify-between gap-2 border-b"
+      style={{ padding: '6px 10px', background: '#fafafa' }}
+    >
+      <Text strong style={{ fontSize: 12, textTransform: 'uppercase', letterSpacing: '.02em' }}>
+        {title}
+      </Text>
+      {badge}
+    </div>
+    <div className="p-2">{children}</div>
+  </div>
+);
 
 const DailyCashReport: React.FC = () => {
   const company = useCompany();
   const companyKey = company?.company_key ? Number(company.company_key) : undefined;
-
-  const [fromDate, setFromDate] = useState<Dayjs>(() =>
-    dayjs(todayYmd()).startOf('month'),
-  );
-  const [toDate, setToDate] = useState<Dayjs>(() => dayjs(todayYmd()));
   const [report, setReport] = useState<DailyCashFlowReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -59,436 +98,490 @@ const DailyCashReport: React.FC = () => {
       setReport(null);
       return;
     }
-    if (fromDate.isAfter(toDate, 'day')) {
-      message.warning('From Date cannot be later than To Date.');
-      return;
-    }
-
     setLoading(true);
     try {
-      const result = await fetchDailyCashFlowReport({
-        companyKey,
-        fromDate: fromDate.format('YYYY-MM-DD'),
-        toDate: toDate.format('YYYY-MM-DD'),
-      });
-      setReport(result);
+      const today = todayYmd();
+      setReport(await fetchDailyCashFlowReport({ companyKey, fromDate: today, toDate: today }));
     } catch (error: any) {
-      message.error(error?.response?.data?.message || error?.message || 'Failed to load Daily Cash Report');
+      message.error(
+        error?.response?.data?.message || error?.message || 'Failed to load Daily Cash Report',
+      );
       setReport(null);
     } finally {
       setLoading(false);
     }
-  }, [companyKey, fromDate, toDate]);
+  }, [companyKey]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const allMplus = useMemo(() => {
-    if (!report) return 0;
-    const departmentMplus =
-      Number(report.cashSales?.totals?.mplus ?? 0) +
-      Number(report.creditSales?.totals?.mplus ?? 0);
-    const otherMplus = (report.otherCashReceived?.rows ?? [])
-      .filter((row) => row.mode === 'WALLET')
-      .reduce((sum, row) => sum + Number(row.amount ?? 0), 0);
-    return departmentMplus + otherMplus;
-  }, [report]);
-
-  const totalCashReceived = useMemo(() => {
-    if (!report) return 0;
-    return Number(report.cashSummary?.netTotalSalesCash ?? 0) +
-      Number(report.cashSummary?.otherCashReceived ?? 0);
-  }, [report]);
+  const openingCash = Number(report?.cashSummary?.openingCashBalance ?? 0);
+  const netSalesCash = Number(
+    report?.cashSummary?.netTotalSalesCash ?? report?.cashSales?.totals?.totalSaleCash ?? 0,
+  );
+  const otherCash = Number(
+    report?.cashSummary?.otherCashReceived ?? report?.otherCashReceived?.total ?? 0,
+  );
+  const totalCashReceived = Number(report?.cashSummary?.totalCashCollected ?? 0);
+  const allMplus = Number(report?.cashSummary?.totalIbbMPlusReceived ?? 0);
+  const totalCashPaid = Number(report?.expenses?.total ?? 0);
+  const cashAfterExpenses = Number(report?.cashSummary?.cashAfterExpenses ?? 0);
 
   const departmentColumns: ColumnsType<DailyCashDepartmentRow> = [
+    { title: 'Department', dataIndex: 'department', ellipsis: true },
+    { title: 'Cash (BIF)', dataIndex: 'cashInHand', align: 'right', width: 130, render: money },
+    { title: 'IBB M Plus (BIF)', dataIndex: 'mplus', align: 'right', width: 135, render: money },
     {
-      title: 'Department',
-      dataIndex: 'department',
-      render: (value) => <Text>{value}</Text>,
-    },
-    {
-      title: 'Cash In Hand (BIF)',
-      dataIndex: 'cashInHand',
+      title: 'Total (BIF)',
+      key: 'total',
       align: 'right',
-      width: 190,
-      render: (value) => money(value),
-    },
-    {
-      title: 'Credit Note (BIF)',
-      dataIndex: 'creditNote',
-      align: 'right',
-      width: 180,
-      render: (value) => money(value),
+      width: 135,
+      render: (_v, row) => (
+        <Text strong className="tabular-nums">
+          {money(Number(row.cashInHand ?? 0) + Number(row.mplus ?? 0))}
+        </Text>
+      ),
     },
   ];
 
-  const creditDepartmentColumns: ColumnsType<DailyCashDepartmentRow> = [
-    ...departmentColumns,
-    { title: 'Credit Client Sale (BIF)', dataIndex: 'creditSaleAmount', align: 'right', width: 190, render: money },
-  ];
-
-  const cashSalesReceiptColumns: ColumnsType<DailyCashSalesReceiptRow> = [
-    { title: 'Receipt Date', dataIndex: 'date', width: 110, render: dateText },
-    { title: 'Sales Invoice No.', dataIndex: 'invoiceNo', width: 175 },
-    { title: 'Receipt / Voucher No.', dataIndex: 'receiptNo', width: 175 },
-    { title: 'Received From', dataIndex: 'receivedFrom', width: 190 },
+  const groupedColumns: ColumnsType<DailyCashTypeSummary> = [
+    { title: 'Type / Module', dataIndex: 'type', ellipsis: true },
+    { title: 'Cash (BIF)', dataIndex: 'cash', align: 'right', width: 120, render: money },
+    { title: 'IBB M Plus (BIF)', dataIndex: 'ibbMPlus', align: 'right', width: 125, render: money },
     {
-      title: 'Payment Mode',
-      dataIndex: 'paymentMode',
-      width: 130,
-      render: (value: string) => <Text strong>{value}</Text>,
-    },
-    {
-      title: 'Amount',
-      dataIndex: 'amount',
+      title: 'Total (BIF)',
+      dataIndex: 'total',
       align: 'right',
-      width: 160,
-      render: (value: number, row) => `${money(value)} ${row.currencyCode || 'BIF'}`,
+      width: 125,
+      render: (v) => (
+        <Text strong className="tabular-nums">
+          {money(v)}
+        </Text>
+      ),
     },
-  ];
-
-  const otherReceiptColumns: ColumnsType<DailyCashOtherReceipt> = [
-    { title: 'Date', dataIndex: 'date', width: 105, render: dateText },
-    { title: 'Type', dataIndex: 'type', width: 160 },
-    { title: 'Reference', dataIndex: 'reference', width: 140 },
-    { title: 'Received From', dataIndex: 'receivedFrom', width: 170 },
-    { title: 'Description', dataIndex: 'description', ellipsis: true },
-    { title: 'Mode', dataIndex: 'mode', width: 100 },
     {
-      title: 'Amount (BIF)',
-      dataIndex: 'amount',
+      title: 'Txns',
+      dataIndex: 'count',
       align: 'right',
-      width: 150,
-      render: money,
+      width: 65,
+      render: (v) => <span className="tabular-nums">{v ?? 0}</span>,
     },
-  ];
-
-  const expenseColumns: ColumnsType<DailyCashExpenseRow> = [
-    { title: 'Date', dataIndex: 'date', width: 105, render: dateText },
-    { title: 'Type', dataIndex: 'type', width: 155 },
-    { title: 'Employee', dataIndex: 'party', width: 160 },
-    { title: 'Expense Name', dataIndex: 'expenseName', width: 180 },
-    { title: 'Description', dataIndex: 'description', ellipsis: true },
-    {
-      title: 'Amount (BIF)',
-      dataIndex: 'amount',
-      width: 150,
-      align: 'right',
-      render: money,
-    },
-    { title: 'Approved By', dataIndex: 'approvedBy', width: 160 },
-    { title: 'Attachment', dataIndex: 'attachments', width: 130, render: (items: DailyCashExpenseRow['attachments']) => items?.length ? <Space size={4} wrap>{items.map((file) => <Button key={file.documentKey} type="link" size="small" icon={<PaperClipOutlined />} onClick={() => void openDailyCashExpenseAttachment(file.documentKey)}>{file.fileName || 'View'}</Button>)}</Space> : <Text type="secondary">—</Text> },
   ];
 
   const exportExcel = () => {
     if (!report) return;
     setExporting(true);
     try {
-      const rows: any[][] = [];
-      const addRow = (startColumn: number, ...cells: any[]) => {
-        const row = Array(11).fill('');
-        cells.forEach((cell, index) => { row[startColumn + index] = cell; });
-        rows.push(row);
-      };
-
-      addRow(2, 'DAILY CASH FLOW STATEMENT');
-      addRow(1, 'Filter by Date', 'From Date', report.range.fromDate, 'To Date', report.range.toDate);
-      addRow(2, 'Show department wise Cash for Cash Client and Credit Client');
-      addRow(6, 'All Received through IBB Mplus', allMplus);
-      addRow(2, 'Cash Sale', 'Cash In Hand', 'Credit Note');
-      (report.cashSales?.rows ?? []).forEach((row) =>
-        addRow(2, row.department, Number(row.cashInHand), Number(row.creditNote)),
-      );
-      addRow(2, 'Total', Number(report.cashSales?.totals?.cashInHand ?? 0), Number(report.cashSales?.totals?.creditNote ?? 0));
-      addRow(2, 'Total Sale Cash', Number(report.cashSales?.totals?.totalSaleCash ?? 0));
-      addRow(2);
-      addRow(2, 'CASH SALES RECEIPTS BY PAYMENT MODE');
-      addRow(2, 'Cash Receipts', Number(report.cashSalesReceipts?.totals?.cash ?? 0), 'IBB M Plus Receipts', Number(report.cashSalesReceipts?.totals?.ibbMPlus ?? 0), 'Total Receipts', Number(report.cashSalesReceipts?.totals?.total ?? 0));
-      addRow(2, 'Receipt Date', 'Sales Invoice No.', 'Receipt / Voucher No.', 'Received From', 'Payment Mode', 'Amount', 'Currency');
-      (report.cashSalesReceipts?.rows ?? []).forEach((row) =>
-        addRow(2, row.date, row.invoiceNo, row.receiptNo, row.receivedFrom, row.paymentMode, Number(row.amount), row.currencyCode),
-      );
-      addRow(2);
-      addRow(2, 'Credit Sale', 'Cash In Hand', 'Credit Note', 'Credit Client Sale');
-      (report.creditSales?.rows ?? []).forEach((row) =>
-        addRow(2, row.department, Number(row.cashInHand), Number(row.creditNote), Number(row.creditSaleAmount ?? 0)),
-      );
-      addRow(2, 'Total', Number(report.creditSales?.totals?.cashInHand ?? 0), Number(report.creditSales?.totals?.creditNote ?? 0), Number(report.creditSales?.totals?.creditSaleAmount ?? 0));
-      addRow(2);
-      addRow(2, 'Other Cash Received');
-      addRow(5, 'Date', 'Type', 'Received From', 'Description', 'Amount', 'Mode / Reference');
-      (report.otherCashReceived?.rows ?? []).forEach((row) =>
-        addRow(5, row.date, row.type, row.receivedFrom, row.description,
-          Number(row.amount), `${row.mode}${row.reference ? ` / ${row.reference}` : ''}`),
-      );
-      addRow(5, 'Total Other Cash Received', '', '', '', Number(report.otherCashReceived?.total ?? 0));
-      addRow(2);
-      addRow(6, 'List of all expenses');
-      addRow(5, 'Date', 'Type', 'Employee | Expense', 'Description', 'Amount', 'Approved By');
-      (report.expenses?.groups ?? []).forEach((group) => {
-        addRow(2, group.label);
-        group.rows.forEach((row) =>
-          addRow(5, row.date, row.type, row.party, row.expenseName || '', row.description, Number(row.amount), row.approvedBy),
-        );
-        addRow(2, `Total ${group.label}`, '', '', '', Number(group.total));
-      });
-      addRow(2);
-      addRow(2, 'TOTAL EXPENSES Paid', Number(report.expenses?.total ?? 0));
-      addRow(2, 'EXPENSES WITH BILLS', Number(report.expenses?.withBills ?? 0));
-      addRow(2, 'Expenses without Bills & Request', Number(report.expenses?.withoutBills ?? 0));
-      addRow(2);
-      addRow(2, 'Total Cash Received', totalCashReceived);
-      addRow(2, 'Total Cash Payment', Number(report.expenses?.total ?? 0));
-      addRow(2, 'Opening Cash Balance', Number(report.cashSummary?.openingCashBalance ?? 0));
-      addRow(2, 'Cash After Expenses', Number(report.cashSummary?.cashAfterExpenses ?? 0));
-
-      const worksheet = XLSX.utils.aoa_to_sheet(rows);
-      worksheet['!cols'] = [
-        { wch: 3 }, { wch: 18 }, { wch: 32 }, { wch: 18 }, { wch: 18 },
-        { wch: 14 }, { wch: 20 }, { wch: 24 }, { wch: 34 }, { wch: 18 }, { wch: 22 },
+      const rows: any[][] = [
+        ['DAILY CASH FLOW STATEMENT'],
+        ['Report Date', report.range.fromDate],
+        [],
+        ['DEPARTMENT-WISE CASH CLIENT'],
+        ['Department', 'Cash', 'IBB M Plus', 'Total'],
+        ...(report.cashSales?.rows ?? []).map((r) => [
+          r.department,
+          r.cashInHand,
+          r.mplus,
+          Number(r.cashInHand ?? 0) + Number(r.mplus ?? 0),
+        ]),
+        [
+          'TOTAL',
+          report.cashSales?.totals?.cashInHand ?? 0,
+          report.cashSales?.totals?.mplus ?? 0,
+          report.cashSales?.totals?.totalReceived ?? 0,
+        ],
+        [],
+        ['DEPARTMENT-WISE CREDIT CLIENT RECEIPTS'],
+        ['Department', 'Cash Received', 'IBB M Plus'],
+        ...(report.creditSales?.rows ?? []).map((r) => [r.department, r.cashInHand, r.mplus]),
+        [
+          'TOTAL',
+          report.creditSales?.totals?.cashInHand ?? 0,
+          report.creditSales?.totals?.mplus ?? 0,
+        ],
+        [],
+        ['CASH SALES RECEIPTS'],
+        ['Payment Mode', 'Amount'],
+        ['Cash', report.cashSalesReceipts?.totals?.cash ?? 0],
+        ['IBB M Plus', report.cashSalesReceipts?.totals?.ibbMPlus ?? 0],
+        ['Total', report.cashSalesReceipts?.totals?.total ?? 0],
+        [],
+        ['OTHER CASH RECEIVED BY TYPE'],
+        ['Type / Module', 'Cash', 'IBB M Plus', 'Total', 'Transactions'],
+        ...(report.otherCashReceived?.groups ?? []).map((r) => [
+          r.type,
+          r.cash,
+          r.ibbMPlus,
+          r.total,
+          r.count,
+        ]),
+        [
+          'TOTAL OTHER CASH RECEIVED',
+          report.otherCashReceived?.cashTotal ?? 0,
+          report.otherCashReceived?.ibbMPlusTotal ?? 0,
+          report.otherCashReceived?.total ?? 0,
+          report.otherCashReceived?.count ?? 0,
+        ],
+        [],
+        ['CASH PAID BY TYPE'],
+        ['Type / Module', 'Cash', 'IBB M Plus', 'Total', 'Transactions'],
+        ...(report.expenses?.groups ?? []).map((r) => [
+          r.type,
+          r.cash,
+          r.ibbMPlus,
+          r.total,
+          r.count,
+        ]),
+        [
+          'TOTAL CASH PAID',
+          report.expenses?.cashTotal ?? 0,
+          report.expenses?.ibbMPlusTotal ?? 0,
+          report.expenses?.total ?? 0,
+          report.expenses?.count ?? 0,
+        ],
+        [],
+        ['CASH SUMMARY'],
+        ['Opening Cash Balance', report.cashSummary?.openingCashBalance ?? 0],
+        ['Total Cash Received', totalCashReceived],
+        ['Total IBB M Plus Received', allMplus],
+        ['Total Cash Paid', report.expenses?.total ?? 0],
+        ['Cash After Expenses', report.cashSummary?.cashAfterExpenses ?? 0],
       ];
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, 'Daily Cash Flow');
-      XLSX.writeFile(
-        workbook,
-        `daily-cash-flow_${report.range.fromDate}_${report.range.toDate}.xlsx`,
-      );
+      const sheet = XLSX.utils.aoa_to_sheet(rows);
+      sheet['!cols'] = [{ wch: 36 }, { wch: 20 }, { wch: 20 }, { wch: 20 }, { wch: 16 }];
+      const book = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(book, sheet, 'Daily Cash Report');
+      XLSX.writeFile(book, `daily-cash-report_${report.range.fromDate}.xlsx`);
       message.success('Daily Cash Report Excel downloaded.');
-    } catch (error) {
+    } catch {
       message.error('Unable to export Daily Cash Report.');
     } finally {
       setExporting(false);
     }
   };
 
-  const renderDepartmentSection = (
+  const reportDate = formatDate(report?.range?.fromDate ?? todayYmd());
+
+  const renderDepartmentTable = (
     title: string,
-    section?: DailyCashFlowReport['cashSales'] | DailyCashFlowReport['creditSales'],
-    key: string,
+    rows: DailyCashDepartmentRow[],
+    totalCash: number,
+    totalMplus: number,
   ) => (
-    <Card
-      key={key}
-      size="small"
+    <SectionCard
       title={title}
-      style={{ borderRadius: 8 }}
-      styles={{ body: { padding: 0 } }}
-      extra={<Text type="secondary">BIF</Text>}
+      badge={
+        <Text type="secondary" className="tabular-nums" style={{ fontSize: 11 }}>
+          Total: <b>{fmt(totalCash + totalMplus)} BIF</b>
+        </Text>
+      }
     >
-      <Table
+      <Table<DailyCashDepartmentRow>
         size="small"
-        rowKey={(row) => `${key}-${row.departmentId}`}
-        columns={key === 'credit' ? creditDepartmentColumns : departmentColumns}
-        dataSource={section?.rows ?? []}
+        bordered
+        loading={loading}
         pagination={false}
-        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No department records" /> }}
+        rowKey="departmentId"
+        columns={departmentColumns}
+        dataSource={rows}
+        scroll={{ x: 480 }}
+        locale={{ emptyText: 'No transactions for this section' }}
         summary={() => (
-          <Table.Summary.Row>
-            <Table.Summary.Cell index={0}><Text strong>Total</Text></Table.Summary.Cell>
+          <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 600 }}>
+            <Table.Summary.Cell index={0}>Total</Table.Summary.Cell>
             <Table.Summary.Cell index={1} align="right">
-              <Text strong>{money(section?.totals?.cashInHand)}</Text>
+              <span className="tabular-nums">{fmt(totalCash)}</span>
             </Table.Summary.Cell>
             <Table.Summary.Cell index={2} align="right">
-              <Text strong>{money(section?.totals?.creditNote)}</Text>
+              <span className="tabular-nums">{fmt(totalMplus)}</span>
             </Table.Summary.Cell>
-            {key === 'credit' && <Table.Summary.Cell index={3} align="right"><Text strong>{money(section?.totals?.creditSaleAmount)}</Text></Table.Summary.Cell>}
+            <Table.Summary.Cell index={3} align="right">
+              <span className="tabular-nums">{fmt(totalCash + totalMplus)}</span>
+            </Table.Summary.Cell>
           </Table.Summary.Row>
         )}
       />
-      {key === 'cash' && (
-        <div style={{ padding: '7px 12px', borderTop: '1px solid #f0f0f0', textAlign: 'right' }}>
-          <Text strong>Total Sale Cash: </Text>
-          <Text strong>{money(section?.totals?.totalSaleCash)} BIF</Text>
-        </div>
-      )}
-    </Card>
+    </SectionCard>
   );
 
+  const renderGroupedTable = (
+    title: string,
+    groups: DailyCashTypeSummary[],
+    total: number,
+    cashTotal: number,
+    mplusTotal: number,
+    countTotal: number,
+  ) => (
+    <SectionCard
+      title={title}
+      badge={
+        <Text type="secondary" className="tabular-nums" style={{ fontSize: 11 }}>
+          {countTotal} txns · <b>{fmt(total)} BIF</b>
+        </Text>
+      }
+    >
+      <Table<DailyCashTypeSummary>
+        size="small"
+        bordered
+        loading={loading}
+        pagination={false}
+        rowKey="key"
+        columns={groupedColumns}
+        dataSource={groups}
+        scroll={{ x: 520 }}
+        locale={{ emptyText: 'No Cash or IBB M Plus transactions' }}
+        summary={() => (
+          <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 600 }}>
+            <Table.Summary.Cell index={0}>Total</Table.Summary.Cell>
+            <Table.Summary.Cell index={1} align="right">
+              <span className="tabular-nums">{fmt(cashTotal)}</span>
+            </Table.Summary.Cell>
+            <Table.Summary.Cell index={2} align="right">
+              <span className="tabular-nums">{fmt(mplusTotal)}</span>
+            </Table.Summary.Cell>
+            <Table.Summary.Cell index={3} align="right">
+              <span className="tabular-nums">{fmt(total)}</span>
+            </Table.Summary.Cell>
+            <Table.Summary.Cell index={4} align="right">
+              <span className="tabular-nums">{countTotal}</span>
+            </Table.Summary.Cell>
+          </Table.Summary.Row>
+        )}
+      />
+    </SectionCard>
+  );
+
+  const summaryData = [
+    { key: 'opening', label: 'Opening Cash Balance', amount: openingCash },
+    { key: 'sales', label: 'Net Total Sales Cash', amount: netSalesCash },
+    { key: 'other', label: 'Other Cash Received', amount: otherCash },
+    { key: 'collected', label: 'Total Cash Collected', amount: totalCashReceived, color: '#237804' },
+    { key: 'mplus', label: 'Bill Paid via IBB M Plus', amount: allMplus, color: '#531dab' },
+    { key: 'paid', label: 'Total Cash Paid / Expenses', amount: totalCashPaid, color: '#d46b08' },
+    {
+      key: 'closing',
+      label: 'Cash After Expenses',
+      amount: cashAfterExpenses,
+      highlight: true,
+      color: cashAfterExpenses < 0 ? '#cf1322' : '#1677ff',
+    },
+  ];
+
+  const summaryColumns: ColumnsType<(typeof summaryData)[number]> = [
+    {
+      title: 'Particulars',
+      dataIndex: 'label',
+      render: (v, r) => (r.highlight ? <Text strong>{v}</Text> : v),
+    },
+    {
+      title: 'Amount (BIF)',
+      dataIndex: 'amount',
+      align: 'right',
+      width: 220,
+      render: (v, r) => (
+        <span
+          className="tabular-nums"
+          style={{
+            fontWeight: r.highlight ? 700 : 600,
+            fontSize: r.highlight ? 14 : undefined,
+            color: r.color,
+          }}
+        >
+          {fmt(v)}
+        </span>
+      ),
+    },
+  ];
+
   return (
-    <div style={{ background: '#f5f6f8', minHeight: '100%', padding: 6 }}>
-      <Card size="small" style={{ marginBottom: 6, borderRadius: 8 }} styles={{ body: { padding: '8px 12px' } }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <div>
-            <Title level={5} style={{ margin: 0 }}>Daily Cash Flow Statement</Title>
-            <Text type="secondary">Department-wise cash sales, receipts and expense summary.</Text>
-          </div>
-          <Space size={6} wrap>
-            <Button size="small" icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
-              Refresh
-            </Button>
-            <Button size="small" icon={<PrinterOutlined />} disabled={!report || !companyKey} onClick={() => void printDailyCashFlowReport({ companyKey: companyKey!, fromDate: fromDate.format('YYYY-MM-DD'), toDate: toDate.format('YYYY-MM-DD') }).catch((e) => message.error(e?.message || 'Unable to print report'))}>
-              Print
-            </Button>
-            <Button
-              size="small"
-              type="primary"
-              icon={<DownloadOutlined />}
-              onClick={exportExcel}
-              loading={exporting}
-              disabled={!report}
-            >
-              Download Excel
-            </Button>
-          </Space>
-        </div>
-      </Card>
-
-      <Card size="small" style={{ marginBottom: 6, borderRadius: 8 }} styles={{ body: { padding: '8px 10px' } }}>
-        <Space wrap size={8}>
-          <Text strong>Filter by Date</Text>
-          <Text type="secondary">From Date</Text>
-          <DatePicker
-            size="small"
-            value={fromDate}
-            format="DD/MM/YYYY"
-            onChange={(value) => value && setFromDate(value)}
-          />
-          <Text type="secondary">To Date</Text>
-          <DatePicker
-            size="small"
-            value={toDate}
-            format="DD/MM/YYYY"
-            onChange={(value) => value && setToDate(value)}
-          />
-          <Button size="small" type="primary" onClick={() => void load()} loading={loading}>
-            Apply Filter
+    <div className="flex flex-col h-full bg-white overflow-hidden">
+      {/* Compact Header Bar */}
+      <div className="flex-shrink-0 border-b" style={{ padding: '6px 10px' }}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Text strong style={{ fontSize: 14 }}>
+            Daily Cash Report
+          </Text>
+          <Tag style={{ margin: 0 }}>{reportDate}</Tag>
+          <Tag color="green" style={{ margin: 0 }}>
+            Cash &amp; IBB M Plus Only
+          </Tag>
+          <div style={{ flex: 1 }} />
+          <Button size="small" icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
+            Refresh
           </Button>
-        </Space>
-      </Card>
+          <Button
+            size="small"
+            icon={<PrinterOutlined />}
+            disabled={!report || !companyKey}
+            onClick={() =>
+              void printDailyCashFlowReport({
+                companyKey: companyKey!,
+                fromDate: report!.range.fromDate,
+                toDate: report!.range.toDate,
+              }).catch((e) => message.error(e?.message || 'Unable to print report'))
+            }
+          >
+            Print
+          </Button>
+          <Button
+            size="small"
+            type="primary"
+            icon={<DownloadOutlined />}
+            onClick={exportExcel}
+            loading={exporting}
+            disabled={!report}
+          >
+            Export XLSX
+          </Button>
+        </div>
+      </div>
 
-      {report?.warnings?.map((warning, index) => (
-        <Alert key={index} type="warning" showIcon message={warning} style={{ marginBottom: 6 }} />
-      ))}
-
-      <Card
-        size="small"
-        title="Show department wise Cash for Cash Client and Credit Client"
-        style={{ marginBottom: 6, borderRadius: 8 }}
-        styles={{ body: { padding: 8 } }}
+      {/* Compact Single-Strip KPI Bar */}
+      <div
+        className="flex-shrink-0 border-b flex flex-wrap gap-1.5"
+        style={{ padding: '6px 10px', background: '#fafafa' }}
       >
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 6, marginBottom: 8 }}>
-          <Card size="small" style={{ borderRadius: 6 }}><Statistic title="All Received through IBB Mplus" value={allMplus} precision={2} /></Card>
-          <Card size="small" style={{ borderRadius: 6 }}><Statistic title="Total Cash Received" value={totalCashReceived} precision={2} /></Card>
-          <Card size="small" style={{ borderRadius: 6 }}><Statistic title="Total Cash Payment" value={report?.expenses?.total ?? 0} precision={2} /></Card>
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 8 }}>
-          {renderDepartmentSection('Cash Sale', report?.cashSales, 'cash')}
-          {renderDepartmentSection('Credit Sale', report?.creditSales, 'credit')}
-        </div>
-      </Card>
+        <Kpi label="Opening Cash" value={fmt(openingCash)} sub="BIF" accent="#8c8c8c" />
+        <Kpi label="Net Sales Cash" value={fmt(netSalesCash)} sub="BIF" accent="#1677ff" />
+        <Kpi label="Other Cash Recd." value={fmt(otherCash)} sub="BIF" accent="#13c2c2" />
+        <Kpi
+          label="Total Cash Collected"
+          value={fmt(totalCashReceived)}
+          sub="BIF"
+          color="#237804"
+          accent="#52c41a"
+        />
+        <Kpi
+          label="IBB M Plus"
+          value={fmt(allMplus)}
+          sub="BIF"
+          color="#531dab"
+          accent="#722ed1"
+        />
+        <Kpi
+          label="Cash Paid / Expenses"
+          value={fmt(totalCashPaid)}
+          sub={`${report?.expenses?.count ?? 0} txns`}
+          color="#d46b08"
+          accent="#fa8c16"
+        />
+        <Kpi
+          label="Cash After Expenses"
+          value={fmt(cashAfterExpenses)}
+          sub="Closing balance (BIF)"
+          color={cashAfterExpenses < 0 ? '#cf1322' : '#1677ff'}
+          accent={cashAfterExpenses < 0 ? '#f5222d' : '#1677ff'}
+        />
+      </div>
 
-      <Card
-        size="small"
-        title="Daily Cash Sales Receipts by Payment Mode"
-        style={{ marginBottom: 6, borderRadius: 8 }}
-        styles={{ body: { padding: 8 } }}
+      {/* Scrollable Report Body */}
+      <div
+        className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2.5"
+        style={{ padding: 10, background: '#f5f5f5' }}
       >
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 8, marginBottom: 8 }}>
-          <Card size="small" style={{ borderRadius: 6 }}>
-            <Statistic
-              title={`Cash Receipts (${report?.cashSalesReceipts?.totals?.cashCount ?? 0})`}
-              value={report?.cashSalesReceipts?.totals?.cash ?? 0}
-              precision={2}
-              suffix="BIF"
-            />
-          </Card>
-          <Card size="small" style={{ borderRadius: 6 }}>
-            <Statistic
-              title={`IBB M Plus Receipts (${report?.cashSalesReceipts?.totals?.ibbMPlusCount ?? 0})`}
-              value={report?.cashSalesReceipts?.totals?.ibbMPlus ?? 0}
-              precision={2}
-              suffix="BIF"
-            />
-          </Card>
-          <Card size="small" style={{ borderRadius: 6 }}>
-            <Statistic
-              title={`Total Cash Sales Receipts (${report?.cashSalesReceipts?.totals?.count ?? 0})`}
-              value={report?.cashSalesReceipts?.totals?.total ?? 0}
-              precision={2}
-              suffix="BIF"
-            />
-          </Card>
-        </div>
-        <Table
-          size="small"
-          rowKey="id"
-          columns={cashSalesReceiptColumns}
-          dataSource={report?.cashSalesReceipts?.rows ?? []}
-          pagination={{ pageSize: 10, size: 'small', showSizeChanger: false }}
-          scroll={{ x: 900 }}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No Cash Sales receipts for this date range" /> }}
-          summary={() => (
-            <Table.Summary.Row>
-              <Table.Summary.Cell index={0} colSpan={5}>
-                <Text strong>Total Cash Sales Receipts</Text>
-              </Table.Summary.Cell>
-              <Table.Summary.Cell index={5} align="right">
-                <Text strong>{money(report?.cashSalesReceipts?.totals?.total ?? 0)} BIF</Text>
-              </Table.Summary.Cell>
-            </Table.Summary.Row>
+        {report?.warnings?.map((warning, i) => (
+          <Alert key={i} type="warning" showIcon message={warning} />
+        ))}
+
+        {/* Department-Wise Receipts */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(460px, 1fr))',
+            gap: 10,
+          }}
+        >
+          {renderDepartmentTable(
+            'Cash Client — Department Wise',
+            report?.cashSales?.rows ?? [],
+            Number(report?.cashSales?.totals?.cashInHand ?? 0),
+            Number(report?.cashSales?.totals?.mplus ?? 0),
           )}
-        />
-      </Card>
-
-      <Card
-        size="small"
-        title="Other Cash Received"
-        style={{ marginBottom: 6, borderRadius: 8 }}
-        styles={{ body: { padding: 0 } }}
-        extra={<Text strong>{money(report?.otherCashReceived?.total)} BIF</Text>}
-      >
-        <Table
-          size="small"
-          rowKey="id"
-          columns={otherReceiptColumns}
-          dataSource={report?.otherCashReceived?.rows ?? []}
-          pagination={{ pageSize: 10, size: 'small', showSizeChanger: false }}
-          scroll={{ x: 1050 }}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No other cash received" /> }}
-        />
-      </Card>
-
-      <Card
-        size="small"
-        title="List of all expenses"
-        style={{ marginBottom: 6, borderRadius: 8 }}
-        styles={{ body: { padding: 8 } }}
-      >
-        <Space direction="vertical" size={8} style={{ width: '100%' }}>
-          {(report?.expenses?.groups ?? []).map((group) => (
-            <Card
-              key={group.key}
-              size="small"
-              title={group.label}
-              style={{ borderRadius: 6 }}
-              styles={{ body: { padding: 0 } }}
-              extra={<Text strong>{money(group.total)} BIF</Text>}
-            >
-              <Table
-                size="small"
-                rowKey="id"
-                columns={expenseColumns}
-                dataSource={group.rows}
-                pagination={group.rows.length > 10 ? { pageSize: 10, size: 'small', showSizeChanger: false } : false}
-                scroll={{ x: 1250 }}
-                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={`No ${group.label.toLowerCase()}`} /> }}
-              />
-            </Card>
-          ))}
-        </Space>
-      </Card>
-
-      <Card size="small" title="Cash Summary" style={{ borderRadius: 8 }} styles={{ body: { padding: 10 } }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 8 }}>
-          <Statistic title="TOTAL EXPENSES Paid" value={report?.expenses?.total ?? 0} precision={2} />
-          <Statistic title="EXPENSES WITH BILLS" value={report?.expenses?.withBills ?? 0} precision={2} />
-          <Statistic title="Expenses without Bills & Request" value={report?.expenses?.withoutBills ?? 0} precision={2} />
-          <Statistic title="Total Cash Received" value={totalCashReceived} precision={2} />
-          <Statistic title="Total Cash Payment" value={report?.expenses?.total ?? 0} precision={2} />
-          <Statistic title="Opening Cash Balance" value={report?.cashSummary?.openingCashBalance ?? 0} precision={2} />
-          <Statistic title="Cash After Expenses" value={report?.cashSummary?.cashAfterExpenses ?? 0} precision={2} />
+          {renderDepartmentTable(
+            'Credit Client — Department Wise',
+            report?.creditSales?.rows ?? [],
+            Number(report?.creditSales?.totals?.cashInHand ?? 0),
+            Number(report?.creditSales?.totals?.mplus ?? 0),
+          )}
         </div>
-      </Card>
+
+        {/* Other Cash Received & Expenses */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(460px, 1fr))',
+            gap: 10,
+          }}
+        >
+          {renderGroupedTable(
+            'Other Cash Received',
+            report?.otherCashReceived?.groups ?? [],
+            Number(report?.otherCashReceived?.total ?? 0),
+            Number(report?.otherCashReceived?.cashTotal ?? 0),
+            Number(report?.otherCashReceived?.ibbMPlusTotal ?? 0),
+            Number(report?.otherCashReceived?.count ?? 0),
+          )}
+          {renderGroupedTable(
+            'Cash Paid / Expenses',
+            report?.expenses?.groups ?? [],
+            Number(report?.expenses?.total ?? 0),
+            Number(report?.expenses?.cashTotal ?? 0),
+            Number(report?.expenses?.ibbMPlusTotal ?? 0),
+            Number(report?.expenses?.count ?? 0),
+          )}
+        </div>
+
+        {/* Cash Balance Summary */}
+        <SectionCard
+          title="Cash Balance Summary"
+          badge={
+            <Text strong className="tabular-nums" style={{ fontSize: 12, color: cashAfterExpenses < 0 ? '#cf1322' : '#1677ff' }}>
+              Closing: {fmt(cashAfterExpenses)} BIF
+            </Text>
+          }
+        >
+          <Table
+            size="small"
+            bordered
+            loading={loading}
+            pagination={false}
+            rowKey="key"
+            columns={summaryColumns}
+            dataSource={summaryData}
+            onRow={(record) => ({
+              style: record.highlight ? { background: '#f0f5ff' } : undefined,
+            })}
+          />
+          <div
+            className="flex flex-wrap justify-between gap-4 border-t mt-2.5 pt-2.5"
+            style={{ color: '#8c8c8c', fontSize: 11 }}
+          >
+            <span>
+              Prepared by:{' '}
+              <span
+                style={{
+                  display: 'inline-block',
+                  width: 150,
+                  borderBottom: '1px solid #d9d9d9',
+                  marginLeft: 6,
+                }}
+              />
+            </span>
+            <span>
+              Checked by:{' '}
+              <span
+                style={{
+                  display: 'inline-block',
+                  width: 150,
+                  borderBottom: '1px solid #d9d9d9',
+                  marginLeft: 6,
+                }}
+              />
+            </span>
+          </div>
+        </SectionCard>
+      </div>
     </div>
   );
 };

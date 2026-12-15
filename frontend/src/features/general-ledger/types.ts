@@ -32,6 +32,8 @@ export interface LedgerEntry {
   debit: number;
   credit: number;
   balance?: number;
+  balance_type?: 'DR' | 'CR';
+  reference_type?: string;
   narration?: string;
   foreign_currency?: string | null;
   foreign_amount?: number | null;

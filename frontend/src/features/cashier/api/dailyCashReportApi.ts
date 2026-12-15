@@ -33,7 +33,6 @@ export interface DailyCashReportLine {
   currencyCode: string;
   narration: string | null;
   receiverName: string | null;
-  voucherNumber: string | null;
   paymentModeName: string | null;
 }
 
@@ -133,81 +132,52 @@ export interface DailyCashDepartmentSection {
     creditNote: number;
     totalSaleCash: number;
     creditSaleAmount?: number;
+    totalReceived?: number;
   };
 }
 
-export interface DailyCashOtherReceipt {
-  id: number;
-  date: string;
-  type: string;
-  reference: string;
-  receivedFrom: string;
-  description: string;
-  mode: 'CASH' | 'WALLET' | 'BANK';
-  amount: number;
-}
-
-export interface DailyCashSalesReceiptRow {
-  id: number;
-  date: string;
-  invoiceNo: string;
-  receiptNo: string;
-  receivedFrom: string;
-  paymentMode: 'Cash' | 'IBB M Plus';
-  amount: number;
-  currencyCode: string;
-}
-
-export interface DailyCashSalesReceiptSummary {
-  rows: DailyCashSalesReceiptRow[];
-  totals: {
-    cash: number;
-    ibbMPlus: number;
-    total: number;
-    count: number;
-    cashCount: number;
-    ibbMPlusCount: number;
-  };
-}
-
-export interface DailyCashExpenseRow {
-  id: number;
-  date: string;
-  type: string;
-  party: string;
-  expenseName?: string;
-  description: string;
-  amount: number;
-  approvedBy: string;
-  receiptNo: string;
-  hasBill: boolean;
-  attachments?: Array<{ documentKey: number; fileName: string }>;
-}
-
-export interface DailyCashExpenseGroup {
+export interface DailyCashTypeSummary {
   key: string;
-  label: string;
-  rows: DailyCashExpenseRow[];
+  type: string;
+  label?: string;
+  cash: number;
+  ibbMPlus: number;
   total: number;
+  count: number;
+}
+
+export interface DailyCashModeSummary {
+  cash: number;
+  ibbMPlus: number;
+  total: number;
+  count: number;
 }
 
 export interface DailyCashFlowReport {
   range: { fromDate: string; toDate: string };
   cashSales: DailyCashDepartmentSection;
   creditSales: DailyCashDepartmentSection;
-  cashSalesReceipts: DailyCashSalesReceiptSummary;
-  otherCashReceived: { rows: DailyCashOtherReceipt[]; total: number };
-  expenses: {
-    groups: DailyCashExpenseGroup[];
+  cashSalesReceipts: { totals: DailyCashModeSummary };
+  otherCashReceived: {
+    groups: DailyCashTypeSummary[];
     total: number;
-    withBills: number;
-    withoutBills: number;
+    cashTotal: number;
+    ibbMPlusTotal: number;
+    count: number;
+  };
+  expenses: {
+    groups: DailyCashTypeSummary[];
+    total: number;
+    cashTotal: number;
+    ibbMPlusTotal: number;
+    count: number;
   };
   cashSummary: {
     openingCashBalance: number;
     netTotalSalesCash: number;
     otherCashReceived: number;
     totalCashCollected: number;
+    totalIbbMPlusReceived: number;
     totalExpenses: number;
     cashAfterExpenses: number;
   };

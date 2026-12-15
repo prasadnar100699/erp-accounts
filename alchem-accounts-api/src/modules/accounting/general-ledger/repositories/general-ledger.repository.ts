@@ -181,6 +181,7 @@ export class GeneralLedgerRepository {
     query: GeneralLedgerQueryDto,
     startDate?: string,
     endDate?: string,
+    fetchAll = false,
   ) {
     const baseQb = () => {
       const qb = this.repo
@@ -209,11 +210,16 @@ export class GeneralLedgerRepository {
     // chronologically-ordered set — so we always fetch it in full here
     // and let the service slice it for display if `limit` is smaller.
     // (limit acts as a hard safety cap, not a page size.)
-    const entries = await baseQb()
-      .orderBy('gl.posting_date', query.sort_order || 'ASC')
-      .addOrderBy('gl.id', query.sort_order || 'ASC')
-      .take(query.limit || 5000)
-      .getMany();
+    let entriesQuery = baseQb()
+      // Always calculate running balances in chronological order. The service
+      // reverses the completed rows for DESC display without corrupting balances.
+      .orderBy('gl.posting_date', 'ASC')
+      .addOrderBy('gl.id', 'ASC');
+
+    // Interactive ledger view is capped for responsiveness. Print/export must
+    // use the complete filtered result, not the current UI safety limit.
+    if (!fetchAll) entriesQuery = entriesQuery.take(query.limit || 5000);
+    const entries = await entriesQuery.getMany();
 
     return { entries, totalCount };
   }

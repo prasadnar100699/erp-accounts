@@ -12,6 +12,9 @@ import { SupplierLedgerService } from '../../posting/services/supplier-ledger.se
 import { PostingContext } from '../../posting/interfaces/posting-context.interface';
 
 import { PurchaseInvoiceQueueDto } from '../dto/purchase-invoice-queue.dto';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { ChartOfAccount } from '../../entities/coa.entity';
 
 /**
  * Local 2-decimal rounding helper.
@@ -48,6 +51,7 @@ export class PurchaseSyncService {
     private readonly apSyncRepository: ApSyncRepository,
     private readonly supplierLedgerService: SupplierLedgerService,
     private readonly eventPostingService: EventPostingService,
+    @InjectDataSource() private readonly accountsDataSource: DataSource,
   ) {}
 
   // ==================== LISTING ====================
@@ -401,6 +405,22 @@ export class PurchaseSyncService {
       (supplier as any)?.supplierName ??
       '—';
 
+    // Preview is read-only: resolve an existing supplier ledger when available,
+    // otherwise predict the same identity ensureSupplierLedger() will provision.
+    let supplierLedger: ChartOfAccount | null = null;
+    if (invoice.supplier_key) {
+      const ledgerId = await this.supplierLedgerService.findExistingLedger(Number(invoice.supplier_key));
+      if (ledgerId) {
+        supplierLedger = await this.accountsDataSource.getRepository(ChartOfAccount).findOne({ where: { id: Number(ledgerId) } });
+      }
+    }
+    const predictedSupplierLedger = !supplierLedger && invoice.supplier_key
+      ? { code: this.supplierLedgerService.buildLedgerCode(Number(invoice.supplier_key)), name: `Creditors - ${supplierName}` }
+      : null;
+    const supplierLedgerCode = supplierLedger?.code || predictedSupplierLedger?.code || null;
+    const supplierLedgerName = supplierLedger?.name || predictedSupplierLedger?.name || null;
+    const narration = (invoice as any).narration || (invoice as any).remark || `Purchase Invoice - ${invoice.invoice_number}`;
+
     const companyId = Number(invoice.company_key) || 1;
     const invoiceDate = this.toDate(invoice.invoice_date);
     const dateStr = this.toDateStr(invoiceDate);
@@ -442,6 +462,7 @@ export class PurchaseSyncService {
           cogs_amount: 0,
           posting_status: invoice.accounting_posted ? 'POSTED' : 'PENDING',
         },
+        narration,
         accountingPreview: [],
         totals: { totalDebit: 0, totalCredit: 0, isBalanced: false },
         warnings: [],
@@ -491,29 +512,13 @@ export class PurchaseSyncService {
     }
 
     // Preview in LOCAL currency when rate is available; otherwise empty + message
-    const accountingPreview =
-      fx != null && grossAmount > 0
-        ? [
-            {
-              entry_type: 'DEBIT',
-              account: 'Stock-in-Hand',
-              amount: netLocal,
-              description: 'Debit Stock In Hand',
-            },
-            {
-              entry_type: 'DEBIT',
-              account: 'Input TVA',
-              amount: taxLocal,
-              description: 'Debit Input TVA',
-            },
-            {
-              entry_type: 'CREDIT',
-              account: 'Supplier / Accounts Payable',
-              amount: grossLocal,
-              description: `Credit Supplier Ledger — ${supplierName}`,
-            },
-          ].filter((row) => Number(row.amount) > 0)
-        : [];
+    const stockLedger = await this.accountsDataSource.getRepository(ChartOfAccount).findOne({ where: { name: 'Stock-in-Hand' } });
+    const inputTaxLedger = await this.accountsDataSource.getRepository(ChartOfAccount).findOne({ where: { name: 'Input TVA' } });
+    const accountingPreview = fx != null && grossAmount > 0 ? [
+      ...(Number(netLocal) > 0 ? [{ entry_type: 'DEBIT', account_id: stockLedger?.id ?? null, account_code: stockLedger?.code ?? null, account_name: stockLedger?.name ?? 'Stock-in-Hand (unmapped)', account: stockLedger ? `${stockLedger.code} - ${stockLedger.name}` : 'Stock-in-Hand (unmapped)', amount: netLocal, particulars: 'Debit Stock In Hand', description: 'Debit Stock In Hand', ledger_source: stockLedger ? 'EXISTING' : 'UNMAPPED' }] : []),
+      ...(Number(taxLocal) > 0 ? [{ entry_type: 'DEBIT', account_id: inputTaxLedger?.id ?? null, account_code: inputTaxLedger?.code ?? null, account_name: inputTaxLedger?.name ?? 'Input TVA (unmapped)', account: inputTaxLedger ? `${inputTaxLedger.code} - ${inputTaxLedger.name}` : 'Input TVA (unmapped)', amount: taxLocal, particulars: 'Debit Input TVA', description: 'Debit Input TVA', ledger_source: inputTaxLedger ? 'EXISTING' : 'UNMAPPED' }] : []),
+      ...(Number(grossLocal) > 0 && supplierLedgerCode && supplierLedgerName ? [{ entry_type: 'CREDIT', account_id: supplierLedger?.id ?? null, account_code: supplierLedgerCode, account_name: supplierLedgerName, account: `${supplierLedgerCode} - ${supplierLedgerName}`, amount: grossLocal, particulars: `Credit Supplier Ledger — ${supplierName}`, description: `Credit Supplier Ledger — ${supplierName}`, ledger_role: 'SUPPLIER_LEDGER', ledger_source: supplierLedger ? 'EXISTING' : 'PREDICTED', is_predicted: !supplierLedger }] : []),
+    ] : [];
 
     const totalDebit = round2((netLocal ?? 0) + (taxLocal ?? 0));
     const totalCredit = grossLocal ?? 0;
@@ -543,6 +548,7 @@ export class PurchaseSyncService {
         cogs_amount: cogsLocal,
         posting_status: invoice.accounting_posted ? 'POSTED' : 'PENDING',
       },
+      narration,
       accountingPreview,
       totals: {
         totalDebit,

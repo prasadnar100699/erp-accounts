@@ -12,9 +12,10 @@ import { ChartOfAccount } from '../entities/coa.entity';
 // config (or rely on autoLoadEntities) so the coa_audit_logs table is known.
 import { CoaAuditLog } from '../entities/coa-audit-log.entity';
 import { CompanyModule } from '../company/company.module';
+import { ApprovalModule } from '../../approval/approval.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([ChartOfAccount, CoaAuditLog]), CompanyModule],
+  imports: [TypeOrmModule.forFeature([ChartOfAccount, CoaAuditLog]), CompanyModule, ApprovalModule],
   controllers: [CoaController],
   providers: [CoaService, CoaRepository, CoaAuditService, CoaPrimaryGroupSeeder],
   // CoaRepository is exported for GeneralLedgerModule; CoaAuditService is

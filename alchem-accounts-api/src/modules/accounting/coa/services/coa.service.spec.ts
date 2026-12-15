@@ -161,7 +161,7 @@ describe('CoaService', () => {
         ...(id === 10 ? source : childLedger), ...patch,
       }) as any);
 
-      await service.transferToPrimaryGroup(10, 2);
+      await service.transferHierarchy(10, 2);
 
       expect(repo.update).toHaveBeenCalledWith(10, expect.objectContaining({
         parent_id: 2,
@@ -187,7 +187,7 @@ describe('CoaService', () => {
       repo.findAllForHierarchy.mockResolvedValue([primary(), ledger, destination] as any);
       repo.update.mockImplementation(async (_id: number, patch: any) => ({ ...ledger, ...patch }) as any);
 
-      await service.transferToPrimaryGroup(20, 3);
+      await service.transferHierarchy(20, 3);
 
       expect(repo.update).toHaveBeenCalledWith(20, expect.objectContaining({
         parent_id: 3,

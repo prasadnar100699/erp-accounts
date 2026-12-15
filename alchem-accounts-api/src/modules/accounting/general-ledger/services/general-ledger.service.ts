@@ -1,11 +1,12 @@
 // src/modules/accounting/general-ledger/services/general-ledger.service.ts
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, InternalServerErrorException } from '@nestjs/common';
 import { GeneralLedgerRepository } from '../repositories/general-ledger.repository';
 import { CoaRepository } from '../../coa/repositories/coa.repository';
 import { FiscalPeriodRepository } from '../../fiscal-period/repositories/fiscal-period.repository';
 import { GeneralLedgerQueryDto } from '../dto/general-ledger-query.dto';
 import { addDaysToDateOnly } from '../../../../common/date/date-only.util';
 import { getBusinessToday } from '../../../../common/date/business-date.util';
+import * as XLSX from 'xlsx';
 
 @Injectable()
 export class GeneralLedgerService {
@@ -96,7 +97,7 @@ export class GeneralLedgerService {
     return fiscalPeriod;
   }
 
-  async getLedgerView(accountId: number, query: GeneralLedgerQueryDto) {
+  async getLedgerView(accountId: number, query: GeneralLedgerQueryDto, fetchAll = false) {
     const account = await this.coaRepo.findOne(accountId);
     if (!account) throw new NotFoundException('Account not found');
 
@@ -129,6 +130,7 @@ export class GeneralLedgerService {
       query,
       startDate,
       endDate,
+      fetchAll,
     );
 
     // Currency dropdown options should reflect the date range only, so it
@@ -256,6 +258,13 @@ export class GeneralLedgerService {
       });
     });
 
+    const displayEntries = query.sort_order === 'DESC'
+      ? [
+          ...ledgerEntries.filter((entry) => entry.reference_type !== 'OPENING_BALANCE').reverse(),
+          ...ledgerEntries.filter((entry) => entry.reference_type === 'OPENING_BALANCE'),
+        ]
+      : ledgerEntries;
+
     return {
       account_id: account.id,
       account_code: account.code,
@@ -268,7 +277,11 @@ export class GeneralLedgerService {
       closing_balance: Math.abs(runningBalance),
       closing_balance_type: this.getDrCrType(runningBalance, normalBalance),
       total_count: totalCount + (ledgerEntries.length > dbEntries.length ? 1 : 0),
-      entries: ledgerEntries,
+      // Exclude a persisted opening-balance row from the transaction count;
+      // the print view renders one normalized opening row separately.
+      transaction_count: totalCount - (hasPhysicalOpeningRow ? 1 : 0),
+      show_opening_balance: Boolean(showOpeningRow || hasPhysicalOpeningRow),
+      entries: displayEntries,
       available_currencies: availableCurrencies,
       summary: {
         total_debit: totalDebit,
@@ -279,6 +292,112 @@ export class GeneralLedgerService {
           normalBalance,
         ),
       },
+    };
+  }
+
+  async getLedgerPrintData(accountId: number, query: GeneralLedgerQueryDto) {
+    const data = await this.getLedgerView(accountId, query, true);
+    const returnedTransactions = (data.entries || []).filter(
+      (entry) => entry.reference_type !== 'OPENING_BALANCE',
+    ).length;
+
+    // Printing must never silently produce a partial report. `fetchAll=true`
+    // bypasses the interactive safety limit; this guard protects against any
+    // future repository/query regression that returns fewer rows than counted.
+    if (returnedTransactions !== data.transaction_count) {
+      throw new InternalServerErrorException(
+        `Incomplete General Ledger print data: expected ${data.transaction_count} transactions, received ${returnedTransactions}.`,
+      );
+    }
+
+    return {
+      ...data,
+      returned_transaction_count: returnedTransactions,
+      is_complete: true,
+    };
+  }
+
+  async exportLedgerToExcel(accountId: number, query: GeneralLedgerQueryDto) {
+    const data = await this.getLedgerView(accountId, query, true);
+    const currency = data.currency || 'INR';
+    const rows: (string | number | null)[][] = [
+      ['GENERAL LEDGER'],
+      [`${data.account_code} - ${data.account_name}`],
+      ['Account Type', data.account_type || ''],
+      ['Currency', currency],
+      ['From', query.from || ''],
+      ['To', query.to || ''],
+      ['Voucher Types', (query.voucherTypes || []).join(', ') || 'All'],
+      ['Search', query.search || ''],
+      ['Narration Filter', query.narration || ''],
+      ['Amount Range', `${query.min_amount ?? '—'} to ${query.max_amount ?? '—'}`],
+      ['Currency Filter', query.currency || 'All'],
+      ['Entry Side', query.entry_side || 'ALL'],
+      ['Voucher No Range', `${query.voucher_no_from || '—'} to ${query.voucher_no_to || '—'}`],
+      ['Foreign Currency Only', query.foreign_only ? 'Yes' : 'No'],
+      ['Exclude Zero Entries', query.exclude_zero ? 'Yes' : 'No'],
+      ['Sort Order', query.sort_order || 'ASC'],
+      ['Fiscal Period ID', query.fiscal_period_id ?? ''],
+      [],
+      ['Opening Balance', data.opening_balance, data.opening_balance_type],
+      [],
+      ['Date', 'Particulars', 'Narration', 'Voucher Type', 'Voucher No', 'Foreign Amount', 'FC', 'Exchange Rate', 'Debit', 'Credit', 'Running Balance', 'Balance Type'],
+    ];
+
+    const openingDebit = data.opening_balance_type === 'DR' ? Number(data.opening_balance) || 0 : 0;
+    const openingCredit = data.opening_balance_type === 'CR' ? Number(data.opening_balance) || 0 : 0;
+    rows.push([query.from || '', 'Opening Balance', '', '', '', '', '', '', openingDebit, openingCredit, Number(data.opening_balance) || 0, data.opening_balance_type]);
+
+    for (const entry of (data.entries || []).filter((row) => row.reference_type !== 'OPENING_BALANCE')) {
+      rows.push([
+        entry.posting_date
+          ? new Date(entry.posting_date).toISOString().slice(0, 10)
+          : '',
+        entry.particulars || '',
+        entry.narration || '',
+        entry.voucher_type || '',
+        entry.voucher_no || '',
+        entry.foreign_amount == null ? '' : Number(entry.foreign_amount),
+        entry.foreign_currency || '',
+        entry.exchange_rate == null ? '' : Number(entry.exchange_rate),
+        Number(entry.debit) || 0,
+        Number(entry.credit) || 0,
+        Number(entry.balance) || 0,
+        entry.balance_type || '',
+      ]);
+    }
+
+    rows.push([]);
+    rows.push(['PERIOD TOTALS', '', '', '', '', '', '', '', data.summary?.total_debit || 0, data.summary?.total_credit || 0]);
+    rows.push(['CLOSING BALANCE', data.closing_balance, data.closing_balance_type]);
+    rows.push(['Transaction Count', data.transaction_count ?? data.total_count]);
+
+    const worksheet = XLSX.utils.aoa_to_sheet(rows);
+    worksheet['!cols'] = [
+      { wch: 13 }, { wch: 34 }, { wch: 42 }, { wch: 18 }, { wch: 22 },
+      { wch: 16 }, { wch: 10 }, { wch: 15 }, { wch: 18 }, { wch: 18 },
+      { wch: 20 }, { wch: 14 },
+    ];
+    worksheet['!merges'] = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 11 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 11 } },
+    ];
+    worksheet['!autofilter'] = { ref: `A21:L${Math.max(21, rows.length - 4)}` };
+
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'General Ledger');
+    workbook.Props = {
+      Title: `General Ledger - ${data.account_code} ${data.account_name}`,
+      Subject: 'Filtered General Ledger Report',
+      Author: 'Alchem Accounts',
+      CreatedDate: new Date(),
+    };
+
+    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+    const safeCode = String(data.account_code || accountId).replace(/[^a-zA-Z0-9_-]/g, '_');
+    return {
+      buffer,
+      fileName: `General_Ledger_${safeCode}_${new Date().toISOString().slice(0, 10)}.xlsx`,
     };
   }
 

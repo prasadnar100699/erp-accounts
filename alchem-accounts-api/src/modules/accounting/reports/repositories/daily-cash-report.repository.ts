@@ -7,11 +7,6 @@ import { fetchUserNames } from '../../../../common/utils/user-key.util';
 
 const ph = (a: unknown[]) => a.map(() => '?').join(',');
 
-/** cash book row is "cash in hand" when it has no payment mode or the mode is CASH */
-const CASH_MODE_SQL = `(pm.id IS NULL
-  OR UPPER(TRIM(COALESCE(pm.category,''))) = 'CASH'
-  OR UPPER(TRIM(COALESCE(pm.code,''))) = 'CASH')`;
-
 export interface CashBookRow {
   id: number;
   source_type: string;
@@ -23,7 +18,6 @@ export interface CashBookRow {
   currency_code?: string | null;
   narration: string | null;
   receiver_name: string | null;
-  voucher_number: string | null;
   pm_code: string | null;
   pm_name: string | null;
   pm_category: string | null;
@@ -36,6 +30,73 @@ export class DailyCashReportRepository {
   /** ASSUMPTION: change if your sales-return / credit-note table is named differently. */
   private readonly returnTable = process.env.SALES_RETURN_TABLE?.trim() || 'sales_return_head';
   private readonly hrmsDb = process.env.HRMS_DB_NAME?.trim() || 'alchem_hrms';
+  private cashTransactionSchemaPromise?: Promise<{
+    columns: Set<string>;
+    paymentModeColumns: Set<string>;
+  }>;
+
+  /**
+   * Deployments have used more than one cash_transactions schema. In particular,
+   * some databases do not have payment_mode_id at all. Discover columns once so
+   * the report does not fail (or silently omit every row) because of that drift.
+   */
+  private async cashTransactionSchema() {
+    if (!this.cashTransactionSchemaPromise) {
+      this.cashTransactionSchemaPromise = (async () => {
+        const cashColumns = await this.accountsDs.query('SHOW COLUMNS FROM cash_transactions');
+        const columns = new Set<string>(
+          cashColumns.map((row: any) => String(row.Field ?? row.field ?? '').toLowerCase()).filter(Boolean),
+        );
+
+        let paymentModeColumns = new Set<string>();
+        try {
+          const tableRows = await this.accountsDs.query("SHOW TABLES LIKE 'payment_mode'");
+          if (tableRows.length) {
+            const modeColumns = await this.accountsDs.query('SHOW COLUMNS FROM payment_mode');
+            paymentModeColumns = new Set<string>(
+              modeColumns.map((row: any) => String(row.Field ?? row.field ?? '').toLowerCase()).filter(Boolean),
+            );
+          }
+        } catch (error) {
+          this.logger.warn(`Could not inspect payment_mode schema; using cash_transactions fields only: ${String(error)}`);
+        }
+
+        return { columns, paymentModeColumns };
+      })().catch((error) => {
+        this.cashTransactionSchemaPromise = undefined;
+        throw error;
+      });
+    }
+    return this.cashTransactionSchemaPromise;
+  }
+
+  private async paymentModeExpressions() {
+    const { columns, paymentModeColumns } = await this.cashTransactionSchema();
+    const canJoinPaymentMode =
+      columns.has('payment_mode_id') &&
+      paymentModeColumns.has('id');
+
+    if (canJoinPaymentMode) {
+      return {
+        joinSql: 'LEFT JOIN payment_mode pm ON pm.id = ct.payment_mode_id',
+        codeExpr: 'pm.code',
+        nameExpr: 'pm.name',
+        categoryExpr: 'pm.category',
+      };
+    }
+
+    // Legacy/current deployments may store a mode string directly on the row.
+    const directCode = ['payment_mode_code', 'mode_code'].find((column) => columns.has(column));
+    const directName = ['payment_mode_name', 'payment_mode'].find((column) => columns.has(column));
+    const directCategory = ['payment_mode_category', 'mode_category'].find((column) => columns.has(column));
+
+    return {
+      joinSql: '',
+      codeExpr: directCode ? `ct.\`${directCode}\`` : 'NULL',
+      nameExpr: directName ? `ct.\`${directName}\`` : 'NULL',
+      categoryExpr: directCategory ? `ct.\`${directCategory}\`` : 'NULL',
+    };
+  }
 
   constructor(
     @InjectDataSource() private readonly accountsDs: DataSource,
@@ -44,33 +105,101 @@ export class DailyCashReportRepository {
     @InjectDataSource('inventory') private readonly hrmsDataSource: DataSource,
   ) {}
 
-  /** Cash book rows (Accounts DB) for one direction. */
-  cashBook(direction: 'IN' | 'OUT', from: string, to: string, companyKey?: number): Promise<CashBookRow[]> {
+  /**
+   * Read every non-cancelled cash transaction for the requested business date
+   * and direction. Do not filter by voucher/journal state or assume a particular
+   * payment-mode schema here. The service classifies Cash / IBB M Plus and keeps
+   * unrelated bank modes out of this report.
+   */
+  async cashBook(
+    direction: 'IN' | 'OUT',
+    from: string,
+    to: string,
+    companyKey?: number,
+  ): Promise<CashBookRow[]> {
+    const mode = await this.paymentModeExpressions();
     const params: any[] = [direction, from, to];
+    // Compare legacy zero dates as strings to avoid an invalid DATETIME comparison.
+    const transactionDate = `COALESCE(
+      CASE WHEN CAST(ct.payment_date AS CHAR) = '0000-00-00 00:00:00' THEN NULL
+           ELSE ct.payment_date END,
+      ct.created_at
+    )`;
+
     let sql = `
-      SELECT ct.id, ct.source_type, ct.direction, ct.source_id, ct.source_ref, ct.payment_date,
-             COALESCE(ct.local_amount, ct.amount) AS amount,
-             COALESCE(ct.local_currency, ct.currency_code) AS currency_code,
-             ct.narration, ct.receiver_name,
-             ct.voucher_number, pm.code AS pm_code, pm.name AS pm_name, pm.category AS pm_category
+      SELECT
+        ct.id,
+        ct.source_type,
+        ct.direction,
+        ct.source_id,
+        ct.source_ref,
+        ${transactionDate} AS payment_date,
+        COALESCE(ct.local_amount, ct.amount) AS amount,
+        COALESCE(ct.local_currency, ct.currency_code) AS currency_code,
+        ct.narration,
+        ct.receiver_name,
+        ${mode.codeExpr} AS pm_code,
+        ${mode.nameExpr} AS pm_name,
+        ${mode.categoryExpr} AS pm_category
       FROM cash_transactions ct
-      LEFT JOIN payment_mode pm ON pm.id = ct.payment_mode_id
-      WHERE ct.status <> 'CANCELLED' AND ct.direction = ?
-        AND DATE(ct.payment_date) BETWEEN ? AND ?`;
-    if (companyKey != null) { sql += ` AND (ct.company_key = ? OR ct.company_key IS NULL)`; params.push(companyKey); }
-    sql += ` ORDER BY ct.payment_date, ct.id`;
-    return this.accountsDs.query(sql, params);
+      ${mode.joinSql}
+      WHERE UPPER(TRIM(COALESCE(ct.status, ''))) <> 'CANCELLED'
+        AND ct.direction = ?
+        AND DATE(${transactionDate}) BETWEEN ? AND ?`;
+
+    if (companyKey != null) {
+      sql += ` AND (ct.company_key = ? OR ct.company_key IS NULL)`;
+      params.push(companyKey);
+    }
+
+    sql += ` ORDER BY ${transactionDate}, ct.id`;
+    const rows = await this.accountsDs.query(sql, params);
+    this.logger.debug(
+      `Daily cash report loaded ${rows.length} ${direction} transactions for ${from}..${to}, company ${companyKey ?? 'ALL'}`,
+    );
+    return rows;
   }
 
-  /** Net cash in hand (IN - OUT) before `from`. */
+  /** Net physical cash in hand (Cash IN - Cash OUT) before the report date. */
   async openingCash(from: string, companyKey?: number): Promise<number> {
+    const mode = await this.paymentModeExpressions();
     const params: any[] = [from];
+    const transactionDate = `COALESCE(
+      CASE WHEN CAST(ct.payment_date AS CHAR) = '0000-00-00 00:00:00' THEN NULL
+           ELSE ct.payment_date END,
+      ct.created_at
+    )`;
+    const modeText = `LOWER(CONCAT_WS(' ',
+      COALESCE(${mode.codeExpr}, ''),
+      COALESCE(${mode.nameExpr}, ''),
+      COALESCE(${mode.categoryExpr}, '')
+    ))`;
+    const cashModeSql = `(
+      TRIM(${modeText}) = ''
+      OR UPPER(TRIM(COALESCE(${mode.categoryExpr}, ''))) = 'CASH'
+      OR UPPER(TRIM(COALESCE(${mode.codeExpr}, ''))) = 'CASH'
+      OR ${modeText} REGEXP '(^|[^a-z])cash([^a-z]|$)'
+    )`;
+
     let sql = `
-      SELECT COALESCE(SUM(CASE WHEN ct.direction='IN' THEN 1 ELSE -1 END * COALESCE(ct.local_amount, ct.amount)),0) AS bal
+      SELECT COALESCE(
+        SUM(
+          CASE WHEN ct.direction = 'IN' THEN 1 ELSE -1 END
+          * COALESCE(ct.local_amount, ct.amount)
+        ),
+        0
+      ) AS bal
       FROM cash_transactions ct
-      LEFT JOIN payment_mode pm ON pm.id = ct.payment_mode_id
-      WHERE ct.status <> 'CANCELLED' AND DATE(ct.payment_date) < ? AND ${CASH_MODE_SQL}`;
-    if (companyKey != null) { sql += ` AND (ct.company_key = ? OR ct.company_key IS NULL)`; params.push(companyKey); }
+      ${mode.joinSql}
+      WHERE UPPER(TRIM(COALESCE(ct.status, ''))) <> 'CANCELLED'
+        AND DATE(${transactionDate}) < ?
+        AND ${cashModeSql}`;
+
+    if (companyKey != null) {
+      sql += ` AND (ct.company_key = ? OR ct.company_key IS NULL)`;
+      params.push(companyKey);
+    }
+
     const rows = await this.accountsDs.query(sql, params);
     return Number(rows?.[0]?.bal ?? 0);
   }

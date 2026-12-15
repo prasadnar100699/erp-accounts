@@ -1,3 +1,4 @@
+import { DateRangeFilter } from '../../../components/common/DateRangeFilter';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Button,
@@ -235,7 +236,7 @@ const PostingHistoryTable: React.FC<PostingHistoryTableProps> = ({
             </Select>
           </Col>
           <Col>
-            <RangePicker
+            <DateRangeFilter
               size="small"
               format="DD/MM/YYYY"
               value={dateRange}

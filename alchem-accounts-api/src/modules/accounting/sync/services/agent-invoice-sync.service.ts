@@ -10,6 +10,10 @@ import { ApSyncRepository } from '../repositories/ap-sync.repository';
 import { EventPostingService } from '../../posting/services/event-posting.service';
 import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
 import { PostingContext } from '../../posting/interfaces/posting-context.interface';
+import { SupplierLedgerService } from '../../posting/services/supplier-ledger.service';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { ChartOfAccount } from '../../entities/coa.entity';
 
 /** Dedicated event: Dr Freight & Clearing (amount) / Cr Agent ledger (amount) */
 const AGENT_EVENT_CODE = 'AGENT_INVOICE';
@@ -23,6 +27,8 @@ export class AgentInvoiceSyncService {
     private readonly apSyncRepository: ApSyncRepository,
     private readonly eventPostingService: EventPostingService,
     private readonly fiscalPeriodService: FiscalPeriodService,
+    private readonly supplierLedgerService: SupplierLedgerService,
+    @InjectDataSource() private readonly accountsDataSource: DataSource,
   ) {}
 
   async getPendingQueue() {
@@ -139,24 +145,41 @@ export class AgentInvoiceSyncService {
     const agentName = invoice.agent_name ?? '—';
     const isPosted = invoice.payment_status === 'ACCOUNTED';
 
-    // Mirrors AGENT_INVOICE mapping: Dr expense (amount) / Cr agent ledger (amount)
-    const accountingPreview =
-      fx != null && amountLocal != null && amountLocal > 0
-        ? [
-            {
-              entry_type: 'DEBIT',
-              account: 'Freight & Clearing Charges',
-              amount: amountLocal,
-              description: `Debit agent expense — ${invoice.invoice_number}`,
-            },
-            {
-              entry_type: 'CREDIT',
-              account: `${agentName} Ledger`,
-              amount: amountLocal,
-              description: `Credit agent ledger — ${agentName}`,
-            },
-          ]
-        : [];
+    // Preview resolves the configured expense account and the actual agent
+    // sub-ledger. If the agent ledger is not provisioned yet, predict the same
+    // code/name used by ensureSupportingAccountLedger() without creating it.
+    const expenseLedger = await this.accountsDataSource.getRepository(ChartOfAccount).findOne({ where: { name: 'Freight & Clearing Charges' } });
+    const agentLedgerId = invoice.forwarding_agent_key
+      ? await this.supplierLedgerService.findExistingLedger(Number(invoice.forwarding_agent_key))
+      : null;
+    const agentLedger = agentLedgerId
+      ? await this.accountsDataSource.getRepository(ChartOfAccount).findOne({ where: { id: Number(agentLedgerId) } })
+      : null;
+    const predictedAgentLedger = !agentLedger && invoice.forwarding_agent_key
+      ? { code: this.supplierLedgerService.buildLedgerCode(Number(invoice.forwarding_agent_key)), name: `Creditors - ${agentName}` }
+      : null;
+    const narration = (invoice.remark || '').trim() || `Agent Invoice - ${invoice.invoice_number}`;
+    const accountingPreview = fx != null && amountLocal != null && amountLocal > 0 ? [
+      {
+        entry_type: 'DEBIT', account_id: expenseLedger?.id ?? null,
+        account_code: expenseLedger?.code ?? null,
+        account_name: expenseLedger?.name ?? 'Freight & Clearing Charges (unmapped)',
+        account: expenseLedger ? `${expenseLedger.code} - ${expenseLedger.name}` : 'Freight & Clearing Charges (unmapped)',
+        amount: amountLocal, particulars: `Debit agent expense — ${invoice.invoice_number}`,
+        description: `Debit agent expense — ${invoice.invoice_number}`,
+        ledger_source: expenseLedger ? 'EXISTING' : 'UNMAPPED',
+      },
+      {
+        entry_type: 'CREDIT', account_id: agentLedger?.id ?? null,
+        account_code: agentLedger?.code ?? predictedAgentLedger?.code ?? null,
+        account_name: agentLedger?.name ?? predictedAgentLedger?.name ?? `${agentName} Ledger`,
+        account: agentLedger ? `${agentLedger.code} - ${agentLedger.name}` : predictedAgentLedger ? `${predictedAgentLedger.code} - ${predictedAgentLedger.name}` : `${agentName} Ledger`,
+        amount: amountLocal, particulars: `Credit agent ledger — ${agentName}`,
+        description: `Credit agent ledger — ${agentName}`,
+        ledger_role: 'AGENT_LEDGER', ledger_source: agentLedger ? 'EXISTING' : predictedAgentLedger ? 'PREDICTED' : 'UNMAPPED',
+        is_predicted: !agentLedger && !!predictedAgentLedger,
+      },
+    ] : [];
 
     const totalDebit = amountLocal ?? 0;
     const totalCredit = amountLocal ?? 0;
@@ -193,6 +216,7 @@ export class AgentInvoiceSyncService {
         remark: invoice.remark ?? null,
         order_for: invoice.order_for ?? null,
       },
+      narration,
       accountingPreview,
       totals: {
         totalDebit,

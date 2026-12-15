@@ -92,7 +92,7 @@ export const getSupplierLedger = (supplierId: string | number, params: {from_dat
 // Fetch banks for a specific invoice (from correct bank_master)
 export const getBanksForInvoice = (invoiceId: string | number) => api.get(`/ap/invoices/${invoiceId}/banks`);
 // frontend/src/lib/api.ts
-import axios, { AxiosError, AxiosResponse } from 'axios';
+import axios from 'axios';
 
 // Use relative paths to leverage Vite proxy in dev mode
 // In production, ensure backend is on same domain or configure VITE_API_URL
@@ -168,27 +168,6 @@ api.interceptors.request.use(
     return config;
   },
   (error) => Promise.reject(error)
-);
-
-// Response interceptor - handle auth & errors
-api.interceptors.response.use(
-  (response: AxiosResponse) => response,
-  (error: AxiosError<any>) => {
-    const status = error.response?.status;
-    // const errData = error.response?.data; // removed unused variable
-
-    if (status === 401) {
-      localStorage.removeItem('jwt');
-      localStorage.removeItem('token');
-      localStorage.removeItem('access_token');
-      localStorage.removeItem('user');
-      setTimeout(() => {
-        window.location.href = '/login';
-      }, 1000);
-    }
-
-    return Promise.reject(error);
-  }
 );
 
 // ─── AP-specific helpers (used in SupplierDetail & SupplierPayments) ────────

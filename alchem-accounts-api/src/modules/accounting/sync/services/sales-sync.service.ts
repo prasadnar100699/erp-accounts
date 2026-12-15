@@ -13,6 +13,9 @@ import { CustomerLedgerService } from '../../posting/services/customer-ledger.se
 import { EventPostingService } from '../../posting/services/event-posting.service';
 import { SalesHead as SalesInvoice } from '../../integration/entities/sales-head.entity';
 import { PostingContext } from '../../posting/interfaces/posting-context.interface';
+import { AccountingEventMappingLine } from '../../entities/accounting-event-mapping-line.entity';
+import { ChartOfAccount } from '../../entities/coa.entity';
+import { ARDebtorAccount } from '../../entities/ar-debtor-account.entity';
 
 export interface SyncResult {
   invoiceId: number;
@@ -253,38 +256,134 @@ export class SalesSyncService {
       localCurrency = null;
     }
 
-    const accountingPreview: any[] = [
-      {
-        entry_type: 'DEBIT',
-        account: 'Customer / Accounts Receivable',
-        amount: customerLedgerAmount,
-        description: `Receivable from ${invoice.customer_name} (incl. tax)`,
-      },
-    ];
+    // Build the preview from the same active accounting-event mappings used by posting.
+    // Never substitute generic labels for the configured Chart of Accounts ledger.
+    const mappingLines = await this.dataSource
+      .getRepository(AccountingEventMappingLine)
+      .createQueryBuilder('mapping')
+      .leftJoinAndSelect('mapping.chartOfAccount', 'account')
+      .innerJoinAndSelect('mapping.accountingEvent', 'event')
+      .where('event.eventCode = :eventCode', { eventCode: 'SALES_INVOICE' })
+      .andWhere('event.isActive = 1')
+      .andWhere('mapping.isActive = 1')
+      .orderBy('mapping.sequence', 'ASC')
+      .getMany();
 
-    if (discountAmount > 0) {
+    const debtorMapping = await this.dataSource
+      .getRepository(ARDebtorAccount)
+      .findOne({
+        where: {
+          client_id: Number(invoice.client_id),
+          company_key: String(invoice.company_key),
+        } as any,
+      });
+    const customerLedger = debtorMapping?.ledger_account_id
+      ? await this.dataSource.getRepository(ChartOfAccount).findOne({
+          where: { id: Number(debtorMapping.ledger_account_id) },
+        })
+      : null;
+
+    // If the customer ledger is not provisioned yet, predict the same code and
+    // name that CustomerLedgerService.ensureCustomerLedger() will create.
+    // This is display-only: preview must never create COA/AR mapping records.
+    const predictedCustomerLedger = !isCashInvoice && !customerLedger
+      ? {
+          code: this.customerLedgerService.buildLedgerCode(Number(invoice.client_id)),
+          name: `Debtors - ${invoice.customer_name || 'Unknown Client'}`,
+        }
+      : null;
+
+    const accountingPreview: any[] = [];
+    const context = this.buildPostingContext(
+      await this.salesRepository.getInvoice(invoiceId),
+      [],
+      discountAmount,
+      localCurrency || '',
+    );
+
+    for (const mapping of mappingLines) {
+      let account: ChartOfAccount | null = mapping.chartOfAccount ?? null;
+      const dynamicSource = String(mapping.dynamicSource || '').toUpperCase().trim();
+
+      if (mapping.isDynamic && ['CUSTOMER_LEDGER', 'CUSTOMER', 'DEBTOR', 'CUSTOMER_OR_CASH', 'CASH_OR_CUSTOMER'].includes(dynamicSource)) {
+        if (isCashInvoice) {
+          account = await this.dataSource.getRepository(ChartOfAccount).findOne({
+            where: [
+              { account_type: 'CASH', allow_posting: true, is_active: true } as any,
+              { name: 'Cash-in-Hand', allow_posting: true, is_active: true } as any,
+            ],
+            order: { id: 'ASC' },
+          });
+        } else {
+          account = customerLedger;
+        }
+      }
+
+      if (!account) continue;
+
+      let amount = 0;
+      if (mapping.fixedAmount != null) {
+        amount = Number(mapping.fixedAmount);
+      } else if (mapping.sourceField) {
+        amount = Number(context[mapping.sourceField] ?? 0);
+      } else if (mapping.isDynamic && mapping.dynamicSource) {
+        amount = Number(context[mapping.dynamicSource] ?? 0);
+      }
+      if (mapping.amountModifier) {
+        const modifier = String(mapping.amountModifier).toUpperCase().trim();
+        if (modifier === 'NEGATIVE') amount *= -1;
+        else if (modifier === 'ABS') amount = Math.abs(amount);
+        else if (modifier === 'ROUND') amount = Math.round((amount + Number.EPSILON) * 100) / 100;
+        else if (modifier === 'PERCENTAGE') amount = (amount / 100) * Number(context.amount ?? 0);
+      }
+
+      amount = Math.round((amount + Number.EPSILON) * 100) / 100;
+      if (amount <= 0) continue;
       accountingPreview.push({
-        entry_type: 'DEBIT',
-        account: 'Discount Allowed',
-        amount: discountAmount,
-        description: 'Discount Allowed on Sale',
+        entry_type: mapping.entryType,
+        account_id: account.id,
+        account_code: account.code,
+        account_name: account.name,
+        account: `${account.code} - ${account.name}`,
+        amount,
+        particulars: mapping.description || account.description || account.name,
+        description: mapping.description || account.description || account.name,
       });
     }
 
-    accountingPreview.push(
-      {
-        entry_type: 'CREDIT',
-        account: 'Output Tax (TVA)',
-        amount: taxAmount,
-        description: 'Output Tax Payable',
-      },
-      {
-        entry_type: 'CREDIT',
-        account: 'Sales Revenue',
-        amount: revenueAmount,
-        description: 'Sales Income / Revenue',
-      },
-    );
+    // Mapping configuration may omit CUSTOMER_LEDGER entirely. Preserve the
+    // customer-side debit in the preview, using the actual mapped ledger when
+    // available, otherwise the deterministic ledger identity that posting will
+    // provision. Do not duplicate a customer debit already emitted by a mapping.
+    if (!isCashInvoice) {
+      const hasCustomerDebit = accountingPreview.some((line) =>
+        line.entry_type === 'DEBIT' &&
+        (Number(line.account_id) === Number(customerLedger?.id) ||
+          line.ledger_role === 'CUSTOMER_LEDGER'),
+      );
+
+      if (!hasCustomerDebit) {
+        const accountCode = customerLedger?.code || predictedCustomerLedger?.code;
+        const accountName = customerLedger?.name || predictedCustomerLedger?.name;
+        if (accountCode && accountName) {
+          accountingPreview.unshift({
+            entry_type: 'DEBIT',
+            account_id: customerLedger?.id ?? null,
+            account_code: accountCode,
+            account_name: accountName,
+            account: `${accountCode} - ${accountName}`,
+            amount: customerLedgerAmount,
+            particulars: `Receivable from ${invoice.customer_name || accountName}`,
+            description: `Receivable from ${invoice.customer_name || accountName}`,
+            ledger_role: 'CUSTOMER_LEDGER',
+            ledger_source: customerLedger ? 'EXISTING' : 'PREDICTED',
+            is_predicted: !customerLedger,
+          });
+        }
+      }
+    }
+
+    const narration = context.narration || context.description || `Sales Invoice - ${invoice.invoice_no}`;
 
     // if (cogsAmount > 0) {
     //   accountingPreview.push(
@@ -333,6 +432,7 @@ export class SalesSyncService {
         posting_status:
           invoice.accounting_posted === 1 ? 'POSTED' : 'PENDING',
       },
+      narration,
       accountingPreview,
       totals: {
         totalDebit,

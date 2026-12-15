@@ -61,6 +61,7 @@ export function clearSession(): void {
   Object.values(STORAGE_KEYS).forEach((k) => localStorage.removeItem(k));
   localStorage.removeItem('token');
   localStorage.removeItem('access_token');
+  localStorage.removeItem('current_fiscal_period_id');
 }
 
 export function readStoredUser<T>(): T | null {

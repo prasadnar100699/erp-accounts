@@ -16,6 +16,7 @@ import {
   Tooltip,
   Space,
   Select,
+  Dropdown,
 } from 'antd';
 import {
   PlusOutlined,
@@ -33,9 +34,12 @@ import {
   UndoOutlined,
   HistoryOutlined,
   SwapOutlined,
+  MoreOutlined,
+  FolderAddOutlined,
 } from '@ant-design/icons';
 import api from '@/lib/api';
 import CoaHistoryDrawer from './CoaHistoryDrawer';
+import CoaApprovalInboxModal from './CoaApprovalInboxModal';
 
 const { Title, Text } = Typography;
 
@@ -112,7 +116,7 @@ function matchesSearch(node: Account, q: string): boolean {
     node.code.toLowerCase().includes(q) ||
     node.name.toLowerCase().includes(q) ||
     (node.currency || '').toLowerCase().includes(q) ||
-    (node.is_group ? 'group' : 'account').includes(q)
+    (node.is_group ? 'group sub-group primary group' : 'ledger account').includes(q)
   )
     return true;
   return node.children?.some((c) => matchesSearch(c, q)) ?? false;
@@ -134,9 +138,7 @@ function highlightText(text: string, q: string): React.ReactNode {
 }
 
 // ─── AccountModal ─────────────────────────────────────────────────────────────
-// New accounts are always created UNDER an existing group (one of the 7 fixed
-// primary groups or a sub-group). Type is inherited from the parent and the
-// currency is always BIF, so neither is editable here.
+type CreateType = 'group' | 'subgroup' | 'ledger';
 
 interface AccountModalProps {
   isOpen: boolean;
@@ -144,141 +146,113 @@ interface AccountModalProps {
   onSuccess: () => void;
   editAccount?: Account | null;
   parentAccount?: Account | null;
-  forceGroup?: boolean;
+  createType?: CreateType;
+  accounts: Account[];
 }
 
 const AccountModal: React.FC<AccountModalProps> = ({
-  isOpen,
-  onClose,
-  onSuccess,
-  editAccount,
-  parentAccount,
-  forceGroup = false,
+  isOpen, onClose, onSuccess, editAccount, parentAccount, createType = 'ledger', accounts,
 }) => {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
+  const primaryGroups = useMemo(() => accounts.filter(a => a.parent_id === null && a.system_account), [accounts]);
+  const groups = useMemo(() => primaryGroups.flatMap(p => (p.children || []).filter(c => c.is_group).map(c => ({ ...c, primaryId: p.id }))), [primaryGroups]);
+  const subGroups = useMemo(() => groups.flatMap(g => (g.children || []).filter(c => c.is_group).map(c => ({ ...c, groupId: g.id, primaryId: (g as any).primaryId }))), [groups]);
 
   useEffect(() => {
     if (!isOpen) return;
-
     if (editAccount) {
-      form.setFieldsValue({
-        code: editAccount.code,
-        name: editAccount.name,
-        description: editAccount.description || '',
-        is_group: editAccount.is_group,
-      });
+      form.setFieldsValue({ code: editAccount.code, name: editAccount.name, description: editAccount.description || '', is_group: editAccount.is_group });
       return;
     }
-
     form.resetFields();
-    form.setFieldsValue({ code: '', is_group: forceGroup });
-  }, [isOpen, editAccount, form, forceGroup]);
+    if (createType === 'group') form.setFieldsValue({ primaryGroupId: parentAccount?.id });
+    if (createType === 'subgroup' && parentAccount) {
+      if (primaryGroups.some(p => p.id === parentAccount.id)) form.setFieldsValue({ primaryGroupId: parentAccount.id });
+      else {
+        const primary = primaryGroups.find(p => p.children?.some(g => g.id === parentAccount.id));
+        form.setFieldsValue({ primaryGroupId: primary?.id, groupId: parentAccount.id });
+      }
+    }
+    if (createType === 'ledger' && parentAccount) {
+      if (primaryGroups.some(p => p.id === parentAccount.id)) form.setFieldsValue({ groupId: parentAccount.id });
+      else if (parentAccount.parent_id == null) form.setFieldsValue({});
+      else if (primaryGroups.some(p => p.children?.some(g => g.id === parentAccount.id))) {
+        form.setFieldsValue({ groupId: parentAccount.id });
+      } else {
+        const parentGroup = groups.find(g => g.children?.some(sg => sg.id === parentAccount.id));
+        if (parentGroup) form.setFieldsValue({ groupId: parentGroup.id, subGroupId: parentAccount.id });
+      }
+    }
+  }, [isOpen, editAccount, form, createType, parentAccount, primaryGroups, groups]);
+
+  const selectedPrimaryId = Form.useWatch('primaryGroupId', form);
+  const selectedGroupId = Form.useWatch('groupId', form);
 
   const handleSubmit = async () => {
     try {
       const values = await form.validateFields();
       setLoading(true);
-
+      const isGroup = editAccount ? !!values.is_group : createType !== 'ledger';
       const payload: Record<string, any> = {
-        name: values.name.trim(),
-        description: values.description?.trim() || null,
-        is_group: forceGroup || !!values.is_group,
-        allow_posting: !(forceGroup || !!values.is_group), // ledgers can post, groups cannot
-        currency: COA_CURRENCY,
+        name: values.name.trim(), description: values.description?.trim() || null,
+        is_group: isGroup, allow_posting: !isGroup, currency: COA_CURRENCY,
       };
-
       if (editAccount) {
-        await api.patch(`/accounting/coa/${editAccount.id}`, payload);
-        message.success('Account updated');
+        const response = await api.patch(`/accounting/coa/${editAccount.id}`, payload);
+        message.success(response.data?.pending_approval ? 'Edit submitted for approval' : 'Account updated');
       } else {
-        if (!parentAccount) {
-          message.error('Pick a parent group first');
-          return;
-        }
+        let parentId: number | undefined;
+        if (createType === 'group') parentId = values.primaryGroupId;
+        if (createType === 'subgroup') parentId = values.groupId;
+        if (createType === 'ledger') parentId = values.subGroupId || values.groupId;
+        if (!parentId) { message.error('Select the parent group'); return; }
         payload.code = values.code.trim();
-        payload.parent_id = parentAccount.id;
-        await api.post('/accounting/coa', payload);
-        message.success('Account created');
+        payload.parent_id = parentId;
+        const response = await api.post('/accounting/coa', payload);
+        message.success(response.data?.pending_approval ? 'Creation submitted for approval' : 'Account created');
       }
-
-      onSuccess();
-      onClose();
+      onSuccess(); onClose();
     } catch (err: any) {
       if (err?.errorFields) return;
-
       const nestMsg = err.response?.data?.message;
-      let errorMsg = Array.isArray(nestMsg) ? nestMsg[0] : nestMsg;
-      if (!errorMsg) errorMsg = 'Failed to save account';
-
-      const isCodeError = /code already exists|unique code/i.test(errorMsg);
-      const isNameError = /name already exists|same parent/i.test(errorMsg);
-
-      if (isCodeError) {
-        form.setFields([{ name: 'code', errors: [errorMsg] }]);
-      } else if (isNameError) {
-        form.setFields([{ name: 'name', errors: [errorMsg] }]);
-      }
-
+      const errorMsg = Array.isArray(nestMsg) ? nestMsg[0] : nestMsg || 'Failed to save account';
+      if (/code already exists|unique code/i.test(errorMsg)) form.setFields([{ name: 'code', errors: [errorMsg] }]);
+      else if (/name already exists|same parent/i.test(errorMsg)) form.setFields([{ name: 'name', errors: [errorMsg] }]);
       message.error(errorMsg);
-    } finally {
-      setLoading(false);
-    }
+    } finally { setLoading(false); }
   };
 
-  const title = editAccount
-    ? 'Edit Account'
-    : `${forceGroup ? 'New Group' : 'New Account'} under "${parentAccount?.name}"`;
-
-  const inheritedType = editAccount?.account_type ?? parentAccount?.account_type;
+  const title = editAccount ? 'Edit Account' : `Create ${createType === 'group' ? 'Group' : createType === 'subgroup' ? 'Sub-group' : 'Ledger Account'}`;
+  const primaryOptions = primaryGroups.map(a => ({ value: a.id, label: `${a.code} · ${a.name}` }));
+  const groupOptions = groups.filter(g => !selectedPrimaryId || (g as any).primaryId === selectedPrimaryId).map(g => ({ value: g.id, label: `${g.code} · ${g.name}` }));
+  const ledgerGroupOptions = [
+    ...primaryGroups.map(p => ({ value: p.id, label: `${p.code} · ${p.name} (Primary Group)` })),
+    ...groups.map(g => ({ value: g.id, label: `${g.code} · ${g.name}` })),
+  ];
+  const subGroupOptions = subGroups.filter(g => g.groupId === selectedGroupId).map(g => ({ value: g.id, label: `${g.code} · ${g.name}` }));
 
   return (
-    <Modal
-      title={title}
-      open={isOpen}
-      onCancel={onClose}
-      onOk={handleSubmit}
-      confirmLoading={loading}
-      okText={editAccount ? 'Update' : 'Create'}
-      destroyOnHidden
-      width={480}
-    >
+    <Modal title={title} open={isOpen} onCancel={onClose} onOk={handleSubmit} confirmLoading={loading}
+      okText={editAccount ? 'Update' : 'Create'} destroyOnHidden width={500}>
       <Form form={form} layout="vertical" className="mt-4">
-        <Form.Item
-          label="Code"
-          name="code"
-          rules={[{ required: true, message: 'Code is required' }]}
-        >
-          <Input placeholder="Enter account code" className="font-mono" disabled={!!editAccount} />
-        </Form.Item>
-
-        <Form.Item
-          label="Name"
-          name="name"
-          rules={[{ required: true, message: 'Account name is required' }]}
-        >
-          <Input placeholder="Enter account name" autoFocus />
-        </Form.Item>
-
+        {!editAccount && createType === 'group' && <Form.Item label="Primary Group" name="primaryGroupId" rules={[{ required: true, message: 'Select a primary group' }]}><Select showSearch optionFilterProp="label" placeholder="Select primary group" options={primaryOptions} onChange={() => form.setFieldValue('groupId', undefined)}/></Form.Item>}
+        {!editAccount && createType === 'subgroup' && <>
+          <Form.Item label="Primary Group" name="primaryGroupId" rules={[{ required: true, message: 'Select a primary group' }]}><Select showSearch optionFilterProp="label" placeholder="Select primary group" options={primaryOptions} onChange={() => form.setFieldValue('groupId', undefined)}/></Form.Item>
+          <Form.Item label="Group" name="groupId" rules={[{ required: true, message: 'Select a group' }]}><Select showSearch optionFilterProp="label" placeholder="Select group" options={groupOptions}/></Form.Item>
+        </>}
+        {!editAccount && createType === 'ledger' && <>
+          <Form.Item label="Group" name="groupId" rules={[{ required: true, message: 'Select a group' }]}><Select showSearch optionFilterProp="label" placeholder="Select group" options={ledgerGroupOptions} onChange={() => form.setFieldValue('subGroupId', undefined)}/></Form.Item>
+          <Form.Item label="Sub-group" name="subGroupId"><Select allowClear showSearch optionFilterProp="label" placeholder="Optional – select sub-group" options={subGroupOptions} disabled={!selectedGroupId}/></Form.Item>
+        </>}
+        <Form.Item label="Code" name="code" rules={editAccount ? [] : [{ required: true, message: 'Code is required' }]}><Input placeholder="Enter account code" className="font-mono" disabled={!!editAccount}/></Form.Item>
+        <Form.Item label="Name" name="name" rules={[{ required: true, message: 'Account name is required' }]}><Input placeholder="Enter account name" autoFocus/></Form.Item>
         <div className="flex gap-6 mb-4">
-          <div>
-            <div className="text-xs text-gray-400 mb-1">Type (from parent)</div>
-            <Tag color="blue" style={{ margin: 0 }}>{inheritedType ?? '—'}</Tag>
-          </div>
-          <div>
-            <div className="text-xs text-gray-400 mb-1">Currency</div>
-            <Tag style={{ margin: 0 }} className="font-mono">{COA_CURRENCY}</Tag>
-            <Text type="secondary" className="text-xs ml-2">all accounts use BIF</Text>
-          </div>
+          <div><div className="text-xs text-gray-400 mb-1">Type</div><Tag color="blue" style={{ margin: 0 }}>{editAccount ? (editAccount.is_group ? 'Group' : 'Ledger Account') : createType === 'group' ? 'Group' : createType === 'subgroup' ? 'Sub-group' : 'Ledger Account'}</Tag></div>
+          <div><div className="text-xs text-gray-400 mb-1">Currency</div><Tag style={{ margin: 0 }} className="font-mono">{COA_CURRENCY}</Tag><Text type="secondary" className="text-xs ml-2">all accounts use BIF</Text></div>
         </div>
-
-        <Form.Item label="Description" name="description">
-          <Input.TextArea rows={2} placeholder="Optional description" />
-        </Form.Item>
-
-        <Form.Item name="is_group" valuePropName="checked">
-          <Checkbox disabled={forceGroup}>This is a Group (can have sub-accounts)</Checkbox>
-        </Form.Item>
+        <Form.Item label="Description" name="description"><Input.TextArea rows={2} placeholder="Optional description"/></Form.Item>
+        {editAccount && <Form.Item name="is_group" valuePropName="checked"><Checkbox>This is a Group (can have sub-accounts)</Checkbox></Form.Item>}
       </Form>
     </Modal>
   );
@@ -298,7 +272,7 @@ interface AccountRowProps {
   onDelete: (acc: Account) => void;
   onRestore: (acc: Account) => void;
   onLock: (acc: Account) => void;
-  onAddChild: (parent: Account, asGroup?: boolean) => void;
+  onAddChild: (parent: Account, type: CreateType) => void;
   onHistory: (acc: Account) => void;
   onMove: (acc: Account) => void;
 }
@@ -426,168 +400,47 @@ const AccountRow: React.FC<AccountRowProps> = ({
         )}
       </div> */}
 
-      {/* Type badge */}
-      <div className="flex-shrink-0 w-20 flex justify-center">
-        {account.is_group ? (
-          <Tag color="blue" style={{ fontSize: 10, lineHeight: '16px', padding: '0 5px', margin: 0 }}>
-            Group
-          </Tag>
-        ) : (
-          <Tag color="orange" style={{ fontSize: 10, lineHeight: '16px', padding: '0 5px', margin: 0 }}>
-            Account
-          </Tag>
-        )}
+      {/* Hierarchy type */}
+      <div className="flex-shrink-0 w-28 flex justify-center">
+        <Tag color={level === 0 ? 'geekblue' : !account.is_group ? 'orange' : level === 1 ? 'blue' : 'cyan'} style={{ fontSize: 10, lineHeight: '16px', padding: '0 5px', margin: 0 }}>
+          {level === 0 ? 'Primary Group' : !account.is_group ? 'Ledger Account' : level === 1 ? 'Group' : 'Sub-group'}
+        </Tag>
       </div>
 
-      {/* Status icon */}
-      <div
-        className="flex-shrink-0 flex items-center justify-center gap-1 flex-nowrap overflow-hidden"
-        style={{ width: 64 }}
-      >
-        {account.system_account && (
-          <Tooltip title="System account">
-            <Tag color="default" style={{ fontSize: 9, lineHeight: '14px', padding: '0 4px', margin: 0 }}>
-              Sys
-            </Tag>
-          </Tooltip>
+      {/* Compact row actions: one Add dropdown and one More-actions popup */}
+      <div className="flex items-center gap-1 flex-shrink-0 justify-end" style={{ width: 150 }}>
+        {account.is_active && account.is_group && !isLegacy && (
+          <Dropdown trigger={['click']} placement="bottomRight" menu={{
+            items: [
+              ...(isPrimary ? [{ key: 'group', icon: <FolderOutlined />, label: 'Group' }] : []),
+              ...(level <= 1 ? [{ key: 'subgroup', icon: <FolderAddOutlined />, label: 'Sub-group' }] : []),
+              { key: 'ledger', icon: <FileTextOutlined />, label: 'Ledger' },
+            ],
+            onClick: ({ key }) => onAddChild(account, key as CreateType),
+          }}>
+            <Tooltip title="Add Group, Sub-group or Ledger"><Button type="text" size="small" icon={<PlusOutlined style={{ color: '#16a34a' }} />} onClick={e => e.stopPropagation()}/></Tooltip>
+          </Dropdown>
         )}
-
-        {account.is_locked ? (
-          <Tooltip title="Locked">
-            <LockOutlined style={{ fontSize: 11, color: '#ef4444', opacity: 0.7 }} />
-          </Tooltip>
-        ) : account.is_active ? (
-          <Tooltip title="Active">
-            <CheckCircleOutlined style={{ fontSize: 11, color: '#22c55e', opacity: 0.65 }} />
-          </Tooltip>
-        ) : (
-          <Tooltip title="Inactive">
-            <CheckCircleOutlined style={{ fontSize: 11, color: '#9ca3af', opacity: 0.6 }} />
-          </Tooltip>
-        )}
-      </div>
-
-      {/* Hover actions */}
-      <div
-        className="flex items-center gap-0.5 flex-shrink-0 justify-end"
-        style={{ width: 210 }}
-      >
-        {!isRoot && (
-          <Tooltip title="Move to another primary group">
-            <Button type="text" size="small" style={{ padding: '0 4px', height: 22 }} icon={<SwapOutlined style={{ fontSize: 12, color: '#7c3aed' }} />} onClick={(e) => { e.stopPropagation(); onMove(account); }} />
-          </Tooltip>
-        )}
-        <Tooltip title="History">
-          <Button
-            type="text"
-            size="small"
-            style={{ padding: '0 4px', height: 22 }}
-            icon={<HistoryOutlined style={{ fontSize: 12, color: '#6b7280' }} />}
-            onClick={(e) => { e.stopPropagation(); onHistory(account); }}
-          />
-        </Tooltip>
-
-        {!account.is_active && (
-          <Tooltip title="Restore account">
-            <Button
-              type="text"
-              size="small"
-              style={{ padding: '0 4px', height: 22, fontSize: 11, color: '#16a34a' }}
-              icon={<UndoOutlined style={{ fontSize: 12 }} />}
-              onClick={(e) => { e.stopPropagation(); onRestore(account); }}
-            />
-          </Tooltip>
-        )}
-
-        {/* ── FIX: "Add sub-account" used to also require `!account.is_locked`.
-            Locking protects the group's OWN fields from edits — it never
-            gated CoaService.create() for a new child (the service only
-            checks that the given parent_id exists, nothing about its lock
-            state). That made it impossible to add anything under exactly the
-            accounts you'd lock — your important top-level groups — via the
-            UI, even though the API always allowed it. ── */}
-        {isPrimary && account.is_active && (
-          <Tooltip title="Add a group directly under this primary group">
-            <Button type="text" size="small" style={{ padding: '0 4px', height: 22, fontSize: 11, color: '#16a34a' }} onClick={(e) => { e.stopPropagation(); onAddChild(account, true); }}>
-              <PlusOutlined /> Group
-            </Button>
-          </Tooltip>
-        )}
-        {!isPrimary && account.is_active && account.is_group && !isLegacy && (
-          <Tooltip title="Add sub-account">
-            <Button
-              type="text"
-              size="small"
-              style={{ padding: '0 4px', height: 22, fontSize: 11, color: '#16a34a' }}
-              onClick={(e) => {
-                e.stopPropagation();
-                onAddChild(account);
-              }}
-            >
-              <PlusOutlined /> Add
-            </Button>
-          </Tooltip>
-        )}
-
-        {canEdit && (
-          <Tooltip title="Edit">
-            <Button
-              type="text"
-              size="small"
-              style={{ padding: '0 4px', height: 22 }}
-              icon={<EditOutlined style={{ fontSize: 12, color: '#2563eb' }} />}
-              onClick={(e) => {
-                e.stopPropagation();
-                onEdit(account);
-              }}
-            />
-          </Tooltip>
-        )}
-
-        {account.is_active && !isRoot && (
-          <Popconfirm
-            title={account.is_locked ? 'Unlock this account?' : 'Lock this account permanently?'}
-            okText={account.is_locked ? 'Unlock' : 'Lock'}
-            okButtonProps={{ danger: !account.is_locked }}
-            onConfirm={(e) => { e?.stopPropagation(); onLock(account); }}
-          >
-            <Button
-              type="text"
-              size="small"
-              style={{ padding: '0 4px', height: 22 }}
-              icon={
-                <LockOutlined
-                  style={{
-                    fontSize: 12,
-                    color: account.is_locked ? '#dc2626' : '#16a34a',
-                  }}
-                />
-              }
-              onClick={(e) => e.stopPropagation()}
-            />
-          </Popconfirm>
-        )}
-
-        {account.is_active && canDelete && (
-          <Popconfirm
-            title={`Deactivate "${account.name}"?`}
-            okText="Deactivate"
-            cancelText="Cancel"
-            okButtonProps={{ danger: true }}
-            onConfirm={(e) => { e?.stopPropagation(); onDelete(account); }}
-          >
-            <Tooltip title="Deactivate">
-              <Button
-                type="text"
-                size="small"
-                danger
-                style={{ padding: '0 4px', height: 22 }}
-                icon={<DeleteOutlined style={{ fontSize: 12 }} />}
-                onClick={(e) => e.stopPropagation()}
-              />
-            </Tooltip>
-          </Popconfirm>
-        )}
+        <Dropdown trigger={['click']} placement="bottomRight" menu={{
+          items: [
+            { key: 'edit', icon: <EditOutlined />, label: 'Edit' },
+            ...(!isRoot ? [{ key: 'move', icon: <SwapOutlined />, label: 'Move hierarchy' }] : []),
+            { key: 'history', icon: <HistoryOutlined />, label: 'View history' },
+            ...(account.is_active && !isRoot ? [{ key: 'lock', icon: <LockOutlined />, label: account.is_locked ? 'Unlock account' : 'Lock account' }] : []),
+            ...(!account.is_active ? [{ key: 'restore', icon: <UndoOutlined />, label: 'Restore' }] : []),
+            ...(account.is_active && canDelete ? [{ key: 'delete', danger: true, icon: <DeleteOutlined />, label: 'Delete (approval-controlled)' }] : []),
+          ],
+          onClick: ({ key }) => {
+            if (key === 'edit') onEdit(account);
+            if (key === 'move') onMove(account);
+            if (key === 'history') onHistory(account);
+            if (key === 'lock') onLock(account);
+            if (key === 'restore') onRestore(account);
+            if (key === 'delete') Modal.confirm({ title: `Submit deletion request for "${account.name}"?`, okText: 'Delete', okButtonProps: { danger: true }, onOk: () => onDelete(account) });
+          },
+        }}>
+          <Tooltip title="More actions"><Button type="text" size="small" icon={<MoreOutlined />} onClick={e => e.stopPropagation()}/></Tooltip>
+        </Dropdown>
       </div>
     </div>
   );
@@ -611,10 +464,34 @@ const ChartOfAccounts: React.FC = () => {
   const [editAccount, setEditAccount] = useState<Account | null>(null);
   const [parentForNew, setParentForNew] = useState<Account | null>(null);
   const [historyAccount, setHistoryAccount] = useState<Account | null>(null);
-  const [forceGroup, setForceGroup] = useState(false);
+  const [createType, setCreateType] = useState<CreateType>('ledger');
   const [moveAccount, setMoveAccount] = useState<Account | null>(null);
   const [moveTargetId, setMoveTargetId] = useState<number | undefined>(undefined);
   const [moving, setMoving] = useState(false);
+  const [approvalInboxOpen, setApprovalInboxOpen] = useState(() => new URLSearchParams(window.location.search).get('approvals') === '1');
+  const focusApprovalRequestId = new URLSearchParams(window.location.search).get('requestId');
+
+  const moveTargetOptions = useMemo(() => {
+    const flattened: Array<{ value: number; label: string }> = [];
+    const visit = (nodes: Account[], depth = 0, path = '') => {
+      nodes.forEach((node) => {
+        const nodePath = path ? `${path} / ${node.name}` : node.name;
+        if (node.is_group && node.is_active) {
+          flattened.push({ value: node.id, label: `${'— '.repeat(depth)}${node.name} (${nodePath})` });
+        }
+        if (node.children?.length) visit(node.children, depth + 1, nodePath);
+      });
+    };
+    visit(accounts);
+    if (!moveAccount) return flattened;
+    const excluded = new Set<number>();
+    const collect = (node: Account) => {
+      excluded.add(node.id);
+      node.children?.forEach(collect);
+    };
+    collect(moveAccount);
+    return flattened.filter((option) => !excluded.has(option.value) && option.value !== moveAccount.parent_id);
+  }, [accounts, moveAccount]);
 
   const navigate = useNavigate();
 
@@ -724,8 +601,8 @@ const ChartOfAccounts: React.FC = () => {
 
   const handleDelete = async (account: Account) => {
     try {
-      await api.delete(`/accounting/coa/${account.id}`);
-      message.success('Account deactivated');
+      const response = await api.delete(`/accounting/coa/${account.id}`);
+      message.success(response.data?.pending_approval ? 'Deletion submitted for approval' : 'Account deactivated');
       fetchAccounts();
     } catch (err: any) {
       const nestMsg = err.response?.data?.message;
@@ -758,10 +635,10 @@ const ChartOfAccounts: React.FC = () => {
     }
   };
 
-  const openNewChild = (parent: Account, asGroup = false) => {
+  const openNewChild = (parent: Account, type: CreateType) => {
     setEditAccount(null);
     setParentForNew(parent);
-    setForceGroup(asGroup);
+    setCreateType(type);
     setModalOpen(true);
   };
 
@@ -790,7 +667,7 @@ const ChartOfAccounts: React.FC = () => {
   const openEdit = (acc: Account) => {
     setEditAccount(acc);
     setParentForNew(null);
-    setForceGroup(false);
+    setCreateType('ledger');
     setModalOpen(true);
   };
 
@@ -799,7 +676,7 @@ const ChartOfAccounts: React.FC = () => {
     setTimeout(() => {
       setEditAccount(null);
       setParentForNew(null);
-      setForceGroup(false);
+      setCreateType('ledger');
     }, 200);
   };
 
@@ -895,6 +772,15 @@ const ChartOfAccounts: React.FC = () => {
 
         {/* Main panel */}
         <div className="flex-1 flex flex-col overflow-hidden">
+          <CoaApprovalInboxModal
+            open={approvalInboxOpen}
+            focusRequestId={focusApprovalRequestId}
+            onActionSuccess={fetchAccounts}
+            onClose={() => {
+              setApprovalInboxOpen(false);
+              if (window.location.search) navigate('/accounting/coa', { replace: true });
+            }}
+          />
           {/* Toolbar */}
           <div className="px-4 py-2 border-b border-gray-100 bg-white flex flex-wrap items-center gap-2 flex-shrink-0">
             <Input
@@ -928,6 +814,9 @@ const ChartOfAccounts: React.FC = () => {
             </Button>
             <Button size="small" style={{ fontSize: 12 }} onClick={collapseAll}>
               Collapse
+            </Button>
+            <Button size="small" type={approvalInboxOpen ? 'primary' : 'default'} style={{ fontSize: 12 }} onClick={() => setApprovalInboxOpen(v => !v)}>
+              {approvalInboxOpen ? 'Hide Approval Center' : 'Approval Center'}
             </Button>
 
             <div className="ml-auto flex items-center gap-3 text-xs text-gray-400">
@@ -968,13 +857,10 @@ const ChartOfAccounts: React.FC = () => {
             {/* <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-center" style={{ width: 64 }}>
               Currency
             </div> */}
-            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-center" style={{ width: 80 }}>
+            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-center" style={{ width: 112 }}>
               Type
             </div>
-            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-center" style={{ width: 64 }}>
-              Status
-            </div>
-            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-right" style={{ width: 210 }}>
+            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide text-right" style={{ width: 150 }}>
               Actions
             </div>
           </div>
@@ -1035,11 +921,12 @@ const ChartOfAccounts: React.FC = () => {
         onSuccess={fetchAccounts}
         editAccount={editAccount}
         parentAccount={parentForNew}
-        forceGroup={forceGroup}
+        createType={createType}
+        accounts={accounts}
       />
 
       <Modal
-        title={`Move ${moveAccount?.is_group ? 'Group / Sub-group' : 'Ledger Account'} to another Primary Group`}
+        title={`Move ${moveAccount?.is_group ? 'Group / Sub-group' : 'Ledger Account'} within Chart of Accounts`}
         open={!!moveAccount}
         onCancel={() => { if (!moving) { setMoveAccount(null); setMoveTargetId(undefined); } }}
         onOk={handleMove}
@@ -1050,7 +937,7 @@ const ChartOfAccounts: React.FC = () => {
       >
         <div className="py-2 space-y-3">
           <div className="text-sm text-gray-600">{moveAccount?.code} · {moveAccount?.name}</div>
-          <div className="text-xs text-gray-500">Current primary group: {(() => {
+          <div className="text-xs text-gray-500">Current hierarchy: {(() => {
             if (!moveAccount) return '—';
             let current: Account | undefined = moveAccount;
             const map = new Map<number, Account>();
@@ -1060,23 +947,17 @@ const ChartOfAccounts: React.FC = () => {
             while (current?.parent_id != null && !seen.has(current.id)) { seen.add(current.id); current = map.get(current.parent_id); }
             return current?.name ?? 'Unknown';
           })()}</div>
+          <div className="text-xs font-medium text-gray-600">Destination group / sub-group</div>
           <Select
             className="w-full"
-            placeholder="Select destination primary group"
+            showSearch
+            optionFilterProp="label"
+            placeholder="Select destination group or sub-group"
             value={moveTargetId}
             onChange={setMoveTargetId}
-            options={primaryGroups.filter((group) => {
-              if (!moveAccount) return true;
-              let current: Account | undefined = moveAccount;
-              const map = new Map<number, Account>();
-              const index = (nodes: Account[]) => nodes.forEach((node) => { map.set(node.id, node); if (node.children) index(node.children); });
-              index(accounts);
-              const seen = new Set<number>();
-              while (current?.parent_id != null && !seen.has(current.id)) { seen.add(current.id); current = map.get(current.parent_id); }
-              return current?.id !== group.id;
-            }).map((group) => ({ value: group.id, label: group.name }))}
+            options={moveTargetOptions}
           />
-          <div className="text-xs text-amber-700 bg-amber-50 rounded p-2">Works for groups, sub-groups and ledger accounts. Moving a group/sub-group also moves its complete descendant hierarchy. Cross-type transfers (for example ASSET to EQUITY) are supported; account IDs and transaction references remain unchanged, while account type and normal balance are reclassified to the destination primary group.</div>
+          <div className="text-xs text-amber-700 bg-amber-50 rounded p-2">Move a group, sub-group or ledger under any active group, including a group in another primary category. Moving a group also moves its entire descendant hierarchy. Account IDs and transaction references remain unchanged; account type and normal balance follow the destination primary group. A group cannot be moved into itself or one of its descendants.</div>
         </div>
       </Modal>
 

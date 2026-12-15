@@ -9,7 +9,7 @@ import {
   DatabaseOutlined,
   BankOutlined,
   CheckSquareOutlined,
-  SwapOutlined,
+  SafetyCertificateOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
 import PaymentModeSettings from './PaymentModeSettings';
@@ -18,8 +18,8 @@ import GeneralInfoSettings from './GeneralInfoSettings';
 import CurrenciesSettings from './CurrenciesSettings';
 import FiscalPeriodsSettings from './FiscalPeriodsSettings';
 import AccountingEvents from './AccountingEvents';
-import FXMapping from './FXMapping';
 import DataImport from './DataImport';
+import ApprovalSettingsMatrix from './ApprovalSettingsMatrix';
 
 const { useBreakpoint } = Grid;
 
@@ -31,7 +31,8 @@ type SettingsTab =
   | 'payment_modes'
   | 'company_banks'
   | 'accounting_events'
-  | 'fx_mapping';
+  | 'fx_mapping'
+  | 'approvals';
 
 const TABS: { key: SettingsTab; icon: React.ReactNode; label: string; node: React.ReactNode }[] = [
   { key: 'general', icon: <SettingOutlined />, label: 'General Info', node: <GeneralInfoSettings /> },
@@ -41,13 +42,13 @@ const TABS: { key: SettingsTab; icon: React.ReactNode; label: string; node: Reac
   { key: 'payment_modes', icon: <DatabaseOutlined />, label: 'Payment Modes', node: <PaymentModeSettings /> },
   { key: 'company_banks', icon: <BankOutlined />, label: 'Company Banks', node: <CompanyBanksSettings /> },
   { key: 'accounting_events', icon: <CheckSquareOutlined />, label: 'Accounting Events', node: <AccountingEvents /> },
-  // { key: 'fx_mapping', icon: <SwapOutlined />, label: 'FX Mapping', node: <FXMapping /> },
+  { key: 'approvals', icon: <SafetyCertificateOutlined />, label: 'Approvals', node: <ApprovalSettingsMatrix /> },
 ];
 
 export const Settings: React.FC = () => {
   const location = useLocation();
   const screens = useBreakpoint();
-  const isMobile = screens.md === false; // undefined on first paint => treat as desktop
+  const isMobile = screens.md === false;
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
 
   useEffect(() => {
@@ -55,9 +56,9 @@ export const Settings: React.FC = () => {
     if (p.includes('fiscal-periods')) setActiveTab('fiscal');
     else if (p.includes('fx-mapping')) setActiveTab('fx_mapping');
     else if (p.includes('data-import') || p.includes('opening-balance')) setActiveTab('data_import');
+    else if (p.includes('approval')) setActiveTab('approvals');
   }, [location.pathname]);
 
-  // Phones: a dropdown is far easier than a scrolling tab strip.
   if (isMobile) {
     return (
       <div className="p-2 max-w-[1400px] mx-auto">

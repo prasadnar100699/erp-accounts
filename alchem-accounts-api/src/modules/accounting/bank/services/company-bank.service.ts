@@ -301,6 +301,16 @@ export class CompanyBankService {
     };
 
     const newAccount = await this.coaService.create(coaCreate as any);
+
+    // COA creation can return a pending-approval request instead of an account.
+    // A bank mapping requires a real ledger ID, so do not map a pending request.
+    if (!('id' in newAccount)) {
+      if (newAccount.pending_approval) return null;
+      throw new InternalServerErrorException(
+        'COA creation did not return a ledger account.',
+      );
+    }
+
     return newAccount.id;
   }
 
@@ -752,6 +762,24 @@ export class CompanyBankService {
       currency: bankRow.bank_currency || null,
       allow_posting: true,
     } as any);
+
+    // When approval is required, create() returns a request rather than a
+    // ChartOfAccount. Do not create a bank-ledger mapping until it is approved.
+    if (!('id' in newAccount)) {
+      if (newAccount.pending_approval) {
+        return {
+          created: false,
+          pending_approval: true,
+          request_id: newAccount.request_id,
+          message: newAccount.message,
+          ledger_code: code,
+          ledger_name: name,
+        };
+      }
+      throw new InternalServerErrorException(
+        'COA creation did not return a ledger account.',
+      );
+    }
 
     const mapping = await this.bankLedgerRepo.create({
       bankId: actualBankId,

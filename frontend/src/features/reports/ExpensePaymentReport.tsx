@@ -1,3 +1,4 @@
+import { DateRangeFilter } from '../../components/common/DateRangeFilter';
 // frontend/src/features/expense-reports/ExpensePaymentReport.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import api from '@/lib/api';
@@ -330,7 +331,7 @@ export const ExpensePaymentReport: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <RangePicker size="small" style={{ width: 225 }} format="DD/MM/YYYY" placeholder={['From date', 'To date']}
+          <DateRangeFilter size="small" style={{ width: 225 }} format="DD/MM/YYYY" placeholder={['From date', 'To date']}
             value={rangeVal(q.range)}
             onChange={(d) => set('range', d && d[0] && d[1] ? [d[0].format('YYYY-MM-DD'), d[1].format('YYYY-MM-DD')] : null)} />
           <Select size="small" mode="multiple" maxTagCount={1} allowClear placeholder="Source" style={{ width: 160 }}

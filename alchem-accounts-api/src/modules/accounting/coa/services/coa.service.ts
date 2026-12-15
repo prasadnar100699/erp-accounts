@@ -6,6 +6,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { ApprovalService } from '../../../approval/approval.service';
 
 import { ChartOfAccount } from '../../entities/coa.entity';
 import { CoaRepository } from '../repositories/coa.repository';
@@ -25,10 +26,114 @@ export class CoaService {
     private readonly coaRepo: CoaRepository,
     private readonly dataSource: DataSource,
     private readonly audit: CoaAuditService,
+    private readonly approvalService: ApprovalService,
   ) {}
 
   async getTree() {
     return this.coaRepo.findTree();
+  }
+
+  /** COA is the first consumer of the shared company-scoped approval framework. */
+  async getApprovalSettings(userKey: number) {
+    const config = await this.approvalService.getModuleSettings(userKey, 'COA');
+    return {
+      create_enabled: !!config.operations.CREATE,
+      edit_enabled: !!config.operations.EDIT,
+      delete_enabled: !!config.operations.DELETE,
+      approver_ids: config.approvers.map((u: any) => String(u.user_key)),
+      approvers: config.approvers,
+    };
+  }
+
+  async saveApprovalSettings(
+    input: { create_enabled?: boolean; edit_enabled?: boolean; delete_enabled?: boolean; approver_ids?: string[] },
+    userKey: number,
+  ) {
+    const operations: any = {};
+    if (input.create_enabled !== undefined) operations.CREATE = input.create_enabled;
+    if (input.edit_enabled !== undefined) operations.EDIT = input.edit_enabled;
+    if (input.delete_enabled !== undefined) operations.DELETE = input.delete_enabled;
+    const result = await this.approvalService.saveModuleSettings(userKey, 'COA', {
+      operations,
+      ...(input.approver_ids !== undefined ? { approver_ids: input.approver_ids.map(Number) } : {}),
+    });
+    return {
+      create_enabled: !!result.operations.CREATE,
+      edit_enabled: !!result.operations.EDIT,
+      delete_enabled: !!result.operations.DELETE,
+      approver_ids: result.approvers.map((u: any) => String(u.user_key)),
+      approvers: result.approvers,
+    };
+  }
+
+  private async queueForApproval(
+    operation: 'CREATE' | 'EDIT' | 'DELETE',
+    payload: Record<string, any>,
+    actor?: AuditActor,
+  ) {
+    const userKey = Number(actor?.id);
+    if (!Number.isInteger(userKey) || userKey <= 0) {
+      throw new BadRequestException('Unable to identify the user submitting this COA change.');
+    }
+    return this.approvalService.submitRequest({
+      userKey,
+      moduleCode: 'COA',
+      operation,
+      entityType: 'ChartOfAccount',
+      entityId: payload?.id ?? null,
+      payload,
+    });
+  }
+
+  async getPendingApprovalInbox(actor?: AuditActor) {
+    const userKey = Number(actor?.id);
+    if (!Number.isInteger(userKey) || userKey <= 0) return [];
+    return this.approvalService.listAssignedPendingRequests(userKey, 'COA');
+  }
+
+  async getMyApprovalRequests(actor?: AuditActor) {
+    const userKey = Number(actor?.id);
+    if (!Number.isInteger(userKey) || userKey <= 0) return [];
+    return this.approvalService.listMyRequests(userKey, 'COA');
+  }
+
+  async getApprovalRequests(actor?: AuditActor) {
+    const userKey = Number(actor?.id);
+    if (!Number.isInteger(userKey) || userKey <= 0) return [];
+    return this.approvalService.listRequests(userKey, 'COA');
+  }
+
+  async reviewApprovalRequest(
+    id: number,
+    decision: 'APPROVE' | 'REJECT',
+    remarks: string | undefined,
+    actor?: AuditActor,
+  ) {
+    if (decision !== 'APPROVE' && decision !== 'REJECT') {
+      throw new BadRequestException('Decision must be APPROVE or REJECT.');
+    }
+    const userKey = Number(actor?.id);
+    if (!Number.isInteger(userKey) || userKey <= 0) {
+      throw new BadRequestException('Unable to identify the approving user.');
+    }
+    const request = await this.approvalService.claimForReview(id, userKey);
+    try {
+      const payload = typeof request.payload === 'string' ? JSON.parse(request.payload) : request.payload;
+      if (decision === 'APPROVE') {
+        if (request.operation_code === 'CREATE') await this.create(payload, actor, true);
+        else if (request.operation_code === 'EDIT') await this.update(Number(payload.id), payload.changes, actor, true);
+        else if (request.operation_code === 'DELETE') await this.deleteAccount(Number(payload.id), actor, true);
+      }
+      return await this.approvalService.finishReview(
+        id,
+        userKey,
+        decision === 'APPROVE' ? 'APPROVED' : 'REJECTED',
+        remarks,
+      );
+    } catch (error) {
+      await this.approvalService.releaseReviewClaim(id);
+      throw error;
+    }
   }
 
   /* ───────────────────────── helpers ───────────────────────── */
@@ -70,7 +175,7 @@ export class CoaService {
 
   /* ───────────────────────── create ───────────────────────── */
 
-  async create(dto: CreateCoaDto, actor?: AuditActor) {
+  async create(dto: CreateCoaDto, actor?: AuditActor, bypassApproval = false) {
     const code = dto.code.trim();
     const name = dto.name.trim();
 
@@ -106,6 +211,11 @@ export class CoaService {
       throw new ConflictException(
         'An account with this name already exists under the same parent. Please use a different name.',
       );
+    }
+
+    if (!bypassApproval) {
+      const pending = await this.queueForApproval('CREATE', dto as any, actor);
+      if (pending) return pending;
     }
 
     return this.dataSource.transaction(async (manager) => {
@@ -146,7 +256,7 @@ export class CoaService {
 
   /* ───────────────────────── update ───────────────────────── */
 
-  async update(id: number, dto: UpdateCoaDto, actor?: AuditActor) {
+  async update(id: number, dto: UpdateCoaDto, actor?: AuditActor, bypassApproval = false) {
     const account = await this.coaRepo.findOne(id);
     if (!account) {
       throw new NotFoundException('Account not found');
@@ -170,17 +280,15 @@ export class CoaService {
       if (newParentId === id) {
         throw new BadRequestException('An account cannot be its own parent.');
       }
+      if (this.isPrimary(account) || account.system_account) {
+        throw new BadRequestException('Fixed primary groups cannot be moved.');
+      }
       const parent = await this.resolveParent(newParentId);
-      // Transfers are intentionally between the seven fixed primary groups.
-      // This prevents a move into an arbitrary nested group and keeps the
-      // destination predictable for accounting users.
-      if (!this.isPrimary(parent) || !parent.system_account) {
-        throw new BadRequestException(
-          'Choose one of the seven fixed primary groups as the destination.',
-        );
+      if (parent.id === account.parent_id) {
+        throw new BadRequestException('This account is already under the selected parent.');
       }
       const ancestors = await this.coaRepo.getAncestorIds(newParentId);
-      if (ancestors.includes(id)) {
+      if (newParentId === id || ancestors.includes(id)) {
         throw new BadRequestException(
           'This change would create a circular account hierarchy.',
         );
@@ -245,15 +353,35 @@ export class CoaService {
       patch.is_active = dto.is_active;
     }
 
-    // A parent change is a hierarchy transfer. Reclassify every descendant
-    // to the destination primary group's account type in one DB transaction;
-    // IDs, parent-child links, normal balances and postings remain untouched.
+    if (!bypassApproval && diffTracked(account as any, { ...account, ...patch }).changed.length > 0) {
+      const pending = await this.queueForApproval('EDIT', { id, changes: dto }, actor);
+      if (pending) return pending;
+    }
+
+    // A parent change moves the selected node and its complete subtree.
+    // Account type and normal balance are inherited from the destination's
+    // fixed primary group; account IDs and posting references remain intact.
     if (patch.parent_id !== undefined && patch.parent_id !== null) {
-      const destination = await this.coaRepo.findOne(patch.parent_id);
-      if (!destination) throw new BadRequestException('Destination primary group was not found.');
+      const destinationParent = await this.coaRepo.findOne(patch.parent_id);
+      if (!destinationParent || !destinationParent.is_group) {
+        throw new BadRequestException('Destination must be a valid group or sub-group.');
+      }
 
       const all = await this.coaRepo.findAllForHierarchy();
       const byId = new Map(all.map((row) => [row.id, row]));
+      let destinationPrimary: ChartOfAccount | undefined = destinationParent;
+      const destinationSeen = new Set<number>();
+      while (destinationPrimary?.parent_id != null) {
+        if (destinationSeen.has(destinationPrimary.id)) {
+          throw new BadRequestException('The destination hierarchy contains a circular relationship.');
+        }
+        destinationSeen.add(destinationPrimary.id);
+        destinationPrimary = byId.get(destinationPrimary.parent_id);
+      }
+      if (!destinationPrimary || !this.isPrimary(destinationPrimary) || !destinationPrimary.system_account) {
+        throw new BadRequestException('Destination must belong to one of the fixed primary groups.');
+      }
+      const destination = destinationParent;
       const descendants: ChartOfAccount[] = [];
       const queue = [id];
       const visited = new Set<number>();
@@ -286,11 +414,11 @@ export class CoaService {
         for (const row of descendants) {
           const rowPatch: Partial<ChartOfAccount> = {};
           if (row.id === id) rowPatch.parent_id = destination.id;
-          if (row.account_type !== destination.account_type) {
-            rowPatch.account_type = destination.account_type;
+          if (row.account_type !== destinationPrimary.account_type) {
+            rowPatch.account_type = destinationPrimary.account_type;
           }
           const destinationNormalBalance =
-            destination.normal_balance ?? defaultNormalBalance(destination.account_type);
+            destinationPrimary.normal_balance ?? defaultNormalBalance(destinationPrimary.account_type);
           if (row.normal_balance !== destinationNormalBalance) {
             rowPatch.normal_balance = destinationNormalBalance;
           }
@@ -350,22 +478,21 @@ export class CoaService {
   }
 
   /**
-   * Explicit hierarchy transfer endpoint. Accepts any movable non-primary
-   * account (group, sub-group, or ledger) and moves it beneath one of the
-   * seven fixed primary groups. update() performs the transactional subtree
-   * reclassification so cross-type moves (ASSET -> EQUITY, etc.) are valid.
+   * Move a group, sub-group, or ledger beneath any eligible destination
+   * group/sub-group. update() moves the full subtree and derives accounting
+   * classification from the destination's fixed primary group.
    */
-  async transferToPrimaryGroup(
+  async transferHierarchy(
     id: number,
-    destinationPrimaryGroupId: number,
+    destinationParentId: number,
     actor?: AuditActor,
   ) {
-    if (!Number.isInteger(destinationPrimaryGroupId) || destinationPrimaryGroupId <= 0) {
-      throw new BadRequestException('A valid destination primary group is required.');
+    if (!Number.isInteger(destinationParentId) || destinationParentId <= 0) {
+      throw new BadRequestException('A valid destination group is required.');
     }
     return this.update(
       id,
-      { parent_id: destinationPrimaryGroupId } as UpdateCoaDto,
+      { parent_id: destinationParentId } as UpdateCoaDto,
       actor,
     );
   }
@@ -446,13 +573,18 @@ export class CoaService {
     };
   }
 
-  async deleteAccount(id: number, actor?: AuditActor) {
+  async deleteAccount(id: number, actor?: AuditActor, bypassApproval = false) {
     const account = await this.coaRepo.findOne(id);
     if (!account) throw new NotFoundException('Account not found');
     if (this.isPrimary(account)) {
       throw new BadRequestException(
         'Primary groups are fixed and cannot be deleted.',
       );
+    }
+
+    if (!bypassApproval) {
+      const pending = await this.queueForApproval('DELETE', { id }, actor);
+      if (pending) return pending;
     }
 
     if (account.is_active) {

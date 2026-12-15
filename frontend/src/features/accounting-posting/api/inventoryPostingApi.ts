@@ -29,3 +29,6 @@ export const postPendingInventory = (sourceType?: InventorySourceType, limit = 1
 
 export const fetchInventoryPostingHistory = (params: any = {}) =>
   axios.get(`${BASE}/history`, { params }).then((r) => r.data);
+
+export const fetchInventoryPostingPreview = (sourceType: InventorySourceType, sourceId: number) =>
+  axios.get(`${BASE}/${sourceType}/${sourceId}/preview`).then((r) => r.data);

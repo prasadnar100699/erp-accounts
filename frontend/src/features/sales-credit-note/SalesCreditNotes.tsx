@@ -1,3 +1,4 @@
+import { DateRangeFilter } from '../../components/common/DateRangeFilter';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { Table, Input, Button, Tag, Typography, Space, Tooltip, DatePicker } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -257,7 +258,7 @@ const SalesCreditNotes: React.FC = () => {
           allowClear
           style={{ maxWidth: 340 }}
         />
-        <DatePicker.RangePicker
+        <DateRangeFilter
           value={dateRange}
           onChange={(dates) =>
             setDateRange(

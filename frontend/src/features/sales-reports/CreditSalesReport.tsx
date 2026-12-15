@@ -1,3 +1,4 @@
+import { DateRangeFilter } from '../../components/common/DateRangeFilter';
 // frontend/src/features/sales-reports/CreditSalesReport.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { todayYmd } from '@/lib/dateFormat';
@@ -503,7 +504,7 @@ export const CreditSalesReport: React.FC = () => {
 
         {/* Filters */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <RangePicker
+          <DateRangeFilter
             size="small"
             allowClear
             style={{ width: 215 }}

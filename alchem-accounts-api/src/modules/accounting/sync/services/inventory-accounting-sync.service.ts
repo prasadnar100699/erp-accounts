@@ -2,6 +2,9 @@ import { Injectable, Logger, BadRequestException, NotFoundException } from '@nes
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { EventPostingService } from '../../posting/services/event-posting.service';
+import { AccountingEventMappingLine } from '../../entities/accounting-event-mapping-line.entity';
+import { ChartOfAccount } from '../../entities/coa.entity';
+import { SupplierLedgerService } from '../../posting/services/supplier-ledger.service';
 
 export type InventorySourceType = 'OPENING_STOCK' | 'STOCK_ADJUSTMENT' | 'SUPPLIER_MATERIAL_RETURN';
 
@@ -20,6 +23,7 @@ export class InventoryAccountingSyncService {
     @InjectDataSource('inventory') private readonly inventoryDb: DataSource,
     @InjectDataSource('default') private readonly accountsDb: DataSource,
     private readonly eventPosting: EventPostingService,
+    private readonly supplierLedgerService: SupplierLedgerService,
   ) {}
 
   private async ensureHistoryTable(): Promise<void> {
@@ -216,6 +220,67 @@ export class InventoryAccountingSyncService {
         taxAmount: Number(r.purchase_foreign_tax || 0), totalAmount: amount, narration,
         eventCode: 'PURCHASE_MATERIAL_RETURN', stockReflected: Number(r.stock_reflected) === 1, snapshot: r };
     });
+  }
+
+  /** Read-only posting preview using the same event mapping rows as posting. */
+  public async getPreview(sourceType: InventorySourceType, sourceId: number) {
+    const rows = await this.getQueue(sourceType);
+    const row = rows.find((item: any) => String(item.sourceId) === String(sourceId));
+    if (!row) throw new NotFoundException(`${sourceType} record ${sourceId} not found in the eligible inventory queue.`);
+
+    const mappings = await this.accountsDb.getRepository(AccountingEventMappingLine)
+      .createQueryBuilder('mapping')
+      .leftJoinAndSelect('mapping.chartOfAccount', 'account')
+      .innerJoinAndSelect('mapping.accountingEvent', 'event')
+      .where('event.eventCode = :eventCode', { eventCode: row.eventCode })
+      .andWhere('event.isActive = 1')
+      .andWhere('mapping.isActive = 1')
+      .orderBy('mapping.sequence', 'ASC')
+      .getMany();
+
+    const snapshot = row.snapshot || {};
+    const preview: any[] = [];
+    for (const mapping of mappings) {
+      let account: ChartOfAccount | null = mapping.chartOfAccount || null;
+      const source = String(mapping.dynamicSource || '').toUpperCase();
+      let predicted: { code: string; name: string } | null = null;
+      if (mapping.isDynamic && ['SUPPLIER_LEDGER', 'AGENT_LEDGER'].includes(source) && row.supplierKey) {
+        const ledgerId = await this.supplierLedgerService.findExistingLedger(Number(row.supplierKey));
+        account = ledgerId ? await this.accountsDb.getRepository(ChartOfAccount).findOne({ where: { id: Number(ledgerId) } }) : null;
+        if (!account) {
+          const supplierRows = await this.inventoryDb.query('SELECT supplier_name FROM supplier_master WHERE supplier_key = ? LIMIT 1', [row.supplierKey]);
+          const supplierName = supplierRows?.[0]?.supplier_name || `Supplier ${row.supplierKey}`;
+          predicted = { code: this.supplierLedgerService.buildLedgerCode(Number(row.supplierKey)), name: `Creditors - ${supplierName}` };
+        }
+      }
+      if (!account && !predicted) continue;
+      let amount = mapping.fixedAmount != null ? Number(mapping.fixedAmount) : Number((mapping.sourceField && (row[mapping.sourceField] ?? snapshot[mapping.sourceField])) ?? row.amount ?? 0);
+      if (mapping.amountModifier) {
+        const modifier = String(mapping.amountModifier).toUpperCase();
+        if (modifier === 'NEGATIVE') amount *= -1;
+        else if (modifier === 'ABS') amount = Math.abs(amount);
+        else if (modifier === 'ROUND') amount = Math.round((amount + Number.EPSILON) * 100) / 100;
+      }
+      amount = Math.round((amount + Number.EPSILON) * 100) / 100;
+      if (amount <= 0) continue;
+      const code = account?.code || predicted?.code;
+      const name = account?.name || predicted?.name;
+      preview.push({
+        entry_type: mapping.entryType, account_id: account?.id ?? null,
+        account_code: code, account_name: name, account: `${code} - ${name}`,
+        amount, particulars: mapping.description || account?.description || name,
+        description: mapping.description || account?.description || name,
+        ledger_source: account ? 'EXISTING' : 'PREDICTED', is_predicted: !account,
+      });
+    }
+    const totalDebit = preview.filter((line) => line.entry_type === 'DEBIT').reduce((sum, line) => sum + Number(line.amount || 0), 0);
+    const totalCredit = preview.filter((line) => line.entry_type === 'CREDIT').reduce((sum, line) => sum + Number(line.amount || 0), 0);
+    return {
+      transaction: { source_type: row.sourceType, source_id: row.sourceId, reference_no: row.sourceNumber, transaction_date: row.date, amount: row.amount, posting_status: row.postingStatus },
+      narration: row.narration || `${row.sourceType} - ${row.sourceNumber || row.sourceId}`,
+      accountingPreview: preview,
+      totals: { totalDebit, totalCredit, isBalanced: Math.abs(totalDebit - totalCredit) < 0.01 },
+    };
   }
 
   public async getQueue(sourceType?: InventorySourceType) {

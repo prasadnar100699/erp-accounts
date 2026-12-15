@@ -1,3 +1,4 @@
+import { DateRangeFilter } from '../../components/common/DateRangeFilter';
 // frontend/src/features/fx-revaluation/FXRevaluation.tsx
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import axios from 'axios';
@@ -445,7 +446,7 @@ const InvoiceFXTab: React.FC = () => {
             </Select>
           </Col>
           <Col>
-            <RangePicker
+            <DateRangeFilter
               size="small"
               format="DD/MM/YYYY"
               value={dateRange}
