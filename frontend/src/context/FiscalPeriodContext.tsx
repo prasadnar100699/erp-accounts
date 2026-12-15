@@ -4,7 +4,7 @@ import React, {
   useEffect,
   useState,
 } from 'react';
-
+import { useAuth } from './AuthContext';
 import { fiscalPeriodAPI } from '../lib/fiscal_period_api';
 
 export interface FiscalPeriod {
@@ -35,6 +35,8 @@ export const FiscalPeriodProvider: React.FC<{
 }> = ({ children }) => {
   const [currentFiscalPeriod, setCurrentFiscalPeriod] =
     useState<FiscalPeriod | null>(null);
+
+  const { user, isAuthReady } = useAuth();
 
   const [allFiscalPeriods, setAllFiscalPeriods] =
     useState<FiscalPeriod[]>([]);
@@ -190,8 +192,19 @@ export const FiscalPeriodProvider: React.FC<{
   };
 
   useEffect(() => {
-    fetchCurrentFiscalPeriod();
-  }, []);
+    if (!isAuthReady) return;
+
+    if (!user) {
+      setCurrentFiscalPeriod(null);
+      setAllFiscalPeriods([]);
+      localStorage.removeItem('current_fiscal_period_id');
+      setLoading(false);
+      setError(null);
+      return;
+    }
+
+    void fetchCurrentFiscalPeriod();
+  }, [isAuthReady, user?.id]);
 
   return (
     <FiscalPeriodContext.Provider

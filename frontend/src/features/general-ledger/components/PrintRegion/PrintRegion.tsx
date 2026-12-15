@@ -1,9 +1,10 @@
 // frontend/src/features/general-ledger/components/PrintRegion/PrintRegion.tsx
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import api from '@/lib/api';
 import dayjs from 'dayjs';
 import { todayYmd } from '@/lib/dateFormat';
-import type { ColPrefs, LedgerEntry, SelectedAccount } from '../../types';
+import type { ColPrefs, FilterState, LedgerEntry, SelectedAccount } from '../../types';
 import { formatCurrency, getCurrencySymbol } from '@/lib/currencyFormatting';
 
 interface CompanyProfile {
@@ -22,6 +23,10 @@ interface PrintRegionProps {
   colPrefs: ColPrefs;
   openingBalance: number;
   totals: { totalDebit: number; totalCredit: number; closing: number };
+  openingBalanceType: 'DR' | 'CR';
+  closingBalanceType: 'DR' | 'CR';
+  filters: FilterState;
+  totalCount: number;
 }
 
 export const PrintRegion: React.FC<PrintRegionProps> = ({
@@ -31,6 +36,10 @@ export const PrintRegion: React.FC<PrintRegionProps> = ({
   colPrefs,
   openingBalance,
   totals,
+  openingBalanceType,
+  closingBalanceType,
+  filters,
+  totalCount,
 }) => {
   const [company, setCompany] = useState<CompanyProfile | null>(null);
 
@@ -42,14 +51,35 @@ export const PrintRegion: React.FC<PrintRegionProps> = ({
     return () => { active = false; };
   }, []);
 
-  const bif = (value: number | string | undefined) =>
-    formatCurrency(Number(value) || 0, { currencyCode: 'BIF' });
+  const currencyCode = selectedAccount?.currency || 'INR';
+  const money = (value: number | string | undefined) =>
+    formatCurrency(Number(value) || 0, { currencyCode });
+  const appliedPeriodLabel = filters.from && filters.to
+    ? `${dayjs(filters.from).format('DD/MM/YYYY')} – ${dayjs(filters.to).format('DD/MM/YYYY')}`
+    : filters.period === 'last_30'
+      ? 'Last 30 Days'
+      : filters.period === 'last_quarter'
+        ? 'Last 90 Days'
+        : periodLabel;
+  const filterSummary = [
+    filters.from || filters.to ? `Date: ${filters.from || 'Beginning'} to ${filters.to || 'Present'}` : '',
+    filters.voucherTypes.length ? `Voucher Types: ${filters.voucherTypes.join(', ')}` : '',
+    filters.search ? `Search: ${filters.search}` : '',
+    filters.narration ? `Narration: ${filters.narration}` : '',
+    filters.minAmount != null || filters.maxAmount != null ? `Amount: ${filters.minAmount ?? '—'} to ${filters.maxAmount ?? '—'}` : '',
+    filters.currency ? `Currency: ${filters.currency}` : '',
+    filters.foreignOnly ? 'Foreign Currency Only' : '',
+    filters.entrySide !== 'ALL' ? `Entry Side: ${filters.entrySide}` : '',
+    filters.voucherNoFrom || filters.voucherNoTo ? `Voucher No: ${filters.voucherNoFrom || '—'} to ${filters.voucherNoTo || '—'}` : '',
+    filters.excludeZero ? 'Zero-value entries excluded' : '',
+    filters.sortOrder === 'DESC' ? 'Sort: Newest First' : '',
+  ].filter(Boolean);
 
   if (!selectedAccount) {
-    return <div id="gl-print-region" style={{ display: 'none' }} aria-hidden="true" />;
+    return null;
   }
 
-  return (
+  return createPortal(
     <div id="gl-print-region" style={{ display: 'none' }} aria-hidden="true">
       <div className="gl-print-company-header">
         <div className="gl-print-logo">
@@ -66,9 +96,10 @@ export const PrintRegion: React.FC<PrintRegionProps> = ({
         </div>
       </div>
       <div className="gl-print-ledger-heading">
-        <h2>{selectedAccount.name}</h2>
-        <div>Ledger Code: {selectedAccount.code}</div>
-        <div>Print Period: {periodLabel}</div>
+        <h2>GENERAL LEDGER</h2>
+        <div><strong>{selectedAccount.code}</strong> — {selectedAccount.name}</div>
+        <div>Period: {appliedPeriodLabel} &nbsp; | &nbsp; Currency: {currencyCode} &nbsp; | &nbsp; Transactions: {totalCount}</div>
+        {filterSummary.length > 0 && <div className="gl-print-filter-summary"><strong>Applied Filters:</strong> {filterSummary.join('  •  ')}</div>}
       </div>
 
       <table className="print-table">
@@ -91,7 +122,8 @@ export const PrintRegion: React.FC<PrintRegionProps> = ({
           </tr>
         </thead>
         <tbody>
-          {entries.map((entry, i) => {
+          <tr className="gl-print-opening-row"><td colSpan={4 + (colPrefs.showForeign ? 3 : 0)}>Opening Balance</td>{colPrefs.showDebit && <td className="text-right">{openingBalanceType === 'DR' ? money(openingBalance) : '—'}</td>}{colPrefs.showCredit && <td className="text-right">{openingBalanceType === 'CR' ? money(openingBalance) : '—'}</td>}{colPrefs.showBalance && <td className="text-right">{money(openingBalance)} {openingBalanceType}</td>}</tr>
+          {entries.filter((entry) => entry.reference_type !== 'OPENING_BALANCE').map((entry, i) => {
             const isNeg = entry.balance !== undefined && Number(entry.balance) < 0;
             return (
               <tr key={i}>
@@ -125,20 +157,20 @@ export const PrintRegion: React.FC<PrintRegionProps> = ({
                 {colPrefs.showDebit && (
                   <td className="text-right">
                     {Number(entry.debit) > 0
-                      ? formatCurrency(entry.debit, { currencyCode: 'BIF' })
+                      ? formatCurrency(entry.debit, { currencyCode })
                       : '—'}
                   </td>
                 )}
                 {colPrefs.showCredit && (
                   <td className="text-right">
                     {Number(entry.credit) > 0
-                      ? formatCurrency(entry.credit, { currencyCode: 'BIF' })
+                      ? formatCurrency(entry.credit, { currencyCode })
                       : '—'}
                   </td>
                 )}
                 {colPrefs.showBalance && (
-                  <td className={`text-right ${isNeg ? 'text-red' : 'text-green'}`}>
-                    {formatCurrency(entry.balance, { currencyCode: 'BIF' })}
+                  <td className="text-right">
+                    {formatCurrency(entry.balance, { currencyCode })} {entry.balance_type || ''}
                   </td>
                 )}
               </tr>
@@ -152,20 +184,21 @@ export const PrintRegion: React.FC<PrintRegionProps> = ({
         <div className="gl-print-summary-meta">
           <span><b>Ledger:</b> {selectedAccount.name}</span>
           <span><b>Ledger Code:</b> {selectedAccount.code}</span>
-          <span><b>Print Period:</b> {periodLabel}</span>
-          <span><b>Currency:</b> BIF</span>
+          <span><b>Print Period:</b> {appliedPeriodLabel}</span>
+          <span><b>Currency:</b> {currencyCode}</span>
         </div>
         <table className="gl-print-summary-table">
           <tbody>
-            <tr><th>Opening Balance</th><td>{bif(openingBalance)}</td></tr>
-            <tr><th>Total Debit</th><td>{bif(totals.totalDebit)}</td></tr>
-            <tr><th>Total Credit</th><td>{bif(totals.totalCredit)}</td></tr>
-            <tr><th>Balance (Debit − Credit)</th><td>{bif(totals.totalDebit - totals.totalCredit)}</td></tr>
-            <tr className="closing"><th>Closing Balance</th><td>{bif(totals.closing)}</td></tr>
+            <tr><th>Opening Balance</th><td>{money(openingBalance)} {openingBalanceType}</td></tr>
+            <tr><th>Total Debit</th><td>{money(totals.totalDebit)}</td></tr>
+            <tr><th>Total Credit</th><td>{money(totals.totalCredit)}</td></tr>
+            <tr><th>Period Movement (Debit − Credit)</th><td>{money(totals.totalDebit - totals.totalCredit)}</td></tr>
+            <tr className="closing"><th>Closing Balance</th><td>{money(Math.abs(totals.closing))} {closingBalanceType}</td></tr>
           </tbody>
         </table>
-        <div className="gl-print-summary-note">All amounts are presented in Burundian Franc (BIF).</div>
+        <div className="gl-print-summary-note">This report includes {totalCount} filtered transaction(s). Generated from the General Ledger.</div>
       </section>
-    </div>
+    </div>,
+    document.body,
   );
 };

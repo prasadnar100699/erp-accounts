@@ -9,6 +9,8 @@ import {
   Body,
   Query,
   ParseIntPipe,
+  ForbiddenException,
+  UseGuards,
 } from '@nestjs/common';
 import { CoaService } from '../services/coa.service';
 import { CoaAuditService } from '../audit/coa-audit.service';
@@ -16,7 +18,11 @@ import { CreateCoaDto } from '../dto/create-coa.dto';
 import { UpdateCoaDto } from '../dto/update-coa.dto';
 import { Actor } from '../decorators/actor.decorator';
 import type { AuditActor } from '../audit/coa-audit.types';
+import { CurrentUser } from '../../../../common/decorators/current-user.decorator';
+import { JwtAuthGuard } from '../../../../common/guards/jwt.guard';
+import type { AuthenticatedUser } from '../../../auth/interfaces/current-user.interface';
 
+@UseGuards(JwtAuthGuard)
 @Controller('accounting/coa')
 export class CoaController {
   constructor(
@@ -27,6 +33,38 @@ export class CoaController {
   @Get('tree')
   getTree() {
     return this.coaService.getTree();
+  }
+
+  @Get('approval/settings')
+  getApprovalSettings(@CurrentUser() user: AuthenticatedUser) { return this.coaService.getApprovalSettings(Number(user?.user_key ?? user?.id)); }
+
+  @Patch('approval/settings')
+  saveApprovalSettings(@Body() body: { create_enabled?: boolean; edit_enabled?: boolean; delete_enabled?: boolean; approver_ids?: string[] }, @CurrentUser() user: AuthenticatedUser) {
+    this.assertAdmin(user);
+    return this.coaService.saveApprovalSettings(body, Number(user?.user_key ?? user?.id));
+  }
+
+  @Get('approval/requests')
+  getApprovalRequests(@Actor() actor: AuditActor) { return this.coaService.getApprovalRequests(actor); }
+
+  @Get('approval/inbox')
+  getPendingApprovalInbox(@Actor() actor: AuditActor) { return this.coaService.getPendingApprovalInbox(actor); }
+
+  @Get('approval/my-requests')
+  getMyApprovalRequests(@Actor() actor: AuditActor) { return this.coaService.getMyApprovalRequests(actor); }
+
+  @Post('approval/requests/:id/review')
+  reviewApprovalRequest(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { decision: 'APPROVE' | 'REJECT'; remarks?: string },
+    @Actor() actor: AuditActor,
+  ) { return this.coaService.reviewApprovalRequest(id, body.decision, body.remarks, actor); }
+
+  private assertAdmin(user?: AuthenticatedUser) {
+    const roles = (user?.roles || []).map((role) => String(role).toUpperCase().replace(/^ROLE_/, ''));
+    if (!roles.some((role) => role === 'ADMIN' || role === 'SUPER_ADMIN')) {
+      throw new ForbiddenException('Only an administrator can change COA approval settings.');
+    }
   }
 
   /** Global audit search: ?accountId=&action=&userId=&from=&to=&page=&pageSize= */
@@ -54,16 +92,16 @@ export class CoaController {
     return this.coaService.create(dto, actor);
   }
 
-  /** Move a group, sub-group, or ledger hierarchy to another fixed primary group. */
+  /** Move a group, sub-group, or ledger hierarchy beneath another group. */
   @Post(':id/transfer')
-  transferToPrimaryGroup(
+  transferHierarchy(
     @Param('id', ParseIntPipe) id: number,
-    @Body('parent_id') destinationPrimaryGroupId: number,
+    @Body('parent_id') destinationParentId: number,
     @Actor() actor: AuditActor,
   ) {
-    return this.coaService.transferToPrimaryGroup(
+    return this.coaService.transferHierarchy(
       id,
-      Number(destinationPrimaryGroupId),
+      Number(destinationParentId),
       actor,
     );
   }

@@ -1,3 +1,4 @@
+import { DateRangeFilter } from '../../components/common/DateRangeFilter';
 // frontend/src/features/ap/PurchaseInvoices.tsx
 //
 // All purchase invoices of all suppliers on one page (replaces Suppliers +
@@ -496,7 +497,7 @@ const PurchaseInvoices: React.FC = () => {
               style={{ width: 200 }}
               options={PAYMENT_STATUS_OPTIONS}
             />
-            <RangePicker
+            <DateRangeFilter
               size="small"
               style={{ width: 240 }}
               format={CASHIER_DISPLAY_DATE_FORMAT}

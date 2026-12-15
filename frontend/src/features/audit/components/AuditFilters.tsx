@@ -1,3 +1,4 @@
+import { DateRangeFilter } from '../../../components/common/DateRangeFilter';
 import React from 'react';
 import { Button, Col, DatePicker, Form, Input, Row, Select, Space } from 'antd';
 import { SearchOutlined, ReloadOutlined, DownOutlined, UpOutlined } from '@ant-design/icons';
@@ -78,7 +79,7 @@ const AuditFilters: React.FC<Props> = ({ value, onChange, onSearch, onReset }) =
           <Row gutter={12}>
             <Col xs={12} sm={8} md={6} lg={4}>
               <Form.Item label="Date Range">
-                <RangePicker
+                <DateRangeFilter
                   style={{ width: '100%' }}
                   value={dateRangeValue}
                   onChange={(range) =>

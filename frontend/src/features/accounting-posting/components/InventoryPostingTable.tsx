@@ -14,6 +14,8 @@ import {
   Tag,
   Typography,
   message,
+  Modal,
+  Descriptions,
 } from 'antd';
 import {
   InboxOutlined,
@@ -30,6 +32,7 @@ import {
   postInventoryRecord,
   postPendingInventory,
   fetchInventoryPostingHistory,
+  fetchInventoryPostingPreview,
   type InventoryPostingRow,
   type InventorySourceType,
 } from '../api/inventoryPostingApi';
@@ -91,6 +94,9 @@ const InventoryPostingTable: React.FC<{ refreshTrigger?: number; onPosted?: () =
   const [historyRows, setHistoryRows] = useState<any[]>([]);
   const [postingDate, setPostingDate] = useState(dayjs(todayYmd()));
   const [activeSource, setActiveSource] = useState<InventoryTabKey>('ALL');
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewData, setPreviewData] = useState<any>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -133,6 +139,20 @@ const InventoryPostingTable: React.FC<{ refreshTrigger?: number; onPosted?: () =
     });
     return result;
   }, [rows]);
+
+  const viewPreview = async (row: InventoryPostingRow) => {
+    setPreviewOpen(true);
+    setPreviewLoading(true);
+    setPreviewData(null);
+    try {
+      setPreviewData(await fetchInventoryPostingPreview(row.sourceType, Number(row.sourceId)));
+    } catch (e: any) {
+      message.error(e?.response?.data?.message || 'Unable to load inventory accounting preview');
+      setPreviewOpen(false);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
 
   const postOne = async (row: InventoryPostingRow) => {
     try {
@@ -221,14 +241,17 @@ const InventoryPostingTable: React.FC<{ refreshTrigger?: number; onPosted?: () =
       width: 100,
       fixed: 'right',
       render: (_, row) => (
-        <Button
-          size="small"
-          type="primary"
-          disabled={row.postingStatus === 'POSTED' || row.postingStatus === 'BLOCKED'}
-          onClick={() => postOne(row)}
-        >
-          Post
-        </Button>
+        <Space size={6}>
+          <Button size="small" onClick={() => viewPreview(row)}>View</Button>
+          <Button
+            size="small"
+            type="primary"
+            disabled={row.postingStatus === 'POSTED' || row.postingStatus === 'BLOCKED'}
+            onClick={() => postOne(row)}
+          >
+            Post
+          </Button>
+        </Space>
       ),
     },
   ], [activeSource]);
@@ -402,6 +425,32 @@ const InventoryPostingTable: React.FC<{ refreshTrigger?: number; onPosted?: () =
           ]}
         />
       </div>
+      <Modal
+        open={previewOpen}
+        onCancel={() => setPreviewOpen(false)}
+        title={`Inventory Posting Preview${previewData?.transaction?.reference_no ? ` — ${previewData.transaction.reference_no}` : ''}`}
+        width={820}
+        footer={null}
+      >
+        {previewLoading ? <div style={{ padding: 32, textAlign: 'center' }}>Loading preview...</div> : previewData && (
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <Descriptions bordered size="small" column={2}>
+              <Descriptions.Item label="Transaction">{previewData.transaction?.source_type || '—'}</Descriptions.Item>
+              <Descriptions.Item label="Date">{previewData.transaction?.transaction_date ? dayjs(previewData.transaction.transaction_date).format('DD/MM/YYYY') : '—'}</Descriptions.Item>
+              <Descriptions.Item label="Amount">{Number(previewData.transaction?.amount || 0).toLocaleString()}</Descriptions.Item>
+              <Descriptions.Item label="Status">{previewData.transaction?.posting_status || '—'}</Descriptions.Item>
+            </Descriptions>
+            <Card size="small" title="Narration">{previewData.narration || '—'}</Card>
+            <Table size="small" pagination={false} rowKey={(_, index) => String(index)} dataSource={previewData.accountingPreview || []} columns={[
+              { title: 'Type', dataIndex: 'entry_type', width: 90, render: (v: string) => <Tag color={v === 'DEBIT' ? 'red' : 'green'}>{v}</Tag> },
+              { title: 'Ledger', dataIndex: 'account', render: (v: string, r: any) => <Space>{v || '—'}{r.is_predicted && <Tag color="gold">Predicted</Tag>}</Space> },
+              { title: 'Particulars', dataIndex: 'particulars' },
+              { title: 'Amount', dataIndex: 'amount', align: 'right' as const, render: (v: number) => Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) },
+            ]} />
+            <Alert type={previewData.totals?.isBalanced ? 'success' : 'warning'} showIcon message={`Debit: ${Number(previewData.totals?.totalDebit || 0).toLocaleString()} · Credit: ${Number(previewData.totals?.totalCredit || 0).toLocaleString()} · ${previewData.totals?.isBalanced ? 'Balanced' : 'Not balanced'}`} />
+          </Space>
+        )}
+      </Modal>
     </Space>
   );
 };

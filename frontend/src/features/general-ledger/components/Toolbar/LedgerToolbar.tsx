@@ -10,6 +10,7 @@ interface LedgerToolbarProps {
   onRefresh: () => void;
   onExportExcel: () => void;
   onPrint: () => void;
+  exporting?: boolean;
 }
 
 export const LedgerToolbar: React.FC<LedgerToolbarProps> = ({
@@ -19,6 +20,7 @@ export const LedgerToolbar: React.FC<LedgerToolbarProps> = ({
   onRefresh,
   onExportExcel,
   onPrint,
+  exporting = false,
 }) => {
   return (
     <div className="px-4 py-3 flex flex-wrap items-start justify-between gap-3">
@@ -60,12 +62,12 @@ export const LedgerToolbar: React.FC<LedgerToolbarProps> = ({
         </button>
         <button
           onClick={onExportExcel}
-          disabled={!selectedAccount}
+          disabled={!selectedAccount || exporting}
           className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded transition-colors font-medium text-xs shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
           title="Export to Excel"
         >
           <Download className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Export Excel</span>
+          <span className="hidden sm:inline">{exporting ? 'Preparing…' : 'Export Excel'}</span>
         </button>
         <button
           onClick={onPrint}

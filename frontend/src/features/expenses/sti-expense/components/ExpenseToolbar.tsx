@@ -1,3 +1,4 @@
+import { DateRangeFilter } from '../../../../components/common/DateRangeFilter';
 // src/features/expenses/sti-expense/components/ExpenseToolbar.tsx
 import React from 'react';
 import { Card, Space, Input, Select, DatePicker, Button, Tooltip } from 'antd';
@@ -68,7 +69,7 @@ const ExpenseToolbar: React.FC<ExpenseToolbarProps> = ({
             { value: 'CANCELLED', label: 'Cancelled' },
           ]}
         />
-        <RangePicker
+        <DateRangeFilter
           size="small"
           value={dateRange}
           onChange={(vals) => onDateRangeChange(vals && vals[0] && vals[1] ? [vals[0], vals[1]] : null)}

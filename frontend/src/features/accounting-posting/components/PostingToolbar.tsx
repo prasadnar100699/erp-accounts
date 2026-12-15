@@ -1,3 +1,4 @@
+import { DateRangeFilter } from '../../../components/common/DateRangeFilter';
 import React from 'react';
 import { Button, Checkbox, Col, DatePicker, Input, Row, Select, Space, message } from 'antd';
 import { DownloadOutlined, ReloadOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
@@ -163,7 +164,7 @@ const PostingToolbar: React.FC<PostingToolbarProps> = ({
         )}
 
         <Col>
-          <RangePicker
+          <DateRangeFilter
             size="small"
             format="DD/MM/YYYY"
             value={dateRange}

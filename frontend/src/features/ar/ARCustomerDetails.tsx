@@ -1,3 +1,4 @@
+import { DateRangeFilter } from '../../components/common/DateRangeFilter';
 // frontend/src/features/ar/ARCustomerDetails.tsx
 import { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -474,7 +475,7 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
                   ]}
                 />
 
-                <RangePicker
+                <DateRangeFilter
                   size="small"
                   value={invoiceDateRange}
                   onChange={(vals) =>
@@ -486,7 +487,7 @@ const ARCustomerDetails: React.FC<CustomerDetailsProps> = ({
                   style={{ width: 215 }}
                 />
 
-                <RangePicker
+                <DateRangeFilter
                   size="small"
                   value={dueDateRange}
                   onChange={(vals) =>

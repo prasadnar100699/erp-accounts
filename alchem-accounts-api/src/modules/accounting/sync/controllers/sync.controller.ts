@@ -338,6 +338,18 @@ export class SyncController {
     return this.inventoryAccountingSyncService.getQueue(sourceType);
   }
 
+  @Get('inventory/:sourceType/:sourceId/preview')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get inventory transaction accounting preview' })
+  public async getInventoryPostingPreview(
+    @Param('sourceType') sourceType: InventorySourceType,
+    @Param('sourceId', ParseIntPipe) sourceId: number,
+  ) {
+    const allowed = ['OPENING_STOCK', 'STOCK_ADJUSTMENT', 'SUPPLIER_MATERIAL_RETURN'];
+    if (!allowed.includes(sourceType)) throw new BadRequestException(`Unsupported inventory source type: ${sourceType}`);
+    return this.inventoryAccountingSyncService.getPreview(sourceType, sourceId);
+  }
+
   @Post('inventory/post/pending')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Post all eligible inventory transactions' })

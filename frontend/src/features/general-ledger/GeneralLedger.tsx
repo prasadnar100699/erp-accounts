@@ -1,5 +1,7 @@
 // frontend/src/features/general-ledger/GeneralLedger.tsx
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { flushSync } from 'react-dom';
+import api from '@/lib/api';
 import { Menu } from 'lucide-react';
 import dayjs from 'dayjs';
 import { todayYmd } from '@/lib/dateFormat';
@@ -23,8 +25,7 @@ import { useResizableColumns } from './hooks/useResizableColumns';
 import { useFooterPosition } from './hooks/useFooterPosition';
 
 import { injectPrintStyle } from './utils/print';
-import { exportLedgerToExcel } from './utils/exportExcel';
-import { isDefaultFilters } from './utils/filterHelpers';
+import { toApiParams } from './utils/filterHelpers';
 
 import { DEFAULT_FILTERS } from './constants';
 import type { Account, FilterState } from './types';
@@ -50,6 +51,10 @@ export const GeneralLedger: React.FC = () => {
     to: todayYmd(),
   }));
   const filtersRef = useRef(filters);
+  const appliedFiltersRef = useRef<FilterState>(filters);
+  const [printReport, setPrintReport] = useState<any>(null);
+  const [printFilters, setPrintFilters] = useState<FilterState>(filters);
+  const [exporting, setExporting] = useState(false);
   useEffect(() => {
     filtersRef.current = filters;
   }, [filters]);
@@ -143,6 +148,7 @@ export const GeneralLedger: React.FC = () => {
     ) => {
       if (!pendingAccount) return;
       setFilters(newFilters);
+      appliedFiltersRef.current = newFilters;
       setColPrefs((prev) => ({ ...prev, ...columns })); // apply chosen columns
       loadLedger(pendingAccount.id, newFilters);
       setPendingAccount(null);
@@ -161,6 +167,7 @@ export const GeneralLedger: React.FC = () => {
       if (!selectedAccount) return;
       const toApply = next ?? filtersRef.current;
       setFilters(toApply);
+      appliedFiltersRef.current = toApply;
       loadLedger(selectedAccount.id, toApply);
     },
     [selectedAccount, loadLedger],
@@ -169,6 +176,7 @@ export const GeneralLedger: React.FC = () => {
   const clearAllFilters = useCallback(() => {
     const cleared = { ...DEFAULT_FILTERS, from: filters.from, to: filters.to };
     setFilters(cleared);
+    appliedFiltersRef.current = cleared;
     if (selectedAccount) loadLedger(selectedAccount.id, cleared);
   }, [selectedAccount, loadLedger, filters.from, filters.to]);
 
@@ -225,12 +233,47 @@ export const GeneralLedger: React.FC = () => {
 
   /* ════ Action handlers ══════════════════════════════════════════════════ */
 
-  const handlePrint = useCallback(() => window.print(), []);
-
-  const handleExportExcel = useCallback(() => {
+  const handlePrint = useCallback(async () => {
     if (!selectedAccount) return;
-    exportLedgerToExcel(selectedAccount, openingBalance, entries, totals);
-  }, [selectedAccount, openingBalance, entries, totals]);
+    try {
+      const params = toApiParams(appliedFiltersRef.current, currentFiscalPeriod?.id);
+      const { data } = await api.get(`/general-ledger/${selectedAccount.id}/print-data`, { params });
+      flushSync(() => {
+        setPrintReport(data);
+        setPrintFilters({ ...appliedFiltersRef.current });
+      });
+      window.print();
+      setPrintReport(null);
+    } catch (error) {
+      console.error('Failed to prepare General Ledger print report:', error);
+      window.alert('Unable to prepare the complete General Ledger for printing. Please try again.');
+    }
+  }, [selectedAccount, currentFiscalPeriod?.id]);
+
+  const handleExportExcel = useCallback(async () => {
+    if (!selectedAccount || exporting) return;
+    setExporting(true);
+    try {
+      const params = toApiParams(appliedFiltersRef.current, currentFiscalPeriod?.id);
+      const { data } = await api.get<Blob>(`/general-ledger/${selectedAccount.id}/export`, {
+        params,
+        responseType: 'blob',
+      });
+      const blobUrl = URL.createObjectURL(data);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = `General_Ledger_${selectedAccount.code}_${todayYmd()}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(blobUrl);
+    } catch (error) {
+      console.error('Failed to export General Ledger:', error);
+      window.alert('Unable to export the General Ledger. Please try again.');
+    } finally {
+      setExporting(false);
+    }
+  }, [selectedAccount, currentFiscalPeriod?.id, exporting]);
 
   /* ════════════════════════════════════════════════════════════════════════
      RENDER
@@ -270,10 +313,22 @@ export const GeneralLedger: React.FC = () => {
       <PrintRegion
         selectedAccount={selectedAccount}
         periodLabel={periodLabel}
-        entries={entries}
+        entries={printReport?.entries ?? entries}
         colPrefs={colPrefs}
-        openingBalance={openingBalance}
-        totals={totals}
+        openingBalance={printReport?.opening_balance ?? openingBalance}
+        openingBalanceType={printReport?.opening_balance_type ?? summary.opening_balance_type}
+        closingBalanceType={printReport?.closing_balance_type ?? summary.closing_balance_type}
+        totals={{
+          totalDebit: printReport?.summary?.total_debit ?? totals.totalDebit,
+          totalCredit: printReport?.summary?.total_credit ?? totals.totalCredit,
+          closing: printReport
+            ? (printReport.closing_balance_type === 'CR'
+                ? -(Number(printReport.closing_balance) || 0)
+                : (Number(printReport.closing_balance) || 0))
+            : totals.closing,
+        }}
+        filters={printFilters}
+        totalCount={printReport?.transaction_count ?? printReport?.total_count ?? entries.length}
       />
 
       {/* Mobile Header */}
@@ -310,6 +365,7 @@ export const GeneralLedger: React.FC = () => {
               onRefresh={handleRefresh}
               onExportExcel={handleExportExcel}
               onPrint={handlePrint}
+              exporting={exporting}
             />
             <FilterBar
               filters={filters}
@@ -334,10 +390,7 @@ export const GeneralLedger: React.FC = () => {
               visible width (Balance, Rate, etc.) are silently clipped by the
               overflow-hidden ancestors instead of being scrollable to.
             */}
-            <div
-              className="absolute inset-0 overflow-auto scrollbar-thin scrollbar-thumb-slate-300 hover:scrollbar-thumb-slate-400"
-              style={{ paddingBottom: footerPos.height + 16 }}
-            >
+            <div className="flex-1 min-h-0 overflow-hidden">
               <LedgerTable
                 loading={loadingLedger}
                 selectedAccount={selectedAccount}
@@ -346,20 +399,19 @@ export const GeneralLedger: React.FC = () => {
                 headerStyleFor={headerStyleFor}
                 onStartColResize={onStartColResize}
                 onOpenVoucher={setDrilldownJournalId}
-                paddingBottom={0}
               />
             </div>
 
             {selectedAccount && (
               <PeriodSummaryBar
-                footerRef={footerRef}
-                footerPos={footerPos}
                 openingBalance={openingBalance}
                 totals={totals}
                 colPrefs={colPrefs}
                 currencyCode={selectedAccount.currency}
+                entryCount={entries.length}
               />
             )}
+
           </div>
         </main>
       </div>

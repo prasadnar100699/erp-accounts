@@ -1,3 +1,4 @@
+import { DateRangeFilter } from '../../components/common/DateRangeFilter';
 // src/features/ar/Receipts.tsx
 import React, { useState, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -544,7 +545,7 @@ export default function Receipts() {
       {/* ── Filters ── */}
       <div className="shrink-0 border-b bg-slate-50 px-6 py-3 flex flex-wrap items-center gap-3">
 
-        <RangePicker
+        <DateRangeFilter
           value={dateRange}
           onChange={handleDateRangeChange}
           format="DD/MM/YYYY"

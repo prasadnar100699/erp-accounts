@@ -372,7 +372,7 @@ const AddPaymentModal: React.FC<Props> = ({
 
       Modal.error({
         title: 'Voucher Creation Failed',
-        content: detail || 'Failed to create supplier payment voucher.',
+        content: detail || 'Failed to create Bank Payment Voucher.',
       });
     },
   });
@@ -403,7 +403,7 @@ const AddPaymentModal: React.FC<Props> = ({
 
   return (
     <Modal
-      title={`Supplier Payment Voucher ${isInternational ? '(International)' : '(Domestic)'}`}
+      title={`Bank Payment Voucher ${isInternational ? '(International)' : '(Domestic)'}`}
       open={open}
       onCancel={onClose}
       onOk={handleSubmit}

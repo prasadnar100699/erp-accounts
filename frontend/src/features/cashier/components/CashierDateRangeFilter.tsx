@@ -1,16 +1,9 @@
-import { DatePicker } from 'antd';
 import dayjs from 'dayjs';
-import { todayYmd } from '@/lib/dateFormat';
+import { DateRangeFilter, DATE_FILTER_API_FORMAT, DATE_FILTER_DISPLAY_FORMAT, todayDateRange } from '@/components/common/DateRangeFilter';
 
-const { RangePicker } = DatePicker;
-
-export const CASHIER_API_DATE_FORMAT = 'YYYY-MM-DD';
-export const CASHIER_DISPLAY_DATE_FORMAT = 'DD/MM/YYYY';
-
-export const todayDateRange = (): [string, string] => {
-  const today = todayYmd();
-  return [today, today];
-};
+export const CASHIER_API_DATE_FORMAT = DATE_FILTER_API_FORMAT;
+export const CASHIER_DISPLAY_DATE_FORMAT = DATE_FILTER_DISPLAY_FORMAT;
+export { todayDateRange };
 
 interface Props {
   value: [string, string];
@@ -18,40 +11,16 @@ interface Props {
   width?: number;
 }
 
-/** Mandatory date range (cannot be cleared), displayed as DD/MM/YYYY with quick presets. */
+/** Backwards-compatible Cashier adapter around the shared date filter. */
 export function CashierDateRangeFilter({ value, onChange, width = 240 }: Props) {
-  const today = dayjs(todayYmd());
-  const lastMonth = today.subtract(1, 'month');
-
   return (
-    <RangePicker
-      size="small"
+    <DateRangeFilter
       style={{ width }}
-      format={CASHIER_DISPLAY_DATE_FORMAT}
-      placeholder={[CASHIER_DISPLAY_DATE_FORMAT, CASHIER_DISPLAY_DATE_FORMAT]}
       allowClear={false}
       value={[dayjs(value[0]), dayjs(value[1])]}
-      presets={[
-        { label: 'Today', value: [today, today] },
-        {
-          label: 'Yesterday',
-          value: [today.subtract(1, 'day'), today.subtract(1, 'day')],
-        },
-        { label: 'Last 7 days', value: [today.subtract(6, 'day'), today] },
-        { label: 'Last 30 days', value: [today.subtract(29, 'day'), today] },
-        { label: 'This month', value: [today.startOf('month'), today.endOf('month')] },
-        {
-          label: 'Last month',
-          value: [lastMonth.startOf('month'), lastMonth.endOf('month')],
-        },
-        { label: 'This year', value: [today.startOf('year'), today.endOf('year')] },
-      ]}
       onChange={(dates) => {
         if (!dates?.[0] || !dates?.[1]) return;
-        onChange([
-          dates[0].format(CASHIER_API_DATE_FORMAT),
-          dates[1].format(CASHIER_API_DATE_FORMAT),
-        ]);
+        onChange([dates[0].format(CASHIER_API_DATE_FORMAT), dates[1].format(CASHIER_API_DATE_FORMAT)]);
       }}
     />
   );

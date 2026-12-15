@@ -1,3 +1,4 @@
+import { DateRangeFilter } from '../../../../components/common/DateRangeFilter';
 import { useMemo, useState } from 'react';
 import { Button, Card, ConfigProvider, DatePicker, Input, Popover, Select, Space, Typography } from 'antd';
 import {
@@ -201,7 +202,7 @@ export function EmployeeExpenseTab({
             ]}
           />
         )}
-        <RangePicker
+        <DateRangeFilter
           size="small"
           style={{ width: 230 }}
           placeholder={[kind === 'advance' ? 'Created from' : 'Claim from', 'to']}

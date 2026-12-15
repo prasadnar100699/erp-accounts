@@ -1,3 +1,4 @@
+import { DateRangeFilter } from '../../components/common/DateRangeFilter';
 // frontend/src/features/sales-reports/CashSalesReport.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { todayYmd } from '@/lib/dateFormat';
@@ -313,7 +314,7 @@ export const CashSalesReport: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <DatePicker.RangePicker size="small" style={{ width: 215 }} format="DD/MM/YYYY"
+          <DateRangeFilter size="small" style={{ width: 215 }} format="DD/MM/YYYY"
             placeholder={['Invoice from', 'Invoice to']}
             value={rangeVal(q.invoiceDateRange)} onChange={setInvoiceDateRange} />
           <Select size="small" mode="multiple" maxTagCount={1} allowClear placeholder="Department" style={{ width: 155 }}

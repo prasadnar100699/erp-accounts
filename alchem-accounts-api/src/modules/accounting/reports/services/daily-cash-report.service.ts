@@ -7,42 +7,32 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { CashierService } from '../../cashier/services/cashier.service';
 import { DailyCashReportQueryDto } from '../dto/daily-cash-report.dto';
-import { CashTransactionRepository } from '../../cashier/repositories/cash-transaction.repository';
 import { CashBookRow, DailyCashReportRepository } from '../repositories/daily-cash-report.repository';
 import { SOURCE_LABEL, type CashSourceType } from '../../cashier/dto/cash-voucher.dto';
 
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
-const today = () => {
-  const d = new Date(); const p = (x: number) => String(x).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-};
-const ymd = (v: Date | string) => {
-  if (v instanceof Date) { const p = (x: number) => String(x).padStart(2, '0'); return `${v.getFullYear()}-${p(v.getMonth() + 1)}-${p(v.getDate())}`; }
-  return String(v).slice(0, 10);
-};
-
+const today = () => new Intl.DateTimeFormat('en-CA', {
+  timeZone: process.env.APP_TIMEZONE || process.env.CASHIER_TIMEZONE || 'Africa/Bujumbura',
+  year: 'numeric', month: '2-digit', day: '2-digit',
+}).format(new Date());
 type Mode = 'CASH' | 'WALLET' | 'BANK';
 const modeOf = (r: CashBookRow): Mode => {
-  const t = `${r.pm_code ?? ''} ${r.pm_name ?? ''} ${r.pm_category ?? ''}`.toLowerCase();
+  const code = String(r.pm_code ?? '').trim().toUpperCase();
+  const name = String(r.pm_name ?? '').trim().toUpperCase();
+  const category = String(r.pm_category ?? '').trim().toUpperCase();
+  const t = `${code} ${name} ${category}`.toLowerCase();
+
   if (/wallet|mplus|m-plus|ibb/.test(t)) return 'WALLET';
-  const cat = String(r.pm_category ?? '').trim().toUpperCase();
-  if (!r.pm_code && !r.pm_category) return 'CASH';
-  if (cat === 'CASH' || String(r.pm_code ?? '').toUpperCase() === 'CASH') return 'CASH';
+  if (!code && !name && !category) return 'CASH';
+  if (category === 'CASH' || code === 'CASH' || /\bcash\b/.test(t)) return 'CASH';
   return 'BANK';
 };
 
 interface DeptAgg { departmentId: number; department: string; cashInHand: number; mplus: number; creditNote: number; creditSaleAmount?: number }
-const EXPENSE_GROUPS: { key: string; label: string; types: string[] }[] = [
-  { key: 'HRMS', label: 'HRMS Expenses', types: ['EMPLOYEE_ADVANCE', 'EMPLOYEE_CLAIM'] },
-  { key: 'STI', label: 'STI', types: ['SI_EXPENSE'] },
-  { key: 'PURCHASE', label: 'Purchase', types: ['PURCHASE_EXPENSE', 'DMC'] },
-];
-
 @Injectable()
 export class DailyCashReportService {
   constructor(
     private readonly repo: DailyCashReportRepository,
-    private readonly cashTxRepo: CashTransactionRepository,
     private readonly cashierService: CashierService,
     @InjectDataSource() private readonly accountsDs: DataSource,
   ) {}
@@ -120,7 +110,7 @@ export class DailyCashReportService {
               transaction_direction AS direction, source_type AS sourceType,
               source_id AS sourceId, source_ref AS sourceRef,
               transaction_date AS transactionDate, amount, currency_code AS currencyCode,
-              narration, receiver_name AS receiverName, voucher_number AS voucherNumber,
+              narration, receiver_name AS receiverName,
               payment_mode_name AS paymentModeName
        FROM daily_cash_report_lines WHERE report_id = ?
        ORDER BY transaction_date, id`,
@@ -130,153 +120,196 @@ export class DailyCashReportService {
   }
 
   async getReport(q: DailyCashReportQueryDto) {
-    const from = q.fromDate ?? today();
-    const to = q.toDate ?? from;
+    if (!q.companyKey) throw new ForbiddenException('Company is required to view Daily Cash Reports.');
+    // Current business day only. Cashier cash_transactions are the source of truth;
+    // voucher/journal creation is deliberately not part of this report's dependency chain.
+    const from = today();
+    const to = from;
     const warnings: string[] = [];
     const [ins, outs, opening] = await Promise.all([
       this.repo.cashBook('IN', from, to, q.companyKey),
       this.repo.cashBook('OUT', from, to, q.companyKey),
       this.repo.openingCash(from, q.companyKey),
     ]);
-    const saleRows = ins.filter((r) => r.source_type === 'CASH_SALES_INVOICE');
-    // Dedicated Cash Sales receipt report: only actual receipts posted by the Cash Sales
-    // cashier flow are included. Credit-client AR receipts and other cash receipts are excluded.
-    const cashSalesReceiptRows = saleRows.flatMap((r) => {
+
+    const eligible = (rows: CashBookRow[]) => rows.filter((r) => {
       const mode = modeOf(r);
-      if (mode !== 'CASH' && mode !== 'WALLET') return [];
-      return [{
-        id: Number(r.id),
-        date: ymd(r.payment_date),
-        invoiceNo: r.source_ref ?? '',
-        receiptNo: r.voucher_number ?? '',
-        receivedFrom: r.receiver_name ?? '',
-        paymentMode: mode === 'WALLET' ? 'IBB M Plus' as const : 'Cash' as const,
-        amount: r2(Number(r.amount)),
-        currencyCode: r.currency_code ?? 'BIF',
-      }];
+      return mode === 'CASH' || mode === 'WALLET';
+    });
+    const received = eligible(ins);
+    const paid = eligible(outs);
+    const saleRows = received.filter((r) => r.source_type === 'CASH_SALES_INVOICE');
+    const arRows = received.filter((r) => r.source_type === 'AR_RECEIPT');
+
+    const newModeTotals = () => ({ cash: 0, ibbMPlus: 0, total: 0, count: 0 });
+    const addMode = (target: ReturnType<typeof newModeTotals>, row: CashBookRow) => {
+      const amount = Number(row.amount ?? 0);
+      const mode = modeOf(row);
+      if (mode === 'CASH') target.cash += amount;
+      else if (mode === 'WALLET') target.ibbMPlus += amount;
+      else return;
+      target.total += amount;
+      target.count += 1;
+    };
+    const finishMode = (target: ReturnType<typeof newModeTotals>) => ({
+      cash: r2(target.cash), ibbMPlus: r2(target.ibbMPlus),
+      total: r2(target.total), count: target.count,
     });
 
-    const cashSalesReceiptTotals = cashSalesReceiptRows.reduce(
-      (totals, row) => {
-        totals.total += row.amount;
-        totals.count += 1;
-        if (row.paymentMode === 'Cash') {
-          totals.cash += row.amount;
-          totals.cashCount += 1;
-        } else {
-          totals.ibbMPlus += row.amount;
-          totals.ibbMPlusCount += 1;
-        }
-        return totals;
-      },
-      { cash: 0, ibbMPlus: 0, total: 0, count: 0, cashCount: 0, ibbMPlusCount: 0 },
-    );
-    cashSalesReceiptTotals.cash = r2(cashSalesReceiptTotals.cash);
-    cashSalesReceiptTotals.ibbMPlus = r2(cashSalesReceiptTotals.ibbMPlus);
-    cashSalesReceiptTotals.total = r2(cashSalesReceiptTotals.total);
+    // Cash Sales receipts are a compact payment-mode summary, never transaction rows.
+    const cashSalesReceiptTotals = newModeTotals();
+    saleRows.forEach((r) => addMode(cashSalesReceiptTotals, r));
 
-    const arRows = ins.filter((r) => r.source_type === 'AR_RECEIPT');
-    // AR receipts are actual collections and belong in Other Cash Received, not in Credit Sale.
-    const otherRows = ins.filter((r) => r.source_type !== 'CASH_SALES_INVOICE');
+    // Department-wise Cash Client totals are sourced from Cashier transactions.
     const invDept = await this.repo.invoiceDepartments(saleRows.map((r) => Number(r.source_id)));
-    const creditInvoices = await this.repo.creditClientSales(from, to, q.companyKey);
     const cashSales = new Map<number, DeptAgg>();
     const creditSales = new Map<number, DeptAgg>();
     const bucket = (m: Map<number, DeptAgg>, id: number): DeptAgg => {
       let b = m.get(id);
-      if (!b) { b = { departmentId: id, department: '', cashInHand: 0, mplus: 0, creditNote: 0, creditSaleAmount: 0 }; m.set(id, b); }
+      if (!b) {
+        b = { departmentId: id, department: '', cashInHand: 0, mplus: 0, creditNote: 0, creditSaleAmount: 0 };
+        m.set(id, b);
+      }
       return b;
     };
-    const add = (m: Map<number, DeptAgg>, dept: number, mode: Mode, amount: number) => {
-      const b = bucket(m, dept);
-      if (mode === 'CASH') b.cashInHand += amount;
-      else if (mode === 'WALLET') b.mplus += amount;
-    };
-    for (const r of saleRows) add(cashSales, invDept.get(Number(r.source_id)) ?? 0, modeOf(r), Number(r.amount));
-    for (const invoice of creditInvoices) {
-      const deptId = invoice.department_id != null ? Number(invoice.department_id) : 0;
-      const row = bucket(creditSales, deptId);
-      row.creditSaleAmount = Number(row.creditSaleAmount ?? 0) + Number(invoice.invoice_total ?? invoice.sale_amount ?? 0);
+    for (const r of saleRows) {
+      const dept = bucket(cashSales, invDept.get(Number(r.source_id)) ?? 0);
+      if (modeOf(r) === 'CASH') dept.cashInHand += Number(r.amount);
+      if (modeOf(r) === 'WALLET') dept.mplus += Number(r.amount);
     }
+
+    // Credit-client collections are also sourced from Cashier cash_transactions.
+    // Allocate each actual AR receipt across its invoice departments; any unallocated
+    // balance remains under Unassigned / On Account.
+    let creditAllocations: Awaited<ReturnType<DailyCashReportRepository['receiptAllocations']>> = [];
+    let creditInvoiceDepartments = new Map<string, number | null>();
     try {
-      for (const c of await this.repo.creditNotes(from, to, q.companyKey)) {
-        bucket(c.isCash ? cashSales : creditSales, c.departmentId).creditNote += c.amount;
-      }
+      creditAllocations = await this.repo.receiptAllocations(arRows.map((r) => Number(r.source_id)));
+      const invoiceNos = Array.from(
+        new Set<string>(creditAllocations.map((a) => String(a.invoice_no))),
+      );
+      creditInvoiceDepartments = await this.repo.departmentsByInvoiceNo(invoiceNos);
     } catch {
-      warnings.push('Credit notes could not be loaded. Check SALES_RETURN_TABLE / columns in DailyCashReportRepository.creditNotes().');
+      warnings.push('Credit receipt allocations could not be loaded. Unallocated credit-client receipts will be grouped under Unassigned / On Account.');
     }
+    const allocationsByReceipt = new Map<number, typeof creditAllocations>();
+    for (const allocation of creditAllocations) {
+      const key = Number(allocation.receipt_id);
+      allocationsByReceipt.set(key, [...(allocationsByReceipt.get(key) ?? []), allocation]);
+    }
+    for (const receipt of arRows) {
+      const receiptId = Number(receipt.source_id);
+      const allocations = allocationsByReceipt.get(receiptId) ?? [];
+      const allocationTotal = allocations.reduce((sum, a) => sum + Number(a.amount ?? 0), 0);
+      if (!allocationTotal) {
+        const dept = bucket(creditSales, 0);
+        if (modeOf(receipt) === 'CASH') dept.cashInHand += Number(receipt.amount);
+        if (modeOf(receipt) === 'WALLET') dept.mplus += Number(receipt.amount);
+        continue;
+      }
+      for (const allocation of allocations) {
+        const deptId = creditInvoiceDepartments.get(allocation.invoice_no) ?? 0;
+        const allocatedAmount = Number(receipt.amount) * Number(allocation.amount) / allocationTotal;
+        const dept = bucket(creditSales, deptId);
+        if (modeOf(receipt) === 'CASH') dept.cashInHand += allocatedAmount;
+        if (modeOf(receipt) === 'WALLET') dept.mplus += allocatedAmount;
+      }
+    }
+
     const deptIds = [...new Set([...cashSales.keys(), ...creditSales.keys()])].filter((i) => i > 0);
     const names = await this.repo.departmentNames(deptIds);
-    const finish = (m: Map<number, DeptAgg>) => {
-      const rows = [...m.values()].map((b) => ({ ...b,
+    const finishDepartments = (m: Map<number, DeptAgg>) => {
+      const rows = [...m.values()].map((b) => ({
+        ...b,
         department: b.departmentId ? names.get(b.departmentId) || `Department #${b.departmentId}` : 'Unassigned / On Account',
-        cashInHand: r2(b.cashInHand), mplus: r2(b.mplus), creditNote: r2(b.creditNote), creditSaleAmount: r2(b.creditSaleAmount ?? 0),
+        cashInHand: r2(b.cashInHand), mplus: r2(b.mplus), creditNote: r2(b.creditNote),
+        creditSaleAmount: r2(b.creditSaleAmount ?? 0),
       })).sort((a, b) => a.department.localeCompare(b.department));
-      const t = rows.reduce((s, x) => ({ cashInHand: s.cashInHand + x.cashInHand,
-        mplus: s.mplus + x.mplus, creditNote: s.creditNote + x.creditNote, creditSaleAmount: s.creditSaleAmount + Number(x.creditSaleAmount ?? 0),
+      const totals = rows.reduce((sum, row) => ({
+        cashInHand: sum.cashInHand + row.cashInHand,
+        mplus: sum.mplus + row.mplus,
+        creditNote: sum.creditNote + row.creditNote,
+        creditSaleAmount: sum.creditSaleAmount + Number(row.creditSaleAmount ?? 0),
       }), { cashInHand: 0, mplus: 0, creditNote: 0, creditSaleAmount: 0 });
-      return { rows, totals: { ...t, creditSaleAmount: r2(t.creditSaleAmount), totalSaleCash: r2(t.cashInHand - t.creditNote) } };
+      return { rows, totals: {
+        ...totals,
+        creditSaleAmount: r2(totals.creditSaleAmount),
+        totalSaleCash: r2(totals.cashInHand - totals.creditNote),
+        totalReceived: r2(totals.cashInHand + totals.mplus),
+      } };
     };
-    const cashSection = finish(cashSales);
-    const creditSection = finish(creditSales);
-    const otherReceived = otherRows.map((r) => ({
-      id: Number(r.id), date: ymd(r.payment_date), type: SOURCE_LABEL[r.source_type as CashSourceType] ?? r.source_type,
-      reference: r.source_ref ?? '', receivedFrom: r.receiver_name ?? '', description: r.narration ?? '',
-      mode: modeOf(r), amount: r2(Number(r.amount)),
+
+    // Group all other receipts by module/type and payment mode. No individual
+    // references, names, descriptions or voucher numbers are exposed.
+    const groupByType = (rows: CashBookRow[]) => {
+      const map = new Map<string, { key: string; type: string; cash: number; ibbMPlus: number; total: number; count: number }>();
+      for (const row of rows) {
+        const sourceType = row.source_type || 'OTHER';
+        const key = SOURCE_LABEL[sourceType as CashSourceType] ? sourceType : 'OTHER';
+        let group = map.get(key);
+        if (!group) {
+          group = { key, type: SOURCE_LABEL[key as CashSourceType] ?? 'Other', cash: 0, ibbMPlus: 0, total: 0, count: 0 };
+          map.set(key, group);
+        }
+        const amount = Number(row.amount ?? 0);
+        if (modeOf(row) === 'CASH') group.cash += amount;
+        else if (modeOf(row) === 'WALLET') group.ibbMPlus += amount;
+        else continue;
+        group.total += amount;
+        group.count += 1;
+      }
+      return [...map.values()].map((g) => ({ ...g, cash: r2(g.cash), ibbMPlus: r2(g.ibbMPlus), total: r2(g.total) }))
+        .sort((a, b) => a.type.localeCompare(b.type));
+    };
+
+    const otherRows = received.filter((r) => r.source_type !== 'CASH_SALES_INVOICE');
+    const otherGroups = groupByType(otherRows);
+    const otherCashTotal = r2(otherGroups.reduce((sum, g) => sum + g.cash, 0));
+    const otherMPlusTotal = r2(otherGroups.reduce((sum, g) => sum + g.ibbMPlus, 0));
+    const otherReceivedTotal = r2(otherCashTotal + otherMPlusTotal);
+
+    const expenseGroups = groupByType(paid).map((g) => ({
+      ...g,
+      label: g.type,
     }));
-    const otherCashTotal = r2(otherReceived.filter((o) => o.mode === 'CASH').reduce((s, o) => s + o.amount, 0));
-    const parties = await this.cashTxRepo.resolveParties(outs);
-    const stiApprovers = await this.repo.stiApprovers(outs.filter((r) => r.source_type === 'SI_EXPENSE').map((r) => Number(r.source_id)));
-    const billed = await this.repo.expensesWithBills(outs.filter((r) => r.source_type === 'PURCHASE_EXPENSE').map((r) => Number(r.source_id)));
-    const advanceIds = outs.filter((r) => r.source_type === 'EMPLOYEE_ADVANCE').map((r) => Number(r.source_id));
-    const claimIds = outs.filter((r) => r.source_type === 'EMPLOYEE_CLAIM').map((r) => Number(r.source_id));
-    const [advanceDetails, claimDetails, advanceDocs, claimDocs] = await Promise.all([
-      this.repo.hrmsExpenseDetails('ADVANCE', [...new Set(advanceIds)]),
-      this.repo.hrmsExpenseDetails('CLAIM', [...new Set(claimIds)]),
-      this.repo.hrmsExpenseAttachments('ADVANCE', [...new Set(advanceIds)]),
-      this.repo.hrmsExpenseAttachments('CLAIM', [...new Set(claimIds)]),
-    ]);
-    const hrmsDetails = new Map<string, any>();
-    for (const x of advanceDetails) hrmsDetails.set(`EMPLOYEE_ADVANCE-${Number(x.id)}`, x);
-    for (const x of claimDetails) hrmsDetails.set(`EMPLOYEE_CLAIM-${Number(x.id)}`, x);
-    const hrmsDocs = new Map<string, any[]>();
-    for (const x of [...advanceDocs, ...claimDocs]) {
-      const source = advanceIds.includes(Number(x.expense_id)) ? 'EMPLOYEE_ADVANCE' : 'EMPLOYEE_CLAIM';
-      const k = `${source}-${Number(x.expense_id)}`;
-      hrmsDocs.set(k, [...(hrmsDocs.get(k) ?? []), { documentKey: Number(x.document_key), fileName: x.document_name }]);
-    }
-    const toExpense = (r: CashBookRow) => {
-      const hrms = hrmsDetails.get(`${r.source_type}-${Number(r.source_id)}`);
-      const attachments = hrmsDocs.get(`${r.source_type}-${Number(r.source_id)}`) ?? [];
-      return ({
-      id: Number(r.id), date: ymd(r.payment_date), type: SOURCE_LABEL[r.source_type as CashSourceType] ?? r.source_type,
-      party: parties.get(`${r.source_type}-${r.source_id}`) || r.receiver_name || '', expenseName: hrms?.expense_name || '', description: hrms?.expense_description || r.narration || '',
-      amount: r2(Number(r.amount)), approvedBy: r.source_type === 'SI_EXPENSE' ? stiApprovers.get(Number(r.source_id)) ?? '' : String(hrms?.approved_by ?? ''),
-      receiptNo: r.voucher_number || `CT-${r.id}`, hasBill: (r.source_type === 'PURCHASE_EXPENSE' && billed.has(Number(r.source_id))) || attachments.length > 0, attachments,
-    });
-    };
-    const known = new Set(EXPENSE_GROUPS.flatMap((g) => g.types));
-    const groups = [
-      ...EXPENSE_GROUPS.map((g) => ({ key: g.key, label: g.label, rows: outs.filter((r) => g.types.includes(r.source_type)).map(toExpense) })),
-      { key: 'VOUCHERS', label: 'Through Vouchers', rows: outs.filter((r) => !known.has(r.source_type)).map(toExpense) },
-    ].map((g) => ({ ...g, total: r2(g.rows.reduce((s, x) => s + x.amount, 0)) }));
-    const allExp = groups.flatMap((g) => g.rows);
-    const totalExpenses = r2(allExp.reduce((s, x) => s + x.amount, 0));
-    const withBills = r2(allExp.filter((x) => x.hasBill).reduce((s, x) => s + x.amount, 0));
-    const otherCash = otherCashTotal;
-    const totalCollected = r2(opening + cashSection.totals.totalSaleCash + otherCash);
-    const cashAfterExpenses = r2(totalCollected - totalExpenses);
-    return { success: true, data: {
-      range: { fromDate: from, toDate: to }, cashSales: cashSection, creditSales: creditSection,
-      cashSalesReceipts: {
-        rows: cashSalesReceiptRows,
-        totals: cashSalesReceiptTotals,
+    const totalExpenses = r2(expenseGroups.reduce((sum, g) => sum + g.total, 0));
+    const totalCashReceived = r2(cashSalesReceiptTotals.cash + otherCashTotal);
+    const totalIbbMPlusReceived = r2(cashSalesReceiptTotals.ibbMPlus + otherMPlusTotal);
+    const totalCashCollected = r2(opening + cashSalesReceiptTotals.cash + otherCashTotal);
+    const cashAfterExpenses = r2(totalCashCollected - Number(expenseGroups.reduce((sum, g) => sum + g.cash, 0)));
+
+    return {
+      success: true,
+      data: {
+        range: { fromDate: from, toDate: to },
+        cashSales: finishDepartments(cashSales),
+        creditSales: finishDepartments(creditSales),
+        cashSalesReceipts: { totals: finishMode(cashSalesReceiptTotals) },
+        otherCashReceived: {
+          groups: otherGroups,
+          total: otherReceivedTotal,
+          cashTotal: otherCashTotal,
+          ibbMPlusTotal: otherMPlusTotal,
+          count: otherGroups.reduce((sum, g) => sum + g.count, 0),
+        },
+        expenses: {
+          groups: expenseGroups,
+          total: totalExpenses,
+          cashTotal: r2(expenseGroups.reduce((sum, g) => sum + g.cash, 0)),
+          ibbMPlusTotal: r2(expenseGroups.reduce((sum, g) => sum + g.ibbMPlus, 0)),
+          count: expenseGroups.reduce((sum, g) => sum + g.count, 0),
+        },
+        cashSummary: {
+          openingCashBalance: r2(opening),
+          netTotalSalesCash: r2(cashSalesReceiptTotals.cash),
+          otherCashReceived: otherCashTotal,
+          totalCashCollected,
+          totalIbbMPlusReceived,
+          totalExpenses,
+          cashAfterExpenses,
+        },
+        warnings,
       },
-      otherCashReceived: { rows: otherReceived, total: otherCashTotal },
-      expenses: { groups, total: totalExpenses, withBills, withoutBills: r2(totalExpenses - withBills) },
-      cashSummary: { openingCashBalance: r2(opening), netTotalSalesCash: cashSection.totals.totalSaleCash,
-        otherCashReceived: otherCash, totalCashCollected: totalCollected, totalExpenses,
-        cashAfterExpenses }, warnings,
-    } };
+    };
   }
 }

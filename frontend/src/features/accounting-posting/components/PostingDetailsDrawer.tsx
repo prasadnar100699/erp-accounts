@@ -56,16 +56,23 @@ const previewColumns: ColumnsType<any> = [
     title: 'Account',
     dataIndex: 'account',
     key: 'account',
-    render: (v: string) => (
-      <Text strong style={{ fontSize: 13 }}>
-        {v}
-      </Text>
+    render: (v: string, record: any) => (
+      <Space size={6} wrap>
+        <Text strong style={{ fontSize: 13 }}>
+          {v}
+        </Text>
+        {record?.is_predicted && (
+          <Tag color="gold" style={{ marginRight: 0 }}>
+            Predicted ledger
+          </Tag>
+        )}
+      </Space>
     ),
   },
   {
-    title: 'Description',
-    dataIndex: 'description',
-    key: 'description',
+    title: 'Particulars',
+    dataIndex: 'particulars',
+    key: 'particulars',
     render: (v: string) => (
       <Text type="secondary" style={{ fontSize: 12 }}>
         {v}
@@ -177,13 +184,16 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
   const fxMessage = details.message as string | undefined;
 
   const isPurchase = referenceType === 'PURCHASE';
+  const isAgentInvoice = referenceType === 'AGENT_INVOICE';
   const isPurchaseExpense = referenceType === 'PURCHASE_EXPENSE';
-  const partyLabel = isPurchase ? 'Supplier' : isPurchaseExpense ? 'Supporting Account' : 'Customer';
+  const partyLabel = isPurchase ? 'Supplier' : isAgentInvoice ? 'Agent' : isPurchaseExpense ? 'Supporting Account' : 'Customer';
   const partyName = isPurchase
     ? (invoice?.supplier_name ?? invoice?.supplierName ?? '—')
-    : isPurchaseExpense
-      ? (invoice?.party_name ?? '—')
-      : (invoice?.customer_name ?? invoice?.customerName ?? '—');
+    : isAgentInvoice
+      ? (invoice?.supplier_name ?? invoice?.agent_name ?? '—')
+      : isPurchaseExpense
+        ? (invoice?.party_name ?? '—')
+        : (invoice?.customer_name ?? invoice?.customerName ?? '—');
   const invoiceNo =
     invoice?.invoice_no ?? invoice?.invoiceNumber ?? invoice?.invoice_number ?? invoice?.reference_no ?? '—';
   const invoiceDate = invoice?.invoice_date ?? invoice?.invoiceDate;
@@ -235,14 +245,21 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
 
   const previewRows = (accountingPreview as any[])
     .map((row) => {
-      if (row?.entry_type && row?.amount != null) return row;
+      if (row?.entry_type && row?.amount != null) {
+        return {
+          ...row,
+          account: [row?.account_code, row?.account_name].filter(Boolean).join(' - ') || row?.account,
+          particulars: row?.particulars ?? row?.description,
+        };
+      }
 
       const debit = Number(row?.debit ?? 0);
       const credit = Number(row?.credit ?? 0);
       return {
         ...row,
         entry_type: debit > 0 ? 'DEBIT' : 'CREDIT',
-        account: row?.account_name ?? row?.account_code,
+        account: [row?.account_code, row?.account_name].filter(Boolean).join(' - ') || row?.account,
+        particulars: row?.particulars ?? row?.description,
         amount: debit > 0 ? debit : credit,
       };
     })
@@ -263,7 +280,7 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
         <Space size={8}>
           <ThunderboltOutlined />
           <Text strong>
-            {isPurchaseExpense ? 'Purchase Expense' : isPurchase ? 'Purchase' : 'Sales'} Invoice — {invoiceNo}
+            {isPurchaseExpense ? 'Purchase Expense' : isAgentInvoice ? 'Agent' : isPurchase ? 'Purchase' : 'Sales'} Invoice — {invoiceNo}
           </Text>
           {postingStatusTag(status || 'PENDING')}
         </Space>
@@ -395,6 +412,15 @@ const PostingDetailsDrawer: React.FC<PostingDetailsDrawerProps> = ({
                 `Add a daily FX rate for ${currencyCode ?? 'this currency'} on (or before) the invoice date before posting. Journals are posted in local currency only.`
               }
             />
+          )}
+
+          {details.narration && (
+            <Card size="small" bodyStyle={{ padding: '8px 12px' }}>
+              <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 3 }}>
+                Narration
+              </Text>
+              <Text style={{ fontSize: 13 }}>{details.narration}</Text>
+            </Card>
           )}
 
           {/* Accounting preview = LOCAL currency amounts when rate exists */}
