@@ -33,13 +33,13 @@ const BTN: React.CSSProperties = { height: 22, padding: '0 8px', fontSize: 12 };
 
 type TypeTab = 'ALL' | 'EMPLOYEE_ADVANCE' | 'EMPLOYEE_CLAIM';
 
-const CashExpenses: React.FC = () => {
+const CashExpenses: React.FC<{ paidOnly?: boolean }> = ({ paidOnly = false }) => {
   const company = useCompany();
   const companyKey = company?.company_key ?? undefined;
   const queryClient = useQueryClient();
 
   const [typeTab, setTypeTab] = useState<TypeTab>('ALL');
-  const [status, setStatus] = useState<CashStatus | null>(null);
+  const [status, setStatus] = useState<CashStatus | null>(paidOnly ? 'PAID' : null);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   // Load the full approved cash-expense history by default; users can narrow the range.
@@ -86,6 +86,7 @@ const CashExpenses: React.FC = () => {
         onSuccess: () => {
           message.success('Marked as paid');
           queryClient.invalidateQueries({ queryKey: ['cashier'] });
+          window.dispatchEvent(new Event('daily-cash-report:refresh'));
           setPayRow(null);
         },
         onError: (e: any) =>
@@ -198,11 +199,11 @@ const CashExpenses: React.FC = () => {
 
       <Card size="small" style={{ marginBottom: 4, borderRadius: 8 }} styles={{ body: { padding: '8px 10px' } }}>
         <Space wrap size={6}>
-          <Select
+          {!paidOnly && <Select
             size="small" allowClear placeholder="Status" style={{ width: 120 }}
             value={status} onChange={(v) => setStatus(v ?? null)}
             options={[{ value: 'PAID', label: 'Paid' }, { value: 'UNPAID', label: 'Unpaid' }]}
-          />
+          />}
           <CashierDateRangeFilter value={range} onChange={setRange} />
           <Input
             size="small" placeholder="Ref no, employee, expense…" prefix={<SearchOutlined />}
@@ -252,7 +253,7 @@ const CashExpenses: React.FC = () => {
                 {fmtAmount(payRow.amount, payRow.currency)}
               </Title>
               <Text type="secondary" style={{ fontSize: 12 }}>
-                This action only marks the HRMS record as paid. It will not create a payment voucher, journal entry, cash transaction, or ledger impact.
+                This confirms the cash disbursement and records it in the Accounts cash book for Daily Cash Report reconciliation. It does not create a duplicate General Ledger journal.
               </Text>
             </Space>
           </div>

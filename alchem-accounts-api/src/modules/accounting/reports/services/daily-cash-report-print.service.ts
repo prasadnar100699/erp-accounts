@@ -264,7 +264,12 @@ export class DailyCashReportPrintService {
       if (Array.isArray(r.warnings) && r.warnings.length) {
         ensureSpace(18 + r.warnings.length * 16);
         const warningText = r.warnings.map((warning: string) => `- ${warning}`).join('\n');
-        const warningHeight = doc.heightOfString(warningText, { width: contentWidth - 12, fontSize: 7 }) + 10;
+        doc.font('Helvetica').fontSize(7);
+
+        const warningHeight = doc.heightOfString(
+          warningText,
+          { width: contentWidth - 12 }
+        ) + 10;
         doc.rect(tableX, doc.y, contentWidth, warningHeight).fillAndStroke('#fff7e6', '#d48806');
         doc.fillColor('#874d00').font('Helvetica').fontSize(7)
           .text(warningText, tableX + 6, doc.y + 5, { width: contentWidth - 12 });
