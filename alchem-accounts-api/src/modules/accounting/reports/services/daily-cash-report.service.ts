@@ -157,9 +157,27 @@ export class DailyCashReportService {
     } catch {
       warnings.push(
         'Employee expense payments could not be loaded from posted Accounts payment records. ' +
-        'Check employee_expense_payments, employee_expense_accounting and journal mappings.',
+        'Check employee_expense_payments and posted journal mappings; employee_expense_accounting is optional metadata.',
       );
     }
+    // Cashier's "Mark as Paid" flow writes a cash_transactions row directly
+    // (without creating a duplicate GL payment voucher). Include those employee
+    // rows as a fallback when no dedicated posted employee payment row exists.
+    // The source key prevents counting the same claim/advance twice.
+    const employeeCashBookRows = eligible(outs).filter(
+      (r) => r.source_type === 'EMPLOYEE_CLAIM' || r.source_type === 'EMPLOYEE_ADVANCE',
+    );
+    const dedicatedEmployeeKeys = new Set(
+      employeePaymentRows.map((r) => `${r.source_type}:${Number(r.source_id)}`),
+    );
+    for (const row of employeeCashBookRows) {
+      const key = `${row.source_type}:${Number(row.source_id)}`;
+      if (!dedicatedEmployeeKeys.has(key)) {
+        employeePaymentRows.push(row);
+        dedicatedEmployeeKeys.add(key);
+      }
+    }
+
     const unbalancedEmployeeJournals = employeePaymentRows.filter((r) => r.journal_balanced === false);
     if (unbalancedEmployeeJournals.length) {
       warnings.push(

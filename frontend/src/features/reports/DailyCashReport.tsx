@@ -114,6 +114,9 @@ const DailyCashReport: React.FC = () => {
 
   useEffect(() => {
     void load();
+    const refresh = () => { void load(); };
+    window.addEventListener('daily-cash-report:refresh', refresh);
+    return () => window.removeEventListener('daily-cash-report:refresh', refresh);
   }, [load]);
 
   const openingCash = Number(report?.cashSummary?.openingCashBalance ?? 0);

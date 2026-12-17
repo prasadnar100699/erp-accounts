@@ -202,12 +202,10 @@ export class DailyCashReportRepository {
            ELSE 0
          END AS journal_balanced
        FROM employee_expense_payments p
-       INNER JOIN employee_expense_accounting ea
-         ON ea.payment_id = p.id
-        AND ea.expense_kind = p.expense_kind
+       LEFT JOIN employee_expense_accounting ea
+         ON ea.expense_kind = p.expense_kind
         AND ea.record_id = p.record_id
         AND ea.company_key = p.company_key
-        AND ea.payment_journal_entry_id = p.journal_entry_id
        INNER JOIN journal_entries je
          ON je.id = p.journal_entry_id
         AND je.is_posted = 1
@@ -219,6 +217,16 @@ export class DailyCashReportRepository {
          ON cash_line.journal_id = je.id
         AND cash_line.account_id = p.ledger_account_id
         AND ABS(cash_line.credit_amount - p.amount) < 0.01
+       INNER JOIN chart_of_accounts payment_coa
+         ON payment_coa.id = cash_line.account_id
+        AND UPPER(payment_coa.account_type) = 'ASSET'
+        AND (
+          LOWER(payment_coa.name) LIKE '%cash%'
+          OR LOWER(payment_coa.name) LIKE '%bank%'
+          OR LOWER(payment_coa.name) LIKE '%wallet%'
+          OR LOWER(payment_coa.name) LIKE '%m plus%'
+          OR LOWER(payment_coa.name) LIKE '%m-plus%'
+        )
        LEFT JOIN (
          SELECT journal_id, SUM(debit) AS total_debit, SUM(credit) AS total_credit
          FROM journal_lines
