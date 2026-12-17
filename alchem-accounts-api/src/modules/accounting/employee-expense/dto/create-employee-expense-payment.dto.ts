@@ -14,7 +14,7 @@ export class EmployeeExpensePaymentLineDto {
 export class CreateEmployeeExpensePaymentDto {
   @IsIn(['advance', 'claim']) kind: 'advance' | 'claim';
   @IsInt() @IsPositive() record_id: number;
-  @IsString() @IsNotEmpty() @MaxLength(50) payment_mode: string; // CASH | BANK_TRANSFER | CHEQUE
+  @IsIn(['CASH', 'IBB_MPLUS']) payment_mode: 'CASH' | 'IBB_MPLUS'; // Only supported employee payment modes
   @IsInt() @IsPositive() ledger_account_id: number;              // the Cr cash/bank ledger
   @IsOptional() @IsDateString() date?: string;
   @IsInt() @IsPositive() fiscal_period_id: number;
