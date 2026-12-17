@@ -21,6 +21,7 @@ export enum ExpenseEntryStatus {
 export const StiAuditReferenceType = {
   SI_EXPENSE: 'SI_EXPENSE',
   STI_GROUP_ITEM: 'STI_GROUP_ITEM',
+  STI_CASHIER_GROUP: 'STI_CASHIER_GROUP',
 } as const;
 
 export type StiAuditReferenceType =

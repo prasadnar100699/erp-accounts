@@ -87,4 +87,13 @@ export class CreditNoteEntity {
     nullable: true,
   })
   paymentModeCategory: string | null;
+  @Column({ name: 'accounting_posted', type: 'tinyint', width: 1, default: 0 })
+  accountingPosted: number;
+
+  @Column({ name: 'accounting_posted_at', type: 'datetime', nullable: true })
+  accountingPostedAt: Date | null;
+
+  @Column({ name: 'journal_entry_id', type: 'bigint', nullable: true })
+  journalEntryId: number | null;
+
 }

@@ -22,13 +22,12 @@ import { useAccountTree, flattenAccounts } from './hooks/useAccountTree';
 import { useLedgerData } from './hooks/useLedgerData';
 import { useResizableSidebar } from './hooks/useResizableSidebar';
 import { useResizableColumns } from './hooks/useResizableColumns';
-import { useFooterPosition } from './hooks/useFooterPosition';
 
 import { injectPrintStyle } from './utils/print';
 import { toApiParams } from './utils/filterHelpers';
 
 import { DEFAULT_FILTERS } from './constants';
-import type { Account, FilterState } from './types';
+import type { Account, ColPrefs, FilterState } from './types';
 
 export const GeneralLedger: React.FC = () => {
   /* ── Voucher drill-down ─────────────────────────────────────────────── */
@@ -40,9 +39,6 @@ export const GeneralLedger: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [pendingAccount, setPendingAccount] = useState<Account | null>(null);
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
-  const [isDesktop, setIsDesktop] = useState<boolean>(
-    () => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true),
-  );
 
   /* ── Filters ────────────────────────────────────────────────────────── */
   const [filters, setFilters] = useState<FilterState>(() => ({
@@ -55,6 +51,7 @@ export const GeneralLedger: React.FC = () => {
   const [printReport, setPrintReport] = useState<any>(null);
   const [printFilters, setPrintFilters] = useState<FilterState>(filters);
   const [exporting, setExporting] = useState(false);
+
   useEffect(() => {
     filtersRef.current = filters;
   }, [filters]);
@@ -91,26 +88,16 @@ export const GeneralLedger: React.FC = () => {
   const { colPrefs, setColPrefs, onStartColResize, headerStyleFor } = useResizableColumns();
 
   const handleColumnsChange = useCallback(
-    (patch: Partial<Pick<typeof colPrefs, 'showDebit' | 'showCredit' | 'showBalance' | 'showForeign'>>) => {
+    (patch: Partial<Pick<ColPrefs, 'showDebit' | 'showCredit' | 'showBalance' | 'showForeign'>>) => {
       setColPrefs((prev) => ({ ...prev, ...patch }));
     },
     [setColPrefs],
   );
 
-  const mainRef = useRef<HTMLDivElement | null>(null);
-  const footerRef = useRef<HTMLDivElement | null>(null);
-  const footerPos = useFooterPosition(mainRef, footerRef, isDesktop, sidebarWidth);
-
   /* ════ Effects ══════════════════════════════════════════════════════════ */
 
   useEffect(() => {
     injectPrintStyle();
-  }, []);
-
-  useEffect(() => {
-    const onResize = () => setIsDesktop(window.innerWidth >= 1024);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
   }, []);
 
   // Silent background refresh on window focus
@@ -149,7 +136,7 @@ export const GeneralLedger: React.FC = () => {
       if (!pendingAccount) return;
       setFilters(newFilters);
       appliedFiltersRef.current = newFilters;
-      setColPrefs((prev) => ({ ...prev, ...columns })); // apply chosen columns
+      setColPrefs((prev) => ({ ...prev, ...columns }));
       loadLedger(pendingAccount.id, newFilters);
       setPendingAccount(null);
     },
@@ -194,14 +181,8 @@ export const GeneralLedger: React.FC = () => {
 
   /* ════ Derived values ═══════════════════════════════════════════════════ */
 
-  const dialogDefaultFrom = useMemo(
-    () => todayYmd(),
-    [],
-  );
-  const dialogDefaultTo = useMemo(
-    () => todayYmd(),
-    [],
-  );
+  const dialogDefaultFrom = useMemo(() => todayYmd(), []);
+  const dialogDefaultTo = useMemo(() => todayYmd(), []);
 
   const openingBalance = useMemo(() => Number(summary.opening_balance) || 0, [summary.opening_balance]);
 
@@ -280,13 +261,13 @@ export const GeneralLedger: React.FC = () => {
      ════════════════════════════════════════════════════════════════════════ */
 
   return (
-    <div className="h-screen w-full flex flex-col bg-slate-50 overflow-hidden text-[13px]">
+    <div className="h-[calc(100vh-64px)] w-full flex flex-col bg-slate-50 overflow-hidden text-[13px]">
       <OpenLedgerDialog
         account={pendingAccount}
         fiscalPeriodLabel={fiscalPeriodLabel}
         defaultFrom={dialogDefaultFrom}
         defaultTo={dialogDefaultTo}
-        colPrefs={colPrefs}                 // ← pass current prefs
+        colPrefs={colPrefs}
         onCancel={handleCancelOpenLedger}
         onConfirm={handleConfirmOpenLedger}
       />
@@ -322,9 +303,9 @@ export const GeneralLedger: React.FC = () => {
           totalDebit: printReport?.summary?.total_debit ?? totals.totalDebit,
           totalCredit: printReport?.summary?.total_credit ?? totals.totalCredit,
           closing: printReport
-            ? (printReport.closing_balance_type === 'CR'
-                ? -(Number(printReport.closing_balance) || 0)
-                : (Number(printReport.closing_balance) || 0))
+            ? printReport.closing_balance_type === 'CR'
+              ? -(Number(printReport.closing_balance) || 0)
+              : Number(printReport.closing_balance) || 0
             : totals.closing,
         }}
         filters={printFilters}
@@ -340,7 +321,7 @@ export const GeneralLedger: React.FC = () => {
         <div className="w-8" />
       </div>
 
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 min-h-0 overflow-hidden">
         <AccountTreeSidebar
           sidebarWidth={sidebarWidth}
           sidebarOpen={sidebarOpen}
@@ -356,7 +337,7 @@ export const GeneralLedger: React.FC = () => {
           activeAccountId={selectedAccount?.id}
         />
 
-        <main ref={mainRef} className="flex-1 flex flex-col min-w-0 overflow-hidden bg-white relative">
+        <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-white relative">
           <div className="flex-shrink-0 border-b bg-white shadow-sm z-20">
             <LedgerToolbar
               selectedAccount={selectedAccount}
@@ -384,12 +365,7 @@ export const GeneralLedger: React.FC = () => {
             </div>
           )}
 
-          <div className="relative flex-1 bg-slate-50/30">
-            {/*
-              overflow-x-auto is required here: without it, columns past the
-              visible width (Balance, Rate, etc.) are silently clipped by the
-              overflow-hidden ancestors instead of being scrollable to.
-            */}
+          <div className="relative flex-1 flex flex-col min-h-0 overflow-hidden bg-slate-50/30">
             <div className="flex-1 min-h-0 overflow-hidden">
               <LedgerTable
                 loading={loadingLedger}
@@ -411,7 +387,6 @@ export const GeneralLedger: React.FC = () => {
                 entryCount={entries.length}
               />
             )}
-
           </div>
         </main>
       </div>

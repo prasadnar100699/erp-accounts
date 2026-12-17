@@ -13,6 +13,7 @@ import {
 /** Matches frontend CashSourceType */
 export type CashSourceType =
   | 'SI_EXPENSE'
+  | 'STI_EXPENSE'
   | 'PURCHASE_EXPENSE'
   | 'DMC'
   | 'PAYROLL'
@@ -27,6 +28,7 @@ export type CashDirection = 'PAYMENT' | 'RECEIVE';
 
 export const DEPARTMENT_BY_SOURCE: Record<CashSourceType, string> = {
   SI_EXPENSE: 'Sales',
+  STI_EXPENSE: 'Sales',
   PURCHASE_EXPENSE: 'Purchase',
   DMC: 'Importation',
   PAYROLL: 'HR',
@@ -37,6 +39,7 @@ export const DEPARTMENT_BY_SOURCE: Record<CashSourceType, string> = {
 
 export const SOURCE_LABEL: Record<CashSourceType, string> = {
   SI_EXPENSE: 'SI Expense',
+  STI_EXPENSE: 'STI Expense',
   PURCHASE_EXPENSE: 'Purchase Expense',
   DMC: 'DMC',
   PAYROLL: 'Payroll',

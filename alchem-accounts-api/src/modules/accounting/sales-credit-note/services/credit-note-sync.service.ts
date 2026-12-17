@@ -26,6 +26,22 @@ import { SalesRepository } from '../../sync/repositories/sales.repository';
 // every debit/credit line now comes straight from the caller.
 import { PostingService } from '../../voucher/services/posting.service';
 
+// Treat accounting dates as calendar dates, not timezone-bearing timestamps.
+// Noon UTC keeps Date serialization stable when the journal service persists YYYY-MM-DD.
+const toDateOnly = (value: any): string => {
+  if (!value) return '';
+  if (typeof value === 'string') return value.slice(0, 10);
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${value.getFullYear()}-${p(value.getMonth() + 1)}-${p(value.getDate())}`;
+  }
+  return String(value).slice(0, 10);
+};
+const dateOnlyAsDate = (value: any): Date => {
+  const date = toDateOnly(value);
+  return date ? new Date(`${date}T12:00:00.000Z`) : new Date();
+};
+
 export type CreditNotePaymentCategory = 'MANAGE_OUTSTANDING' | 'DIRECT_PAYMENT';
 
 export interface CreditNoteSyncResult {
@@ -477,12 +493,10 @@ export class CreditNoteSyncService {
             lines: payload.lines,
             cnJournalId: journalEntryId,
             pendingJournalLines: payload.lines,
-            pendingJournalDate: payload.date ? new Date(payload.date)
-              : note.credit_note_date ? new Date(note.credit_note_date) : new Date(),
+            pendingJournalDate: dateOnlyAsDate(payload.date || note.credit_note_date),
             pendingJournalNarration: payload.narration,
             pendingReferenceNo: payload.reference?.trim() || note.credit_note_no || '',
-            entryDate: payload.date ? new Date(payload.date)
-              : note.credit_note_date ? new Date(note.credit_note_date) : new Date(),
+            entryDate: dateOnlyAsDate(payload.date || note.credit_note_date),
             actorId: actor?.id,
             actorName: actor?.name ?? 'system',
           },
@@ -568,11 +582,7 @@ export class CreditNoteSyncService {
     qr: QueryRunner,
     deferPosting = false,
   ): Promise<number> {
-    const entryDate = payload.date
-      ? new Date(payload.date)
-      : note.credit_note_date
-      ? new Date(note.credit_note_date)
-      : new Date();
+    const entryDate = dateOnlyAsDate(payload.date || note.credit_note_date);
 
     const invoiceRef =
       invoiceVoucher?.voucher_number || note.sales_invoice_no || note.sales_invoice_id || 'N/A';

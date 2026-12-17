@@ -849,6 +849,39 @@ export class CashVoucherRepository {
     return out;
   }
 
+  /** Today's received Cash Sales totals grouped by the recorded payment mode. */
+  async getCashSalesPaymentModeSummary(companyKey?: number, date?: string) {
+    const paymentDate = date || new Date().toISOString().slice(0, 10);
+    const params: any[] = [paymentDate];
+    let companyFilter = '';
+    if (companyKey != null) {
+      companyFilter = ' AND ct.company_key = ?';
+      params.push(companyKey);
+    }
+
+    const rows = await this.accountsDs.query(
+      `SELECT
+         UPPER(TRIM(COALESCE(pm.name, ''))) AS payment_mode,
+         COALESCE(SUM(COALESCE(ct.local_amount, ct.amount)), 0) AS total_amount
+       FROM cash_transactions ct
+       LEFT JOIN payment_mode pm ON pm.id = ct.payment_mode_id
+       WHERE ct.direction = 'IN'
+         AND ct.source_type = 'CASH_SALES_INVOICE'
+         AND ct.status <> 'CANCELLED'
+         AND DATE(ct.payment_date) = ?${companyFilter}
+       GROUP BY UPPER(TRIM(COALESCE(pm.name, '')))` ,
+      params,
+    );
+
+    const totals = new Map<string, number>();
+    for (const row of rows) totals.set(String(row.payment_mode), Number(row.total_amount || 0));
+    return {
+      date: paymentDate,
+      cashTotal: totals.get('CASH') ?? 0,
+      ibbMPlusTotal: totals.get('IBB M PLUS') ?? 0,
+    };
+  }
+
   // ─────────────────────────────────────────────────────────────
   // CASH RECEIVES (IN)
   // ─────────────────────────────────────────────────────────────

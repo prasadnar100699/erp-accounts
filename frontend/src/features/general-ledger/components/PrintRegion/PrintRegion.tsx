@@ -66,6 +66,7 @@ export const PrintRegion: React.FC<PrintRegionProps> = ({
     filters.voucherTypes.length ? `Voucher Types: ${filters.voucherTypes.join(', ')}` : '',
     filters.search ? `Search: ${filters.search}` : '',
     filters.narration ? `Narration: ${filters.narration}` : '',
+    filters.invoice ? `Invoice / Reference: ${filters.invoice}` : '',
     filters.minAmount != null || filters.maxAmount != null ? `Amount: ${filters.minAmount ?? '—'} to ${filters.maxAmount ?? '—'}` : '',
     filters.currency ? `Currency: ${filters.currency}` : '',
     filters.foreignOnly ? 'Foreign Currency Only' : '',

@@ -139,7 +139,7 @@ const ExpenseDetailsDrawer: React.FC<ExpenseDetailsDrawerProps> = ({
       title={
         <Space direction="vertical" size={2}>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            SI Expense
+            Expense
           </Text>
           <Title level={5} style={{ margin: 0 }}>
             {detail?.expenseNo ?? expense?.expenseNo ?? '…'}
@@ -174,8 +174,8 @@ const ExpenseDetailsDrawer: React.FC<ExpenseDetailsDrawerProps> = ({
                 <Text strong>{currency(detail.expenseAmount)}</Text>
               </Descriptions.Item>
               <Descriptions.Item label="Expense Type">{detail.expenseType || '—'}</Descriptions.Item>
-              <Descriptions.Item label="R1">{detail.r2 /* or add r1 if you map it */ || '—'}</Descriptions.Item>
-              <Descriptions.Item label="R2">{detail.r2 || '—'}</Descriptions.Item>
+              <Descriptions.Item label="Remark 1">{detail.r1 || '—'}</Descriptions.Item>
+              <Descriptions.Item label="Remark 2">{detail.r2 || '—'}</Descriptions.Item>
             </Descriptions>
 
             {/* ── Payment ─────────────────────────────────────────── */}

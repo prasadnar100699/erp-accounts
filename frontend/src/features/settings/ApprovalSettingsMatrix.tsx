@@ -49,6 +49,7 @@ const APPROVAL_MODULES: ApprovalModuleConfig[] = [
     name: 'Chart of Accounts',
     endpoint: '/accounting/coa/approval/settings',
   },
+  { key: 'client_receipt', code: 'CLIENT_RECEIPT', name: 'Client Receipt Vouchers', endpoint: '/accounting/approvals/modules/CLIENT_RECEIPT/settings' },
   // Example for future modules:
   // {
   //   key: 'cash_expense',
@@ -81,10 +82,10 @@ const ApprovalSettingsMatrix: React.FC = () => {
           const data = moduleResponses[idx]?.data || {};
           return {
             ...mod,
-            create_enabled: !!data.create_enabled,
-            edit_enabled: !!data.edit_enabled,
-            delete_enabled: !!data.delete_enabled,
-            approver_ids: (data.approver_ids || []).map(String),
+            create_enabled: !!(data.create_enabled ?? data.operations?.CREATE),
+            edit_enabled: !!(data.edit_enabled ?? data.operations?.EDIT),
+            delete_enabled: !!(data.delete_enabled ?? data.operations?.DELETE),
+            approver_ids: (data.approver_ids || data.approvers?.map((u: any) => u.user_key) || []).map(String),
             dirty: false,
           };
         }),
@@ -128,10 +129,11 @@ const ApprovalSettingsMatrix: React.FC = () => {
     try {
       await Promise.all(
         dirtyRows.map((r) =>
-          api.patch(r.endpoint, {
-            create_enabled: r.create_enabled,
-            edit_enabled: r.edit_enabled,
-            delete_enabled: r.delete_enabled,
+          api.patch(r.endpoint, r.code === 'CLIENT_RECEIPT' ? {
+            operations: { CREATE: r.create_enabled, EDIT: r.edit_enabled, DELETE: r.delete_enabled },
+            approver_ids: [...new Set(r.approver_ids.map(Number))],
+          } : {
+            create_enabled: r.create_enabled, edit_enabled: r.edit_enabled, delete_enabled: r.delete_enabled,
             approver_ids: [...new Set(r.approver_ids.map(String))],
           }),
         ),

@@ -22,6 +22,7 @@ export function toApiParams(
   if (filters.voucherTypes.length > 0) params.voucherTypes = filters.voucherTypes;
   if (filters.search) params.search = filters.search;
   if (filters.narration) params.narration = filters.narration;
+  if (filters.invoice) params.invoice = filters.invoice;
   if (filters.minAmount != null) params.min_amount = filters.minAmount;
   if (filters.maxAmount != null) params.max_amount = filters.maxAmount;
   if (filters.currency) params.currency = filters.currency;
@@ -41,6 +42,7 @@ export function countActiveFilters(filters: FilterState): number {
   if (filters.voucherTypes.length > 0) n++;
   if (filters.search) n++;
   if (filters.narration) n++;
+  if (filters.invoice) n++;
   if (filters.minAmount != null) n++;
   if (filters.maxAmount != null) n++;
   if (filters.currency) n++;

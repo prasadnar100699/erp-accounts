@@ -84,7 +84,7 @@ export function AdvanceExpenseTable({
         ),
     },
     {
-      title: 'Expense Name',
+      title: 'Expense',
       dataIndex: 'expenseName',
       width: 180,
       ellipsis: true,

@@ -526,7 +526,7 @@ const CreditClientPaymentFormPage: React.FC<CreditClientPaymentFormPageProps> = 
                 rowKey="id"
                 loading={invoicesQ.isLoading}
                 pagination={false}
-                scroll={{ y: 240 }}
+                scroll={{ x: 1050, y: 240 }}
                 dataSource={filteredInvoices}
                 locale={{ emptyText: clientId ? 'No open credit sales invoices for this client' : 'Select a client to see its credit sales invoices' }}
                 rowSelection={{
@@ -541,7 +541,11 @@ const CreditClientPaymentFormPage: React.FC<CreditClientPaymentFormPageProps> = 
                   { title: 'Invoice No', dataIndex: 'invoiceNo', ellipsis: true },
                   { title: 'Invoice Date', dataIndex: 'invoiceDate', width: 105, render: fmtDate },
                   { title: 'Due Date', dataIndex: 'dueDate', width: 105, render: fmtDate },
-                  { title: 'Invoice Amt', dataIndex: 'finalAmount', width: 125, align: 'right', render: (n: number) => formatCurrency(n) },
+                  { title: 'Invoice Amt', dataIndex: 'finalAmount', width: 115, align: 'right', render: (n: number) => formatCurrency(n) },
+                  { title: 'Discount Amt', dataIndex: 'discountAmount', width: 115, align: 'right', render: (n: number) => formatCurrency(n) },
+                  { title: 'Tax Amt', dataIndex: 'taxAmount', width: 105, align: 'right', render: (n: number) => formatCurrency(n) },
+                  { title: 'Net Amt', dataIndex: 'netAmount', width: 110, align: 'right', render: (n: number) => formatCurrency(n) },
+                  { title: 'Receivable Amt', dataIndex: 'customerLedgerAmount', width: 125, align: 'right', render: (n: number) => formatCurrency(n) },
                   { title: 'Outstanding', dataIndex: 'outstanding', width: 125, align: 'right', render: (n: number) => formatCurrency(n) },
                   {
                     title: 'Apply',

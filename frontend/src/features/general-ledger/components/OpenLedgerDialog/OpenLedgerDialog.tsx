@@ -284,6 +284,17 @@ export const OpenLedgerDialog: React.FC<OpenLedgerDialogProps> = ({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1">
+                      Invoice / Reference No.
+                    </label>
+                    <input
+                      value={draft.invoice}
+                      onChange={(e) => patch({ invoice: e.target.value })}
+                      className="w-full text-xs border border-slate-300 px-2.5 py-1.5 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      placeholder="Invoice / reference..."
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1">
                       Narration Contains
                     </label>
                     <input

@@ -14,6 +14,12 @@ export interface ReceiveCashInvoicePayload {
   receivedFrom: string;
   paymentModeId: number;
   narration?: string;
+  bankId?: number;
+  ledgerAccountId?: number;
+  referenceNo?: string;
+  bankName?: string;
+  chequeNo?: string;
+  chequeDate?: string;
 }
 
 export async function downloadCashAttachment(
@@ -72,6 +78,12 @@ interface PaymentHistoryApiItem {
   cashier: string;
   receiverName?: string;
   remarks?: string | null;
+  paymentModeId?: number | null;
+  paymentMode?: string | null;
+  paymentModeCategory?: string | null;
+  ledgerAccountId?: number | null;
+  referenceNo?: string | null;
+  instrumentDate?: string | null;
 }
 
 function mapStatus(status?: string | null): SIExpense['status'] {
@@ -157,6 +169,12 @@ async function fetchPaymentHistory(
     cashier: item.cashier,
     receiverName: item.receiverName ?? '',
     remarks: item.remarks ?? null,
+    paymentModeId: item.paymentModeId ?? null,
+    paymentMode: item.paymentMode ?? null,
+    paymentModeCategory: item.paymentModeCategory ?? null,
+    ledgerAccountId: item.ledgerAccountId ?? null,
+    referenceNo: item.referenceNo ?? null,
+    instrumentDate: item.instrumentDate ?? null,
   }));
 }
 

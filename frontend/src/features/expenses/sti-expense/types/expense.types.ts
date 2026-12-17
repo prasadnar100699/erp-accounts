@@ -29,6 +29,7 @@ export interface SIExpense {
   sourceSystem: string;
   createdAt: string;
   updatedAt: string;
+  r1?: string | null;
   r2?: string | null;
   accountingStatus: AccountingStatus;
   journalEntryId?: number | null;

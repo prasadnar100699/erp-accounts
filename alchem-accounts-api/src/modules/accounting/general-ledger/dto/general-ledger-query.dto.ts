@@ -70,6 +70,11 @@ export class GeneralLedgerQueryDto {
   @IsString()
   narration?: string;
 
+  // ── Invoice / source reference search ─────────────────────────────────
+  @IsOptional()
+  @IsString()
+  invoice?: string;
+
   // ── Currency / forex filters ────────────────────────────────────────────
   @IsOptional()
   @IsString()

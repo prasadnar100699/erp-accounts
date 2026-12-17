@@ -57,11 +57,13 @@ export class CashSalesReceiveService {
       const actor = await this.cashierService.resolveActor(user);
       const mode = await this.paymentModeRules.getActiveMode(dto.paymentModeId);
       this.paymentModeRules.assertAllowed(mode, 'CASH');
-      if (!['CASH', 'IBB M PLUS'].includes(mode.name.trim().toUpperCase())) {
-        throw new BadRequestException(
-          'Only Cash and IBB M Plus are allowed for Cash Sales receipts.',
-        );
-      }
+      this.paymentModeRules.validateInput(mode, dto);
+      const referenceNo =
+        mode.category === 'CHEQUE' ? dto.chequeNo : dto.referenceNo;
+      await this.paymentModeRules.assertReferenceUnused(mode, referenceNo);
+      // Payment mode is transaction metadata only. Cash Sales receipts are
+      // always posted to the existing Cash-in-Hand ledger by the posting
+      // resolver; an IBB M Plus / wallet mode does not need its own ledger.
 
       const inv = await this.cashSalesRepo.findPostingData(invoiceId);
       if (!inv) {
@@ -78,7 +80,7 @@ export class CashSalesReceiveService {
       const localCurrency = await this.apSyncRepository.getCompanyLocalCurrency(
         inv.companyKey ?? undefined,
       );
-      const context = this.buildPostingContext(inv, localCurrency, dto, actor.id);
+      const context = this.buildPostingContext(inv, localCurrency, dto, actor.id, mode.name);
 
       const qr: QueryRunner = this.dataSource.createQueryRunner();
       await qr.connect();
@@ -122,6 +124,12 @@ export class CashSalesReceiveService {
             receiver_name: dto.receivedFrom.trim(),
             paid_by: actor.id,
             payment_mode_id: mode.id,
+            // The actual accounting leg is Cash-in-Hand, resolved by the
+            // posting engine. Do not treat the payment mode as a ledger map.
+            ledger_account_id: null,
+            reference_no: referenceNo ?? null,
+            instrument_date: mode.category === 'CHEQUE' ? dto.chequeDate ?? null : null,
+            clearance_status: mode.category === 'CHEQUE' ? 'PENDING' : 'NOT_REQUIRED',
           },
           qr,
         );
@@ -203,6 +211,7 @@ export class CashSalesReceiveService {
     localCurrency: string,
     dto: ReceiveCashInvoiceDto,
     userKey: number,
+    modeName?: string,
   ): PostingContext {
     const revenueAmount = inv.totalAmount + inv.discountAmount; // pre-discount subtotal
     const cashAmount = inv.totalAmount + inv.taxAmount; // cash received
@@ -216,7 +225,10 @@ export class CashSalesReceiveService {
       // Forces the cash-account path in AccountResolverService.resolveCustomerOrCash.
       // Cash mode is decided by client_payment_mode, so don't rely on sales_head.inv_type.
       invoice_type: 'CASH',
-      payment_mode: 'CASH',
+      payment_mode: String(modeName ?? 'CASH').toUpperCase(),
+      // Intentionally omit cash_account_id/debit_account_id. The resolver's
+      // default Cash-in-Hand mapping (account 5 in this installation) is used
+      // for every Cash Sales receipt, irrespective of payment mode.
       voucher_type: CASH_SALES_VOUCHER_TYPE,
 
       // Preserve the selected date-only value for the posting pipeline.

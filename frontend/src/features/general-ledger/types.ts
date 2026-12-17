@@ -57,6 +57,7 @@ export interface FilterState {
   voucherTypes: string[];
   search: string;
   narration: string;
+  invoice: string;
   minAmount: number | undefined;
   maxAmount: number | undefined;
   currency: string | undefined;

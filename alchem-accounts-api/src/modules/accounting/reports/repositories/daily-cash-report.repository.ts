@@ -21,6 +21,11 @@ export interface CashBookRow {
   pm_code: string | null;
   pm_name: string | null;
   pm_category: string | null;
+  ledger_account_id?: number | null;
+  ledger_account_code?: string | null;
+  ledger_account_name?: string | null;
+  journal_entry_id?: number | null;
+  journal_balanced?: boolean | number | null;
 }
 
 @Injectable()
@@ -160,6 +165,86 @@ export class DailyCashReportRepository {
     return rows;
   }
 
+  /**
+   * Employee expense disbursements are sourced from the dedicated payment table,
+   * not inferred from HRMS approval status or expense-line totals. A payment is
+   * reportable only when its payment row, accounting link and journal are posted,
+   * and the configured cash/bank ledger has a matching credit for the payment.
+   * Journal balance is returned separately so legacy one-sided posted journals
+   * remain visible as outflows but can be flagged for accounting correction.
+   */
+  async employeeExpensePayments(
+    from: string,
+    to: string,
+    companyKey: number,
+  ): Promise<CashBookRow[]> {
+    const rows = await this.accountsDs.query(
+      `SELECT
+         p.id,
+         CASE WHEN p.expense_kind = 'CLAIM' THEN 'EMPLOYEE_CLAIM' ELSE 'EMPLOYEE_ADVANCE' END AS source_type,
+         'OUT' AS direction,
+         p.record_id AS source_id,
+         p.voucher_number AS source_ref,
+         je.date AS payment_date,
+         p.amount,
+         p.currency_code,
+         p.narration,
+         NULL AS receiver_name,
+         UPPER(TRIM(p.payment_mode)) AS pm_code,
+         p.payment_mode AS pm_name,
+         NULL AS pm_category,
+         p.ledger_account_id,
+         coa.code AS ledger_account_code,
+         coa.name AS ledger_account_name,
+         je.id AS journal_entry_id,
+         CASE
+           WHEN ABS(COALESCE(jtot.total_debit, 0) - COALESCE(jtot.total_credit, 0)) < 0.01 THEN 1
+           ELSE 0
+         END AS journal_balanced
+       FROM employee_expense_payments p
+       INNER JOIN employee_expense_accounting ea
+         ON ea.payment_id = p.id
+        AND ea.expense_kind = p.expense_kind
+        AND ea.record_id = p.record_id
+        AND ea.company_key = p.company_key
+        AND ea.payment_journal_entry_id = p.journal_entry_id
+       INNER JOIN journal_entries je
+         ON je.id = p.journal_entry_id
+        AND je.is_posted = 1
+       INNER JOIN (
+         SELECT journal_id, account_id, SUM(credit) AS credit_amount
+         FROM journal_lines
+         GROUP BY journal_id, account_id
+       ) cash_line
+         ON cash_line.journal_id = je.id
+        AND cash_line.account_id = p.ledger_account_id
+        AND ABS(cash_line.credit_amount - p.amount) < 0.01
+       LEFT JOIN (
+         SELECT journal_id, SUM(debit) AS total_debit, SUM(credit) AS total_credit
+         FROM journal_lines
+         GROUP BY journal_id
+       ) jtot ON jtot.journal_id = je.id
+       LEFT JOIN chart_of_accounts coa ON coa.id = p.ledger_account_id
+       WHERE p.company_key = ?
+         AND UPPER(TRIM(p.payment_status)) = 'PAID'
+         AND p.is_posted = 1
+         AND DATE(je.date) BETWEEN ? AND ?
+       ORDER BY je.date, p.id`,
+      [companyKey, from, to],
+    );
+
+    return rows.map((row: any) => ({
+      ...row,
+      id: Number(row.id),
+      source_id: Number(row.source_id),
+      amount: Number(row.amount ?? 0),
+      ledger_account_id: Number(row.ledger_account_id ?? 0),
+      journal_entry_id: Number(row.journal_entry_id ?? 0),
+      journal_balanced: Number(row.journal_balanced ?? 0) === 1,
+      payment_date: row.payment_date,
+    }));
+  }
+
   /** Net physical cash in hand (Cash IN - Cash OUT) before the report date. */
   async openingCash(from: string, companyKey?: number): Promise<number> {
     const mode = await this.paymentModeExpressions();
@@ -266,6 +351,41 @@ export class DailyCashReportRepository {
     if (companyKey != null) { sql += ` AND sh.company_key = ?`; params.push(companyKey); }
     sql += ` ORDER BY COALESCE(sh.invoice_date, sh.entry_date), sh.sales_inv_id`;
     return this.salesDs.query(sql, params);
+  }
+
+  /**
+   * Expense-master allocation for employee claims and advances.
+   * Returns each source document's line value by its canonical expense master name.
+   */
+  async hrmsExpenseMasterBreakdown(kind: 'ADVANCE' | 'CLAIM', ids: number[]) {
+    if (!ids.length) return [];
+    const db = `\`${this.hrmsDb}\``;
+    const lineTable = kind === 'CLAIM' ? 'expense_line_item' : 'expense_advance_line_item';
+    const fk = kind === 'CLAIM' ? 'expense_claim_id' : 'expense_advance_id';
+    const amountExpr = kind === 'CLAIM'
+      ? 'COALESCE(NULLIF(li.approved_amount_bif, 0), li.amount_bif, 0)'
+      : 'COALESCE(li.amount, 0)';
+    const fallbackName = kind === 'CLAIM'
+      ? `COALESCE(NULLIF(TRIM(li.expense_name), ''), 'Unclassified Expense')`
+      : `COALESCE(NULLIF(TRIM(li.expense_name), ''), NULLIF(TRIM(li.remark), ''), 'Unclassified Expense')`;
+    const rows = await this.hrmsDataSource.query(
+      `SELECT li.${fk} AS source_id,
+              COALESCE(NULLIF(TRIM(em.expense_name), ''), ${fallbackName}) AS expense_name,
+              COALESCE(li.expense_master_id, 0) AS expense_master_id,
+              SUM(${amountExpr}) AS line_amount
+       FROM ${db}.${lineTable} li
+       LEFT JOIN ${db}.expense_master em ON em.expense_id = li.expense_master_id
+       WHERE li.${fk} IN (${ph(ids)})
+       GROUP BY li.${fk}, li.expense_master_id, expense_name
+       ORDER BY expense_name`,
+      ids,
+    );
+    return rows.map((r: any) => ({
+      sourceId: Number(r.source_id),
+      expenseMasterId: Number(r.expense_master_id ?? 0),
+      expenseName: String(r.expense_name ?? 'Unclassified Expense'),
+      lineAmount: Number(r.line_amount ?? 0),
+    }));
   }
 
   /** HRMS expense details joined to paid cash-book source records. */

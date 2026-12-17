@@ -107,7 +107,7 @@ export const LedgerFilterFields: React.FC<LedgerFilterFieldsProps> = ({
             type="number"
             value={draft.minAmount ?? ''}
             onChange={(e) => onChange({ minAmount: e.target.value ? Number(e.target.value) : undefined })}
-            className="w-full text-sm border px-2 py-1.5 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="w-full text-xs border border-slate-300 px-2.5 py-2 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
             placeholder="0"
           />
         </div>
@@ -119,7 +119,7 @@ export const LedgerFilterFields: React.FC<LedgerFilterFieldsProps> = ({
             type="number"
             value={draft.maxAmount ?? ''}
             onChange={(e) => onChange({ maxAmount: e.target.value ? Number(e.target.value) : undefined })}
-            className="w-full text-sm border px-2 py-1.5 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="w-full text-xs border border-slate-300 px-2.5 py-2 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
             placeholder="Any"
           />
         </div>
@@ -155,16 +155,29 @@ export const LedgerFilterFields: React.FC<LedgerFilterFieldsProps> = ({
         </div>
       </div>
 
-      <div>
-        <label className="block text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1">
-          Narration Contains
-        </label>
-        <input
-          value={draft.narration}
-          onChange={(e) => onChange({ narration: e.target.value })}
-          className="w-full text-sm border px-2 py-1.5 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
-          placeholder="Search within narration text..."
-        />
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label className="block text-[10px] uppercase tracking-wider text-slate-500 font-semibold mb-1">
+            Invoice / Reference No.
+          </label>
+          <input
+            value={draft.invoice}
+            onChange={(e) => onChange({ invoice: e.target.value })}
+            className="w-full text-xs border border-slate-300 px-2.5 py-2 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+            placeholder="Search invoice or reference..."
+          />
+        </div>
+        <div>
+          <label className="block text-[10px] uppercase tracking-wider text-slate-500 font-semibold mb-1">
+            Narration Contains
+          </label>
+          <input
+            value={draft.narration}
+            onChange={(e) => onChange({ narration: e.target.value })}
+            className="w-full text-xs border border-slate-300 px-2.5 py-2 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+            placeholder="Search narration..."
+          />
+        </div>
       </div>
 
       <div>

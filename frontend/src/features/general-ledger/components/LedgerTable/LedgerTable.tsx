@@ -39,7 +39,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [selectedAccount?.id]);
+  }, [selectedAccount?.id, loading]);
 
   // Reset scroll to top when switching accounts or reloading entries
   useEffect(() => {
@@ -80,7 +80,10 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
 
   // Virtual window calculation
   const totalRows = entries.length;
-  const startIndex = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+  const startIndex = Math.max(
+    0,
+    Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN
+  );
   const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
   const endIndex = Math.min(totalRows, startIndex + visibleCount);
   const visibleEntries = entries.slice(startIndex, endIndex);

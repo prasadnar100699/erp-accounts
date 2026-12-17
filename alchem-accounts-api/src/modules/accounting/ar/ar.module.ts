@@ -1,5 +1,6 @@
 // src/modules/accounting/ar/ar.module.ts
 import { Module, forwardRef } from '@nestjs/common';
+import { JwtAuthGuard } from '../../../common/guards/jwt.guard';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 // Entities
@@ -99,6 +100,7 @@ import { ARController } from './controllers/ar.controller';
     ARLedgerRepository,
     ARAgingRepository,
     ARCreditInvoiceRepository,
+    JwtAuthGuard,
   ],
   exports: [ARService],
 })

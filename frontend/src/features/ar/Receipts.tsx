@@ -6,9 +6,10 @@ import {
   DownloadOutlined,
   ReloadOutlined,
   EyeOutlined,
-  FileTextOutlined,
   InboxOutlined,
   CheckCircleOutlined,
+  EditOutlined,
+  CloseCircleOutlined,
 } from '@ant-design/icons';
 import {
   Button,
@@ -22,13 +23,14 @@ import {
   Empty,
   Modal,
   Descriptions,
+  Input,
+  Alert,
+  Tooltip,
 } from 'antd';
 import type { TablePaginationConfig } from 'antd/es/table';
 import dayjs from 'dayjs';
-import jsPDF from 'jspdf';
 import api from '@/lib/api';
-import { openPdfPrintPreview } from '@/lib/pdfPrintPreview';
-import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting';
+import { formatCurrency } from '@/lib/currencyFormatting';
 import { todayYmd } from '@/lib/dateFormat';
 import toast from 'react-hot-toast';
 import { useFiscalPeriod } from '@/context/FiscalPeriodContext';
@@ -54,6 +56,7 @@ interface Receipt {
   remarks?: string;
   created_by?: string;
   currency?: string;
+  ledger_account_id?: number;
 }
 
 interface ReceiptsApiResponse {
@@ -97,142 +100,12 @@ const getStatusBadge = (status: string | undefined) => {
   if (norm === 'CONFIRMED') return <Tag color="success">Confirmed</Tag>;
   if (norm === 'CREATED') return <Tag color="warning">Pending</Tag>;
   if (norm === 'REVERSED') return <Tag color="error">Reversed</Tag>;
+  if (norm === 'REJECTED') return <Tag color="error">Rejected</Tag>;
   return <Tag color="default">{norm || 'Unknown'}</Tag>;
 };
 
 const formatDateShort = (iso: string) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
 const formatNum = (n: number) => formatCurrency(n);
-
-const isApproved = (r: Receipt) => r.receipt_status === 'RECEIPT_CONFIRMED';
-
-// ─── Number-to-words (for the voucher-style PDF) ──────────────────────────────
-
-const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
-  'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
-const TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-
-function threeDigitsToWords(n: number): string {
-  let s = '';
-  if (n >= 100) {
-    s += `${ONES[Math.floor(n / 100)]} Hundred `;
-    n %= 100;
-  }
-  if (n >= 20) {
-    s += `${TENS[Math.floor(n / 10)]} `;
-    n %= 10;
-  }
-  if (n > 0) {
-    s += `${ONES[n]} `;
-  }
-  return s.trim();
-}
-
-function amountInWords(amount: number, currency: string): string {
-  const whole = Math.floor(amount);
-  if (whole === 0) return `Zero ${currency} Only`;
-
-  const groups = ['', ' Thousand', ' Million', ' Billion'];
-  let n = whole;
-  let groupIndex = 0;
-  const parts: string[] = [];
-
-  while (n > 0) {
-    const chunk = n % 1000;
-    if (chunk > 0) {
-      parts.unshift(`${threeDigitsToWords(chunk)}${groups[groupIndex]}`);
-    }
-    n = Math.floor(n / 1000);
-    groupIndex += 1;
-  }
-
-  return `${parts.join(' ').trim()} ${currency} Only`;
-}
-
-// ─── Voucher-style PDF Generator (mirrors AccountingVoucherPrint design) ──────
-
-const generateReceiptPDF = (record: Receipt): void => {
-  const doc = new jsPDF({ unit: 'mm', format: 'a5' });
-  const W = doc.internal.pageSize.getWidth();
-  const H = doc.internal.pageSize.getHeight();
-  const margin = 8;
-  const innerW = W - margin * 2;
-  const currency = record.currency || getDefaultCurrencyCode();
-
-  doc.setDrawColor(0, 0, 0);
-  doc.setLineWidth(0.4);
-  doc.rect(margin, margin, innerW, H - margin * 2);
-
-  // Title bar
-  doc.line(margin, margin + 10, margin + innerW, margin + 10);
-  doc.setFont('times', 'bold');
-  doc.setFontSize(13);
-  doc.setTextColor(0, 0, 0);
-  doc.text('CASH RECEIPT VOUCHER', W / 2, margin + 7, { align: 'center' });
-
-  // Company + voucher meta
-  doc.line(margin, margin + 22, margin + innerW, margin + 22);
-  doc.setFont('times', 'bold');
-  doc.setFontSize(16);
-  doc.text('ALCHEM', margin + 4, margin + 18);
-
-  doc.setFont('times', 'normal');
-  doc.setFontSize(8);
-  doc.text(`Voucher No: ${record.receipt_no}`, margin + innerW - 4, margin + 15, { align: 'right' });
-  doc.text(`Date: ${dayjs(record.receipt_date).format('DD/MM/YYYY')}`, margin + innerW - 4, margin + 19.5, { align: 'right' });
-
-  // Label/value rows, mirroring VoucherRow layout
-  const rows: [string, string][] = [
-    ['Reçu De (Received From)', record.client_name || '—'],
-    ['Montant (Amount)', formatCurrency(record.receipt_amount, { currencyCode: currency })],
-    ['Nous Disons (In Words)', amountInWords(record.receipt_amount, currency)],
-    ['Mode De Paiement (Mode)', getCleanMode(record.receipt_mode)],
-    ['Type', normalizeType(record.payment_type)],
-    ['Alloué (Allocated)', formatCurrency(record.allocated_amount, { currencyCode: currency })],
-    ['Non Alloué (Unallocated)', formatCurrency(record.unallocated_amount, { currencyCode: currency })],
-    ['Statut (Status)', (record.receipt_status || '').replace('RECEIPT_', '')],
-  ];
-
-  const labelW = 62;
-  let y = margin + 22;
-  const rowH = 10;
-
-  rows.forEach(([label, value]) => {
-    doc.line(margin, y + rowH, margin + innerW, y + rowH); // bottom border
-    doc.line(margin + labelW, y, margin + labelW, y + rowH); // vertical divider
-
-    doc.setFont('times', 'bold');
-    doc.setFontSize(8.5);
-    const labelLines = doc.splitTextToSize(label, labelW - 6);
-    doc.text(labelLines, margin + 3, y + 6);
-
-    doc.setFont('times', 'normal');
-    doc.setFontSize(9);
-    const valueLines = doc.splitTextToSize(String(value), innerW - labelW - 6);
-    doc.text(valueLines, margin + labelW + 3, y + 6);
-
-    y += rowH;
-  });
-
-  // Signature footer
-  const footerY = H - margin - 22;
-  doc.line(margin, footerY, margin + innerW, footerY);
-  const cols = ['Prepared By', 'Verified By', 'Approved By'];
-  const colW = innerW / cols.length;
-  cols.forEach((label, i) => {
-    const x = margin + i * colW;
-    if (i > 0) doc.line(x, footerY, x, H - margin);
-    doc.setFont('times', 'normal');
-    doc.setFontSize(7.5);
-    doc.line(x + 8, footerY + 14, x + colW - 8, footerY + 14);
-    doc.text(label, x + colW / 2, footerY + 18, { align: 'center' });
-  });
-
-  void openPdfPrintPreview(() => Promise.resolve(doc.output('blob')))
-    .then(() => toast.success('Receipt print preview opened'))
-    .catch((error: unknown) =>
-      toast.error(error instanceof Error ? error.message : 'Failed to open receipt preview'),
-    );
-};
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -252,6 +125,15 @@ export default function Receipts() {
 
   // Approval state
   const [approvingId, setApprovingId] = useState<number | null>(null);
+  const [editingReceipt, setEditingReceipt] = useState<Receipt | null>(null);
+  const [reviewPreview, setReviewPreview] = useState<any>(null);
+  const [reviewLines, setReviewLines] = useState<any[]>([]);
+  const [reviewAccounts, setReviewAccounts] = useState<any[]>([]);
+  const [loadingReview, setLoadingReview] = useState(false);
+  const [savingLines, setSavingLines] = useState(false);
+  const [rejectingReceipt, setRejectingReceipt] = useState<Receipt | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejecting, setRejecting] = useState(false);
   const queryClient = useQueryClient();
 
   // FIX (view eye icon): state for the read-only details modal
@@ -348,7 +230,7 @@ export default function Receipts() {
             Amount: <strong>{formatNum(receipt.receipt_amount)}</strong>
           </p>
           <p className="text-sm text-slate-600">
-            This will confirm the payment and post the GL entries immediately.
+            Accounts will review the receipt and its accounting before it is posted to the General Ledger.
           </p>
         </div>
       ),
@@ -358,7 +240,7 @@ export default function Receipts() {
       onOk: async () => {
         try {
           setApprovingId(receipt.receipt_id);
-          await api.post(`/ar/receipts/${receipt.receipt_id}/approve`, {});
+          await api.post(`/ar/receipts/${receipt.receipt_id}/review`, { decision: 'APPROVE' });
 
           toast.success(`Receipt ${receipt.receipt_no} approved! GL entries posted.`);
 
@@ -376,6 +258,62 @@ export default function Receipts() {
         }
       },
     });
+  };
+
+  const openEditLines = async (receipt: Receipt) => {
+    setEditingReceipt(receipt);
+    setLoadingReview(true);
+    try {
+      const res = await api.get(`/ar/receipts/${receipt.receipt_id}/review-preview`);
+      setReviewPreview(res.data);
+      setReviewLines(Array.isArray(res.data?.lines) ? res.data.lines : []);
+      setReviewAccounts(Array.isArray(res.data?.accounts) ? res.data.accounts : []);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Unable to load receipt accounting lines');
+      setEditingReceipt(null);
+    } finally {
+      setLoadingReview(false);
+    }
+  };
+
+  const saveReviewLines = async () => {
+    if (!editingReceipt) return;
+    const debit = reviewLines.find((line) => line.line_key === 'RECEIPT_DEBIT');
+    const credit = reviewLines.find((line) => line.line_key === 'AR_CREDIT');
+    if (!debit?.account_id) return toast.error('Select a debit cash/bank ledger account');
+    if (Math.abs(Number(debit.debit) - Number(credit?.credit)) > 0.001) {
+      return toast.error('Debit and credit totals must be equal');
+    }
+    setSavingLines(true);
+    try {
+      await api.patch(`/ar/receipts/${editingReceipt.receipt_id}/review-lines`, { lines: reviewLines });
+      toast.success('Accounting lines saved');
+      setEditingReceipt(null);
+      await queryClient.refetchQueries({ queryKey: ['receipts'], exact: false });
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Unable to save accounting lines');
+    } finally {
+      setSavingLines(false);
+    }
+  };
+
+  const handleRejectReceipt = async () => {
+    if (!rejectingReceipt) return;
+    if (!rejectReason.trim()) return toast.error('Enter a rejection reason');
+    setRejecting(true);
+    try {
+      await api.post(`/ar/receipts/${rejectingReceipt.receipt_id}/review`, {
+        decision: 'REJECT', remarks: rejectReason.trim(),
+      });
+      toast.success(`Receipt ${rejectingReceipt.receipt_no} rejected`);
+      setRejectingReceipt(null);
+      setRejectReason('');
+      await queryClient.refetchQueries({ queryKey: ['receipts'], exact: false });
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Receipt rejection failed');
+    } finally {
+      setRejecting(false);
+    }
   };
 
   // ─── CSV Export ──────────────────────────────────────────────────────────────
@@ -485,36 +423,54 @@ export default function Receipts() {
       align: 'center' as const,
       render: (_: unknown, record: Receipt) => {
         const isPending = record.receipt_status === 'RECEIPT_CREATED';
-        const approved = isApproved(record);
         return (
-          <Space size="small">
+          <Space size={4}>
             {isPending && (
-              <Button
-                type="primary"
-                size="small"
-                icon={<CheckCircleOutlined />}
-                title="Approve"
-                onClick={() => handleApproveReceipt(record)}
-                loading={approvingId === record.receipt_id}
-              />
+              <>
+                <Tooltip title="Edit Lines">
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<EditOutlined />}
+                    aria-label="Edit Lines"
+                    onClick={() => void openEditLines(record)}
+                  />
+                </Tooltip>
+                <Tooltip title="Approve">
+                  <Button
+                    type="text"
+                    size="small"
+                    className="text-emerald-600 hover:!text-emerald-700"
+                    icon={<CheckCircleOutlined />}
+                    aria-label="Approve"
+                    loading={approvingId === record.receipt_id}
+                    onClick={() => handleApproveReceipt(record)}
+                  />
+                </Tooltip>
+                <Tooltip title="Reject">
+                  <Button
+                    type="text"
+                    danger
+                    size="small"
+                    icon={<CloseCircleOutlined />}
+                    aria-label="Reject"
+                    onClick={() => {
+                      setRejectingReceipt(record);
+                      setRejectReason('');
+                    }}
+                  />
+                </Tooltip>
+              </>
             )}
-            <Button
-              type="text"
-              size="small"
-              icon={<EyeOutlined />}
-              title="View"
-              // FIX (view icon not working): opens a real details modal instead of a toast stub
-              onClick={() => setViewReceipt(record)}
-            />
-            <Button
-              type="text"
-              size="small"
-              icon={<FileTextOutlined />}
-              // FIX (PDF gating): disabled until the receipt is approved/confirmed
-              title={approved ? 'Open Print Preview' : 'Available after approval'}
-              disabled={!approved}
-              onClick={() => generateReceiptPDF(record)}
-            />
+            <Tooltip title="View">
+              <Button
+                type="text"
+                size="small"
+                icon={<EyeOutlined />}
+                aria-label="View"
+                onClick={() => setViewReceipt(record)}
+              />
+            </Tooltip>
           </Space>
         );
       },
@@ -640,7 +596,61 @@ export default function Receipts() {
         />
       </div>
 
-      {/* ── View Details Modal (FIX: eye icon now works) ── */}
+      <Modal
+        open={!!editingReceipt}
+        onCancel={() => setEditingReceipt(null)}
+        title={editingReceipt ? `Edit Accounting Lines – ${editingReceipt.receipt_no}` : 'Edit Receipt Lines'}
+        width={900}
+        confirmLoading={savingLines}
+        onOk={() => void saveReviewLines()}
+        okText="Save Lines"
+        destroyOnClose
+      >
+        {loadingReview ? <Skeleton active paragraph={{ rows: 5 }} /> : reviewPreview && (
+          <div className="space-y-3">
+            <Alert type="info" showIcon message="Review posting lines before approval" description="The debit cash/bank ledger can be changed here. The customer receivable credit account is controlled by the configured accounting posting rules." />
+            <Descriptions bordered size="small" column={2}>
+              <Descriptions.Item label="Receipt">{reviewPreview.receipt?.receipt_no}</Descriptions.Item>
+              <Descriptions.Item label="Amount">{formatNum(Number(reviewPreview.receipt?.receipt_amount || 0))}</Descriptions.Item>
+            </Descriptions>
+            <Table
+              rowKey="line_key"
+              pagination={false}
+              size="small"
+              dataSource={reviewLines}
+              columns={[
+                { title: 'SIDE', dataIndex: 'side', width: 90 },
+                { title: 'LEDGER ACCOUNT', dataIndex: 'account_id', render: (_: any, line: any) => line.editable ? (
+                  <Select showSearch optionFilterProp="label" value={line.account_id || undefined}
+                    placeholder="Select cash/bank ledger" style={{ width: '100%' }}
+                    options={reviewAccounts.map((a: any) => ({ value: Number(a.id), label: `${a.code} – ${a.name}` }))}
+                    onChange={(value) => { const account = reviewAccounts.find((a: any) => Number(a.id) === Number(value)); setReviewLines((prev) => prev.map((x) => x.line_key === line.line_key ? { ...x, account_id: value, account_code: account?.code, account_name: account?.name } : x)); }} />
+                ) : <span>{line.account_name}</span> },
+                { title: 'DEBIT', dataIndex: 'debit', align: 'right' as const, render: (v: number) => formatNum(Number(v || 0)) },
+                { title: 'CREDIT', dataIndex: 'credit', align: 'right' as const, render: (v: number) => formatNum(Number(v || 0)) },
+              ]}
+            />
+            <div className="flex justify-end gap-6 text-sm font-semibold">
+              <span>Debit: {formatNum(reviewLines.reduce((sum, line) => sum + Number(line.debit || 0), 0))}</span>
+              <span>Credit: {formatNum(reviewLines.reduce((sum, line) => sum + Number(line.credit || 0), 0))}</span>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={!!rejectingReceipt}
+        title={rejectingReceipt ? `Reject Receipt ${rejectingReceipt.receipt_no}` : 'Reject Receipt'}
+        onCancel={() => setRejectingReceipt(null)}
+        onOk={() => void handleRejectReceipt()}
+        okText="Reject Receipt"
+        okButtonProps={{ danger: true, loading: rejecting }}
+      >
+        <p className="mb-2">Please provide a reason. The receipt will remain unposted and its status will be marked Rejected.</p>
+        <Input.TextArea rows={4} value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} placeholder="Reason for rejection" maxLength={1000} />
+      </Modal>
+
+      {/* ── View Details Modal ── */}
       <Modal
         open={!!viewReceipt}
         onCancel={() => setViewReceipt(null)}
@@ -648,15 +658,6 @@ export default function Receipts() {
         footer={[
           <Button key="close" onClick={() => setViewReceipt(null)}>
             Close
-          </Button>,
-          <Button
-            key="pdf"
-            type="primary"
-            icon={<FileTextOutlined />}
-            disabled={!viewReceipt || !isApproved(viewReceipt)}
-            onClick={() => viewReceipt && generateReceiptPDF(viewReceipt)}
-          >
-            Print Preview
           </Button>,
         ]}
       >

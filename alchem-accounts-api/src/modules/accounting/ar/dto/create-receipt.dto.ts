@@ -33,6 +33,10 @@ export class ReceiptAllocationDto {
 }
 
 export class CreateReceiptDto {
+  /** Internal flag used by cashier receipts routed through Accounts approval. */
+  @IsOptional()
+  approval_required?: boolean;
+
   @IsNotEmpty()
   @IsNumber()
   client_id: number;

@@ -11,6 +11,7 @@ export const DEFAULT_FILTERS: FilterState = {
   voucherTypes: [],
   search: '',
   narration: '',
+  invoice: '',
   minAmount: undefined,
   maxAmount: undefined,
   currency: undefined,

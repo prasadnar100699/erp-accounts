@@ -410,6 +410,7 @@ export class GeneralLedgerService {
       query.max_amount != null ||
       query.search ||
       query.narration ||
+      query.invoice ||
       query.voucher_no_from ||
       query.voucher_no_to ||
       (query.entry_side && query.entry_side !== 'ALL') ||

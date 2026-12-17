@@ -33,6 +33,12 @@ export interface PaymentHistoryRecord {
   cashier: string;
   receiverName?: string;
   remarks?: string | null;
+  paymentModeId?: number | null;
+  paymentMode?: string | null;
+  paymentModeCategory?: string | null;
+  ledgerAccountId?: number | null;
+  referenceNo?: string | null;
+  instrumentDate?: string | null;
 }
 
 export interface SIExpenseFilters {

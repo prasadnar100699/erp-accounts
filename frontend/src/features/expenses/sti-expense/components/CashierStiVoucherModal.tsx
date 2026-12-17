@@ -32,6 +32,11 @@ import {
 const { Text, Title } = Typography;
 const { TextArea } = Input;
 
+// Normalize punctuation and spacing so names such as 'Cash - in - Hand'
+// and 'Cash in Hand' resolve to the same configured control ledger.
+const isCashInHandLedger = (name: string | undefined) =>
+  String(name ?? '').toLowerCase().replace(/[^a-z]/g, '').includes('cashinhand');
+
 type AccountOption = {
   id: string;
   code?: string;
@@ -85,7 +90,7 @@ export default function CashierStiVoucherModal({
   const fiscalPeriodId =
     Number(localStorage.getItem('current_fiscal_period_id')) || null;
 
-  const expected = Number(group?.totalAmount ?? 0);
+  const expected = Number(group?.remainingAmount ?? group?.totalAmount ?? 0);
 
   const totalDebit = lines.reduce(
     (sum, line) => sum + (line.drCr === 'Dr' ? Number(line.amount) : 0),
@@ -101,10 +106,7 @@ export default function CashierStiVoucherModal({
 
   const cashBankAccounts = useMemo(
     () =>
-      accounts.filter((a) => {
-        const type = String(a.account_type ?? a.type ?? '').toUpperCase();
-        return type === 'ASSET' && /(cash|bank)/i.test(a.name || '');
-      }),
+      accounts.filter((account) => isCashInHandLedger(account.name)),
     [accounts],
   );
 
@@ -120,38 +122,39 @@ export default function CashierStiVoucherModal({
       const raw = Array.isArray(response.data)
         ? response.data
         : response.data?.data ?? [];
-      setAccounts(
-        raw
-          .filter(
-            (account: AccountOption) =>
-              account.allow_posting !== false && !account.is_group,
-          )
-          .map((account: AccountOption) => ({
-            ...account,
-            id: String(account.id),
-          })),
+      const mapped: AccountOption[] = raw
+        .filter((account: AccountOption) => account.allow_posting !== false && !account.is_group)
+        .map((account: AccountOption) => ({ ...account, id: String(account.id) }));
+      setAccounts(mapped);
+      const cashInHand = mapped.find((account) =>
+        isCashInHandLedger(account.name),
       );
+      if (cashInHand) {
+        setLines((current) => current.map((line) => line.drCr === 'Cr'
+          ? { ...line, accountId: cashInHand.id, accountName: cashInHand.name, amount: expected }
+          : line));
+      }
     } catch {
       setAccounts([]);
       message.error('Failed to load posting ledgers');
     } finally {
       setAccountsLoading(false);
     }
-  }, [fiscalPeriodId]);
+  }, [fiscalPeriodId, expected]);
 
   useEffect(() => {
     if (!open || !group) return;
-    const amount = Number(group.totalAmount ?? 0);
+    const amount = Number(group.remainingAmount ?? group.totalAmount ?? 0);
     setDate(
       group.paymentDate
         ? dayjs(group.paymentDate).format('YYYY-MM-DD')
         : todayYmd(),
     );
-    setNarration(
-      `Cash Payment - STI Group ${group.groupNo}${
-        group.clientName ? ` / ${group.clientName}` : ''
-      }`,
-    );
+    const defaultNarration = `Expense Payment - ${group.groupNo}${group.clientName ? ` / ${group.clientName}` : ''}`;
+    const accountNarration = String(group.narration || defaultNarration)
+      .replace(/^\s*STI\s+(?=Expense\b)/i, '')
+      .trim();
+    setNarration(accountNarration || defaultNarration);
     setLines([emptyLine('1', 'Dr', amount), emptyLine('2', 'Cr', amount)]);
     setError(null);
   }, [open, group]);
@@ -211,7 +214,7 @@ export default function CashierStiVoucherModal({
 
     if (!debits.length || credits.length !== 1) {
       setError(
-        'Use one or more expense debit lines and exactly one Cash/Bank credit line.',
+        'Use one or more expense debit lines and exactly one locked Cash in Hand credit line.',
       );
       return;
     }
@@ -225,7 +228,7 @@ export default function CashierStiVoucherModal({
       !creditAccount ||
       !cashBankAccounts.some((a) => a.id === creditAccount.id)
     ) {
-      setError('Credit line must use a Cash/Bank ledger.');
+      setError('Cash in Hand must be selected on the Credit side.');
       return;
     }
 
@@ -288,7 +291,7 @@ export default function CashierStiVoucherModal({
             }
             onClick={handleSave}
           >
-            Create Cash Payment Voucher
+            Create Payment Voucher
           </Button>,
         ]}
       >
@@ -389,7 +392,7 @@ export default function CashierStiVoucherModal({
                   {formatCurrency(totalCredit)} · Diff:{' '}
                   {formatCurrency(Math.abs(difference))}
                   <br />
-                  Expected total: {formatCurrency(expected)}
+                  Remaining amount to account: {formatCurrency(expected)}
                 </div>
               }
             />
@@ -415,6 +418,7 @@ export default function CashierStiVoucherModal({
                     <Select
                       value={line.drCr}
                       options={[{ value: 'Dr' }, { value: 'Cr' }]}
+                      disabled={line.drCr === 'Cr'}
                       onChange={(value) => updateLine(line.key, { drCr: value })}
                     />
                   ),
@@ -428,7 +432,8 @@ export default function CashierStiVoucherModal({
                         optionFilterProp="label"
                         style={{ width: 'calc(100% - 36px)' }}
                         value={line.accountId || undefined}
-                        options={accountOptions}
+                        disabled={line.drCr === 'Cr'}
+                        options={line.drCr === 'Cr' ? accountOptions.filter((option) => { const a = accounts.find((x) => x.id === option.value); return !!a && isCashInHandLedger(a.name); }) : accountOptions}
                         placeholder="Select posting ledger"
                         onChange={(value) => {
                           const account = accounts.find(
@@ -443,6 +448,7 @@ export default function CashierStiVoucherModal({
                       <Tooltip title="Create COA account">
                         <Button
                           icon={<PlusOutlined />}
+                          disabled={line.drCr === 'Cr'}
                           onClick={() => openCreateCoa(line.key)}
                         />
                       </Tooltip>
