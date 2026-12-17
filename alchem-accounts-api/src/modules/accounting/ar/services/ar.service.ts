@@ -168,7 +168,7 @@ export class ARService {
         queryRunner,
       );
 
-      const isImmediate = ARService.IMMEDIATE_POST_MODES.has(
+      const isImmediate = !dto.approval_required && ARService.IMMEDIATE_POST_MODES.has(
         dto.receipt_mode.toUpperCase().trim(),
       );
 
@@ -773,6 +773,101 @@ export class ARService {
       has_next: page * limit < total,
       has_prev: page > 1,
     };
+  }
+
+  /** Return the editable posting side of a pending cashier receipt.
+   * The debit account is the cash/bank ledger selected by the cashier; the
+   * receivable credit is resolved by the existing CUSTOMER_PAYMENT posting rules.
+   */
+  async getReceiptReviewPreview(receiptId: number): Promise<any> {
+    const receipt = await this.receiptRepo.findById(receiptId);
+    if (!receipt) throw new NotFoundException(`Receipt ${receiptId} not found`);
+    if (receipt.receipt_status !== ReceiptStatus.RECEIPT_CREATED) {
+      throw new BadRequestException('Only pending receipts can be edited for approval.');
+    }
+    const accounts = await this.dataSource.query(
+      `SELECT id, code, name, account_type, currency
+       FROM chart_of_accounts
+       WHERE is_active = 1 AND allow_posting = 1 AND is_group = 0
+       ORDER BY code`,
+    );
+    const debitId = Number(receipt.ledger_account_id || 0);
+    const debit = accounts.find((a: any) => Number(a.id) === debitId) || null;
+    return {
+      receipt: {
+        receipt_id: receipt.receipt_id, receipt_no: receipt.receipt_no,
+        receipt_amount: Number(receipt.receipt_amount), currency: receipt.currency_code,
+        receipt_mode: receipt.receipt_mode, receipt_status: receipt.receipt_status,
+        client_id: receipt.client_id, remarks: receipt.remarks,
+      },
+      lines: [
+        { line_key: 'RECEIPT_DEBIT', side: 'DEBIT', account_id: debitId || null,
+          account_code: debit?.code || null, account_name: debit?.name || 'Unmapped cash/bank ledger',
+          debit: Number(receipt.receipt_amount), credit: 0, editable: true },
+        { line_key: 'AR_CREDIT', side: 'CREDIT', account_id: null,
+          account_code: null, account_name: 'Customer receivable control (resolved by posting rules)',
+          debit: 0, credit: Number(receipt.receipt_amount), editable: false },
+      ],
+      accounts,
+      totals: { debit: Number(receipt.receipt_amount), credit: Number(receipt.receipt_amount) },
+    };
+  }
+
+  /** Save review edits before approval. Only the receipt's debit cash/bank ledger
+   * is editable here; the AR control side remains governed by posting configuration.
+   */
+  async updateReceiptReviewLines(receiptId: number, lines: any[], updatedBy: string): Promise<any> {
+    if (!Array.isArray(lines) || lines.length !== 2) {
+      throw new BadRequestException('A receipt must contain its debit and credit posting lines.');
+    }
+    const debit = lines.find((line) => line?.line_key === 'RECEIPT_DEBIT');
+    const credit = lines.find((line) => line?.line_key === 'AR_CREDIT');
+    if (!debit || !credit) throw new BadRequestException('Receipt debit and credit lines are required.');
+    const debitAmount = Number(debit.debit);
+    const creditAmount = Number(credit.credit);
+    if (!Number.isFinite(debitAmount) || !Number.isFinite(creditAmount) || debitAmount <= 0 || creditAmount <= 0 ||
+        Number(debit.credit || 0) !== 0 || Number(credit.debit || 0) !== 0 ||
+        Math.abs(debitAmount - creditAmount) > 0.001) {
+      throw new BadRequestException('Receipt journal must have one positive debit and one equal credit.');
+    }
+    if (!Number.isInteger(Number(debit.account_id)) || Number(debit.account_id) <= 0) {
+      throw new BadRequestException('Select a valid debit cash/bank ledger account.');
+    }
+    const accountRows = await this.dataSource.query(
+      `SELECT id FROM chart_of_accounts WHERE id = ? AND is_active = 1 AND allow_posting = 1 AND is_group = 0`,
+      [Number(debit.account_id)],
+    );
+    if (!accountRows.length) throw new BadRequestException('Selected ledger account is inactive or does not allow posting.');
+    const receipt = await this.receiptRepo.findById(receiptId);
+    if (!receipt) throw new NotFoundException(`Receipt ${receiptId} not found`);
+    if (receipt.receipt_status !== ReceiptStatus.RECEIPT_CREATED) {
+      throw new BadRequestException('Only pending receipts can be edited.');
+    }
+    if (Math.abs(debitAmount - Number(receipt.receipt_amount)) > 0.001) {
+      throw new BadRequestException('Journal line amounts must match the receipt amount.');
+    }
+    const update = await this.dataSource.getRepository(ARReceipt).update(
+      { receipt_id: receiptId, receipt_status: ReceiptStatus.RECEIPT_CREATED },
+      { ledger_account_id: Number(debit.account_id) },
+    );
+    if (!update.affected) throw new BadRequestException('Receipt changed while you were editing it. Refresh and try again.');
+    return { success: true, message: `Receipt accounting lines saved by ${updatedBy}.` };
+  }
+
+  async rejectReceipt(receiptId: number, rejectedBy: string, reason: string): Promise<any> {
+    const cleanReason = String(reason || '').trim();
+    if (!cleanReason) throw new BadRequestException('A rejection reason is required.');
+    const receipt = await this.receiptRepo.findById(receiptId);
+    if (!receipt) throw new NotFoundException(`Receipt ${receiptId} not found`);
+    if (receipt.receipt_status !== ReceiptStatus.RECEIPT_CREATED) {
+      throw new BadRequestException('Only pending receipts can be rejected.');
+    }
+    const update = await this.dataSource.getRepository(ARReceipt).update(
+      { receipt_id: receiptId, receipt_status: ReceiptStatus.RECEIPT_CREATED },
+      { receipt_status: ReceiptStatus.RECEIPT_REJECTED, reversal_reason: `${cleanReason} (Rejected by ${rejectedBy})` },
+    );
+    if (!update.affected) throw new BadRequestException('Receipt changed while it was being rejected. Refresh and try again.');
+    return { success: true, status: ReceiptStatus.RECEIPT_REJECTED, message: `Receipt ${receipt.receipt_no} rejected.` };
   }
 
   async approveReceipt(receiptId: number, approvedBy: string, authToken?: string): Promise<any> {

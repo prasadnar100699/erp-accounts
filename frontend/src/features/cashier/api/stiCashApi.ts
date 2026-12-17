@@ -21,6 +21,8 @@ export interface StiCashInvoice {
   paymentDate: string | null;
   createdDate: string | null;
   approveDate: string | null;
+  r1: string | null;
+  r2: string | null;
 }
 
 export interface StiCashGroupItem {

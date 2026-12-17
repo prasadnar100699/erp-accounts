@@ -175,6 +175,14 @@ export class CashierController {
     return this.cashReceiveVoucherPrintService.generate(cashTransactionId, payer);
   }
 
+  @Get('cash-sales-receives/kpis')
+  async getCashSalesPaymentModeSummary(
+    @Query('companyKey', new ParseIntPipe({ optional: true })) companyKey?: number,
+    @Query('date') date?: string,
+  ) {
+    return this.cashVoucherService.getCashSalesPaymentModeSummary(companyKey, date);
+  }
+
   @Get('cash-sales-receives/filters')
   async getCashSalesReceiveFilters(
     @Query('companyKey', new ParseIntPipe({ optional: true })) companyKey?: number,

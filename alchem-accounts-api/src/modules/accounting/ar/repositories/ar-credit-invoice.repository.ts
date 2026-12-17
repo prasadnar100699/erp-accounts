@@ -4,7 +4,17 @@ import { DataSource } from 'typeorm';
 import { ARCreditInvoiceQueryDto } from '../dto/ar-credit-invoice-query.dto';
 import { parseCreditDays } from '../utils/aging.util';
 
-const AMOUNT_SQL = `COALESCE(sh.final_total, sh.final_amount, 0)`;
+const TOTAL_AMOUNT_SQL = `COALESCE(sh.final_total, 0)`;
+const TAX_AMOUNT_SQL = `COALESCE(sh.tax_amount, 0)`;
+// Same receivable basis as SalesSyncService.buildPostingContext().
+const AMOUNT_SQL = `(${TOTAL_AMOUNT_SQL} + ${TAX_AMOUNT_SQL})`;
+const DISCOUNT_SQL = `COALESCE(
+  NULLIF(sh.discount_amount, 0),
+  (SELECT SUM((spd.product_qty * spd.product_rate) * spd.discount / 100)
+     FROM sales_product_details spd
+    WHERE spd.product_price_category = 'WHOLESALE'
+      AND spd.sales_inv_details = sh.sales_inv_id),
+  0)`;
 const RECEIVED_SQL = `COALESCE(sh.received_amount, 0)`;
 const INVOICE_DATE_SQL = `COALESCE(sh.invoice_date, sh.entry_date)`;
 
@@ -17,8 +27,15 @@ export interface CreditInvoiceRow {
   clientName: string;
   companyKey: number | null;
   currency: string;
+  /** SalesSync total_amount = sales_head.final_total (before tax). */
   invoiceAmount: number;
+  totalAmount: number;
+  /** SalesSync net_amount = sales_head.final_amount. */
+  netAmount: number;
+  discountAmount: number;
   taxAmount: number;
+  /** SalesSync customer_ledger_amount = total_amount + tax_amount. */
+  customerLedgerAmount: number;
   receivedAmount: number;
   outstandingAmount: number;
   paymentStatus: 'UNPAID' | 'PARTIAL' | 'PAID';
@@ -143,8 +160,11 @@ export class ARCreditInvoiceRepository {
           cm.client_name,
           cm.credit_period,
           sh.company_key,
-          ${AMOUNT_SQL} AS invoice_amount,
-          COALESCE(sh.tax_amount, 0) AS tax_amount,
+          ${TOTAL_AMOUNT_SQL} AS total_amount,
+          COALESCE(sh.final_amount, 0) AS net_amount,
+          ${DISCOUNT_SQL} AS discount_amount,
+          ${TAX_AMOUNT_SQL} AS tax_amount,
+          ${AMOUNT_SQL} AS customer_ledger_amount,
           ${RECEIVED_SQL} AS received_amount,
           sh.journal_entry_id,
           sh.accounting_posted_at
@@ -217,7 +237,11 @@ export class ARCreditInvoiceRepository {
     }
 
     const mapped: CreditInvoiceRow[] = rows.map((r: any) => {
-      const amount = Number(r.invoice_amount ?? 0);
+      const totalAmount = Number(r.total_amount ?? 0);
+      const netAmount = Number(r.net_amount ?? 0);
+      const discountAmount = Number(r.discount_amount ?? 0);
+      const taxAmount = Number(r.tax_amount ?? 0);
+      const amount = Number(r.customer_ledger_amount ?? (totalAmount + taxAmount));
       const received = Number(r.received_amount ?? 0);
       const outstanding = Math.max(0, amount - received);
 
@@ -246,8 +270,12 @@ export class ARCreditInvoiceRepository {
         clientName: r.client_name ?? '',
         companyKey: r.company_key != null ? Number(r.company_key) : null,
         currency: 'BIF',
-        invoiceAmount: amount,
-        taxAmount: Number(r.tax_amount ?? 0),
+        invoiceAmount: totalAmount,
+        totalAmount,
+        netAmount,
+        discountAmount,
+        taxAmount,
+        customerLedgerAmount: amount,
         receivedAmount: received,
         outstandingAmount: outstanding,
         paymentStatus:

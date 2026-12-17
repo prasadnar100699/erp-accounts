@@ -16,32 +16,34 @@ const MergedStiTab: React.FC = () => {
   const rows = useMemo(() => (query.data || []).filter(r => r.sourceType === 'CASHIER'), [query.data]);
 
   const columns: ColumnsType<MergedStiGroup> = [
-    { title: 'Group No.', dataIndex: 'groupNo', width: 155, fixed: 'left', render: (v: string) => <Text strong code>{v}</Text> },
+    { title: 'Expense No.', dataIndex: 'groupNo', width: 155, fixed: 'left', render: (v: string) => <Text strong code>{v}</Text> },
     { title: 'Cashier Paid Date', dataIndex: 'paymentDate', width: 145, render: (v: string) => v ? v.slice(0, 10) : '—' },
-    { title: 'Client', dataIndex: 'clientName', width: 190, ellipsis: true },
-    { title: 'STI Invoices', dataIndex: 'count', width: 95, align: 'center' },
-    { title: 'Group Payable Total', dataIndex: 'totalAmount', width: 170, align: 'right', render: (v: number) => <Text strong>{formatCurrency(v)}</Text> },
+    { title: 'Payment Status', dataIndex: 'paymentStatus', width: 135, render: (v: string | null | undefined, r) => ((v || '').toUpperCase() === 'PAID' || r.sourceType === 'CASHIER') ? <Tag color="green">Cash Paid</Tag> : <Tag color="orange">Pending</Tag> },
+    { title: 'Expense Invoices', dataIndex: 'count', width: 95, align: 'center' },
+    { title: 'Expense Total', dataIndex: 'totalAmount', width: 150, align: 'right', render: (v: number) => <Text strong>{formatCurrency(v)}</Text> },
+    { title: 'Posted', dataIndex: 'postedAmount', width: 130, align: 'right', render: (v: number) => formatCurrency(Number(v || 0)) },
+    { title: 'Remaining', dataIndex: 'remainingAmount', width: 140, align: 'right', render: (v: number) => <Text strong type={Number(v) > 0.01 ? 'warning' : 'success'}>{formatCurrency(Number(v || 0))}</Text> },
     { title: 'Cashier', dataIndex: 'paidByName', width: 145, render: (v: string) => v || '—' },
-    { title: 'Accounts Status', width: 155, render: (_: any, r) => r.voucherJournalId
-      ? <Tag color="green">VOUCHER POSTED</Tag> : <Tag color="orange">PENDING VOUCHER</Tag> },
+    { title: 'Accounts Status', width: 155, render: (_: any, r) => Number(r.remainingAmount) <= 0.01
+      ? <Tag color="green">FULLY POSTED</Tag> : Number(r.postedAmount) > 0 ? <Tag color="blue">PARTIALLY POSTED</Tag> : <Tag color="orange">PENDING VOUCHER</Tag> },
     { title: 'Voucher No.', dataIndex: 'paymentVoucherNumber', width: 155, render: (v: string) => v || '—' },
     { title: 'Actions', fixed: 'right', width: 180, render: (_: any, r) => <Space>
       <Button size="small" icon={<EyeOutlined />} onClick={() => setViewId(r.id)}>Invoices</Button>
-      <Button size="small" type="primary" icon={<PlusOutlined />} disabled={!!r.voucherJournalId} onClick={() => setVoucherGroup(r)}>Create Voucher</Button>
+      <Button size="small" type="primary" icon={<PlusOutlined />} disabled={Number(r.remainingAmount) <= 0.01} onClick={() => setVoucherGroup(r)}>{Number(r.postedAmount) > 0 ? 'Continue Voucher' : 'Create Voucher'}</Button>
     </Space> },
   ];
   return <>
     <Card size="small" style={{ borderRadius: 8 }}>
       <Alert type="info" showIcon style={{ marginBottom: 12 }}
-        message="Cashier-paid STI groups are treated as expenses."
-        description="Create one full-value Cash Payment Voucher per group. Add multiple expense debit lines and one Cash/Bank credit line. No STI work or group JV is required." />
+        message="Cashier-paid STI payments are treated as expenses."
+        description="Create one or more Payment Vouchers against the remaining expense amount. Add multiple expense debit lines and one locked Cash in Hand credit line." />
       <Space style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
         <Input allowClear prefix={<SearchOutlined />} placeholder="Search group, client or STI invoice" value={search} onChange={e => setSearch(e.target.value)} style={{ maxWidth: 360 }} />
         <Button icon={<ReloadOutlined />} onClick={() => query.refetch()} loading={query.isFetching}>Refresh</Button>
       </Space>
       <Table rowKey="id" size="small" loading={query.isLoading} columns={columns} dataSource={rows}
-        scroll={{ x: 1250 }} pagination={{ pageSize: 10, showSizeChanger: true }}
-        locale={{ emptyText: <Empty description="No Cashier-paid STI groups found." /> }} />
+        scroll={{ x: 1180 }} pagination={{ pageSize: 10, showSizeChanger: true }}
+        locale={{ emptyText: <Empty description="No cashier-paid STI expenses found." /> }} />
     </Card>
     <MergedStiDetailsModal open={viewId !== null} groupId={viewId} onClose={() => setViewId(null)} />
     <CashierStiVoucherModal open={!!voucherGroup} group={voucherGroup} onClose={() => setVoucherGroup(null)}

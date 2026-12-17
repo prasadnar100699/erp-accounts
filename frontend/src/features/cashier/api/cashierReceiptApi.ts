@@ -80,6 +80,12 @@ export interface ReceiveCashInvoicePayload {
   receivedFrom: string;
   paymentModeId: number;
   narration?: string;
+  bankId?: number;
+  ledgerAccountId?: number;
+  referenceNo?: string;
+  bankName?: string;
+  chequeNo?: string;
+  chequeDate?: string;
 }
 
 interface CustomerDetailResponse {

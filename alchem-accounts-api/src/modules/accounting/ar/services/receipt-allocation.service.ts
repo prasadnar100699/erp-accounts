@@ -139,7 +139,7 @@ export class ReceiptAllocationService {
     qr: QueryRunner,
   ): Promise<ARInvoiceState | null> {
     const rows = await this.salesDataSource.query(
-      `SELECT sales_inv_id, sales_inv_no, invoice_date, final_amount, final_total, client_id
+      `SELECT sales_inv_id, sales_inv_no, invoice_date, final_amount, final_total, tax_amount, received_amount, client_id
        FROM sales_head
        WHERE sales_inv_id = ? AND approval_status IN ('Approved', 'APPROVED')
          AND ${notCashPaymentModeSql('sales_head')}
@@ -160,7 +160,9 @@ export class ReceiptAllocationService {
     }
 
     const invoiceDate = sale.invoice_date ? new Date(sale.invoice_date) : new Date();
-    const finalAmount = Number(sale.final_total ?? sale.final_amount ?? 0);
+    const finalAmount = Number(sale.final_total ?? 0) + Number(sale.tax_amount ?? 0);
+    const alreadyReceived = Number(sale.received_amount ?? 0);
+    const outstandingAmount = Math.max(0, finalAmount - alreadyReceived);
     const dueDate = new Date(invoiceDate);
     dueDate.setDate(dueDate.getDate() + 30);
 
@@ -172,13 +174,13 @@ export class ReceiptAllocationService {
       client_id: clientId,
       company_key: companyKey,
       invoice_amount: finalAmount,
-      received_amount: 0,
-      outstanding_amount: finalAmount,
-      payment_status: 'UNPAID',
+      received_amount: alreadyReceived,
+      outstanding_amount: outstandingAmount,
+      payment_status: outstandingAmount <= 0.01 ? 'PAID' : alreadyReceived > 0 ? 'PARTIAL' : 'UNPAID',
       currency_code: 'BIF',
       exchange_rate: 1,
       base_amount: finalAmount,
-      base_outstanding: finalAmount,
+      base_outstanding: outstandingAmount,
       gl_posted: false,
     } as any);
 

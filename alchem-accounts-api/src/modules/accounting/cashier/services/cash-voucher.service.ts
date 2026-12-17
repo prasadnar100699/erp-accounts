@@ -162,6 +162,16 @@ export class CashVoucherService {
     }
   }
 
+  async getCashSalesPaymentModeSummary(companyKey?: number, date?: string) {
+    try {
+      const data = await this.repo.getCashSalesPaymentModeSummary(companyKey, date);
+      return { success: true, message: "Today's Cash Sales totals fetched successfully", data };
+    } catch (error) {
+      this.logger.error(`getCashSalesPaymentModeSummary failed: ${(error as Error).message}`);
+      throw new HttpException("Failed to fetch today's Cash Sales totals", HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
   async getCashSalesReceiveFilters(companyKey?: number) {
     try {
       const data = await this.repo.findCashSalesReceiveFilters(companyKey);

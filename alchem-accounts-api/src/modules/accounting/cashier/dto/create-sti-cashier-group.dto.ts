@@ -6,7 +6,7 @@ export class CreateStiCashierGroupItemDto {
   @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) payableAmount: number;
 }
 export class CreateStiCashierGroupDto {
-  @IsArray() @ArrayMinSize(2) @ValidateNested({ each: true }) @Type(() => CreateStiCashierGroupItemDto)
+  @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => CreateStiCashierGroupItemDto)
   items: CreateStiCashierGroupItemDto[];
   @IsOptional() @IsString() narration?: string;
 }

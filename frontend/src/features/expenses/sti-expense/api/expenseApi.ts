@@ -146,6 +146,7 @@ function mapExpense(item: PaidExpenseApiItem): SIExpense {
     sourceSystem: 'SALES',
     createdAt: item.createdAt ?? item.createdDate ?? '',
     updatedAt: item.createdAt ?? item.createdDate ?? '',
+    r1: item.r1 ?? null,
     r2: item.r2 ?? null,
 
     accountingStatus: mapAccountingStatus(item.accountingStatus ?? item.status),
@@ -334,6 +335,7 @@ export interface MergedStiGroup {
   receiverName: string | null;
   paidByName: string | null;
   expenseNos: string;
+  narration?: string;
   accountingStatus: 'PENDING' | 'PARTIAL' | 'POSTED';
   paymentPosted?: boolean;
   paymentStatus?: string | null;
@@ -378,6 +380,7 @@ export function useMergedStiGroups(p: {
           receiverName: r.receiverName,
           paidByName: r.paidByName,
           expenseNos: r.expenseNos ?? '',
+          narration: r.narration ?? '',
           accountingStatus: r.accountingStatus ?? 'PENDING',
           paymentPosted: !!r.paymentPosted,
           paymentStatus: r.paymentStatus ?? null,

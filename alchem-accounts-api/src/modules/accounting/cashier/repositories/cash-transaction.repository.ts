@@ -32,6 +32,8 @@ export interface CashTransactionRow {
   created_at: string;
   payment_mode_id?: number | null;
   payment_mode_name?: string | null;
+  payment_mode_category?: string | null;
+  ledger_account_id?: number | null;
   reference_no?: string | null;
   instrument_date?: Date | string | null;
 }
@@ -99,12 +101,17 @@ export class CashTransactionRepository {
     const rows = await this.dataSource.query(
       `
       SELECT
-        id, source_type, direction, source_id, source_ref, payment_date, amount,
-        currency_code, local_currency, local_amount, narration, receiver_name,
-        paid_by, status, voucher_number, created_at
-      FROM cash_transactions
+        ct.id, ct.source_type, ct.direction, ct.source_id, ct.source_ref,
+        ct.payment_date, ct.amount, ct.currency_code, ct.local_currency,
+        ct.local_amount, ct.narration, ct.receiver_name,
+        ct.paid_by, ct.status, ct.voucher_number, ct.created_at,
+        ct.payment_mode_id, pm.name AS payment_mode_name,
+        pm.category AS payment_mode_category,
+        ct.ledger_account_id, ct.reference_no, ct.instrument_date
+      FROM cash_transactions ct
+      LEFT JOIN payment_mode pm ON pm.id = ct.payment_mode_id
       ${whereSql}
-      ORDER BY payment_date DESC, id DESC
+      ORDER BY ct.payment_date DESC, ct.id DESC
       LIMIT ? OFFSET ?
       `,
       [...params, limit, offset],

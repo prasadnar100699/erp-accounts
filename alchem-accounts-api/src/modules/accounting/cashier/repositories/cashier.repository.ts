@@ -776,6 +776,8 @@ async createMergedPayments(
         'sti.paymentDate AS paymentDate',
         'sti.createdDate AS createdDate',
         'sti.approveDate AS approveDate',
+        'sti.r1 AS r1',
+        'sti.r2 AS r2',
       ])
       .orderBy('sti.createdDate', 'DESC')
       .addOrderBy('sti.id', 'DESC')
@@ -820,7 +822,7 @@ async createMergedPayments(
   /** Creates a draft cashier group using approved + verified source invoices only. */
   async createStiCashierGroup(items: Array<{ invoiceId: number; payableAmount: number }>, narration: string | undefined) {
     const ids = [...new Set(items.map((x) => Number(x.invoiceId)))];
-    if (ids.length < 2) throw new ConflictException('Select at least two STI invoices to create a merge group.');
+    if (ids.length < 1) throw new ConflictException('Select at least one STI invoice to create an expense payment.');
     if (ids.length !== items.length) throw new ConflictException('Duplicate STI invoices are not allowed in one group.');
     const sourceRows = await this.stiInvoiceRepository.createQueryBuilder('sti')
       .leftJoin(ClientMaster, 'cm', 'cm.clientId = sti.clientId')
@@ -883,36 +885,58 @@ async createMergedPayments(
     });
   }
 
-  /** Marks Sales DB invoices paid. Deliberately does not create CashTransaction, voucher, JV or ledger rows. */
+  /** Confirms cash payment, updates Sales STI status, and records one cash-out transaction for Daily Cash Reports. */
   async markStiCashierGroupPaid(groupId: number, actor: { id: number; name: string }) {
-    const groupRows = await this.dataSource.query('SELECT * FROM sti_cashier_payment_groups WHERE id = ? LIMIT 1', [groupId]);
-    const group = groupRows[0];
-    if (!group) throw new NotFoundException('STI payment group not found.');
-    if (group.status === 'PAID') throw new ConflictException('This STI group is already marked as paid.');
-    if (group.status !== 'DRAFT') throw new ConflictException('Only draft STI groups can be marked as paid.');
-    const items = await this.dataSource.query('SELECT * FROM sti_cashier_payment_group_items WHERE group_id = ? ORDER BY id', [groupId]);
-    if (!items.length) throw new ConflictException('This STI group has no invoices.');
-    const ids = items.map((x: any) => Number(x.sales_sti_invoice_id));
-    const eligible = await this.stiInvoiceRepository.createQueryBuilder('sti')
-      .where('sti.id IN (:...ids)', { ids })
-      .andWhere('UPPER(sti.approvalStatus) = :approved', { approved: 'APPROVED' })
-      .andWhere("sti.verified = b'1'")
-      .andWhere("(sti.stiInvoicePaymentStatus IS NULL OR UPPER(sti.stiInvoicePaymentStatus) <> 'PAID')")
-      .andWhere("(sti.invoiceStatus IS NULL OR UPPER(sti.invoiceStatus) NOT IN ('PAID','CANCELLED','CANCELED'))")
-      .getCount();
-    if (eligible !== ids.length) throw new ConflictException('Some invoices are no longer eligible. Group was not marked paid.');
-    const paymentDate = new Date();
-    const update = await this.stiInvoiceRepository.createQueryBuilder().update(StiInvoice)
-      .set({ invoiceStatus: 'PAID', stiInvoicePaymentStatus: 'PAID', stiInvoicePaymentDate: paymentDate, paymentDate, paidBy: actor.id })
-      .where('id IN (:...ids)', { ids })
-      .andWhere("(sti_invoice_payment_status IS NULL OR UPPER(sti_invoice_payment_status) <> 'PAID')")
-      .execute();
-    if ((update.affected ?? 0) !== ids.length) throw new ConflictException('Could not mark every STI invoice paid. Please refresh and verify invoice statuses.');
-    await this.dataSource.query(
-      `UPDATE sti_cashier_payment_groups SET status = 'PAID', payment_date = ?, paid_by = ?, paid_by_name = ?, updated_at = NOW() WHERE id = ? AND status = 'DRAFT'`,
-      [paymentDate, actor.id, actor.name, groupId],
-    );
-    return { groupId, groupNo: group.group_no, status: 'PAID', paymentDate, paidBy: actor.id, paidByName: actor.name, invoiceCount: items.length, totalPayableAmount: Number(group.total_payable_amount) };
+    return this.dataSource.transaction(async (manager) => {
+      const groupRows = await manager.query(
+        'SELECT * FROM sti_cashier_payment_groups WHERE id = ? FOR UPDATE', [groupId],
+      );
+      const group = groupRows[0];
+      if (!group) throw new NotFoundException('STI payment group not found.');
+      if (group.status === 'PAID') throw new ConflictException('This STI expense is already marked as paid.');
+      if (group.status !== 'DRAFT') throw new ConflictException('Only draft STI expenses can be marked as paid.');
+      const items = await manager.query('SELECT * FROM sti_cashier_payment_group_items WHERE group_id = ? ORDER BY id', [groupId]);
+      if (!items.length) throw new ConflictException('This STI expense has no invoices.');
+      const ids = items.map((x: any) => Number(x.sales_sti_invoice_id));
+      const eligible = await this.stiInvoiceRepository.createQueryBuilder('sti')
+        .where('sti.id IN (:...ids)', { ids })
+        .andWhere('UPPER(sti.approvalStatus) = :approved', { approved: 'APPROVED' })
+        .andWhere("sti.verified = b'1'")
+        .andWhere("(sti.stiInvoicePaymentStatus IS NULL OR UPPER(sti.stiInvoicePaymentStatus) <> 'PAID')")
+        .andWhere("(sti.invoiceStatus IS NULL OR UPPER(sti.invoiceStatus) NOT IN ('PAID','CANCELLED','CANCELED'))")
+        .getCount();
+      if (eligible !== ids.length) throw new ConflictException('Some invoices are no longer eligible. Expense was not marked paid.');
+
+      const paymentDate = new Date();
+      const [remarks] = await this.stiInvoiceRepository.createQueryBuilder('sti')
+        .select("GROUP_CONCAT(NULLIF(sti.r2, '') SEPARATOR '; ')", 'r2')
+        .where('sti.id IN (:...ids)', { ids }).getRawMany();
+      const total = Number(group.total_payable_amount || 0);
+      const narration = `STI Expense ${group.group_no}${remarks?.r2 ? ` - ${remarks.r2}` : ''}${group.narration ? ` - ${group.narration}` : ''}`;
+      await manager.query(
+        `INSERT INTO cash_transactions
+          (source_type, direction, source_id, source_ref, company_key, amount, currency_code,
+           local_currency, exchange_rate, local_amount, payment_date, narration, receiver_name,
+           paid_by, status, created_at, updated_at)
+         VALUES ('STI_EXPENSE', 'OUT', ?, ?, ?, ?, 'BIF', 'BIF', 1, ?, ?, ?, ?, ?, 'CASH_PAID', NOW(), NOW())`,
+        [groupId, `${group.group_no} / ${items.map((item: any) => item.sti_invoice_no).join(', ')}`.slice(0, 100), group.company_key, total, total, paymentDate, narration,
+         group.contact_person_name || group.client_name || null, actor.id],
+      );
+      const update = await this.stiInvoiceRepository.createQueryBuilder().update(StiInvoice)
+        .set({ invoiceStatus: 'PAID', stiInvoicePaymentStatus: 'PAID', stiInvoicePaymentDate: paymentDate, paymentDate, paidBy: actor.id })
+        .where('id IN (:...ids)', { ids })
+        .andWhere("(sti_invoice_payment_status IS NULL OR UPPER(sti_invoice_payment_status) <> 'PAID')")
+        .execute();
+      if ((update.affected ?? 0) !== ids.length) throw new ConflictException('Could not mark every STI invoice paid. Refresh and verify invoice statuses.');
+
+      await manager.query(
+        `UPDATE sti_cashier_payment_groups SET status = 'PAID', payment_date = ?, paid_by = ?, paid_by_name = ?, narration = ?, updated_at = NOW() WHERE id = ? AND status = 'DRAFT'`,
+        [paymentDate, actor.id, actor.name, narration, groupId],
+      );
+      return { groupId, groupNo: group.group_no, status: 'PAID', paymentDate, paidBy: actor.id,
+        paidByName: actor.name, invoiceCount: items.length, totalPayableAmount: total,
+        cashTransactionCreated: true, dailyCashDescription: 'STI Expense' };
+    });
   }
 
   async listStiCashierGroups() {

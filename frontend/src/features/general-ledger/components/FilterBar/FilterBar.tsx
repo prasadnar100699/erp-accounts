@@ -36,7 +36,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   const activeCount = countActiveFilters(filters);
 
   return (
-    <div className="flex items-center gap-2 px-4 py-2 border-t bg-slate-50/70 overflow-x-auto whitespace-nowrap">
+    <div className="flex items-center gap-2 px-3 py-2 border-t border-slate-200 bg-slate-50/80 overflow-x-auto whitespace-nowrap">
       <DatePicker
         value={filters.from ? dayjs(filters.from) : null}
         onChange={(date) => onPatch({ from: date?.format('YYYY-MM-DD') })}
@@ -69,8 +69,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
       />
 
       <input
-        className="text-xs border rounded px-3 py-[5px] bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 flex-1 min-w-[180px]"
-        placeholder="Search voucher no, particulars..."
+        className="text-xs border border-slate-300 rounded-md px-3 py-[6px] bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 flex-1 min-w-[210px]"
+        placeholder="Quick search: voucher, invoice, particulars..."
         value={filters.search}
         onChange={(e) => onPatch({ search: e.target.value })}
       />

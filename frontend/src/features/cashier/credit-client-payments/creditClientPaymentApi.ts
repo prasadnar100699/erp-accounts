@@ -74,7 +74,12 @@ export interface CreditSalesInvoice {
   invoiceNo: string;
   invoiceDate: string;
   dueDate: string;
+  /** SalesSync total_amount (sales_head.final_total). */
   finalAmount: number;
+  netAmount: number;
+  discountAmount: number;
+  taxAmount: number;
+  customerLedgerAmount: number;
   receivedAmount: number;
   outstanding: number;
 }
@@ -199,6 +204,10 @@ export function useClientCreditSalesInvoices(clientId?: number) {
           invoiceDate: String(i.invoiceDate ?? ''),
           dueDate: String(i.dueDate ?? i.invoiceDate ?? ''),
           finalAmount: num(i.invoiceAmount),
+          netAmount: num(i.netAmount),
+          discountAmount: num(i.discountAmount),
+          taxAmount: num(i.taxAmount),
+          customerLedgerAmount: num(i.customerLedgerAmount ?? i.invoiceAmount),
           receivedAmount: num(i.receivedAmount),
           outstanding: num(i.outstandingAmount),
         }))

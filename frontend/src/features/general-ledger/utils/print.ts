@@ -40,7 +40,7 @@ const PRINT_STYLE = `
   /* Compact company header */
   .gl-print-company-header {
     display: grid !important;
-    grid-template-columns: 75px 1fr 115px;
+    grid-template-columns: 75px 1fr 135px;
     align-items: center;
     gap: 8px;
     min-height: 0 !important;
@@ -117,7 +117,7 @@ const PRINT_STYLE = `
   .print-table {
     width: 100% !important;
     border-collapse: collapse !important;
-    table-layout: fixed !important;
+    table-layout: auto !important;
     font-size: 8px !important;
     margin: 0 !important;
   }
@@ -160,6 +160,16 @@ const PRINT_STYLE = `
 
   .print-table tbody tr:nth-child(even) {
     background: #f7f7f7 !important;
+  }
+
+  .print-table tbody tr {
+    orphans: 2 !important;
+    widows: 2 !important;
+  }
+
+  .print-table td,
+  .print-table th {
+    overflow-wrap: anywhere !important;
   }
 
   .print-table tbody td {
@@ -312,7 +322,7 @@ const PRINT_STYLE = `
 
   @page {
     size: A4 landscape;
-    margin: 7mm 8mm;
+    margin: 8mm 9mm;
   }
 }
 `;

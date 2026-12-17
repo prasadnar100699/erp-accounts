@@ -140,6 +140,7 @@ export interface DailyCashTypeSummary {
   key: string;
   type: string;
   label?: string;
+  expenseMasterId?: number;
   cash: number;
   ibbMPlus: number;
   total: number;

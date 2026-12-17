@@ -431,6 +431,12 @@ export class CashierService {
       sourceId: Number(r.source_id),
       currencyCode: r.local_currency ?? r.currency_code,
       status: r.status,
+      paymentModeId: r.payment_mode_id != null ? Number(r.payment_mode_id) : null,
+      paymentMode: r.payment_mode_name ?? null,
+      paymentModeCategory: r.payment_mode_category ?? null,
+      ledgerAccountId: r.ledger_account_id != null ? Number(r.ledger_account_id) : null,
+      referenceNo: r.reference_no ?? null,
+      instrumentDate: r.instrument_date ?? null,
     }));
 
     return {
@@ -612,6 +618,8 @@ export class CashierService {
         paymentDate: row.paymentDate ?? null,
         createdDate: row.createdDate ?? null,
         approveDate: row.approveDate ?? null,
+        r1: row.r1 ?? null,
+        r2: row.r2 ?? null,
       })),
       pagination: {
         page,
@@ -635,7 +643,7 @@ export class CashierService {
 
   async markStiCashierGroupPaid(groupId: number, user: any) {
     const actor = await this.resolveActor(user);
-    return { success: true, message: 'STI group marked as paid. No accounting or ledger entries were created.', data: await this.cashierRepository.markStiCashierGroupPaid(groupId, actor) };
+    return { success: true, message: 'STI Expense marked as paid and recorded in the Daily Cash Report. Accounts posting is pending.', data: await this.cashierRepository.markStiCashierGroupPaid(groupId, actor) };
   }
 
   async listStiCashierGroups() {

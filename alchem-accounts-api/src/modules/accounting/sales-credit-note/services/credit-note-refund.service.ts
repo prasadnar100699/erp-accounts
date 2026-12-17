@@ -20,6 +20,20 @@ const ymd = (d: Date) => {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 };
+// SQL DATE / HTML date values must not be shifted by server timezone parsing.
+const dateOnly = (value: any): string => {
+  if (!value) return '';
+  if (typeof value === 'string') return value.slice(0, 10);
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${value.getFullYear()}-${p(value.getMonth() + 1)}-${p(value.getDate())}`;
+  }
+  return String(value).slice(0, 10);
+};
+const dateOnlyAsDate = (value: any): Date => {
+  const date = dateOnly(value);
+  return date ? new Date(`${date}T12:00:00.000Z`) : new Date();
+};
 
 export interface RefundCreateResult {
   refundId: number;
@@ -76,28 +90,39 @@ export class CreditNoteRefundService {
       throw new BadRequestException('Cash payment mode is available only when Cashier Payee is enabled.');
     }
 
-    const customerLine = lines.find(
+    // The submitted Accounting Lines are authoritative. For a direct bank
+    // settlement the bank ledger is the credit line for the refund amount;
+    // it is not a second ledger that must be selected in the refund form.
+    const settlementCreditLine = lines.find(
       (l) => Number(l.credit) > 0 && Math.abs(Number(l.credit) - amount) < 0.01,
     );
-    if (!customerLine) {
+    if (!settlementCreditLine) {
       throw new BadRequestException(
-        `Direct Payment needs one credit line of ${amount.toFixed(2)} (the customer / refund account).`,
+        `Direct Payment needs one credit line of ${amount.toFixed(2)} for the refund / settlement account.`,
       );
     }
-    const refundAccountId = Number(customerLine.account_id);
+    const refundAccountId = Number(settlementCreditLine.account_id);
 
     let ledgerId: number | null = null;
     let bankId: number | null = null;
     let bankName = refund.bank_name?.trim() || null;
 
-    if (mode.category !== 'CASH') {
-      ledgerId = Number(refund.ledger_account_id ?? mode.ledgerAccountId ?? 0) || null;
-      if (!ledgerId) throw new BadRequestException(`Select the settlement ledger for ${mode.name}.`);
+    // Cashier Payee posts the exact saved journal lines when Cashier confirms
+    // payment. Do not demand a second ledger selection at request creation.
+    if (!cashierPayee && mode.category !== 'CASH') {
+      ledgerId = refundAccountId || null;
+      if (!ledgerId) {
+        throw new BadRequestException(
+          `Select a settlement ledger in Accounting Lines for ${mode.name}.`,
+        );
+      }
 
       const banks = await this.arService.getMappedBanks();
       const bank = banks.find((b: any) => Number(b.ledger_account_id) === ledgerId);
       if (mode.category === 'BANK' && !bank) {
-        throw new BadRequestException('Selected ledger is not an active mapped bank ledger.');
+        throw new BadRequestException(
+          'The Bank Transfer credit line must be an active mapped bank ledger selected in Accounting Lines.',
+        );
       }
       bankId = bank ? Number(bank.bank_id) : null;
       bankName = bankName ?? bank?.bank_name ?? null;
@@ -115,9 +140,9 @@ export class CreditNoteRefundService {
     // Accounts. They are posted as-is when Cashier pays; do not reject or
     // substitute a ledger at request creation. Immediate settlement retains
     // the existing distinct-ledger validation.
-    if (!cashierPayee && ledgerId && ledgerId === refundAccountId) {
-      throw new BadRequestException('The customer refund account and settlement ledger must be different accounts.');
-    }
+    // For immediate Bank Transfer, the submitted credit line itself is the
+    // settlement ledger. It is expected to be the same account identified
+    // above, so do not reject it as a duplicate customer/settlement account.
 
     const ins: any = await qr.query(
       `INSERT INTO sales_credit_note_refunds
@@ -129,7 +154,7 @@ export class CreditNoteRefundService {
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING',?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         note.credit_note_id, note.credit_note_no ?? null,
-        note.credit_note_date ? ymd(new Date(note.credit_note_date)) : null,
+        note.credit_note_date ? dateOnly(note.credit_note_date) : null,
         note.sales_invoice_id ?? null, note.sales_invoice_no ?? null,
         note.client_id ?? null, note.client_name ?? null, note.company_key ?? null,
         amount, cashierPayee ? null : p.cnJournalId, refundAccountId,
@@ -143,7 +168,7 @@ export class CreditNoteRefundService {
           credit: Number(l.credit) || 0,
           narration: l.line_narration?.trim() || p.pendingJournalNarration,
         }))) : null,
-        cashierPayee ? ymd(p.pendingJournalDate) : null,
+        cashierPayee ? dateOnly(p.pendingJournalDate) : null,
         cashierPayee ? p.pendingJournalNarration : null,
         cashierPayee ? p.pendingReferenceNo : null,
       ],
@@ -157,7 +182,7 @@ export class CreditNoteRefundService {
     // Direct settlement: append to the CNV and post AR sub-ledger only now.
     const narration = refund.narration?.trim()
       || `Refund of Credit Note ${note.credit_note_no} via ${mode.name}`;
-    const settlementDate = ymd(p.entryDate);
+    const settlementDate = dateOnly(p.entryDate);
     const row = {
       id: refundId,
       credit_note_id: Number(note.credit_note_id),
@@ -170,7 +195,11 @@ export class CreditNoteRefundService {
       cn_journal_entry_id: p.cnJournalId,
       refund_account_id: refundAccountId,
     };
-    await this.postSettlementAccounting(row, Number(ledgerId), settlementDate, narration, qr, p.actorId);
+    // The journal created by CreditNoteSyncService already contains the
+    // accountant-approved settlement lines (e.g. Dr Sales / Cr Bank).
+    // Appending another Dr refund-account / Cr bank pair would double-post
+    // the refund. Only write the AR sub-ledger audit entries here.
+    await this.createRefundArEntries(row, settlementDate, narration, qr);
     await qr.query(
       `UPDATE sales_credit_note_refunds
           SET status='PAID', paid_by=?, paid_by_name=?, paid_at=NOW(), narration=?
@@ -256,7 +285,7 @@ export class CreditNoteRefundService {
         referenceType: 'SALES_CREDIT_NOTE',
         referenceId: Number(row.credit_note_id),
         referenceNo: row.pending_reference_no || row.credit_note_no || '',
-        date: new Date(paymentDate),
+        date: dateOnlyAsDate(paymentDate),
         companyKey: row.company_key != null ? String(row.company_key) : undefined,
         companyId: row.company_key != null ? Number(row.company_key) : undefined,
         narration: row.pending_journal_narration || narration,
@@ -302,7 +331,7 @@ export class CreditNoteRefundService {
     actorId?: number,
   ): Promise<void> {
     const amount = Number(row.amount);
-    const cnDate = row.credit_note_date ? ymd(new Date(row.credit_note_date)) : paymentDate;
+    const cnDate = row.credit_note_date ? dateOnly(row.credit_note_date) : paymentDate;
     await this.postingService.appendAndPostDeferredJournal(
       Number(row.cn_journal_entry_id),
       [
@@ -333,12 +362,12 @@ export class CreditNoteRefundService {
     qr: QueryRunner,
   ): Promise<void> {
     const amount = Number(row.amount);
-    const cnDate = row.credit_note_date ? ymd(new Date(row.credit_note_date)) : paymentDate;
+    const cnDate = row.credit_note_date ? dateOnly(row.credit_note_date) : paymentDate;
     // These AR sub-ledger events are written only when the refund is paid.
     await this.ledgerRepo.createEntry({
       client_id: Number(row.client_id),
       company_key: row.company_key != null ? String(row.company_key) : undefined,
-      entry_date: new Date(cnDate),
+      entry_date: dateOnlyAsDate(cnDate),
       debit: 0,
       credit: amount,
       source_type: 'CREDIT_NOTE' as any,
@@ -349,7 +378,7 @@ export class CreditNoteRefundService {
     await this.ledgerRepo.createEntry({
       client_id: Number(row.client_id),
       company_key: row.company_key != null ? String(row.company_key) : undefined,
-      entry_date: new Date(paymentDate),
+      entry_date: dateOnlyAsDate(paymentDate),
       debit: amount,
       credit: 0,
       source_type: 'CREDIT_NOTE_REFUND' as any,
@@ -409,7 +438,7 @@ export class CreditNoteRefundService {
         id: Number(r.id),
         creditNoteId: Number(r.credit_note_id),
         creditNoteNo: r.credit_note_no ?? '',
-        creditNoteDate: r.credit_note_date ? ymd(new Date(r.credit_note_date)) : '',
+        creditNoteDate: r.credit_note_date ? dateOnly(r.credit_note_date) : '',
         salesInvoiceId: r.sales_invoice_id != null ? Number(r.sales_invoice_id) : null,
         salesInvoiceNo: r.sales_invoice_no ?? '',
         clientId: r.client_id != null ? Number(r.client_id) : null,

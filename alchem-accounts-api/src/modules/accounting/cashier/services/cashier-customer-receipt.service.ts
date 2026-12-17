@@ -9,6 +9,7 @@ import { CashierService } from './cashier.service';
 import { PaymentModeRulesService } from './payment-mode-rules.service';
 import { CustomerReceiptDto } from '../dto/customer-receipt.dto';
 import { CashierCashTransactionService } from './cashier-cash-transaction.service';
+import { ApprovalService } from '../../../approval/approval.service';
 
 @Injectable()
 export class CashierCustomerReceiptService {
@@ -19,6 +20,7 @@ export class CashierCustomerReceiptService {
     private readonly cashTxRepo: CashTransactionRepository,
     private readonly cashierService: CashierService,
     private readonly cashTransactionService: CashierCashTransactionService,
+    private readonly approvalService: ApprovalService,
   ) {}
 
   async receive(dto: CustomerReceiptDto, user: any, authToken?: string) {
@@ -42,7 +44,11 @@ export class CashierCustomerReceiptService {
       }
     }
 
+    const approvalConfig = await this.approvalService.getModuleSettings(actor.id, 'CLIENT_RECEIPT');
+    const approvalRequired = !!approvalConfig.operations.CREATE && approvalConfig.approvers.length > 0;
+
     const receiptDto = Object.assign(new CreateReceiptDto(), {
+      approval_required: approvalRequired,
       client_id: dto.clientId,
       company_key: dto.companyKey != null ? String(dto.companyKey) : undefined,
       receipt_date: dto.receiptDate,
@@ -88,7 +94,7 @@ export class CashierCustomerReceiptService {
         narration: receiptDto.remarks ?? null,
         receiver_name: dto.receivedFrom.trim(),
         paid_by: actor.id,
-        status: mode.autoPost ? 'CASH_PAID' : 'PENDING_APPROVAL',
+        status: approvalRequired ? 'PENDING_APPROVAL' : (mode.autoPost ? 'CASH_PAID' : 'PENDING_APPROVAL'),
         ledger_account_id: ledgerId ?? null,
         payment_mode_id: mode.id,
         reference_no: reference ?? null,
@@ -98,6 +104,23 @@ export class CashierCustomerReceiptService {
           : 'NOT_REQUIRED',
       }, qr);
       await qr.commitTransaction();
+      if (approvalRequired) {
+        const approval = await this.approvalService.submitRequest({
+          userKey: Number(actor.id),
+          moduleCode: 'CLIENT_RECEIPT',
+          operation: 'CREATE',
+          entityType: 'ClientReceipt',
+          entityId: receipt.receipt_id,
+          payload: {
+            receipt_id: receipt.receipt_id, receipt_no: receipt.receipt_no,
+            client_id: dto.clientId, amount: dto.amount, receipt_date: dto.receiptDate,
+            receipt_mode: receiptDto.receipt_mode, payment_type: dto.paymentType,
+            ledger_account_id: ledgerId ?? null, narration: receiptDto.remarks,
+            allocations: receiptDto.allocations ?? [],
+          },
+        });
+        return { ...receipt, pending_approval: !!approval, message: `Receipt ${receipt.receipt_no} submitted to Accounts for approval.` };
+      }
       return receipt;
     } catch (error) {
       await qr.rollbackTransaction();

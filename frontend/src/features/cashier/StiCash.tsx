@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Alert, Button, Card, Divider, Input, InputNumber, Modal, Popconfirm, Space,
+  Alert, Button, Card, Divider, Input, InputNumber, Modal, Space,
   Table, Tabs, Tag, Typography, message,
 } from 'antd';
 import { CheckCircleOutlined, ReloadOutlined, SearchOutlined, TeamOutlined } from '@ant-design/icons';
@@ -59,6 +59,8 @@ const StiCash: React.FC = () => {
     { title: 'Sales Invoice No.', dataIndex: 'salesInvoiceNo', width: 150 },
     { title: 'Client', dataIndex: 'clientName', width: 180, ellipsis: true },
     { title: 'Contact Person', dataIndex: 'contactPersonName', width: 170, render: (v: string) => v || '—' },
+    { title: 'Remark 1', dataIndex: 'r1', width: 190, ellipsis: true, render: (v: string) => v || '—' },
+    { title: 'Remark 2', dataIndex: 'r2', width: 190, ellipsis: true, render: (v: string) => v || '—' },
     { title: 'Commission Amount', dataIndex: 'commissionAmount', width: 155, align: 'right', render: (v: number) => <Text strong>{formatCurrency(v)}</Text> },
     { title: 'Invoice Type', dataIndex: 'invoiceType', width: 140 },
     { title: 'Approval', dataIndex: 'approvalStatus', width: 110, render: () => <Tag color="green">APPROVED</Tag> },
@@ -77,7 +79,7 @@ const StiCash: React.FC = () => {
   };
 
   const openCreateGroup = () => {
-    if (selectedInvoices.length < 2) return;
+    if (selectedInvoices.length < 1) return;
     const amounts: Record<number, number> = {};
     selectedInvoices.forEach((row) => { amounts[row.id] = Number(row.commissionAmount || 0); });
     setDraftAmounts(amounts);
@@ -125,17 +127,30 @@ const StiCash: React.FC = () => {
     {
       title: 'Action', key: 'action', width: 145, fixed: 'right',
       render: (_, group) => group.status === 'DRAFT' ? (
-        <Popconfirm
-          title="Mark this STI group as paid?"
-          description="This updates STI payment status in Sales DB only. No voucher, JV, cash transaction or ledger entry will be created."
-          okText="Mark as Paid" cancelText="Cancel"
-          onConfirm={async () => {
-            try { await markPaid.mutateAsync(group.id); message.success(`${group.groupNo} marked as paid. No ledger impact.`); }
-            catch (error: any) { message.error(error?.response?.data?.message || 'Unable to mark group paid.'); }
-          }}
+        <Button
+          type="primary"
+          size="small"
+          icon={<CheckCircleOutlined />}
+          loading={markPaid.isPending}
+          onClick={() => Modal.confirm({
+            centered: true,
+            title: 'Mark this STI expense payment as paid?',
+            content: 'This confirms the cash payment and records it in the Daily Cash Report. Accounts will create the accounting voucher separately.',
+            okText: 'Mark as Paid',
+            cancelText: 'Cancel',
+            onOk: async () => {
+              try {
+                await markPaid.mutateAsync(group.id);
+                message.success(`${group.groupNo} marked as paid and recorded as an STI Expense.`);
+              } catch (error: any) {
+                message.error(error?.response?.data?.message || 'Unable to mark group paid.');
+                throw error;
+              }
+            },
+          })}
         >
-          <Button type="primary" size="small" icon={<CheckCircleOutlined />} loading={markPaid.isPending}>Mark as Paid</Button>
-        </Popconfirm>
+          Mark as Paid
+        </Button>
       ) : <Tag color="green">Completed</Tag>,
     },
   ];
@@ -145,7 +160,7 @@ const StiCash: React.FC = () => {
       {invoicesQuery.error && <Alert type="error" showIcon message="Unable to load approved and verified STI invoices from Sales DB." style={{ margin: 8 }} />}
       <Table<StiCashInvoice>
         rowKey="id" size="small" loading={invoicesQuery.isLoading} dataSource={invoicesQuery.data ?? []} columns={invoiceColumns}
-        rowSelection={rowSelection} scroll={{ x: 1600 }} pagination={{ pageSize: 20, size: 'small', showSizeChanger: true }}
+        rowSelection={rowSelection} scroll={{ x: 1980 }} pagination={{ pageSize: 20, size: 'small', showSizeChanger: true }}
         locale={{ emptyText: 'No approved and verified STI invoices found.' }}
       />
     </>
@@ -191,7 +206,7 @@ const StiCash: React.FC = () => {
             { key: 'ALL_STI', label: 'ALL STI' },
             {
               key: 'PAYMENT_GROUPS',
-              label: `STI Cashier Payment Groups (${groupCount}${draftCount ? ` · ${draftCount} draft` : ''})`,
+              label: `STI Expense Payments (${groupCount}${draftCount ? ` · ${draftCount} pending` : ''})`,
             },
           ]}
         />
@@ -213,8 +228,8 @@ const StiCash: React.FC = () => {
             Refresh
           </Button>
           {activeTab === 'ALL_STI' && (
-            <Button type="primary" icon={<TeamOutlined />} disabled={selectedInvoices.length < 2} onClick={openCreateGroup}>
-              Create Merge Group ({selectedInvoices.length})
+            <Button type="primary" icon={<TeamOutlined />} disabled={selectedInvoices.length < 1} onClick={openCreateGroup}>
+              Create Expense Payment ({selectedInvoices.length})
             </Button>
           )}
         </Space>
@@ -229,10 +244,10 @@ const StiCash: React.FC = () => {
       </Card>
 
       <Modal
-        title="Create STI Merge Payment Group" open={createOpen} width={850} onCancel={() => setCreateOpen(false)}
+        title="Create STI Expense Payment" open={createOpen} width={850} onCancel={() => setCreateOpen(false)}
         onOk={submitCreateGroup} okText="Create Draft Group" confirmLoading={createGroup.isPending}
       >
-        <Alert type="info" showIcon message="All selected invoices belong to the same company, client and contact person." description="You can edit each payable amount independently. Creating this group does not mark invoices paid. Mark as Paid is a separate step." />
+        <Alert type="info" showIcon message="Selected invoices belong to the same company, client and contact person." description="You can pay one invoice individually or combine multiple invoices. Creating this payment does not mark invoices paid. Mark as Paid is a separate step." />
         <Divider />
         <Space direction="vertical" style={{ width: '100%' }}>
           <Input placeholder="Narration (optional)" value={narration} onChange={(e) => setNarration(e.target.value)} />

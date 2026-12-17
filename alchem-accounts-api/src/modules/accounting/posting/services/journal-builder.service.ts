@@ -157,8 +157,10 @@ export class JournalBuilderService {
         `Accounting posting date is required for ${eventCode}; source transaction date cannot be used as a fallback.`,
       );
     }
-    const postingDateValue =
-      selectedPostingDate || context.invoice_date || context.receipt_date;
+    const isPurchaseInvoice = eventCode.toUpperCase().trim() === 'PURCHASE_INVOICE';
+    const postingDateValue = isPurchaseInvoice
+      ? getBusinessToday()
+      : selectedPostingDate || context.invoice_date || context.receipt_date;
     const normalizedDate = postingDateValue
       ? postingDateValues(postingDateValue)
       : { instant: new Date(), dateOnly: getBusinessToday() };

@@ -315,9 +315,9 @@ export class ExpenseAccountingService {
 
 
   /**
-   * Creates and posts exactly one full-value Cash Payment Voucher for a
-   * Cashier-paid STI group. The group row lock and voucher link make this
-   * operation idempotent under concurrent requests.
+   * Creates and posts a partial or full Payment Voucher for a cashier-paid STI
+   * expense. Audit rows track cumulative postings; the group row lock prevents
+   * concurrent vouchers from exceeding the remaining balance.
    */
   async createCashierGroupVoucher(
     groupId: number,
@@ -356,9 +356,7 @@ export class ExpenseAccountingService {
       const group = rows?.[0];
       if (!group) throw new NotFoundException('Cashier STI payment group not found.');
       if (group.status !== 'PAID') throw new BadRequestException('Only PAID Cashier groups can be accounted.');
-      if (group.voucher_journal_id || group.voucher_number) {
-        throw new ConflictException(`A Cash Payment Voucher (${group.voucher_number || group.voucher_journal_id}) already exists for this group.`);
-      }
+      
       const [itemTotals] = await runner.manager.query(
         `SELECT COALESCE(SUM(payable_amount), 0) AS payable_total,
                 COUNT(*) AS item_count
@@ -370,11 +368,19 @@ export class ExpenseAccountingService {
           Math.abs(expectedTotal - Number(group.total_payable_amount || 0)) > 0.01) {
         throw new ConflictException('Cashier group header total does not match its invoice payable amounts. Reconcile the group before posting.');
       }
-      if (expectedTotal <= 0 || Math.abs(totalDebit - expectedTotal) > 0.01) {
-        throw new BadRequestException(`Expense debit lines must total the full group payable amount (${expectedTotal.toFixed(2)}).`);
+      const [postedRow] = await runner.manager.query(
+        `SELECT COALESCE(SUM(booked_amount), 0) AS posted_amount
+         FROM sti_expense_entries_audit
+         WHERE reference_type = 'STI_CASHIER_GROUP' AND reference_id = ? AND entry_status = 'POSTED'`,
+        [cashierGroupId],
+      );
+      const alreadyPosted = Number(postedRow?.posted_amount ?? 0);
+      const remainingAmount = Math.max(expectedTotal - alreadyPosted, 0);
+      if (expectedTotal <= 0 || totalDebit <= 0 || totalDebit - remainingAmount > 0.01) {
+        throw new BadRequestException(`Expense debit lines must be greater than zero and cannot exceed the remaining amount (${remainingAmount.toFixed(2)}).`);
       }
 
-      // A single credit line must be a postable Cash/Bank asset ledger.
+      // A single credit line must be the configured Cash in Hand posting ledger.
       const creditAccount = await runner.manager.query(
         `SELECT id, name, account_type, is_group, allow_posting
          FROM chart_of_accounts WHERE id = ? LIMIT 1`,
@@ -383,8 +389,8 @@ export class ExpenseAccountingService {
       const cashBank = creditAccount?.[0];
       if (!cashBank || Number(cashBank.is_group) || !Number(cashBank.allow_posting) ||
           String(cashBank.account_type || '').toUpperCase() !== 'ASSET' ||
-          !/(cash|bank)/i.test(String(cashBank.name || ''))) {
-        throw new BadRequestException('The credit ledger must be a valid Cash/Bank posting account.');
+          String(cashBank.name || '').toLowerCase().replace(/[^a-z]/g, '').indexOf('cashinhand') === -1) {
+        throw new BadRequestException('Cash in Hand must be the only credit ledger for an STI Expense Payment Voucher.');
       }
 
       const journal = await this.voucherService.createManualJournal({
@@ -399,11 +405,40 @@ export class ExpenseAccountingService {
       await this.postingService.postJournalWithManager(
         journal.id, runner.manager, currentUser.id, currentUser.name,
       );
+      const newPosted = alreadyPosted + totalDebit;
+      const newRemaining = Math.max(expectedTotal - newPosted, 0);
+      const accountingStatus = newRemaining <= 0.01 ? 'POSTED' : 'PARTIAL';
+      const itemRows = await runner.manager.query(
+        `SELECT cg.company_key, cg.client_id, cg.client_name, cg.contact_person_id,
+                cg.contact_person_name, cg.group_no,
+                GROUP_CONCAT(ci.sti_invoice_no ORDER BY ci.id SEPARATOR ', ') AS invoice_nos
+         FROM sti_cashier_payment_groups cg
+         JOIN sti_cashier_payment_group_items ci ON ci.group_id = cg.id
+         WHERE cg.id = ? GROUP BY cg.id`, [cashierGroupId],
+      );
+      const meta = itemRows[0];
+      await runner.manager.query(
+        `INSERT INTO sti_expense_entries_audit
+          (expense_id, expense_no, sales_invoice_id, sales_invoice_no, company_key,
+           client_id, client_name, contact_person_id, contact_person_name,
+           journal_entry_id, voucher_number, voucher_date, fiscal_period_id,
+           booked_amount, remaining_amount, total_debit, total_credit, narration,
+           entry_status, accounting_status, posted_by, posted_by_name,
+           reference_type, reference_id, remarks, received_by_name, created_at, updated_at)
+         VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'POSTED', ?, ?, ?,
+                 'STI_CASHIER_GROUP', ?, ?, ?, NOW(), NOW())`,
+        [cashierGroupId, meta.group_no, meta.invoice_nos, meta.company_key,
+         meta.client_id, meta.client_name, meta.contact_person_id, meta.contact_person_name,
+         journal.id, journal.voucher_number, dto.voucher_date, dto.fiscal_period_id,
+         totalDebit, newRemaining, totalDebit, totalCredit, dto.narration,
+         accountingStatus, currentUser.id || null, currentUser.name, cashierGroupId,
+         dto.narration, null],
+      );
       await runner.manager.query(
         `UPDATE sti_cashier_payment_groups
          SET voucher_journal_id = ?, voucher_number = ?, voucher_posted_at = NOW(),
              voucher_posted_by = ?, voucher_posted_by_name = ?
-         WHERE id = ? AND status = 'PAID' AND voucher_journal_id IS NULL`,
+         WHERE id = ? AND status = 'PAID'`,
         [journal.id, journal.voucher_number, currentUser.id || null, currentUser.name, cashierGroupId],
       );
       await runner.commitTransaction();
@@ -412,8 +447,8 @@ export class ExpenseAccountingService {
         message: 'Cash Payment Voucher created and posted successfully.',
         data: {
           groupId, groupNo: group.group_no, journalId: journal.id,
-          voucherNumber: journal.voucher_number, amount: expectedTotal,
-          status: 'VOUCHER_POSTED',
+          voucherNumber: journal.voucher_number, amount: totalDebit, postedAmount: newPosted, remainingAmount: newRemaining,
+          accountingStatus, status: accountingStatus,
         },
       };
     } catch (error) {

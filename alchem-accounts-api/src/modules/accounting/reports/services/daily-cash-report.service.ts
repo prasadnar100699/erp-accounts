@@ -121,10 +121,15 @@ export class DailyCashReportService {
 
   async getReport(q: DailyCashReportQueryDto) {
     if (!q.companyKey) throw new ForbiddenException('Company is required to view Daily Cash Reports.');
-    // Current business day only. Cashier cash_transactions are the source of truth;
-    // voucher/journal creation is deliberately not part of this report's dependency chain.
-    const from = today();
-    const to = from;
+    // Use the requested report range (falling back to the current business day).
+    // Cashier cash_transactions remain the source for ordinary cashier flows.
+    // Employee claims/advances are replaced below with their dedicated, posted
+    // employee_expense_payments + journal records to avoid stale/duplicate rows.
+    const from = q.fromDate || today();
+    const to = q.toDate || from;
+    if (from > to) {
+      throw new ForbiddenException('From Date cannot be later than To Date.');
+    }
     const warnings: string[] = [];
     const [ins, outs, opening] = await Promise.all([
       this.repo.cashBook('IN', from, to, q.companyKey),
@@ -137,7 +142,31 @@ export class DailyCashReportService {
       return mode === 'CASH' || mode === 'WALLET';
     });
     const received = eligible(ins);
-    const paid = eligible(outs);
+
+    // Do not use the generic cash_transactions employee rows for the current
+    // report: the dedicated payment table and its posted journal are authoritative.
+    // This replacement also prevents counting the same employee payment twice.
+    const cashBookPaid = eligible(outs).filter(
+      (r) => r.source_type !== 'EMPLOYEE_CLAIM' && r.source_type !== 'EMPLOYEE_ADVANCE',
+    );
+    let employeePaymentRows: CashBookRow[] = [];
+    try {
+      employeePaymentRows = eligible(
+        await this.repo.employeeExpensePayments(from, to, q.companyKey),
+      );
+    } catch {
+      warnings.push(
+        'Employee expense payments could not be loaded from posted Accounts payment records. ' +
+        'Check employee_expense_payments, employee_expense_accounting and journal mappings.',
+      );
+    }
+    const unbalancedEmployeeJournals = employeePaymentRows.filter((r) => r.journal_balanced === false);
+    if (unbalancedEmployeeJournals.length) {
+      warnings.push(
+        `${unbalancedEmployeeJournals.length} employee expense payment journal(s) are unbalanced. ` +
+        'Their matching cash/bank credit is included, but the journal requires Accounts review.',
+      );
+    }
     const saleRows = received.filter((r) => r.source_type === 'CASH_SALES_INVOICE');
     const arRows = received.filter((r) => r.source_type === 'AR_RECEIPT');
 
@@ -262,28 +291,98 @@ export class DailyCashReportService {
         .sort((a, b) => a.type.localeCompare(b.type));
     };
 
-    const otherRows = received.filter((r) => r.source_type !== 'CASH_SALES_INVOICE');
+    // AR_RECEIPT rows have already been classified into creditSales above.
+    // Exclude them here to prevent the same receipt appearing in both sections
+    // and being added twice to the cash summary.
+    const otherRows = received.filter(
+      (r) => r.source_type !== 'CASH_SALES_INVOICE' && r.source_type !== 'AR_RECEIPT',
+    );
     const otherGroups = groupByType(otherRows);
     const otherCashTotal = r2(otherGroups.reduce((sum, g) => sum + g.cash, 0));
     const otherMPlusTotal = r2(otherGroups.reduce((sum, g) => sum + g.ibbMPlus, 0));
     const otherReceivedTotal = r2(otherCashTotal + otherMPlusTotal);
 
-    const expenseGroups = groupByType(paid).map((g) => ({
+    const expenseGroups = groupByType(cashBookPaid).map((g) => ({
       ...g,
       label: g.type,
     }));
-    const totalExpenses = r2(expenseGroups.reduce((sum, g) => sum + g.total, 0));
-    const totalCashReceived = r2(cashSalesReceiptTotals.cash + otherCashTotal);
-    const totalIbbMPlusReceived = r2(cashSalesReceiptTotals.ibbMPlus + otherMPlusTotal);
-    const totalCashCollected = r2(opening + cashSalesReceiptTotals.cash + otherCashTotal);
-    const cashAfterExpenses = r2(totalCashCollected - Number(expenseGroups.reduce((sum, g) => sum + g.cash, 0)));
+
+    // Employee claims and advances are summarized by Expense Master name,
+    // rather than appearing as one generic "Employee Claim/Advance" row.
+    const employeeClaimRows = employeePaymentRows.filter((r) => r.source_type === 'EMPLOYEE_CLAIM');
+    const employeeAdvanceRows = employeePaymentRows.filter((r) => r.source_type === 'EMPLOYEE_ADVANCE');
+    const [claimLines, advanceLines] = await Promise.all([
+      this.repo.hrmsExpenseMasterBreakdown('CLAIM', [...new Set(employeeClaimRows.map((r) => Number(r.source_id)))]),
+      this.repo.hrmsExpenseMasterBreakdown('ADVANCE', [...new Set(employeeAdvanceRows.map((r) => Number(r.source_id)))]),
+    ]);
+    const lineMap = new Map<string, Array<(typeof claimLines)[number]>>();
+    for (const [kind, lines] of [['CLAIM', claimLines], ['ADVANCE', advanceLines]] as const) {
+      for (const line of lines) {
+        const key = `${kind}:${line.sourceId}`;
+        lineMap.set(key, [...(lineMap.get(key) ?? []), line]);
+      }
+    }
+    const byExpenseMaster = new Map<string, {
+      key: string; type: string; expenseMasterId: number; cash: number; ibbMPlus: number; total: number; count: number;
+    }>();
+    const addEmployeeExpense = (row: CashBookRow) => {
+      const kind = row.source_type === 'EMPLOYEE_CLAIM' ? 'CLAIM' : 'ADVANCE';
+      const lines = lineMap.get(`${kind}:${row.source_id}`) ?? [];
+      const weightTotal = lines.reduce((sum, line) => sum + Math.max(0, line.lineAmount), 0);
+      if (!lines.length || weightTotal <= 0) {
+        const name = 'Unclassified Expense';
+        const key = 'expense-master:unclassified';
+        const group = byExpenseMaster.get(key) ?? {
+          key, type: name, expenseMasterId: 0, cash: 0, ibbMPlus: 0, total: 0, count: 0,
+        };
+        const amount = Number(row.amount ?? 0);
+        if (modeOf(row) === 'CASH') group.cash += amount;
+        else if (modeOf(row) === 'WALLET') group.ibbMPlus += amount;
+        else return;
+        group.total += amount; group.count += 1; byExpenseMaster.set(key, group);
+        return;
+      }
+      for (const line of lines) {
+        const key = `expense-master:${line.expenseMasterId || line.expenseName.toLowerCase()}`;
+        const group = byExpenseMaster.get(key) ?? {
+          key, type: line.expenseName, expenseMasterId: line.expenseMasterId,
+          cash: 0, ibbMPlus: 0, total: 0, count: 0,
+        };
+        const allocated = Number(row.amount ?? 0) * Math.max(0, line.lineAmount) / weightTotal;
+        if (modeOf(row) === 'CASH') group.cash += allocated;
+        else if (modeOf(row) === 'WALLET') group.ibbMPlus += allocated;
+        else continue;
+        group.total += allocated;
+        group.count += 1;
+        byExpenseMaster.set(key, group);
+      }
+    };
+    [...employeeClaimRows, ...employeeAdvanceRows].forEach(addEmployeeExpense);
+    const employeeExpenseGroups = [...byExpenseMaster.values()]
+      .map((g) => ({ ...g, cash: r2(g.cash), ibbMPlus: r2(g.ibbMPlus), total: r2(g.total), label: g.type }))
+      .sort((a, b) => a.type.localeCompare(b.type));
+    const dailyExpenseGroups = [...expenseGroups, ...employeeExpenseGroups]
+      .sort((a, b) => a.type.localeCompare(b.type));
+    const totalExpenses = r2(dailyExpenseGroups.reduce((sum, g) => sum + g.total, 0));
+    const cashSalesResult = finishDepartments(cashSales);
+    const creditSalesResult = finishDepartments(creditSales);
+    const totalCashReceived = r2(
+      cashSalesReceiptTotals.cash + creditSalesResult.totals.cashInHand + otherCashTotal,
+    );
+    const totalIbbMPlusReceived = r2(
+      cashSalesReceiptTotals.ibbMPlus + creditSalesResult.totals.mplus + otherMPlusTotal,
+    );
+    const totalCashCollected = r2(opening + totalCashReceived);
+    const cashAfterExpenses = r2(
+      totalCashCollected - Number(dailyExpenseGroups.reduce((sum, g) => sum + g.cash, 0)),
+    );
 
     return {
       success: true,
       data: {
         range: { fromDate: from, toDate: to },
-        cashSales: finishDepartments(cashSales),
-        creditSales: finishDepartments(creditSales),
+        cashSales: cashSalesResult,
+        creditSales: creditSalesResult,
         cashSalesReceipts: { totals: finishMode(cashSalesReceiptTotals) },
         otherCashReceived: {
           groups: otherGroups,
@@ -293,11 +392,11 @@ export class DailyCashReportService {
           count: otherGroups.reduce((sum, g) => sum + g.count, 0),
         },
         expenses: {
-          groups: expenseGroups,
+          groups: dailyExpenseGroups,
           total: totalExpenses,
-          cashTotal: r2(expenseGroups.reduce((sum, g) => sum + g.cash, 0)),
-          ibbMPlusTotal: r2(expenseGroups.reduce((sum, g) => sum + g.ibbMPlus, 0)),
-          count: expenseGroups.reduce((sum, g) => sum + g.count, 0),
+          cashTotal: r2(dailyExpenseGroups.reduce((sum, g) => sum + g.cash, 0)),
+          ibbMPlusTotal: r2(dailyExpenseGroups.reduce((sum, g) => sum + g.ibbMPlus, 0)),
+          count: dailyExpenseGroups.reduce((sum, g) => sum + g.count, 0),
         },
         cashSummary: {
           openingCashBalance: r2(opening),

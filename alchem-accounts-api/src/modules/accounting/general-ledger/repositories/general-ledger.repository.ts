@@ -154,6 +154,16 @@ export class GeneralLedgerRepository {
       );
     }
 
+    // Invoice/reference number is stored on the GL source reference. Include
+    // journal description as a fallback for older postings where the source
+    // document number was copied into the journal narration.
+    if (query.invoice) {
+      qb.andWhere(
+        '(gl.reference_number LIKE :invoice OR gl.description LIKE :invoice OR je.description LIKE :invoice)',
+        { invoice: `%${query.invoice}%` },
+      );
+    }
+
     // ── Currency / forex ────────────────────────────────────────────────
     if (query.currency) {
       qb.andWhere('gl.foreign_currency = :currency', { currency: query.currency });
@@ -200,6 +210,7 @@ export class GeneralLedgerRepository {
           'jla.id = jl.account_id',
         )
         .where('gl.account_id = :accountId', { accountId });
+
       return this.applyCommonFilters(qb, query, startDate, endDate);
     };
 

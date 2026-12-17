@@ -137,7 +137,7 @@ export class ReceiptValidationService {
           SELECT
             sales_inv_id,
             client_id,
-            COALESCE(final_total, final_amount, 0) AS invoice_amount,
+            (COALESCE(final_total, 0) + COALESCE(tax_amount, 0)) AS invoice_amount,
             COALESCE(received_amount, 0) AS received_amount,
             COALESCE(payment_status, 'UNPAID') AS payment_status,
             approval_status

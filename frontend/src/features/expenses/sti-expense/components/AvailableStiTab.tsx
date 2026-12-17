@@ -28,7 +28,7 @@ const AvailableStiTab: React.FC = () => {
 
   const columns: ColumnsType<AvailableStiInvoice> = [
     {
-      title: 'STI No.',
+      title: 'Expense No.',
       dataIndex: 'expenseNo',
       width: 145,
       fixed: 'left',
@@ -74,7 +74,7 @@ const AvailableStiTab: React.FC = () => {
   ];
 
   const submit = async () => {
-    if (selected.length < 2) { message.warning('Select at least two STI invoices to create a merged group.'); return; }
+    if (selected.length < 2) { message.warning('Select at least one expense to create a payment.'); return; }
     if (selected.some((row) => !Number.isFinite(amounts[row.id] ?? row.expenseAmount) || (amounts[row.id] ?? row.expenseAmount) <= 0)) {
       message.error('Every selected STI must have a merged amount greater than zero.');
       return;
@@ -112,7 +112,7 @@ const AvailableStiTab: React.FC = () => {
           <Button icon={<ReloadOutlined />} onClick={() => query.refetch()} loading={query.isFetching}>
             Refresh
           </Button>
-          <Text type="secondary">Select invoices from one client to create a merged group.</Text>
+          <Text type="secondary">Select one invoice for an individual expense or multiple invoices for a merged expense.</Text>
         </Space>
       </Card>
 
@@ -155,7 +155,7 @@ const AvailableStiTab: React.FC = () => {
             loading={createGroup.isPending}
             onClick={submit}
           >
-            Create Merged Group
+            Create Expense Payment
           </Button>
         </Space>
       </Card>

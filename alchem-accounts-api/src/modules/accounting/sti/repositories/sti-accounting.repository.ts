@@ -1,7 +1,7 @@
 // src/modules/accounting/expense/repositories/expense-accounting.repository.ts
 import { Injectable, Logger } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 
 import { StiExpenseDetails } from '../../entities/sti_expense_details.entity';
 import { StiExpenseEntriesAudit } from '../../entities/sti_expense_entries_audit.entity';
@@ -14,6 +14,8 @@ export class ExpenseAccountingRepository {
   constructor(
     @InjectRepository(StiExpenseDetails)
     private readonly stiExpenseDetailsRepository: Repository<StiExpenseDetails>,
+    @InjectDataSource('sales')
+    private readonly salesDataSource: DataSource,
   ) {}
 
   /**
@@ -219,9 +221,9 @@ export class ExpenseAccountingRepository {
         (SELECT GROUP_CONCAT(ci.sti_invoice_no ORDER BY ci.id SEPARATOR ', ')
            FROM sti_cashier_payment_group_items ci WHERE ci.group_id = cg.id) AS expense_nos,
         cg.total_payable_amount AS computed_group_total,
-        IF(cg.voucher_journal_id IS NULL, 0, cg.total_payable_amount) AS computed_group_posted,
-        IF(cg.voucher_journal_id IS NULL, cg.total_payable_amount, 0) AS computed_remaining_amount,
-        IF(cg.voucher_journal_id IS NULL, 0, 1) AS posted_count, 'PAID' AS payment_status,
+        COALESCE((SELECT SUM(a.booked_amount) FROM sti_expense_entries_audit a WHERE a.reference_type = 'STI_CASHIER_GROUP' AND a.reference_id = cg.id AND a.entry_status = 'POSTED'), 0) AS computed_group_posted,
+        GREATEST(cg.total_payable_amount - COALESCE((SELECT SUM(a.booked_amount) FROM sti_expense_entries_audit a WHERE a.reference_type = 'STI_CASHIER_GROUP' AND a.reference_id = cg.id AND a.entry_status = 'POSTED'), 0), 0) AS computed_remaining_amount,
+        (SELECT COUNT(*) FROM sti_expense_entries_audit a WHERE a.reference_type = 'STI_CASHIER_GROUP' AND a.reference_id = cg.id AND a.entry_status = 'POSTED') AS posted_count, 'PAID' AS payment_status,
         cg.voucher_number AS payment_voucher_number,
         cg.voucher_journal_id AS voucher_journal_id,
         cg.voucher_posted_at AS voucher_posted_at,
@@ -264,7 +266,29 @@ export class ExpenseAccountingRepository {
          WHERE group_id = ? ORDER BY id ASC`,
         [cashierGroupId],
       );
+      const salesStiIds = items.map((item: any) => Number(item.expenseId)).filter((id: number) => Number.isFinite(id));
+      const salesRemarks = salesStiIds.length
+        ? await this.salesDataSource.query(
+            `SELECT sti_invoice AS id, r1, r2 FROM sti_invoice WHERE sti_invoice IN (${salesStiIds.map(() => '?').join(',')})`,
+            salesStiIds,
+          )
+        : [];
+      const remarksByInvoiceId = new Map<number, { r1: string | null; r2: string | null }>();
+      for (const row of salesRemarks) {
+        remarksByInvoiceId.set(Number(row.id), { r1: row.r1 ?? null, r2: row.r2 ?? null });
+      }
       const totalAmount = Number(cashierGroup.total_payable_amount ?? 0);
+      const auditEntries = await manager.query(
+        `SELECT id, journal_entry_id AS journalEntryId, voucher_number AS voucherNumber,
+                voucher_date AS voucherDate, fiscal_period_id AS fiscalPeriodId,
+                booked_amount AS bookedAmount, remaining_amount AS remainingAmount,
+                total_debit AS totalDebit, total_credit AS totalCredit, narration,
+                entry_status AS entryStatus, accounting_status AS accountingStatus,
+                posted_by AS postedBy, posted_by_name AS postedByName, created_at AS createdAt
+         FROM sti_expense_entries_audit
+         WHERE reference_type = 'STI_CASHIER_GROUP' AND reference_id = ?
+         ORDER BY created_at, id`, [cashierGroupId],
+      );
       return {
         group: {
           ...cashierGroup,
@@ -281,8 +305,8 @@ export class ExpenseAccountingRepository {
           paid_by_name: cashierGroup.paid_by_name ?? '',
           status: 'ACTIVE',
           computed_group_total: totalAmount,
-          computed_group_posted: cashierGroup.voucher_journal_id ? totalAmount : 0,
-          computed_remaining_amount: cashierGroup.voucher_journal_id ? 0 : totalAmount,
+          computed_group_posted: auditEntries.reduce((sum: number, a: any) => sum + Number(a.bookedAmount || 0), 0),
+          computed_remaining_amount: Math.max(totalAmount - auditEntries.reduce((sum: number, a: any) => sum + Number(a.bookedAmount || 0), 0), 0),
           source_type: 'CASHIER',
           payment_status: 'PAID',
           voucher_journal_id: cashierGroup.voucher_journal_id,
@@ -299,9 +323,11 @@ export class ExpenseAccountingRepository {
           expenseType: 'STI',
           amount: Number(item.amount ?? 0),
           originalAmount: Number(item.originalAmount ?? item.amount ?? 0),
-          r1: null, r2: null, remarks: null,
+          r1: remarksByInvoiceId.get(Number(item.expenseId))?.r1 ?? null,
+          r2: remarksByInvoiceId.get(Number(item.expenseId))?.r2 ?? null,
+          remarks: remarksByInvoiceId.get(Number(item.expenseId))?.r2 ?? null,
         })),
-        auditEntries: [],
+        auditEntries,
       };
     }
     const [group] = await manager.query(

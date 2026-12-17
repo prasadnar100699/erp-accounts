@@ -210,9 +210,10 @@ export class PostingService {
       }
     }
 
+    const postedAt = new Date();
     journal.is_posted = true;
-    (journal as any).posted_at = postingDate;
-    (journal as any).posted_by = userId || null;
+    journal.posted_at = postedAt;
+    journal.posted_by = userId || null;
 
     await journalRepo.save(journal);
 
@@ -220,7 +221,7 @@ export class PostingService {
       status: 'posted',
       journal_id: journal.id,
       gl_count: glCount,
-      posted_at: postingDate.toISOString(),
+      posted_at: postedAt.toISOString(),
       reference: `JRN-${String(journal.id).padStart(6, '0')}`,
     };
   }

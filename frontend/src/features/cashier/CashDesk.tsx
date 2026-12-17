@@ -1,3 +1,4 @@
+import api from '@/lib/api';
 import React, { useEffect, useState } from 'react';
 import { useCompany } from '@/context/CompanyContext';
 import {
@@ -25,7 +26,7 @@ import {
   ReloadOutlined,
   SearchOutlined,
 } from '@ant-design/icons';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useSalesDocumentPrint } from '@/components/common/pdf/useSalesDocumentPrint';
@@ -35,7 +36,12 @@ import {
   printCashSalesReceiveVoucherPdf,
   receiveCashSalesInvoice,
 } from './api/cashierApi';
-import { useReceiptModes } from './api/cashierReceiptApi';
+import {
+  useReceiptModes,
+  useMappedBanks,
+  useCashLedgers,
+} from './api/cashierReceiptApi';
+import { PaymentModeFormFields } from './components/PaymentModeFormFields';
 import { useCashSalesReceives, useCashSalesReceiveFilters } from './hooks/useCashSalesReceives';
 import {
   isSettled,
@@ -84,13 +90,65 @@ const CashDesk: React.FC = () => {
     paymentModeId: number;
     receivedFrom: string;
     narration?: string;
+    bankId?: number;
+    ledgerAccountId?: number;
+    referenceNo?: string;
+    bankName?: string;
+    chequeNo?: string;
+    chequeDate?: dayjs.Dayjs;
   }>();
 
   const company = useCompany();
   const companyKey = company?.company_key ?? undefined;
   const queryClient = useQueryClient();
   const receiptModesQ = useReceiptModes('CASH');
+  const banksQ = useMappedBanks();
+  const cashLedgersQ = useCashLedgers();
+  const selectedModeId = Form.useWatch('paymentModeId', recvForm);
+  const selectedMode = receiptModesQ.data?.find((mode) => mode.id === selectedModeId);
   const receiveMutation = useMutation({ mutationFn: receiveCashSalesInvoice });
+  const todayPaymentModeKpisQ = useQuery({
+    queryKey: ['cashier', 'cash-sales-payment-mode-kpis', companyKey, todayStr()],
+
+    enabled: true,
+
+    queryFn: async () => {
+      console.log('[Cash Sales KPI] Calling API');
+
+      const response = await api.get('/cashier/cash-sales-receives/kpis', {
+        params: {
+          companyKey,
+          date: todayStr(),
+        },
+      });
+
+      console.log('[Cash Sales KPI] API response:', response.data);
+
+      return response.data?.data;
+    },
+
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+  });
+
+  useEffect(() => {
+    console.log('[Cash Sales KPI] Query state:', {
+      companyKey,
+      date: todayStr(),
+      loading: todayPaymentModeKpisQ.isLoading,
+      fetching: todayPaymentModeKpisQ.isFetching,
+      error: todayPaymentModeKpisQ.error,
+      data: todayPaymentModeKpisQ.data,
+    });
+  }, [
+    companyKey,
+    todayPaymentModeKpisQ.isLoading,
+    todayPaymentModeKpisQ.isFetching,
+    todayPaymentModeKpisQ.error,
+    todayPaymentModeKpisQ.data,
+  ]);
+  
   const recvFilters = useCashSalesReceiveFilters(companyKey);
   const recvQ = useCashSalesReceives({
     companyKey,
@@ -104,10 +162,10 @@ const CashDesk: React.FC = () => {
   });
   const summary = recvQ.data?.summary;
   const rows = recvQ.data?.rows ?? [];
-  const allowedCashSalesModes = ['CASH', 'IBB M PLUS'];
-  const receiptModes = (receiptModesQ.data ?? []).filter((mode) =>
-    allowedCashSalesModes.includes(mode.name.trim().toUpperCase()),
-  );
+  // Payment mode is recorded on the cash transaction for audit/reporting.
+  // All enabled modes allowed for cash clients are available; accounting
+  // posting remains to Cash-in-Hand and is not selected by this dropdown.
+  const receiptModes = receiptModesQ.data ?? [];
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search.trim()), 400);
@@ -145,11 +203,18 @@ const CashDesk: React.FC = () => {
         receivedFrom: values.receivedFrom.trim(),
         paymentModeId: values.paymentModeId,
         narration: values.narration?.trim() || undefined,
+        bankId: values.bankId,
+        ledgerAccountId: values.ledgerAccountId,
+        referenceNo: values.referenceNo?.trim() || undefined,
+        bankName: values.bankName?.trim() || undefined,
+        chequeNo: values.chequeNo?.trim() || undefined,
+        chequeDate: values.chequeDate?.format('YYYY-MM-DD'),
       },
       {
         onSuccess: () => {
           message.success('Cash sales receipt recorded and posted to ledger');
           queryClient.invalidateQueries({ queryKey: ['cashier'] });
+          queryClient.invalidateQueries({ queryKey: ['cashier', 'cash-sales-payment-mode-kpis'] });
           setRecvRow(null);
           recvForm.resetFields();
         },
@@ -316,14 +381,30 @@ const CashDesk: React.FC = () => {
   ];
 
   const kpi = (label: string, value: React.ReactNode, color: string) => (
-    <Col xs={12} md={6}>
+    <Col xs={12} sm={8} md={4}>
       <Card
         size="small"
-        style={{ borderRadius: 8, borderLeft: `3px solid ${color}` }}
-        styles={{ body: { padding: '8px 12px' } }}
+        style={{ borderRadius: 8, borderLeft: `3px solid ${color}`, height: '100%' }}
+        styles={{ body: { padding: '6px 10px' } }}
       >
-        <Text type="secondary" style={{ fontSize: 12 }}>{label}</Text>
-        <div style={{ fontSize: 16, fontWeight: 600 }}>{value}</div>
+        <Text
+          type="secondary"
+          ellipsis={{ tooltip: label }}
+          style={{ fontSize: 11, display: 'block' }}
+        >
+          {label}
+        </Text>
+        <div
+          style={{
+            fontSize: 15,
+            fontWeight: 600,
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+          }}
+        >
+          {value}
+        </div>
       </Card>
     </Col>
   );
@@ -334,7 +415,9 @@ const CashDesk: React.FC = () => {
         <Title level={5} style={{ margin: 0 }}>Cash Sales</Title>
       </Card>
 
-      <Row gutter={8} style={{ marginBottom: 4 }}>
+      <Row gutter={[8, 8]} style={{ marginBottom: 4 }}>
+        {kpi("Today's total Cash Sales", fmtAmount(todayPaymentModeKpisQ.data?.cashTotal ?? 0), '#1677ff')}
+        {kpi('Total IBB M Plus Sales', fmtAmount(todayPaymentModeKpisQ.data?.ibbMPlusTotal ?? 0), '#13c2c2')}
         {kpi('Total Amount', fmtAmount(summary?.totalAmount ?? 0), '#1677ff')}
         {kpi('Entries', recvQ.data?.total ?? 0, '#722ed1')}
         {kpi(
@@ -412,8 +495,8 @@ const CashDesk: React.FC = () => {
             <Button
               size="small"
               icon={<ReloadOutlined />}
-              onClick={() => recvQ.refetch()}
-              loading={recvQ.isFetching}
+              onClick={() => { recvQ.refetch(); todayPaymentModeKpisQ.refetch(); }}
+              loading={recvQ.isFetching || todayPaymentModeKpisQ.isFetching}
             >
               Refresh
             </Button>
@@ -525,7 +608,7 @@ const CashDesk: React.FC = () => {
             type="error"
             showIcon
             style={{ marginBottom: 12 }}
-            message="No allowed payment mode is enabled for the cashier."
+            message="No active payment mode is enabled for cash sales."
           />
         )}
         <Form form={recvForm} layout="vertical">
@@ -539,13 +622,19 @@ const CashDesk: React.FC = () => {
               placeholder="Select payment mode"
               options={receiptModes.map((mode) => ({
                 value: mode.id,
-                label:
-                  mode.name.trim().toUpperCase() === 'IBB M PLUS'
-                    ? 'IBB M Plus'
-                    : 'Cash',
+                label: mode.name,
               }))}
             />
           </Form.Item>
+          {selectedMode && (
+            <PaymentModeFormFields
+              mode={selectedMode}
+              banks={banksQ.data ?? []}
+              cashLedgers={cashLedgersQ.data ?? []}
+              banksLoading={banksQ.isLoading || cashLedgersQ.isLoading}
+              showCashLedgerSelection={false}
+            />
+          )}
           <Form.Item
             name="receivedFrom"
             label="Received From"

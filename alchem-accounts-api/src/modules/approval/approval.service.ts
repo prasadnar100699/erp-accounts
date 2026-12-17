@@ -284,6 +284,20 @@ export class ApprovalService {
   }
 
 
+  async claimPendingEntityForReview(moduleCode: string, entityType: string, entityId: string | number, userKey: number) {
+    const companyKey = await this.getCompanyKey(userKey);
+    const module = this.normalizeModuleCode(moduleCode);
+    const rows = await this.accountsDb.query(
+      `SELECT r.* FROM approval_requests r
+       INNER JOIN approval_request_approvers ra ON ra.request_id = r.id AND ra.user_key = ?
+       WHERE r.company_key = ? AND r.module_code = ? AND r.entity_type = ? AND r.entity_id = ? AND r.status = 'PENDING'
+       ORDER BY r.created_at DESC LIMIT 1`,
+      [userKey, companyKey, module, entityType, String(entityId)],
+    );
+    if (!rows?.[0]) throw new BadRequestException('Pending receipt approval not found or you are not assigned to approve it.');
+    return this.claimForReview(Number(rows[0].id), userKey);
+  }
+
   /** Atomically claims a pending request so two assigned approvers cannot execute it twice. */
   async claimForReview(requestId: number, userKey: number) {
     const request = await this.assertCanReview(requestId, userKey);

@@ -12,6 +12,8 @@ interface Props {
   banks: MappedBank[];
   cashLedgers: CashLedger[];
   banksLoading?: boolean;
+  /** Hide cash-ledger selection when the posting destination is fixed by the workflow. */
+  showCashLedgerSelection?: boolean;
 }
 
 const money = (n?: number, currency?: string) =>
@@ -29,11 +31,12 @@ export const PaymentModeFormFields: React.FC<Props> = ({
   banks,
   cashLedgers,
   banksLoading,
+  showCashLedgerSelection = true,
 }) => {
   if (!mode) return null;
 
   if (mode.category === 'CASH') {
-    if (cashLedgers.length <= 1) return null;
+    if (!showCashLedgerSelection || cashLedgers.length <= 1) return null;
     return (
       <Form.Item
         name="ledgerAccountId"

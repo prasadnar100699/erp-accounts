@@ -90,7 +90,7 @@ const SECTIONS: NavSectionConfig[] = [
     label: 'Expenses',
     icon: <Banknote className={sic} />,
     items: [
-      { to: '/expenses/sti-expenses', icon: <Receipt className={ic} />, label: 'STI Expenses' },
+      { to: '/expenses/sti-expenses', icon: <Receipt className={ic} />, label: 'Expenses' },
       { to: '/expenses/exoneration', icon: <FileText className={ic} />, label: 'Exoneration' },
       { to: '/accounting/payroll', icon: <Users className={ic} />, label: 'Payroll' },
       { to: '/accounting/employee-expenses', icon: <DollarSign className={ic} />, label: 'All Expenses' },
