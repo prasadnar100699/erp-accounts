@@ -51,16 +51,14 @@ export const belongsToTab = (
 export const natureTagColor = (n: ExpenseNature): string =>
   n === 'FIXED' ? 'geekblue' : n === 'VARIABLE' ? 'cyan' : n === 'MIXED' ? 'purple' : 'default';
 
-export type PayModeValue = 'BANK_TRANSFER' | 'CHEQUE' | 'CASH';
+export type PayModeValue = 'CASH' | 'IBB_MPLUS';
 
 /** Maps whatever HRMS stores (e.g. "Bank Transfer", "BANK", "Cheque") to the payment modal's modes. */
 export function normalizePaymentMode(raw?: string | null): PayModeValue | null {
   const s = String(raw ?? '').toUpperCase().replace(/[\s-]+/g, '_');
   if (!s) return null;
-  if (s.includes('CHEQUE') || s.includes('CHECK')) return 'CHEQUE';
   if (s.includes('CASH')) return 'CASH';
-  if (s.includes('BANK') || s.includes('TRANSFER') || s.includes('NEFT') || s.includes('RTGS'))
-    return 'BANK_TRANSFER';
+  if (s.includes('IBB') || s.includes('MPLUS') || s.includes('M_PLUS')) return 'IBB_MPLUS';
   return null;
 }
 
@@ -75,8 +73,7 @@ export const paymentModeLabel = (raw?: string | null): string => {
 
 export const paymentModeTagColor = (raw?: string | null): string => {
   switch (normalizePaymentMode(raw)) {
-    case 'BANK_TRANSFER': return 'blue';
-    case 'CHEQUE': return 'gold';
+    case 'IBB_MPLUS': return 'blue';
     case 'CASH': return 'green';
     default: return raw === 'MIXED' ? 'purple' : 'default';
   }

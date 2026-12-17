@@ -34,7 +34,7 @@ type AccountOption = {
   allow_posting?: boolean;
   is_default_control?: boolean;
 };
-type PaymentMode = 'BANK_TRANSFER' | 'CHEQUE' | 'CASH';
+type PaymentMode = 'CASH' | 'IBB_MPLUS';
 
 interface Props {
   open: boolean;
@@ -70,7 +70,7 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
   const [accountsLoading, setAccountsLoading] = useState(false);
   const [lines, setLines] = useState<Row_[]>([]);
   const [date, setDate] = useState('');
-  const [mode, setMode] = useState<PaymentMode>('BANK_TRANSFER');
+  const [mode, setMode] = useState<PaymentMode>('CASH');
   const [reference, setReference] = useState('');
   const [narration, setNarration] = useState('');
   const [saving, setSaving] = useState(false);
@@ -122,7 +122,7 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
   useEffect(() => {
     if (!open || !record) return;
     setDate(todayYmd());
-    setMode(cashPaid ? 'CASH' : normalizePaymentMode(record.paymentMode) ?? 'BANK_TRANSFER');
+    setMode(cashPaid ? 'CASH' : normalizePaymentMode(record.paymentMode) ?? 'CASH');
     setReference('');
     setNarration(
       `${kind === 'advance' ? 'Employee advance' : 'Employee expense claim'} payment - ${refNo}${
@@ -308,9 +308,8 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
                 onChange={(v) => setMode(v)}
                 disabled={cashPaid}
                 options={[
-                  { value: 'BANK_TRANSFER', label: 'Bank Transfer' },
-                  { value: 'CHEQUE', label: 'Cheque' },
                   { value: 'CASH', label: 'Cash' },
+                  { value: 'IBB_MPLUS', label: 'IBB M Plus' },
                 ]}
               />
             </Col>
@@ -320,12 +319,12 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
             </Col>
             <Col span={6}>
               <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>
-                {mode === 'CHEQUE' && !cashPaid ? 'Cheque No' : 'Reference'}
+                {mode === 'IBB_MPLUS' ? 'IBB M Plus Reference' : 'Reference'}
               </Text>
               <Input
                 value={reference}
                 onChange={(e) => setReference(e.target.value)}
-                placeholder={mode === 'CHEQUE' && !cashPaid ? 'Cheque number' : 'Txn / reference'}
+                placeholder={mode === 'IBB_MPLUS' ? 'IBB M Plus transaction reference' : 'Optional reference'}
               />
             </Col>
           </Row>

@@ -162,10 +162,12 @@ const CashDesk: React.FC = () => {
   });
   const summary = recvQ.data?.summary;
   const rows = recvQ.data?.rows ?? [];
-  // Payment mode is recorded on the cash transaction for audit/reporting.
-  // All enabled modes allowed for cash clients are available; accounting
-  // posting remains to Cash-in-Hand and is not selected by this dropdown.
-  const receiptModes = receiptModesQ.data ?? [];
+  // Cash Sales accepts only physical Cash or IBB M Plus. Keep this allow-list
+  // in the UI even if additional payment modes are enabled in master data.
+  const allowedPaymentModeNames = new Set(['cash', 'ibb m plus']);
+  const receiptModes = (receiptModesQ.data ?? []).filter((mode) =>
+    allowedPaymentModeNames.has(mode.name.trim().toLowerCase()),
+  );
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search.trim()), 400);
