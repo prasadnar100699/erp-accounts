@@ -30,16 +30,28 @@ import { PostingService } from '../../voucher/services/posting.service';
 // Noon UTC keeps Date serialization stable when the journal service persists YYYY-MM-DD.
 const toDateOnly = (value: any): string => {
   if (!value) return '';
-  if (typeof value === 'string') return value.slice(0, 10);
+  // MySQL DATE columns are calendar dates. Preserve their literal YYYY-MM-DD
+  // value; never convert a date-only value through the server's local timezone.
+  if (typeof value === 'string') {
+    const match = value.match(/^(\d{4}-\d{2}-\d{2})/);
+    return match?.[1] ?? '';
+  }
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
     const p = (n: number) => String(n).padStart(2, '0');
-    return `${value.getFullYear()}-${p(value.getMonth() + 1)}-${p(value.getDate())}`;
+    // Date objects returned for SQL DATE values represent midnight UTC.
+    return `${value.getUTCFullYear()}-${p(value.getUTCMonth() + 1)}-${p(value.getUTCDate())}`;
   }
-  return String(value).slice(0, 10);
+  const match = String(value).match(/^(\d{4}-\d{2}-\d{2})/);
+  return match?.[1] ?? '';
 };
+
 const dateOnlyAsDate = (value: any): Date => {
   const date = toDateOnly(value);
-  return date ? new Date(`${date}T12:00:00.000Z`) : new Date();
+  if (!date) {
+    throw new Error('Sales credit note has no valid credit_note_date; refusing to create a journal with an incorrect date.');
+  }
+  // Noon UTC prevents timezone conversion from changing the SQL calendar date.
+  return new Date(`${date}T12:00:00.000Z`);
 };
 
 export type CreditNotePaymentCategory = 'MANAGE_OUTSTANDING' | 'DIRECT_PAYMENT';
@@ -493,10 +505,10 @@ export class CreditNoteSyncService {
             lines: payload.lines,
             cnJournalId: journalEntryId,
             pendingJournalLines: payload.lines,
-            pendingJournalDate: dateOnlyAsDate(payload.date || note.credit_note_date),
+            pendingJournalDate: dateOnlyAsDate(note.credit_note_date),
             pendingJournalNarration: payload.narration,
             pendingReferenceNo: payload.reference?.trim() || note.credit_note_no || '',
-            entryDate: dateOnlyAsDate(payload.date || note.credit_note_date),
+            entryDate: dateOnlyAsDate(note.credit_note_date),
             actorId: actor?.id,
             actorName: actor?.name ?? 'system',
           },
@@ -582,7 +594,10 @@ export class CreditNoteSyncService {
     qr: QueryRunner,
     deferPosting = false,
   ): Promise<number> {
-    const entryDate = dateOnlyAsDate(payload.date || note.credit_note_date);
+    // The journal date must always match the source Sales Credit Note's
+    // MySQL DATE value. Ignore the client-supplied date to prevent timezone
+    // and stale-form values from changing the accounting period.
+    const entryDate = dateOnlyAsDate(note.credit_note_date);
 
     const invoiceRef =
       invoiceVoucher?.voucher_number || note.sales_invoice_no || note.sales_invoice_id || 'N/A';

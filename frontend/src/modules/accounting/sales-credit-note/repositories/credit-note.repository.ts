@@ -206,67 +206,176 @@ export class CreditNoteRepository {
   // Lists sales_head invoices — used by the credit-note screen. No accounting_posted
   // filter is applied; caller can filter client-side via the returned
   // accounting_posted/journal_entry_id fields if needed.
+  
+  async getPostedInvoices(
+    params: any = {},
+  ): Promise<{ data: any[]; total: number }> {
+    const {
+      skip = 0,
+      limit = 20,
+      search,
+      companyKey,
+      fromDate,
+      toDate,
+    } = params;
 
-  async getPostedInvoices(params: any = {}): Promise<{ data: any[]; total: number }> {
-    const { skip = 0, limit = 20, search, companyKey, fromDate, toDate } = params;
+    const conditions: string[] = [
+      `LOWER(
+        REPLACE(
+          REPLACE(TRIM(COALESCE(cn.payment_mode_category, '')), '_', ' '),
+          '-', ' '
+        )
+      ) = 'direct payment'`,
+    ];
 
-    const conditions: string[] = [];
     const values: any[] = [];
 
+    // Company filter
     if (companyKey) {
-      conditions.push(`sh.company_key = ?`);
+      conditions.push(
+        `COALESCE(cn.company_key, sh.company_key) = ?`,
+      );
       values.push(companyKey);
     }
+
+    // Credit note date filters
     if (fromDate) {
-      conditions.push(`COALESCE(sh.invoice_date, sh.entry_date) >= ?`);
+      conditions.push(`cn.credit_note_date >= ?`);
       values.push(fromDate);
     }
+
     if (toDate) {
-      conditions.push(`COALESCE(sh.invoice_date, sh.entry_date) <= ?`);
+      conditions.push(`cn.credit_note_date <= ?`);
       values.push(toDate);
     }
+
+    // Search by credit note, invoice or customer
     if (search) {
-      conditions.push(`(sh.sales_inv_no LIKE ? OR cm.client_name LIKE ?)`);
-      values.push(`%${search}%`, `%${search}%`);
+      conditions.push(`(
+        cn.credit_note_no LIKE ?
+        OR sh.sales_inv_no LIKE ?
+        OR cm.client_name LIKE ?
+      )`);
+
+      values.push(
+        `%${search}%`,
+        `%${search}%`,
+        `%${search}%`,
+      );
     }
 
-    const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
 
     const fromAndJoins = `
-      FROM sales_head sh
-      LEFT JOIN client_master cm ON cm.client_id = sh.client_id
+      FROM credit_note cn
+      LEFT JOIN sales_head sh
+        ON sh.sales_inv_id = cn.sales_invoice_id
+      LEFT JOIN client_master cm
+        ON cm.client_id = cn.client_id
       ${whereClause}
     `;
 
+    // 1. Total count
     const countRows = await this.creditNoteRepo.manager.query(
-      `SELECT COUNT(*) AS total ${fromAndJoins}`,
+      `
+      SELECT COUNT(*) AS total
+      ${fromAndJoins}
+      `,
       values,
     );
+
     const total = Number(countRows?.[0]?.total ?? 0);
 
+    // 2. Fetch complete credit note headers
     const data = await this.creditNoteRepo.manager.query(
       `
       SELECT
-        sh.sales_inv_id       AS sales_invoice_id,
-        sh.sales_inv_no       AS sales_invoice_no,
-        sh.inv_type           AS invoice_type,
-        COALESCE(sh.invoice_date, sh.entry_date) AS invoice_date,
-        sh.client_id          AS client_id,
-        cm.client_name        AS client_name,
-        sh.final_total          AS invoice_amount,
-        sh.final_amount         AS final_amount,
-        sh.tax_amount            AS tax_amount,
-        sh.company_key           AS company_key,
-        sh.accounting_posted     AS accounting_posted,
-        sh.accounting_posted_at  AS accounting_posted_at,
-        sh.journal_entry_id      AS journal_entry_id
+        cn.*,
+
+        -- Original sales invoice
+        sh.sales_inv_id AS sales_invoice_id,
+        sh.sales_inv_no AS sales_invoice_no,
+        sh.inv_type AS invoice_type,
+        COALESCE(sh.invoice_date, sh.entry_date) AS source_invoice_date,
+
+        -- Customer
+        cm.client_name AS client_name,
+
+        -- Company
+        COALESCE(cn.company_key, sh.company_key) AS resolved_company_key,
+
+        -- Source invoice accounting information
+        sh.accounting_posted AS source_invoice_posted,
+        sh.journal_entry_id AS source_journal_id
+
       ${fromAndJoins}
-      ORDER BY COALESCE(sh.invoice_date, sh.entry_date) DESC
+
+      ORDER BY cn.credit_note_date DESC, cn.credit_note_id DESC
       LIMIT ? OFFSET ?
       `,
-      [...values, Number(limit), Number(skip)],
+      [
+        ...values,
+        Math.max(1, Number(limit)),
+        Math.max(0, Number(skip)),
+      ],
     );
 
-    return { data, total };
+    if (!data.length) {
+      return { data: [], total };
+    }
+
+    // 3. Fetch all product-wise credit note details
+    const creditNoteIds = data.map(
+      (row) => Number(row.credit_note_id),
+    );
+
+    const placeholders = creditNoteIds.map(() => '?').join(',');
+
+    const detailRows = await this.creditNoteRepo.manager.query(
+      `
+      SELECT
+        cd.*
+      FROM credit_note_details cd
+      WHERE cd.credit_note_id IN (${placeholders})
+      ORDER BY
+        cd.credit_note_id ASC,
+        cd.credit_note_detail_id ASC
+      `,
+      creditNoteIds,
+    );
+
+    // 4. Group details by credit note ID
+    const detailsMap = new Map<string, any[]>();
+
+    for (const detail of detailRows) {
+      const id = String(detail.credit_note_id);
+
+      if (!detailsMap.has(id)) {
+        detailsMap.set(id, []);
+      }
+
+      detailsMap.get(id)!.push(detail);
+    }
+
+    // 5. Attach product details to each credit note
+    const completeData = data.map((creditNote) => ({
+      ...creditNote,
+
+      accounting_posted:
+        creditNote.accounting_posted === 1 ||
+        creditNote.accounting_posted === true,
+
+      source_invoice_posted:
+        creditNote.source_invoice_posted === 1 ||
+        creditNote.source_invoice_posted === true,
+
+      lines:
+        detailsMap.get(String(creditNote.credit_note_id)) || [],
+    }));
+
+    return {
+      data: completeData,
+      total,
+    };
   }
 }

@@ -62,3 +62,10 @@ export function exportToCsv<T>(filename: string, rows: T[], columns: CsvColumn<T
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
+/** Posting Centre whole-unit amount rounding (0.50 and above rounds up). */
+export function roundPostingAmount(value: unknown): number {
+  const amount = Number(value ?? 0);
+  if (!Number.isFinite(amount)) return 0;
+  const rounded = Math.floor(Math.abs(amount) + 0.5);
+  return amount < 0 ? -rounded : rounded;
+}

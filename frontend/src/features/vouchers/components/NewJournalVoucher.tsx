@@ -305,7 +305,7 @@ const NewJournalVoucher: React.FC<NewJournalVoucherProps> = ({ open, onClose, on
       } else {
         // Use correct endpoint for manual journal
         await api.post('/journals/vouchers/manual', payload);
-        message.success('Journal voucher created as Draft');
+        message.success('Journal voucher created and posted successfully');
       }
       onSuccess?.();
       onClose();

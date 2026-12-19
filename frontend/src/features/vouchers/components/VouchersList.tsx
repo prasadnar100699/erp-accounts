@@ -15,7 +15,6 @@ import {
   ConfigProvider,
   Dropdown,
   Input,
-  DatePicker,
   Modal,
   Alert,
   Statistic,
@@ -39,12 +38,14 @@ import {
   ExclamationCircleOutlined,
   WarningOutlined,
   PrinterOutlined,
+  HistoryOutlined,
 } from '@ant-design/icons';
 import { printVoucherPdf } from '../utils/printVoucherPdf';
 
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { todayYmd } from '@/lib/dateFormat';
+import { DateRangeFilter } from '@/components/common/DateRangeFilter';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import api from '@/lib/api';
@@ -101,6 +102,7 @@ interface Voucher {
   amount: number;
   source?: string;
   is_posted: boolean;
+  is_system_generated?: boolean;
   reference_number?: string;
   status?: string;
 }
@@ -160,10 +162,20 @@ const VouchersList: React.FC = () => {
 
   // Edit Modal State
   const [editModalOpen, setEditModalOpen] = useState(false);
-  const [editModalType, setEditModalType] = useState<'journal' | 'receipt' | 'payment' | 'contra'>('journal');
   const [editVoucherId, setEditVoucherId] = useState<number | null>(null);
-  const [editInitialValues, setEditInitialValues] = useState<any>(null);
   const [editLoading, setEditLoading] = useState(false);
+  const [editDraft, setEditDraft] = useState<any>(null);
+  const [editReason, setEditReason] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+  const [editLedgers, setEditLedgers] = useState<any[]>([]);
+  const [editLedgersLoading, setEditLedgersLoading] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyRows, setHistoryRows] = useState<any[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [approvalInboxOpen, setApprovalInboxOpen] = useState(false);
+  const [approvalInbox, setApprovalInbox] = useState<any[]>([]);
+  const [approvalInboxLoading, setApprovalInboxLoading] = useState(false);
+  const [reviewingRequestId, setReviewingRequestId] = useState<number | null>(null);
 
   // Filters
   const [search, setSearch] = useState('');
@@ -241,58 +253,95 @@ const VouchersList: React.FC = () => {
     { posted: 0, draft: 0, reversed: 0 }
   );
 
-  // Handle Edit
+  // Voucher edit requests may change posting ledgers only; amounts and narration remain read-only.
   const handleEdit = async (id: number) => {
     setEditLoading(true);
     try {
       const res = await api.get(`/journals/${id}`);
       const data = res.data;
-
-      const voucherType = (data.voucher_type || '').toUpperCase();
-
-      setEditVoucherId(id);
-      setEditInitialValues({
-        date: data.date?.split('T')[0] || '',
-        voucherNo: data.voucher_number || '',
-        reference: data.reference || '',
-        narration: data.description || data.narration || '',
-        lines: (data.lines || []).map((l: any, idx: number) => ({
-          key: String(l.id || idx + 1),
-          drCr: l.debit > 0 ? 'Dr' : 'Cr',
-          accountId: String(l.account_id),
-          accountName: l.account_name || '',
-          accountCode: l.account_code || '',
-          amount: l.debit > 0 ? l.debit : l.credit,
-          narration: l.line_narration || l.description || '',
-        })),
-        mode: data.mode || 'Cash',
-        instrumentNo: data.instrument_no || '',
-        instrumentDate: data.instrument_date ? dayjs(data.instrument_date) : null,
+      setEditLedgersLoading(true);
+      const ledgerResponse = await api.get('/general-ledger/coa/flat', {
+        params: { is_active: true, fiscal_period_id: currentFiscalPeriod?.id },
       });
-
-      if (voucherType === 'RECEIPT') setEditModalType('receipt');
-      else if (voucherType === 'PAYMENT') setEditModalType('payment');
-      else if (voucherType === 'CONTRA') setEditModalType('contra');
-      else setEditModalType('journal');
-
+      const ledgerRows = Array.isArray(ledgerResponse.data) ? ledgerResponse.data : ledgerResponse.data?.data || [];
+      const ledgerOptions = ledgerRows
+        .filter((ledger: any) => ledger.is_active !== false && ledger.allow_posting !== false && ledger.is_group !== true)
+        .map((ledger: any) => ({ ...ledger, id: String(ledger.id), label: `${ledger.code || ''} - ${ledger.name || ''}`.trim() }));
+      setEditLedgers(ledgerOptions);
+      setEditVoucherId(id);
+      setEditDraft({
+        voucher_number: data.voucher_number,
+        voucher_type: data.voucher_type,
+        description: data.description || data.narration || '',
+        reference_number: data.reference_number || data.reference || '',
+        lines: (data.lines || []).map((line: any) => ({
+          id: Number(line.id), account_id: String(line.account_id ?? line.account?.id ?? ''),
+          account_label: line.account_name || line.account?.name || line.ledger_name || '',
+          debit: Number(line.debit || 0), credit: Number(line.credit || 0),
+          line_description: line.line_narration || line.line_description || line.description || '',
+        })),
+      });
+      setEditReason('');
       setEditModalOpen(true);
     } catch (err: any) {
       message.error(err.response?.data?.message || 'Could not load voucher for editing');
     } finally {
+      setEditLedgersLoading(false);
       setEditLoading(false);
     }
   };
 
-  const handleEditModalClose = () => {
-    setEditModalOpen(false);
-    setEditVoucherId(null);
-    setEditInitialValues(null);
+  const submitVoucherEdit = async () => {
+    if (!editVoucherId || !editDraft) return;
+    if (editReason.trim().length < 5) { message.error('Please enter an edit reason (at least 5 characters).'); return; }
+    setEditSaving(true);
+    try {
+      if (editDraft.lines.some((line: any) => !line.account_id || !Number.isFinite(Number(line.account_id)))) { message.error('Please select a valid ledger for every voucher line.'); return; }
+      const changes = {
+        lines: editDraft.lines.map((line: any) => ({ id: line.id, account_id: Number(line.account_id) })),
+      };
+      const response = await api.post(`/journals/${editVoucherId}/edit-requests`, { changes, reason: editReason.trim() });
+      message.success(response.data?.message || 'Voucher edit submitted');
+      setEditModalOpen(false);
+      setEditDraft(null);
+      setEditVoucherId(null);
+      await queryClient.refetchQueries({ queryKey: ['journals'], exact: false });
+    } catch (err: any) {
+      message.error(err.response?.data?.message || 'Failed to submit voucher edit');
+    } finally { setEditSaving(false); }
   };
 
-  const handleEditSuccess = () => {
-    handleEditModalClose();
-    queryClient.refetchQueries({ queryKey: ['journals'] });
+  const openEditHistory = async (id: number) => {
+    setHistoryOpen(true); setHistoryLoading(true); setHistoryRows([]);
+    try { const response = await api.get(`/journals/${id}/edit-history`); setHistoryRows(response.data || []); }
+    catch (err: any) { message.error(err.response?.data?.message || 'Unable to load edit history'); }
+    finally { setHistoryLoading(false); }
   };
+
+  const loadVoucherApprovalInbox = async () => {
+    setApprovalInboxOpen(true); setApprovalInboxLoading(true);
+    try {
+      const response = await api.get('/accounting/approvals/inbox', { params: { module: 'VOUCHERS' } });
+      setApprovalInbox(response.data || []);
+    } catch (err: any) { message.error(err.response?.data?.message || 'Unable to load voucher approvals'); }
+    finally { setApprovalInboxLoading(false); }
+  };
+
+  const reviewVoucherEdit = async (request: any, decision: 'APPROVE' | 'REJECT') => {
+    setReviewingRequestId(Number(request.id));
+    try {
+      await api.post(`/journals/edit-requests/${request.id}/review`, { decision });
+      message.success(decision === 'APPROVE' ? 'Voucher edit approved and applied' : 'Voucher edit rejected');
+      await loadVoucherApprovalInbox();
+      await queryClient.refetchQueries({ queryKey: ['journals'], exact: false });
+    } catch (err: any) { message.error(err.response?.data?.message || 'Unable to review voucher edit'); }
+    finally { setReviewingRequestId(null); }
+  };
+
+  const handleEditModalClose = () => {
+    setEditModalOpen(false); setEditVoucherId(null); setEditDraft(null); setEditReason('');
+  };
+
 
   // ── Row action handlers (Reverse / Post / Delete) ───────────────────────
   // NOTE: these were referenced in `columns` below but never defined,
@@ -477,7 +526,7 @@ const VouchersList: React.FC = () => {
     {
       title: 'Actions',
       key: 'actions',
-      width: 160,
+      width: 190,
       align: 'center',
       fixed: 'right',
       render: (_, record) => {
@@ -490,6 +539,7 @@ const VouchersList: React.FC = () => {
           <Space size={4}>
             <Tooltip title="View">
               <Button
+                type="text"
                 size="small"
                 aria-label="View voucher"
                 icon={<EyeOutlined />}
@@ -498,16 +548,24 @@ const VouchersList: React.FC = () => {
             </Tooltip>
             <Tooltip title="Print">
               <Button
+                type="text"
                 size="small"
                 aria-label="Print voucher"
                 icon={<PrinterOutlined />}
                 onClick={() => printVoucherPdf(record.id)}
               />
             </Tooltip>
+            <Tooltip title="Edit voucher">
+              <Button type="text" size="small" aria-label="Edit voucher" icon={<EditOutlined />} onClick={() => handleEdit(record.id)} loading={editLoading && editVoucherId === record.id} />
+            </Tooltip>
+            <Tooltip title="Edit history">
+              <Button type="text" size="small" aria-label="Voucher edit history" icon={<HistoryOutlined />} onClick={() => openEditHistory(record.id)} />
+            </Tooltip>
             {record.is_posted ? (
               isAlreadyReversed ? (
                 <Tooltip title="Already reversed">
                   <Button
+                    type="text"
                     size="small"
                     aria-label="Reverse voucher"
                     icon={<RollbackOutlined />}
@@ -524,6 +582,7 @@ const VouchersList: React.FC = () => {
                 >
                   <Tooltip title="Reverse">
                     <Button
+                      type="text"
                       size="small"
                       aria-label="Reverse voucher"
                       icon={<RollbackOutlined />}
@@ -534,14 +593,6 @@ const VouchersList: React.FC = () => {
               )
             ) : (
               <>
-                <Tooltip title="Edit">
-                  <Button
-                    size="small"
-                    aria-label="Edit voucher"
-                    icon={<EditOutlined />}
-                    onClick={() => handleEdit(record.id)}
-                  />
-                </Tooltip>
                 <Popconfirm
                   title="Post Voucher"
                   description="This will finalize and post to ledger. Continue?"
@@ -551,7 +602,7 @@ const VouchersList: React.FC = () => {
                 >
                   <Tooltip title="Post">
                     <Button
-                      type="primary"
+                      type="text"
                       size="small"
                       aria-label="Post voucher"
                       icon={<CheckOutlined />}
@@ -569,6 +620,7 @@ const VouchersList: React.FC = () => {
                 >
                   <Tooltip title="Delete draft">
                     <Button
+                      type="text"
                       size="small"
                       danger
                       aria-label="Delete draft"
@@ -701,41 +753,18 @@ const VouchersList: React.FC = () => {
                 { value: 'posted', label: 'Posted' },
               ]}
             />
-            <DatePicker
-              size="small"
-              value={fromDate}
-              onChange={(val) => {
-                if (val && toDate && val.isAfter(toDate, 'day')) {
-                  message.warning('From date cannot be after To date');
-                  setToDate(null);
-                }
-                setFromDate(val);
+            <DateRangeFilter
+              value={fromDate && toDate ? [fromDate, toDate] : null}
+              onChange={(dates) => {
+                setFromDate(dates?.[0] ?? null);
+                setToDate(dates?.[1] ?? null);
               }}
-              format="DD/MM/YYYY"
-              placeholder="From"
+              style={{ width: 250 }}
               allowClear
-              style={{ width: 130 }}
-            />
-            <DatePicker
-              size="small"
-              value={toDate}
-              onChange={(val) => {
-                if (val && fromDate && val.isBefore(fromDate, 'day')) {
-                  message.warning('To date cannot be earlier than From date');
-                  return;
-                }
-                setToDate(val);
-              }}
-              disabledDate={(current) =>
-                fromDate ? !!current && current.isBefore(fromDate, 'day') : false
-              }
-              format="DD/MM/YYYY"
-              placeholder="To"
-              allowClear
-              style={{ width: 130 }}
             />
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
+              <Button size="small" icon={<CheckCircleOutlined />} onClick={loadVoucherApprovalInbox}>Edit Approvals</Button>
               <Button
                 size="small"
                 icon={<ReloadOutlined spin={isFetching} />}
@@ -871,49 +900,89 @@ const VouchersList: React.FC = () => {
         />
       )}
 
-      {/* Edit Modal - Dynamic based on type */}
-      {editModalOpen && (
-        <>
-          {editModalType === 'receipt' ? (
-            <NewReceiptVoucher
-              open={editModalOpen}
-              onClose={handleEditModalClose}
-              onSuccess={handleEditSuccess}
-              initialValues={editInitialValues}
-              editMode
-              voucherId={editVoucherId}
-            />
-          ) : editModalType === 'payment' ? (
-            <NewPaymentVoucher
-              open={editModalOpen}
-              onClose={handleEditModalClose}
-              onSuccess={handleEditSuccess}
-              initialValues={editInitialValues}
-              editMode
-              voucherId={editVoucherId}
-            />
-          ) : editModalType === 'contra' ? (
-            <ContraVoucher
-              open={editModalOpen}
-              onClose={handleEditModalClose}
-              onSuccess={handleEditSuccess}
-              initialValues={editInitialValues}
-              editMode
-              voucherId={editVoucherId}
-            />
-          ) : (
-            <NewJournalVoucher
-              open={editModalOpen}
-              onClose={handleEditModalClose}
-              onSuccess={handleEditSuccess}
-              initialValues={editInitialValues}
-              editMode
-              voucherId={editVoucherId}
-              loading={editLoading}
-            />
-          )}
-        </>
-      )}
+      <Modal
+        title={`Edit Voucher ${editDraft?.voucher_number || ''}`}
+        open={editModalOpen}
+        onCancel={handleEditModalClose}
+        onOk={submitVoucherEdit}
+        okText="Submit for Approval"
+        confirmLoading={editSaving}
+        width={760}
+        destroyOnClose
+      >
+        {editDraft && <>
+          <Alert type="info" showIcon message="Amounts and narration are read-only" description="Select a different posting ledger for each line. Debit and credit amounts, voucher narration, line narration and voucher date cannot be changed. Ledger changes require approval and will update the original GL allocation without changing amounts." style={{ marginBottom: 16 }} />
+          <div style={{ marginBottom: 12 }}><Text strong>Voucher narration</Text><Input.TextArea rows={2} value={editDraft.description} readOnly /></div>
+          <div style={{ marginBottom: 12 }}><Text strong>Reference number</Text><Input value={editDraft.reference_number} readOnly /></div>
+          <Text strong>Particulars / Ledger</Text>
+          {editDraft.lines.map((line: any, index: number) => <div key={line.id} style={{ marginTop: 12, padding: 12, border: '1px solid #f0f0f0', borderRadius: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 1fr) 130px 130px', gap: 12, alignItems: 'end' }}>
+              <div><Text type="secondary">Line {index + 1} · Ledger</Text><Select showSearch optionFilterProp="label" loading={editLedgersLoading} style={{ width: '100%' }} placeholder="Select ledger" value={line.account_id || undefined} options={editLedgers.map((ledger: any) => ({ value: ledger.id, label: ledger.label }))} onChange={(value) => setEditDraft((v: any) => ({ ...v, lines: v.lines.map((item: any) => item.id === line.id ? { ...item, account_id: value } : item) }))} /></div>
+              <div><Text type="secondary">Debit</Text><Input value={Number(line.debit || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} readOnly /></div>
+              <div><Text type="secondary">Credit</Text><Input value={Number(line.credit || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} readOnly /></div>
+            </div>
+            {line.line_description ? <Text type="secondary" style={{ display: 'block', marginTop: 8 }}>Narration: {line.line_description}</Text> : null}
+          </div>)}
+          <div style={{ marginTop: 16 }}><Text strong>Edit reason <Text type="danger">*</Text></Text><Input.TextArea rows={3} maxLength={1000} showCount value={editReason} onChange={e => setEditReason(e.target.value)} placeholder="Explain why this voucher needs to be edited" /></div>
+        </>}
+      </Modal>
+
+      <Modal title="Voucher Edit History" open={historyOpen} onCancel={() => setHistoryOpen(false)} footer={null} width={980}>
+        {historyLoading ? <div style={{ padding: 24, textAlign: 'center' }}>Loading history...</div> : historyRows.length === 0 ? <Empty description="No edit history available" /> : <List dataSource={historyRows} renderItem={(item: any) => {
+          const parseSnapshot = (value: any) => {
+            if (typeof value === 'string') { try { return JSON.parse(value); } catch { return {}; } }
+            return value && typeof value === 'object' ? value : {};
+          };
+          const before = parseSnapshot(item.before_values);
+          const after = parseSnapshot(item.proposed_values);
+          const beforeLines = Array.isArray(before.lines) ? before.lines : [];
+          const afterLines = Array.isArray(after.lines) ? after.lines : [];
+          const afterById = new Map(afterLines.map((line: any) => [String(line.id), line]));
+          const changedLines = beforeLines.map((line: any) => ({ before: line, after: afterById.get(String(line.id)) || line }))
+            .filter(({ before: oldLine, after: newLine }: any) => Number(oldLine.account_id) !== Number(newLine.account_id) || oldLine.account_name !== newLine.account_name || oldLine.account_code !== newLine.account_code);
+          const changed = (oldValue: any, newValue: any) => String(oldValue ?? '') !== String(newValue ?? '');
+          return <List.Item>
+            <div style={{ width: '100%' }}>
+              <Space wrap style={{ marginBottom: 10 }}>
+                <Tag color={item.status === 'APPROVED' ? 'green' : item.status === 'REJECTED' ? 'red' : 'gold'}>{item.status}</Tag>
+                <Text>{dayjs(item.created_at).format('DD MMM YYYY HH:mm')}</Text>
+                <Text type="secondary">Requested by {item.requested_by_name || `user #${item.requested_by}`}</Text>
+                {item.approved_by && <Text type="secondary">Reviewed by {item.approved_by_name || `user #${item.approved_by}`}</Text>}
+              </Space>
+              <Card size="small" style={{ marginBottom: 10, background: '#fafafa' }}>
+                <Text strong>Reason: </Text>{item.reason || '—'}
+                <Row gutter={[16, 8]} style={{ marginTop: 12 }}>
+                  <Col xs={24} md={12}><Text type="secondary">Voucher narration (read-only)</Text><div>{before.description || before.narration || '—'}</div></Col>
+                  <Col xs={24} md={12}><Text type="secondary">Reference number</Text><div>{before.reference_number || '—'}</div></Col>
+                </Row>
+              </Card>
+              <Text strong>Ledger changes</Text>
+              {changedLines.length ? changedLines.map(({ before: oldLine, after: newLine }: any) => <Card key={oldLine.id} size="small" style={{ marginTop: 8 }}>
+                <Row gutter={[12, 8]} align="middle">
+                  <Col xs={24} md={10}><Text type="secondary">Previous ledger</Text><div><Text delete>{oldLine.account_code ? `${oldLine.account_code} - ` : ''}{oldLine.account_name || '—'}</Text></div></Col>
+                  <Col xs={24} md={10}><Text type="secondary">Proposed ledger</Text><div><Text strong>{newLine.account_code ? `${newLine.account_code} - ` : ''}{newLine.account_name || '—'}</Text></div></Col>
+                  <Col xs={12} md={2}><Text type="secondary">Debit</Text><div>{Number(oldLine.debit || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div></Col>
+                  <Col xs={12} md={2}><Text type="secondary">Credit</Text><div>{Number(oldLine.credit || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div></Col>
+                </Row>
+              </Card>) : <Text type="secondary" style={{ display: 'block', marginTop: 6 }}>No ledger changes recorded.</Text>}
+              {changed(before.description, after.description) && <Alert type="info" showIcon message="Voucher narration change recorded" description="Narration is displayed for audit only and is not editable in this workflow." style={{ marginTop: 8 }} />}
+              {item.approval_remarks && <div style={{ marginTop: 10 }}><Text strong>Approval remarks: </Text>{item.approval_remarks}</div>}
+            </div>
+          </List.Item>;
+        }} />}
+      </Modal>
+
+      <Modal title="Voucher Edit Approval Inbox" open={approvalInboxOpen} onCancel={() => setApprovalInboxOpen(false)} footer={null} width={850}>
+        {approvalInboxLoading ? <div style={{ padding: 24, textAlign: 'center' }}>Loading approval requests...</div> : approvalInbox.length === 0 ? <Empty description="No pending voucher edit approvals" /> : <List dataSource={approvalInbox} renderItem={(request: any) => {
+          const payload = typeof request.payload === 'string' ? (() => { try { return JSON.parse(request.payload); } catch { return {}; } })() : (request.payload || {});
+          return <List.Item actions={[
+            <Button key="approve" type="primary" size="small" loading={reviewingRequestId === Number(request.id)} onClick={() => reviewVoucherEdit(request, 'APPROVE')}>Approve</Button>,
+            <Button key="reject" danger size="small" loading={reviewingRequestId === Number(request.id)} onClick={() => Modal.confirm({ title: 'Reject voucher edit?', content: 'The original voucher will remain unchanged.', okText: 'Reject', okButtonProps: { danger: true }, onOk: () => reviewVoucherEdit(request, 'REJECT') })}>Reject</Button>,
+          ]}>
+            <List.Item.Meta title={<Space><Text strong>{payload.voucher_number || `Voucher #${request.entity_id}`}</Text><Tag>{payload.voucher_type || 'VOUCHER'}</Tag><Tag color="gold">Pending</Tag></Space>} description={<><div><Text strong>Reason: </Text>{payload.reason || '—'}</div><Text type="secondary">Requested by user #{request.requested_by} · {dayjs(request.created_at).format('DD MMM YYYY HH:mm')}</Text></>} />
+          </List.Item>;
+        }} />}
+      </Modal>
 
       {/* Sync Confirmation Modal */}
       <Modal

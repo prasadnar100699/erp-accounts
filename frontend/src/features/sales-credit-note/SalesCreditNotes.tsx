@@ -1,18 +1,166 @@
-import { DateRangeFilter } from '../../components/common/DateRangeFilter';
-import { useState, useMemo, useEffect, useCallback } from 'react';
-import { Table, Input, Button, Tag, Typography, Space, Tooltip, DatePicker } from 'antd';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Button,
+  Card,
+  ConfigProvider,
+  Input,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Tooltip,
+  Typography,
+} from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { SearchOutlined, ReloadOutlined, DownloadOutlined, EyeOutlined, BookOutlined } from '@ant-design/icons';
+import {
+  BookOutlined,
+  ClearOutlined,
+  DownloadOutlined,
+  EyeOutlined,
+  PrinterOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { DateRangeFilter } from '../../components/common/DateRangeFilter';
 import { todayYmd } from '@/lib/dateFormat';
+import { formatCurrency as formatCurrencyFromMaster } from '@/lib/currencyFormatting';
+import { useSalesDocumentPrint } from '@/components/common/pdf/useSalesDocumentPrint';
 import { getSalesCreditNotes, SalesCreditNote } from '../../lib/salesCreditNoteApi';
 import SalesCreditNoteDetailsModal from './SalesCreditNoteDetailsModal';
 import SalesCreditNoteAccountingModal from './SalesCreditNoteAccountingModal';
-import { formatCurrency as formatCurrencyFromMaster } from '@/lib/currencyFormatting';
 
-const { Text } = Typography;
+const { Title, Text } = Typography;
 
-const actionBtnStyle = (color: string): React.CSSProperties => ({ color });
+/* Fields returned by the API that may not be on the shared type yet */
+type Row = SalesCreditNote & {
+  return_reason?: string | null;
+  invoice_date?: string | null;
+  obr_status?: string | null;
+  obr_invoice_no?: string | null;
+};
+
+/* ───────────────────────── status derivation ───────────────────────── */
+
+type Approval = 'APPROVED' | 'PENDING' | 'REJECTED';
+type InvoiceType = 'CASH' | 'CREDIT' | 'OTHER';
+type InvoiceJv = 'CREATED' | 'PENDING';
+type CnJv = 'POSTED' | 'PENDING';
+type CashStage = 'NOT_SENT' | 'SENT' | 'PAID' | 'OUTSTANDING' | 'NA';
+type ObrState = 'SUCCESS' | 'FAILED' | 'CANCELLED' | 'NONE';
+
+const approvalOf = (n: Row): Approval => {
+  const v = (n.approval_status ?? 'PENDING').toUpperCase();
+  return v === 'APPROVED' || v === 'REJECTED' ? v : 'PENDING';
+};
+
+/** SIG_CSH0208_2026 → cash sale, SIB_CRE0024_2026 → credit sale */
+const invoiceTypeOf = (n: Row): InvoiceType => {
+  const no = n.sales_invoice_no ?? '';
+  if (/_CSH/i.test(no)) return 'CASH';
+  if (/_CRE/i.test(no)) return 'CREDIT';
+  return 'OTHER';
+};
+
+/**
+ * The API's `source_invoice_posted` flag stays false even when the invoice voucher
+ * exists (e.g. SV-000004-2026), so a voucher number or journal id means the JV is created.
+ */
+const invoiceJvOf = (n: Row): InvoiceJv =>
+  n.source_invoice_posted || n.source_voucher_number || n.source_journal_id ? 'CREATED' : 'PENDING';
+
+const paymentCategoryOf = (n: Row): 'DIRECT_PAYMENT' | 'MANAGE_OUTSTANDING' | 'OTHER' => {
+  const value = String(n.payment_mode_category ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (value === 'DIRECT_PAYMENT' || value === 'DIRECTPAYMENT') return 'DIRECT_PAYMENT';
+  if (value === 'MANAGE_OUTSTANDING' || value === 'MANAGEOUTSTANDING') return 'MANAGE_OUTSTANDING';
+  return 'OTHER';
+};
+
+const cnJvOf = (n: Row): CnJv => {
+  // A Cashier-payee Direct Payment defers its journal until Mark Paid.
+  // The paid refund is the authoritative completion signal for that branch.
+  if (paymentCategoryOf(n) === 'DIRECT_PAYMENT') {
+    return String(n.pv_status ?? '').toUpperCase() === 'PAID' ? 'POSTED' : 'PENDING';
+  }
+  return n.accounting_posted || n.journal_entry_id ? 'POSTED' : 'PENDING';
+};
+
+const cashStageOf = (n: Row): CashStage => {
+  if (paymentCategoryOf(n) === 'MANAGE_OUTSTANDING') return 'OUTSTANDING';
+  if (paymentCategoryOf(n) !== 'DIRECT_PAYMENT') return 'NA';
+  const pv = String(n.pv_status ?? '').toUpperCase();
+  if (pv === 'PAID') return 'PAID';
+  if (pv === 'PENDING') return 'SENT';
+  return 'NOT_SENT';
+};
+
+const obrOf = (n: Row): ObrState => {
+  const v = (n.obr_status ?? '').toUpperCase();
+  return v === 'SUCCESS' || v === 'FAILED' || v === 'CANCELLED' ? v : 'NONE';
+};
+
+const CASH_STAGE_META: Record<CashStage, { label: string; color?: string }> = {
+  NOT_SENT: { label: 'Refund not initiated', color: 'default' },
+  SENT: { label: 'Sent to Cashier', color: 'gold' },
+  PAID: { label: 'Paid — GL posted', color: 'green' },
+  OUTSTANDING: { label: 'Adjusted against outstanding', color: 'blue' },
+  NA: { label: 'Not applicable', color: 'default' },
+};
+
+const OBR_COLOR: Record<ObrState, string> = {
+  SUCCESS: 'green',
+  FAILED: 'red',
+  CANCELLED: 'volcano',
+  NONE: 'default',
+};
+
+const APPROVAL_COLOR: Record<Approval, string> = {
+  APPROVED: 'green',
+  PENDING: 'orange',
+  REJECTED: 'red',
+};
+
+/* ───────────────────────── filter options ───────────────────────── */
+
+const APPROVAL_OPTIONS = [
+  { value: 'APPROVED', label: 'Approved' },
+  { value: 'PENDING', label: 'Pending' },
+  { value: 'REJECTED', label: 'Rejected' },
+];
+const INVOICE_TYPE_OPTIONS = [
+  { value: 'CASH', label: 'Cash sale' },
+  { value: 'CREDIT', label: 'Credit sale' },
+];
+const INVOICE_JV_OPTIONS = [
+  { value: 'CREATED', label: 'Invoice JV created' },
+  { value: 'PENDING', label: 'Invoice JV pending' },
+];
+const CN_JV_OPTIONS = [
+  { value: 'POSTED', label: 'Credit note JV posted' },
+  { value: 'PENDING', label: 'Credit note JV pending' },
+];
+const CASH_OPTIONS = (['NOT_SENT', 'SENT', 'PAID', 'OUTSTANDING', 'NA'] as CashStage[]).map((v) => ({
+  value: v,
+  label: CASH_STAGE_META[v].label,
+}));
+const OBR_OPTIONS = [
+  { value: 'SUCCESS', label: 'OBR success' },
+  { value: 'FAILED', label: 'OBR failed' },
+  { value: 'CANCELLED', label: 'OBR cancelled' },
+  { value: 'NONE', label: 'No OBR' },
+];
+
+/* ───────────────────────── helpers ───────────────────────── */
+
+const MONO: React.CSSProperties = { fontFamily: 'monospace', fontSize: 12 };
+const TAG_STYLE: React.CSSProperties = { margin: 0, fontSize: 11, lineHeight: '18px', padding: '0 6px' };
+const SUB: React.CSSProperties = { fontSize: 11 };
+const ACTION_BTN_STYLE: React.CSSProperties = { height: 22, padding: '0 8px', fontSize: 12 };
+
+const toNum = (v: unknown) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
 
 function formatDate(val: string | null | undefined): string {
   if (!val) return '—';
@@ -24,31 +172,53 @@ function formatAmount(val: string | number | null | undefined): string {
   return val == null || !Number.isFinite(Number(val)) ? '—' : formatCurrencyFromMaster(val);
 }
 
+const reasonOf = (n: Row) => n.reason || n.return_reason || '';
+const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+const todayRange = (): [dayjs.Dayjs, dayjs.Dayjs] => [dayjs(todayYmd()), dayjs(todayYmd())];
+
+const stack: React.CSSProperties = { display: 'grid', gap: 2, justifyItems: 'start' };
+
+/* ───────────────────────── component ───────────────────────── */
+
 const SalesCreditNotes: React.FC = () => {
-  const [notes, setNotes] = useState<SalesCreditNote[]>([]);
+  const { print: printSalesInvoice, printingId } = useSalesDocumentPrint();
+
+  const [notes, setNotes] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+
+  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(todayRange);
+
   const [search, setSearch] = useState('');
-  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
-    () => [dayjs(todayYmd()), dayjs(todayYmd())],
-  );
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [clientIds, setClientIds] = useState<string[]>([]);
+  const [approval, setApproval] = useState<Approval | null>(null);
+  const [invoiceType, setInvoiceType] = useState<InvoiceType | null>(null);
+  const [invoiceJv, setInvoiceJv] = useState<InvoiceJv | null>(null);
+  const [cnJv, setCnJv] = useState<CnJv | null>(null);
+  const [cashStage, setCashStage] = useState<CashStage | null>(null);
+  const [obr, setObr] = useState<ObrState | null>(null);
+
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [selectedNo, setSelectedNo] = useState('');
-
-  // NEW — accounting preview/posting modal
   const [accountingModalId, setAccountingModalId] = useState<number | null>(null);
 
   const fetchNotes = useCallback(async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const data = await getSalesCreditNotes({
         fromDate: dateRange?.[0].format('YYYY-MM-DD'),
         toDate: dateRange?.[1].format('YYYY-MM-DD'),
       });
-      setNotes(data ?? []);
+      setNotes((data ?? []) as Row[]);
     } catch (err) {
       console.error('Failed to fetch sales credit notes:', err);
       setNotes([]);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -58,48 +228,117 @@ const SalesCreditNotes: React.FC = () => {
     fetchNotes();
   }, [fetchNotes]);
 
-  const filtered = useMemo(() => {
-    if (!search.trim()) return notes;
-    const q = search.toLowerCase();
-    return notes.filter((n) =>
-      n.credit_note_no?.toLowerCase().includes(q) ||
-      n.sales_invoice_no?.toLowerCase().includes(q) ||
-      (n.client_name ?? '').toLowerCase().includes(q)
-    );
-  }, [notes, search]);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search.trim().toLowerCase()), 300);
+    return () => clearTimeout(t);
+  }, [search]);
 
-  const totals = useMemo(() => ({
-    total_amount: filtered.reduce((s, n) => s + Number(n.total_amount ?? 0), 0),
-    final_amount: filtered.reduce((s, n) => s + Number(n.final_amount ?? 0), 0),
-  }), [filtered]);
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, clientIds, approval, invoiceType, invoiceJv, cnJv, cashStage, obr, dateRange, pageSize]);
 
-  const openDetailsModal = (n: SalesCreditNote) => {
+  const clientOptions = useMemo(() => {
+    const map = new Map<string, { label: string; count: number }>();
+    notes.forEach((n) => {
+      const key = String(n.client_id ?? n.client_name ?? '');
+      if (!key) return;
+      const cur = map.get(key);
+      map.set(key, { label: n.client_name || `#${n.client_id}`, count: (cur?.count ?? 0) + 1 });
+    });
+    return [...map.entries()]
+      .sort((a, b) => a[1].label.localeCompare(b[1].label))
+      .map(([value, v]) => ({ value, label: `${v.label} (${v.count})` }));
+  }, [notes]);
+
+  const filtered = useMemo(
+    () =>
+      notes.filter((n) => {
+        if (debouncedSearch) {
+          const hay = [
+            n.credit_note_no,
+            n.sales_invoice_no,
+            n.client_name,
+            reasonOf(n),
+            n.source_voucher_number,
+            n.accounting_voucher_number,
+            n.payment_voucher_number,
+            n.obr_invoice_no,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(debouncedSearch)) return false;
+        }
+        if (clientIds.length && !clientIds.includes(String(n.client_id ?? n.client_name ?? ''))) return false;
+        if (approval && approvalOf(n) !== approval) return false;
+        if (invoiceType && invoiceTypeOf(n) !== invoiceType) return false;
+        if (invoiceJv && invoiceJvOf(n) !== invoiceJv) return false;
+        if (cnJv && cnJvOf(n) !== cnJv) return false;
+        if (cashStage && cashStageOf(n) !== cashStage) return false;
+        if (obr && obrOf(n) !== obr) return false;
+        return true;
+      }),
+    [notes, debouncedSearch, clientIds, approval, invoiceType, invoiceJv, cnJv, cashStage, obr],
+  );
+
+  const activeFilterCount = [
+    debouncedSearch,
+    clientIds.length,
+    approval,
+    invoiceType,
+    invoiceJv,
+    cnJv,
+    cashStage,
+    obr,
+  ].filter(Boolean).length;
+
+  const clearFilters = () => {
+    setSearch('');
+    setClientIds([]);
+    setApproval(null);
+    setInvoiceType(null);
+    setInvoiceJv(null);
+    setCnJv(null);
+    setCashStage(null);
+    setObr(null);
+  };
+
+  const openDetailsModal = (n: Row) => {
     setSelectedId(n.credit_note_id);
     setSelectedNo(n.credit_note_no || '');
   };
 
-  const closeDetailsModal = () => {
-    setSelectedId(null);
-    setSelectedNo('');
-  };
-
   const exportCSV = () => {
-    const headers = ['Credit Note No', 'Date', 'Client', 'Sales Invoice No', 'Payment Mode Category', 'Total', 'Tax', 'Discount', 'Final', 'Status', 'Posting', 'Reason'];
+    const headers = [
+      'Credit Note No', 'Date', 'Client', 'Sales Invoice No', 'Invoice Type', 'Payment Mode Category',
+      'Total', 'Tax', 'Discount', 'Final', 'Approval', 'Invoice JV', 'Invoice Voucher',
+      'Credit Note JV', 'Credit Note Voucher', 'Cash / Refund Status', 'PV No', 'PV Paid Date',
+      'OBR Status', 'OBR Invoice No', 'Reason',
+    ];
     const rows = filtered.map((n) => [
       n.credit_note_no || '',
       formatDate(n.credit_note_date),
       n.client_name || '',
       n.sales_invoice_no || '',
-      n.payment_mode_category || '',
-      Number(n.total_amount ?? 0).toFixed(2),
-      Number(n.tax_amount ?? 0).toFixed(2),
-      Number(n.discount_amount ?? 0).toFixed(2),
-      Number(n.final_amount ?? 0).toFixed(2),
-      n.approval_status ?? '',
-      n.accounting_posted ? 'POSTED' : 'PENDING',
-      n.reason ?? '',
+      invoiceTypeOf(n),
+      paymentCategoryOf(n) === 'DIRECT_PAYMENT' ? 'Direct Payment' : paymentCategoryOf(n) === 'MANAGE_OUTSTANDING' ? 'Manage Outstanding' : (n.payment_mode_category || ''),
+      toNum(n.total_amount).toFixed(2),
+      toNum(n.tax_amount).toFixed(2),
+      toNum(n.discount_amount).toFixed(2),
+      toNum(n.final_amount).toFixed(2),
+      approvalOf(n),
+      invoiceJvOf(n) === 'CREATED' ? 'CREATED' : 'PENDING',
+      n.source_voucher_number ?? '',
+      cnJvOf(n),
+      n.accounting_voucher_number ?? '',
+      CASH_STAGE_META[cashStageOf(n)].label,
+      n.payment_voucher_number ?? '',
+      formatDate(n.pv_paid_at),
+      n.obr_status ?? '',
+      n.obr_invoice_no ?? '',
+      reasonOf(n),
     ]);
-    const csv = [headers, ...rows].map((r) => r.map((v) => `"${v}"`).join(',')).join('\n');
+    const csv = [headers, ...rows].map((r) => r.map(csvCell).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -109,137 +348,235 @@ const SalesCreditNotes: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
-  const columns: ColumnsType<SalesCreditNote> = [
+  /* ── columns ── */
+
+  const columns: ColumnsType<Row> = [
     {
-      title: 'Credit Note No',
+      title: 'Credit Note No.',
       dataIndex: 'credit_note_no',
-      key: 'credit_note_no',
-      ellipsis: true,
+      width: 150,
+      fixed: 'left',
       sorter: (a, b) => (a.credit_note_no || '').localeCompare(b.credit_note_no || ''),
-      render: (val: string) => <Text className="font-mono text-blue-600 font-medium" style={{ fontSize: 12 }}>{val}</Text>,
+      render: (v: string) => (
+        <Text strong style={{ ...MONO, color: '#1677ff' }}>{v}</Text>
+      ),
     },
     {
       title: 'Date',
       dataIndex: 'credit_note_date',
-      key: 'credit_note_date',
+      width: 100,
       align: 'center',
-      sorter: (a, b) => new Date(a.credit_note_date ?? 0).getTime() - new Date(b.credit_note_date ?? 0).getTime(),
-      render: (val) => <span style={{ fontSize: 12 }} className="text-slate-600">{formatDate(val)}</span>,
+      sorter: (a, b) =>
+        new Date(a.credit_note_date ?? 0).getTime() - new Date(b.credit_note_date ?? 0).getTime(),
+      render: (v) => <Text style={{ fontSize: 12 }}>{formatDate(v)}</Text>,
     },
     {
       title: 'Client',
       dataIndex: 'client_name',
-      key: 'client_name',
-      ellipsis: true,
+      width: 220,
+      ellipsis: { showTitle: false },
       sorter: (a, b) => (a.client_name || '').localeCompare(b.client_name || ''),
-      render: (val: string | null, record) => (
-        <span className="font-medium text-slate-800" style={{ fontSize: 13 }}>{val || `#${record.client_id ?? '—'}`}</span>
-      ),
-    },
-    {
-      title: 'Sales Invoice No',
-      dataIndex: 'sales_invoice_no',
-      key: 'sales_invoice_no',
-      ellipsis: true,
-      render: (val: string | null) => <span style={{ fontSize: 12 }} className="text-slate-600">{val || '—'}</span>,
-    },
-    {
-      title: 'Payment Mode Category',
-      dataIndex: 'payment_mode_category',
-      key: 'payment_mode_category',
-      ellipsis: true,
-      render: (val: SalesCreditNote['payment_mode_category']) => (
-        <span style={{ fontSize: 12 }} className="text-slate-600">{val || '—'}</span>
-      ),
-    },
-    {
-      title: 'Total Amt',
-      dataIndex: 'total_amount',
-      key: 'total_amount',
-      align: 'right',
-      sorter: (a, b) => Number(a.total_amount ?? 0) - Number(b.total_amount ?? 0),
-      render: (val) => <span className="font-mono text-slate-800" style={{ fontSize: 12 }}>{formatAmount(val)}</span>,
-    },
-    {
-      title: 'Final Amt',
-      dataIndex: 'final_amount',
-      key: 'final_amount',
-      align: 'right',
-      sorter: (a, b) => Number(a.final_amount ?? 0) - Number(b.final_amount ?? 0),
-      render: (val) => <span className="font-mono font-semibold" style={{ fontSize: 12 }}>{formatAmount(val)}</span>,
-    },
-    {
-      title: 'Status',
-      dataIndex: 'approval_status',
-      key: 'approval_status',
-      align: 'center',
-      width: 110,
-      filters: [
-        { text: 'Approved', value: 'APPROVED' },
-        { text: 'Pending', value: 'PENDING' },
-        { text: 'Rejected', value: 'REJECTED' },
-      ],
-      onFilter: (value, record) => (record.approval_status ?? 'PENDING').toUpperCase() === value,
-      render: (val: string | null) => {
-        const colorMap: Record<string, string> = { APPROVED: 'green', REJECTED: 'red' };
-        const status = val || 'PENDING';
-        return <Tag color={colorMap[status.toUpperCase()] ?? 'orange'} style={{ fontSize: 11, fontWeight: 500 }}>{status}</Tag>;
+      render: (v: string | null, r) => {
+        const text = v || `#${r.client_id ?? '—'}`;
+        return (
+          <Tooltip title={text}>
+            <Text strong style={{ fontSize: 12 }}>{text}</Text>
+          </Tooltip>
+        );
       },
     },
     {
-      // NEW — posting status, independent of approval status
-      title: 'Posting',
-      dataIndex: 'accounting_posted',
-      key: 'accounting_posted',
+      title: 'Sales Invoice',
+      dataIndex: 'sales_invoice_no',
+      width: 175,
+      render: (v: string | null, r) => {
+        const t = invoiceTypeOf(r);
+        return (
+          <div style={stack}>
+            <Text style={MONO}>{v || '—'}</Text>
+            <Space size={4}>
+              {t !== 'OTHER' && (
+                <Tag color={t === 'CASH' ? 'cyan' : 'purple'} style={TAG_STYLE}>
+                  {t === 'CASH' ? 'Cash sale' : 'Credit sale'}
+                </Tag>
+              )}
+              {r.invoice_date && (
+                <Text type="secondary" style={SUB}>{formatDate(r.invoice_date)}</Text>
+              )}
+            </Space>
+          </div>
+        );
+      },
+    },
+    {
+      title: 'Total',
+      dataIndex: 'total_amount',
+      width: 125,
+      align: 'right',
+      sorter: (a, b) => toNum(a.total_amount) - toNum(b.total_amount),
+      render: (v) => <Text style={MONO}>{formatAmount(v)}</Text>,
+    },
+    {
+      title: 'Tax',
+      dataIndex: 'tax_amount',
+      width: 105,
+      align: 'right',
+      render: (v) => <Text style={MONO}>{formatAmount(v)}</Text>,
+    },
+    {
+      title: 'Discount',
+      dataIndex: 'discount_amount',
+      width: 105,
+      align: 'right',
+      render: (v) => <Text style={MONO}>{formatAmount(v)}</Text>,
+    },
+    {
+      title: 'Final Amount',
+      dataIndex: 'final_amount',
+      width: 135,
+      align: 'right',
+      sorter: (a, b) => toNum(a.final_amount) - toNum(b.final_amount),
+      render: (v) => <Text strong style={MONO}>{formatAmount(v)}</Text>,
+    },
+    {
+      title: 'Approval',
+      key: 'approval',
+      width: 95,
       align: 'center',
-      width: 110,
-      filters: [
-        { text: 'Posted', value: true },
-        { text: 'Pending', value: false },
-      ],
-      onFilter: (value, record) => Boolean(record.accounting_posted) === value,
-      render: (posted: boolean, record) => {
-        if (posted) {
-          return <Tag color="blue" style={{ fontSize: 11, fontWeight: 500 }}>POSTED</Tag>;
-        }
-        if ((record.approval_status ?? '').toUpperCase() !== 'APPROVED') {
-          return <Tag color="default" style={{ fontSize: 11 }}>—</Tag>;
-        }
-        return <Tag color="gold" style={{ fontSize: 11, fontWeight: 500 }}>PENDING</Tag>;
+      render: (_, r) => {
+        const a = approvalOf(r);
+        return <Tag color={APPROVAL_COLOR[a]} style={{ ...TAG_STYLE, fontWeight: 500 }}>{a}</Tag>;
+      },
+    },
+    {
+      title: 'Invoice JV',
+      key: 'invoice_jv',
+      width: 160,
+      render: (_, r) => {
+        const created = invoiceJvOf(r) === 'CREATED';
+        return (
+          <div style={stack}>
+            <Tag color={created ? 'green' : 'orange'} style={TAG_STYLE}>
+              {created ? 'Invoice JV created' : 'Invoice JV pending'}
+            </Tag>
+            {created && (
+              <Text type="secondary" style={SUB}>
+                {r.source_voucher_number || (r.source_journal_id ? `JE #${r.source_journal_id}` : '')}
+              </Text>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      title: 'Credit Note JV',
+      key: 'cn_jv',
+      width: 190,
+      render: (_, r) => {
+        const posted = cnJvOf(r) === 'POSTED';
+        return (
+          <div style={stack}>
+            <Tag color={posted ? 'green' : 'orange'} style={TAG_STYLE}>
+              {posted ? 'Credit note JV posted' : 'Credit note JV pending'}
+            </Tag>
+            {posted && (
+              <Text type="secondary" style={SUB}>
+                {r.accounting_voucher_number || (r.journal_entry_id ? `JE #${r.journal_entry_id}` : '')}
+                {r.accounting_posted_at ? ` · ${formatDate(r.accounting_posted_at)}` : ''}
+              </Text>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      title: 'Settlement / Refund Flow',
+      key: 'cash',
+      width: 190,
+      render: (_, r) => {
+        const stage = cashStageOf(r);
+        const meta = CASH_STAGE_META[stage];
+        return (
+          <div style={stack}>
+            <Tag color={meta.color} style={TAG_STYLE}>{meta.label}</Tag>
+            {r.payment_mode_category && (
+              <Text type="secondary" style={SUB}>{paymentCategoryOf(r) === 'DIRECT_PAYMENT' ? 'Direct Payment' : paymentCategoryOf(r) === 'MANAGE_OUTSTANDING' ? 'Manage Outstanding' : r.payment_mode_category}</Text>
+            )}
+            {(r.payment_voucher_number || r.pv_paid_at) && (
+              <Text type="secondary" style={SUB}>
+                {r.payment_voucher_number || 'PV pending'}
+                {r.pv_paid_at ? ` · ${formatDate(r.pv_paid_at)}` : ''}
+              </Text>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      title: 'OBR',
+      key: 'obr',
+      width: 120,
+      render: (_, r) => {
+        const s = obrOf(r);
+        if (s === 'NONE') return <Text type="secondary" style={{ fontSize: 12 }}>—</Text>;
+        return (
+          <div style={stack}>
+            <Tag color={OBR_COLOR[s]} style={TAG_STYLE}>{s}</Tag>
+            {r.obr_invoice_no && <Text type="secondary" style={SUB}>{r.obr_invoice_no}</Text>}
+          </div>
+        );
       },
     },
     {
       title: 'Reason',
-      dataIndex: 'reason',
       key: 'reason',
-      ellipsis: true,
-      render: (val: string | null) => <span style={{ fontSize: 12 }} className="text-slate-500">{val || '—'}</span>,
+      width: 200,
+      ellipsis: { showTitle: false },
+      render: (_, r) => {
+        const text = reasonOf(r);
+        return (
+          <Tooltip title={text}>
+            <Text type="secondary" style={{ fontSize: 12 }}>{text || '—'}</Text>
+          </Tooltip>
+        );
+      },
     },
     {
       title: 'Actions',
       key: 'actions',
-      align: 'center',
       width: 110,
-      render: (_, record) => (
-        <Space size={4}>
-          <Tooltip title="View Details">
+      align: 'center',
+      fixed: 'right',
+      render: (_, r) => (
+        <Space size={2}>
+          <Tooltip title="View details">
             <Button
               type="text"
-              shape="circle"
               size="small"
+              style={{ ...ACTION_BTN_STYLE, color: '#64748B' }}
               icon={<EyeOutlined />}
-              style={actionBtnStyle('#64748B')}
-              onClick={() => openDetailsModal(record)}
+              onClick={() => openDetailsModal(r)}
             />
           </Tooltip>
-          <Tooltip title="Accounting Entry">
+          {r.sales_invoice_id && (
+            <Tooltip title="Print sales invoice (PDF)">
+              <Button
+                type="text"
+                size="small"
+                style={{ ...ACTION_BTN_STYLE, color: '#0F766E' }}
+                icon={<PrinterOutlined />}
+                loading={printingId === r.sales_invoice_id}
+                onClick={() => printSalesInvoice(r.sales_invoice_id!, 'SI')}
+              />
+            </Tooltip>
+          )}
+          <Tooltip title="Accounting entry">
             <Button
               type="text"
-              shape="circle"
               size="small"
+              style={{ ...ACTION_BTN_STYLE, color: r.accounting_posted ? '#2563EB' : '#0EA5E9' }}
               icon={<BookOutlined />}
-              style={actionBtnStyle(record.accounting_posted ? '#2563EB' : '#0EA5E9')}
-              onClick={() => setAccountingModalId(record.credit_note_id)}
+              onClick={() => setAccountingModalId(r.credit_note_id)}
             />
           </Tooltip>
         </Space>
@@ -247,109 +584,128 @@ const SalesCreditNotes: React.FC = () => {
     },
   ];
 
+  /* ── render ── */
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: '#fff' }}>
-      <div className="border-b border-slate-200 bg-slate-50/70 px-5 py-2.5 flex items-center gap-3 flex-shrink-0">
-        <Input
-          placeholder="Credit note no, client, sales invoice…"
-          prefix={<SearchOutlined className="text-slate-400" />}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          allowClear
-          style={{ maxWidth: 340 }}
-        />
-        <DateRangeFilter
-          value={dateRange}
-          onChange={(dates) =>
-            setDateRange(
-              dates?.[0] && dates[1]
-                ? [dates[0], dates[1]]
-                : null,
-            )
-          }
-          format="DD/MM/YYYY"
-          placeholder={['From date', 'To date']}
-          style={{ width: 250 }}
-        />
-        <Button icon={<ReloadOutlined />} onClick={fetchNotes} loading={loading}>
-          Refresh
-        </Button>
-        <Button
-          icon={<DownloadOutlined />}
-          onClick={exportCSV}
-          disabled={filtered.length === 0}
-          style={{ marginLeft: 'auto', color: '#059669', borderColor: '#a7f3d0', background: '#ecfdf5' }}
+    <div className="flex h-full min-h-0 flex-col overflow-hidden" style={{ background: '#f5f6f8', minWidth: 0 }}>
+      <Card size="small" className="shrink-0" style={{ marginBottom: 4, borderRadius: 8 }} styles={{ body: { padding: '8px 12px' } }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <Title level={5} style={{ margin: 0 }}>Sales Credit Notes</Title>
+          <Space size={6}>
+            <Button size="small" icon={<ReloadOutlined />} onClick={fetchNotes} loading={loading}>
+              Refresh
+            </Button>
+            <Button size="small" icon={<DownloadOutlined />} onClick={exportCSV} disabled={filtered.length === 0}>
+              Export CSV
+            </Button>
+          </Space>
+        </div>
+      </Card>
+
+      {/* All filters in a single row (scrolls sideways on narrow screens) */}
+      <Card size="small" className="shrink-0" style={{ marginBottom: 4, borderRadius: 8 }} styles={{ body: { padding: '8px 10px' } }}>
+        <div style={{ width: '100%', overflowX: 'auto' }}>
+          <Space wrap={false} size={6} style={{ width: 'max-content', minWidth: '100%' }}>
+            <Input
+              size="small"
+              placeholder="Credit note, invoice, client, voucher…"
+              prefix={<SearchOutlined />}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              allowClear
+              style={{ width: 230 }}
+            />
+            <DateRangeFilter
+              value={dateRange}
+              onChange={(dates) => setDateRange(dates?.[0] && dates[1] ? [dates[0], dates[1]] : null)}
+              format="DD/MM/YYYY"
+              placeholder={['From date', 'To date']}
+              style={{ width: 230 }}
+            />
+            <Select
+              size="small"
+              mode="multiple"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              maxTagCount="responsive"
+              maxTagTextLength={12}
+              placeholder="Client (all)"
+              value={clientIds}
+              onChange={setClientIds}
+              options={clientOptions}
+              style={{ width: 190 }}
+            />
+            <Select size="small" allowClear placeholder="Approval" value={approval}
+              onChange={(v) => setApproval(v ?? null)} options={APPROVAL_OPTIONS} style={{ width: 110 }} />
+            <Select size="small" allowClear placeholder="Sale type" value={invoiceType}
+              onChange={(v) => setInvoiceType(v ?? null)} options={INVOICE_TYPE_OPTIONS} style={{ width: 115 }} />
+            <Select size="small" allowClear placeholder="Invoice JV" value={invoiceJv}
+              onChange={(v) => setInvoiceJv(v ?? null)} options={INVOICE_JV_OPTIONS} style={{ width: 150 }} />
+            <Select size="small" allowClear placeholder="Credit note JV" value={cnJv}
+              onChange={(v) => setCnJv(v ?? null)} options={CN_JV_OPTIONS} style={{ width: 175 }} />
+            <Select size="small" allowClear placeholder="Cash / refund" value={cashStage}
+              onChange={(v) => setCashStage(v ?? null)} options={CASH_OPTIONS} style={{ width: 160 }} />
+            <Select size="small" allowClear placeholder="OBR" value={obr}
+              onChange={(v) => setObr(v ?? null)} options={OBR_OPTIONS} style={{ width: 125 }} />
+            <Button size="small" icon={<ClearOutlined />} onClick={clearFilters} disabled={activeFilterCount === 0}>
+              Clear{activeFilterCount ? ` (${activeFilterCount})` : ''}
+            </Button>
+          </Space>
+        </div>
+      </Card>
+
+      <div className="min-h-0 flex-1 overflow-auto pb-2">
+        <Card size="small" style={{ borderRadius: 8 }} styles={{ body: { padding: 0 } }}>
+        <ConfigProvider
+          theme={{
+            components: {
+              Table: { cellPaddingBlockSM: 5, cellPaddingInlineSM: 8, cellFontSizeSM: 12, headerBg: '#fafafa' },
+            },
+          }}
         >
-          Export CSV
-        </Button>
-      </div>
-
-      <div className="bg-slate-50 border-b border-slate-200 px-5 py-2 flex items-center gap-8 text-sm flex-shrink-0">
-        <Space size="large">
-          <span>
-            <Text type="secondary">Total Amount: </Text>
-            <Text strong>{formatAmount(totals.total_amount)}</Text>
-          </span>
-          <span>
-            <Text type="secondary">Total Final Amount: </Text>
-            <Text strong>{formatAmount(totals.final_amount)}</Text>
-          </span>
-        </Space>
-        <Text type="secondary" style={{ marginLeft: 'auto', fontSize: 12 }}>
-          Showing {filtered.length} of {notes.length}
-        </Text>
-      </div>
-
-      <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ flex: 1, overflow: 'hidden' }}>
-          <Table<SalesCreditNote>
+          <Table<Row>
             columns={columns}
             dataSource={filtered}
             rowKey="credit_note_id"
             loading={loading}
             size="small"
-            tableLayout="fixed"
-            scroll={{ y: 'calc(100vh - 240px)' }}
+            sticky={{ offsetHeader: 0 }}
+            scroll={{ x: 2200, y: 'calc(100vh - 340px)' }}
             pagination={{
-              pageSize: 50,
+              current: page,
+              pageSize,
+              size: 'small',
               showSizeChanger: true,
               pageSizeOptions: ['20', '50', '100'],
-              showTotal: (total, range) => `${range[0]}-${range[1]} of ${total}`,
-              size: 'small',
-              style: { margin: '4px 12px' },
+              showTotal: (total, r) =>
+                `${r[0]}-${r[1]} of ${total}${notes.length !== total ? ` (filtered from ${notes.length})` : ''}`,
+              onChange: (p, ps) => {
+                setPage(p);
+                if (ps !== pageSize) setPageSize(ps);
+              },
+              style: { margin: '6px 12px' },
             }}
-            rowClassName={() => 'hover:bg-slate-50 transition'}
-            bordered={false}
-            style={{ width: '100%' }}
-            className="sales-credit-notes-table"
+            locale={{
+              emptyText: loadError
+                ? 'Credit notes failed to load. Try Refresh.'
+                : activeFilterCount > 0
+                  ? 'No credit notes match these filters. Clear the filters to see all.'
+                  : 'No credit notes found for this date range',
+            }}
           />
-        </div>
+        </ConfigProvider>
+        </Card>
       </div>
-
-      <style>{`
-        .sales-credit-notes-table .ant-table-thead > tr > th {
-          background: #f1f5f9;
-          font-size: 11px;
-          font-weight: 600;
-          text-transform: uppercase;
-          letter-spacing: 0.04em;
-          color: #475569;
-          padding: 8px 8px;
-        }
-        .sales-credit-notes-table .ant-table-tbody > tr > td {
-          padding: 6px 8px;
-          border-bottom: 1px solid #f1f5f9;
-        }
-        .sales-credit-notes-table .ant-table-tbody > tr:hover > td {
-          background: rgba(248, 250, 252, 0.7) !important;
-        }
-      `}</style>
 
       {selectedId !== null && (
         <SalesCreditNoteDetailsModal
           creditNoteId={selectedId}
           creditNoteNo={selectedNo}
-          onClose={closeDetailsModal}
+          onClose={() => {
+            setSelectedId(null);
+            setSelectedNo('');
+          }}
         />
       )}
 

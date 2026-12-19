@@ -42,6 +42,16 @@ export interface SalesCreditNote {
   // but never declared here; the list/detail responses do carry this from
   // the DB row (credit_note.accounting_posted → note.accounting_posted).
   accounting_posted?: boolean;
+  journal_entry_id?: number | null;
+  accounting_posted_at?: string | null;
+  source_invoice_posted?: boolean;
+  source_voucher_number?: string | null;
+  source_journal_id?: number | null;
+  accounting_voucher_number?: string | null;
+  pv_status?: string | null;
+  payment_voucher_number?: string | null;
+  payment_journal_entry_id?: number | null;
+  pv_paid_at?: string | null;
 }
 
 export interface SalesCreditNoteLine {

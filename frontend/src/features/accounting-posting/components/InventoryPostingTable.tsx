@@ -27,6 +27,7 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { todayYmd } from '@/lib/dateFormat';
+import { roundPostingAmount } from '../utils/postingUtils';
 import {
   fetchInventoryPostingQueue,
   postInventoryRecord,
@@ -218,10 +219,7 @@ const InventoryPostingTable: React.FC<{ refreshTrigger?: number; onPosted?: () =
       dataIndex: 'amount',
       align: 'right',
       width: 140,
-      render: (value) => Number(value || 0).toLocaleString(undefined, {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      }),
+      render: (value) => roundPostingAmount(value).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 }),
     },
     {
       title: 'Posting Status',
@@ -409,10 +407,7 @@ const InventoryPostingTable: React.FC<{ refreshTrigger?: number; onPosted?: () =
               title: 'Amount',
               dataIndex: 'amount',
               align: 'right' as const,
-              render: (value: number) => Number(value || 0).toLocaleString(undefined, {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              }),
+              render: (value: number) => roundPostingAmount(value).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 }),
             },
             {
               title: 'Status',
@@ -437,7 +432,7 @@ const InventoryPostingTable: React.FC<{ refreshTrigger?: number; onPosted?: () =
             <Descriptions bordered size="small" column={2}>
               <Descriptions.Item label="Transaction">{previewData.transaction?.source_type || '—'}</Descriptions.Item>
               <Descriptions.Item label="Date">{previewData.transaction?.transaction_date ? dayjs(previewData.transaction.transaction_date).format('DD/MM/YYYY') : '—'}</Descriptions.Item>
-              <Descriptions.Item label="Amount">{Number(previewData.transaction?.amount || 0).toLocaleString()}</Descriptions.Item>
+              <Descriptions.Item label="Amount">{roundPostingAmount(previewData.transaction?.amount).toLocaleString()}</Descriptions.Item>
               <Descriptions.Item label="Status">{previewData.transaction?.posting_status || '—'}</Descriptions.Item>
             </Descriptions>
             <Card size="small" title="Narration">{previewData.narration || '—'}</Card>
@@ -445,9 +440,9 @@ const InventoryPostingTable: React.FC<{ refreshTrigger?: number; onPosted?: () =
               { title: 'Type', dataIndex: 'entry_type', width: 90, render: (v: string) => <Tag color={v === 'DEBIT' ? 'red' : 'green'}>{v}</Tag> },
               { title: 'Ledger', dataIndex: 'account', render: (v: string, r: any) => <Space>{v || '—'}{r.is_predicted && <Tag color="gold">Predicted</Tag>}</Space> },
               { title: 'Particulars', dataIndex: 'particulars' },
-              { title: 'Amount', dataIndex: 'amount', align: 'right' as const, render: (v: number) => Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) },
+              { title: 'Amount', dataIndex: 'amount', align: 'right' as const, render: (v: number) => roundPostingAmount(v).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 }) },
             ]} />
-            <Alert type={previewData.totals?.isBalanced ? 'success' : 'warning'} showIcon message={`Debit: ${Number(previewData.totals?.totalDebit || 0).toLocaleString()} · Credit: ${Number(previewData.totals?.totalCredit || 0).toLocaleString()} · ${previewData.totals?.isBalanced ? 'Balanced' : 'Not balanced'}`} />
+            <Alert type={previewData.totals?.isBalanced ? 'success' : 'warning'} showIcon message={`Debit: ${roundPostingAmount(previewData.totals?.totalDebit).toLocaleString()} · Credit: ${roundPostingAmount(previewData.totals?.totalCredit).toLocaleString()} · ${previewData.totals?.isBalanced ? 'Balanced' : 'Not balanced'}`} />
           </Space>
         )}
       </Modal>

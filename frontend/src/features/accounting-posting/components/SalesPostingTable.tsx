@@ -6,17 +6,17 @@ import dayjs from 'dayjs';
 import { todayYmd } from '@/lib/dateFormat';
 import PostingToolbar from './PostingToolbar';
 import { fetchSalesInvoices, syncSalesInvoice } from '../api/accountingPostingApi';
-import { exportToCsv, postingStatusTag } from '../utils/postingUtils';
+import { exportToCsv, postingStatusTag, roundPostingAmount } from '../utils/postingUtils';
 import type { SalesInvoice, PostingStatus } from '../types/posting.types';
 import { formatCurrency } from '@/lib/currencyFormatting';
 
 const { Text } = Typography;
 
-const fmt = (n: number | null | undefined, d = 2, currencyCode?: string | null) =>
-  formatCurrency(n, {
+const fmt = (n: number | null | undefined, _d = 0, currencyCode?: string | null) =>
+  formatCurrency(roundPostingAmount(n), {
     currencyCode,
-    minimumFractionDigits: d,
-    maximumFractionDigits: d,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
   });
 
 interface SalesPostingTableProps {

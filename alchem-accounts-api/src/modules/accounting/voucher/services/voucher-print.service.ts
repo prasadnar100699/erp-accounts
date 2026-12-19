@@ -242,7 +242,9 @@ export class VoucherPrintService {
   }
 
   private fmtNum(n: number): string {
+    // International million grouping (1,234,567.00) for consistent voucher prints.
     return Number(n || 0).toLocaleString('en-US', {
+      useGrouping: true,
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     });

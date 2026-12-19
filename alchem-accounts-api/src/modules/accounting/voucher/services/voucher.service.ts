@@ -26,6 +26,7 @@ import { JournalLine } from '../../entities/journal-line.entity';
 import { ChartOfAccount } from '../../entities/coa.entity';
 import * as crypto from 'crypto';
 import { getBusinessToday } from '../../../../common/date/business-date.util';
+import { ApprovalService } from '../../../approval/approval.service';
 
 @Injectable()
 export class VoucherService {
@@ -36,6 +37,7 @@ export class VoucherService {
     private readonly voucherNumService: VoucherNumberService,
     private readonly postingService: PostingService,
     private readonly dataSource: DataSource,
+    private readonly approvalService: ApprovalService,
   ) {}
 
   /**
@@ -114,104 +116,165 @@ export class VoucherService {
     };
   }
 
-  async updateManualJournal(id: number, payload: UpdateVoucherDto) {
-    const journal = await this.journalRepository.findOne({
-      where: { id },
-      relations: {
-        lines: true,
-      },
+  /** Voucher edits are intentionally limited to non-posting descriptive fields. */
+  private async loadVoucherForEdit(id: number, companyKey: number) {
+    const rows = await this.dataSource.query(
+      `SELECT j.id, j.company_id, j.voucher_number, j.voucher_type, j.description, j.reference_number, j.is_posted, j.is_system_generated, j.fiscal_period_id
+         FROM journal_entries j
+         WHERE j.id = ?
+           AND (j.company_id = ? OR EXISTS (
+             SELECT 1 FROM fiscal_periods fp
+             WHERE fp.id = j.fiscal_period_id AND fp.company_key = ?
+           ))
+         LIMIT 1`, [id, companyKey, companyKey],
+    );
+    if (!rows?.[0]) throw new NotFoundException('Voucher not found in your company.');
+    const lines = await this.dataSource.query(
+      `SELECT jl.id, jl.account_id, coa.code AS account_code, coa.name AS account_name, jl.debit, jl.credit, jl.line_description FROM journal_lines jl LEFT JOIN chart_of_accounts coa ON coa.id = jl.account_id WHERE jl.journal_id = ? ORDER BY jl.id`, [id],
+    );
+    return { ...rows[0], lines };
+  }
+
+  private voucherEditSnapshot(voucher: any) {
+    return {
+      description: voucher.description || '',
+      reference_number: voucher.reference_number || '',
+      lines: (voucher.lines || []).map((line: any) => ({
+        id: Number(line.id), account_id: Number(line.account_id),
+        account_code: line.account_code || '', account_name: line.account_name || '',
+        debit: String(line.debit), credit: String(line.credit),
+        line_description: line.line_description || '',
+      })),
+    };
+  }
+
+  private validateVoucherEdit(changes: any) {
+    if (!changes || typeof changes !== 'object') throw new BadRequestException('Edit changes are required.');
+    const allowed = new Set(['lines']);
+    const unexpected = Object.keys(changes).filter((key) => !allowed.has(key));
+    if (unexpected.length) throw new BadRequestException(`These fields cannot be edited: ${unexpected.join(', ')}`);
+    if (!Array.isArray(changes.lines) || changes.lines.length === 0) throw new BadRequestException('At least one voucher ledger line is required.');
+    for (const line of changes.lines || []) {
+      if (!Number.isInteger(Number(line.id)) || !Number.isInteger(Number(line.account_id)) || Number(line.account_id) <= 0) throw new BadRequestException('Each line edit must contain a valid line id and ledger account.');
+      if (Object.keys(line).some((key) => !['id', 'account_id'].includes(key))) throw new BadRequestException('Only ledger accounts can be changed. Debit, credit and narration fields are locked.');
+    }
+  }
+
+  async submitVoucherEdit(id: number, body: { changes: any; reason: string }, userKey: number, actorName: string) {
+    const reason = String(body?.reason || '').trim();
+    if (reason.length < 5 || reason.length > 1000) throw new BadRequestException('Please provide an edit reason (5–1000 characters).');
+    this.validateVoucherEdit(body?.changes);
+    const companyKey = await this.approvalService.getCompanyKey(userKey);
+    const voucher = await this.loadVoucherForEdit(id, companyKey);
+    // All voucher records (manual and system-generated, including reversed records) share this audited edit workflow.
+    // Ledger allocation may change after approval; debit/credit values, narration and voucher dates remain immutable.
+    const before = this.voucherEditSnapshot(voucher);
+    const changes = body.changes;
+    if ((changes.lines || []).some((item: any) => !before.lines.some((line: any) => line.id === Number(item.id)))) throw new BadRequestException('One or more voucher lines do not belong to this voucher.');
+    const requestedAccountIds = [...new Set((changes.lines || []).map((line: any) => Number(line.account_id)))];
+    const accountById = new Map<number, any>();
+    if (requestedAccountIds.length) {
+      const placeholders = requestedAccountIds.map(() => '?').join(',');
+      const accounts = await this.dataSource.query(`SELECT id, code, name FROM chart_of_accounts WHERE id IN (${placeholders}) AND is_active = 1 AND allow_posting = 1 AND is_group = 0`, requestedAccountIds);
+      const validIds = new Set((accounts || []).map((account: any) => Number(account.id)));
+      (accounts || []).forEach((account: any) => accountById.set(Number(account.id), account));
+      if (requestedAccountIds.some((accountId: number) => !validIds.has(accountId))) throw new BadRequestException('One or more selected ledgers are inactive or not available for posting.');
+    }
+    const proposed = {
+      description: before.description,
+      reference_number: before.reference_number,
+      lines: before.lines.map((line: any) => {
+        const update = (changes.lines || []).find((item: any) => Number(item.id) === line.id);
+        const selectedAccount = update?.account_id !== undefined ? accountById.get(Number(update.account_id)) : null;
+        return { ...line, account_id: update?.account_id !== undefined ? Number(update.account_id) : line.account_id, account_code: selectedAccount?.code ?? line.account_code, account_name: selectedAccount?.name ?? line.account_name };
+      }),
+    };
+    const payload = { voucher_id: id, voucher_number: voucher.voucher_number, voucher_type: voucher.voucher_type, before, proposed, reason };
+    const approval = await this.approvalService.submitRequest({ userKey, moduleCode: 'VOUCHERS', operation: 'EDIT', entityType: 'VoucherEdit', entityId: id, payload });
+    const status = 'PENDING';
+    const insert = await this.dataSource.query(
+      `INSERT INTO voucher_edit_history (company_key, journal_id, voucher_number, voucher_type, requested_by, requested_by_name, reason, before_values, proposed_values, status, approval_request_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+      [companyKey, id, voucher.voucher_number, voucher.voucher_type, userKey, actorName, reason, JSON.stringify(before), JSON.stringify(proposed), status, approval?.request_id || null],
+    );
+    const historyId = Number(insert.insertId);
+    if (!approval) await this.applyVoucherEdit(historyId, userKey, actorName);
+    return { success: true, history_id: historyId, pending_approval: !!approval, request_id: approval?.request_id || null, status, message: approval ? 'Voucher edit submitted for approval.' : 'Voucher edit applied successfully.' };
+  }
+
+  private async applyVoucherEdit(historyId: number, actorUserKey: number, actorName = '') {
+    await this.dataSource.transaction(async (manager) => {
+      const records = await manager.query('SELECT * FROM voucher_edit_history WHERE id = ? FOR UPDATE', [historyId]);
+      const record = records?.[0];
+      if (!record) throw new NotFoundException('Voucher edit request not found.');
+      if (record.status !== 'PENDING') throw new BadRequestException('This voucher edit has already been processed.');
+      const voucherRows = await manager.query(
+        `SELECT j.* FROM journal_entries j
+         WHERE j.id = ? AND (j.company_id = ? OR EXISTS (
+           SELECT 1 FROM fiscal_periods fp
+           WHERE fp.id = j.fiscal_period_id AND fp.company_key = ?
+         ))
+         FOR UPDATE`,
+        [record.journal_id, record.company_key, record.company_key],
+      );
+      if (!voucherRows?.[0]) throw new NotFoundException('Original voucher no longer exists.');
+      const lineRows = await manager.query('SELECT * FROM journal_lines WHERE journal_id = ? ORDER BY id FOR UPDATE', [record.journal_id]);
+      const current = this.voucherEditSnapshot({ ...voucherRows[0], lines: lineRows });
+      const before = typeof record.before_values === 'string' ? JSON.parse(record.before_values) : record.before_values;
+      const proposed = typeof record.proposed_values === 'string' ? JSON.parse(record.proposed_values) : record.proposed_values;
+      // Amounts and line identities must still match the submitted baseline; ledger IDs may change only through this approved request.
+      if (current.lines.length !== before.lines.length || current.lines.some((line: any, i: number) => line.id !== before.lines[i].id || line.account_id !== before.lines[i].account_id || line.debit !== before.lines[i].debit || line.credit !== before.lines[i].credit)) throw new BadRequestException('Voucher lines or financial values changed after the edit was submitted. Please create a new edit request.');
+      if (current.description !== before.description || current.reference_number !== before.reference_number || current.lines.some((line: any, i: number) => line.line_description !== before.lines[i].line_description)) throw new BadRequestException('Voucher details changed after the edit was submitted. Please create a new edit request.');
+      const changedLines = proposed.lines.filter((line: any, i: number) => line.account_id !== before.lines[i].account_id);
+      for (const line of changedLines) {
+        const accounts = await manager.query('SELECT id FROM chart_of_accounts WHERE id = ? AND is_active = 1 AND allow_posting = 1 AND is_group = 0 LIMIT 1', [line.account_id]);
+        if (!accounts?.[0]) throw new BadRequestException('A selected ledger is no longer active or postable.');
+        await manager.query('UPDATE journal_lines SET account_id = ? WHERE id = ? AND journal_id = ?', [line.account_id, line.id, record.journal_id]);
+      }
+      if (changedLines.length && voucherRows[0].is_posted) {
+        const glRows = await manager.query('SELECT id, account_id, debit, credit FROM general_ledger_entries WHERE journal_entry_id = ? ORDER BY id FOR UPDATE', [record.journal_id]);
+        const usedGlIds = new Set<number>();
+        for (const line of changedLines) {
+          const beforeLine = before.lines.find((item: any) => item.id === line.id);
+          const matching = (glRows || []).find((gl: any) => !usedGlIds.has(Number(gl.id)) && Number(gl.account_id) === beforeLine.account_id && Number(gl.debit) === Number(beforeLine.debit) && Number(gl.credit) === Number(beforeLine.credit));
+          if (!matching) throw new BadRequestException('Could not safely match a posted GL row to the edited voucher line. No changes were applied.');
+          usedGlIds.add(Number(matching.id));
+          await manager.query('UPDATE general_ledger_entries SET account_id = ? WHERE id = ?', [line.account_id, matching.id]);
+        }
+      }
+      await manager.query(`UPDATE voucher_edit_history SET status = 'APPROVED', approved_by = ?, approved_by_name = ?, approved_at = NOW(), applied_at = NOW() WHERE id = ?`, [actorUserKey, actorName, historyId]);
     });
+  }
 
-    if (!journal) {
-      throw new NotFoundException(`Journal with ID ${id} not found`);
-    }
-
-    if ((journal as any).is_posted) {
-      throw new BadRequestException('Cannot edit a posted journal');
-    }
-
-    let totalDebit = 0;
-    let totalCredit = 0;
-
-    for (const ln of payload.lines) {
-      const debit = Number(ln.debit || 0);
-      const credit = Number(ln.credit || 0);
-
-      if (debit > 0 && credit > 0) {
-        throw new BadRequestException('A line cannot have both debit and credit amounts');
-      }
-      if (debit + credit <= 0) {
-        throw new BadRequestException('Line amount must be greater than zero');
-      }
-
-      totalDebit += debit;
-      totalCredit += credit;
-
-      const acc = await this.dataSource.getRepository(ChartOfAccount).findOne({
-        where: { id: ln.account_id },
-      });
-
-      if (!acc) {
-        throw new BadRequestException(`Account ${ln.account_id} not found`);
-      }
-      if (!acc.allow_posting || acc.is_group) {
-        throw new BadRequestException(`Account ${ln.account_id} is not a valid posting ledger`);
-      }
-    }
-
-    if (Math.abs(totalDebit - totalCredit) > 0.01) {
-      throw new BadRequestException('Total debit must equal total credit');
-    }
-
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-
+  async reviewVoucherEdit(requestId: number, decision: 'APPROVE' | 'REJECT', remarks: string, userKey: number, actorName: string) {
+    const request = await this.approvalService.claimForReview(requestId, userKey);
     try {
-      journal.date = payload.date;
-      journal.description = payload.narration;
-
-      // FIX: `reference` is free text (e.g. "INV-123"), so it belongs in
-      // reference_number. reference_id is numeric and must not be overwritten
-      // with free text (it was previously set to payload.reference).
-      (journal as any).reference_number =
-        payload.reference || journal.voucher_number;
-      (journal as any).fiscal_period_id = payload.fiscal_period_id;
-
-      if (payload.company_key) {
-        (journal as any).company_key = payload.company_key;
-      }
-
-      await queryRunner.manager.save(JournalEntry, journal);
-      await queryRunner.manager.delete(JournalLine, { journal_id: journal.id });
-
-      const newLines = payload.lines.map((ln) => {
-        const line = new JournalLine();
-        line.journal_id = journal.id;
-        line.account_id = ln.account_id;
-        line.debit = ln.debit || 0;
-        line.credit = ln.credit || 0;
-        line.line_description = ln.line_narration || '';
-        line.fiscal_period_id = payload.fiscal_period_id;
-        return line;
-      });
-
-      await queryRunner.manager.save(JournalLine, newLines);
-      await queryRunner.commitTransaction();
-
-      return {
-        id: journal.id,
-        voucher_number: journal.voucher_number,
-        voucher_type: journal.voucher_type,
-        status: 'draft',
-        message: 'Journal voucher updated successfully',
-      };
-    } catch (err: any) {
-      await queryRunner.rollbackTransaction();
-      throw new BadRequestException(`Failed to update manual journal: ${err.message}`);
-    } finally {
-      await queryRunner.release();
+      if (Number(request.requested_by) === userKey) throw new BadRequestException('You cannot approve your own voucher edit request.');
+      if (request.module_code !== 'VOUCHERS' || request.operation_code !== 'EDIT' || request.entity_type !== 'VoucherEdit') throw new BadRequestException('This is not a voucher edit approval request.');
+      const rows = await this.dataSource.query('SELECT id FROM voucher_edit_history WHERE approval_request_id = ? AND company_key = ? LIMIT 1', [requestId, request.company_key]);
+      if (!rows?.[0]) throw new NotFoundException('Voucher edit audit record not found.');
+      if (decision === 'APPROVE') await this.applyVoucherEdit(Number(rows[0].id), userKey, actorName);
+      else await this.dataSource.query(`UPDATE voucher_edit_history SET status = 'REJECTED', approved_by = ?, approved_by_name = ?, approved_at = NOW(), approval_remarks = ? WHERE id = ? AND status = 'PENDING'`, [userKey, actorName, remarks || null, rows[0].id]);
+      await this.approvalService.finishReview(requestId, userKey, decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', remarks);
+      return { success: true, status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED' };
+    } catch (error) {
+      await this.approvalService.releaseReviewClaim(requestId);
+      throw error;
     }
+  }
+
+  async getVoucherEditHistory(id: number, userKey: number) {
+    const companyKey = await this.approvalService.getCompanyKey(userKey);
+    await this.loadVoucherForEdit(id, companyKey);
+    const rows = await this.dataSource.query(
+      `SELECT h.* FROM voucher_edit_history h
+       WHERE h.company_key = ? AND h.journal_id = ? ORDER BY h.created_at DESC`, [companyKey, id],
+    );
+    return rows.map((row: any) => ({ ...row, before_values: typeof row.before_values === 'string' ? JSON.parse(row.before_values) : row.before_values, proposed_values: typeof row.proposed_values === 'string' ? JSON.parse(row.proposed_values) : row.proposed_values }));
+  }
+
+  async updateManualJournal(_id: number, _payload: UpdateVoucherDto) {
+    throw new BadRequestException('Direct voucher updates are disabled. Submit a voucher edit request; only descriptive fields can be changed through the approval workflow.');
   }
 
   async getJournalDetail(id: number) {
@@ -582,6 +645,11 @@ export class VoucherService {
         journalLines,
       );
 
+      // Post the voucher and create GL rows in the same transaction.
+      await this.postingService.postJournalWithManager(
+        savedJournal.id, queryRunner.manager, 0, 'manual_user',
+      );
+
       await queryRunner.commitTransaction();
 
       return {
@@ -595,10 +663,10 @@ export class VoucherService {
         voucher_type:
           voucherType,
 
-        status: 'draft',
+        status: 'posted',
 
         message:
-          'Receipt voucher created successfully',
+          'Receipt voucher created and posted successfully',
       };
     } catch (error) {
       await queryRunner.rollbackTransaction();
@@ -919,6 +987,11 @@ export class VoucherService {
         journalLines,
       );
 
+      // Post the voucher and create GL rows in the same transaction.
+      await this.postingService.postJournalWithManager(
+        savedJournal.id, queryRunner.manager, 0, 'manual_user',
+      );
+
       await queryRunner.commitTransaction();
 
       return {
@@ -933,10 +1006,10 @@ export class VoucherService {
         voucher_type:
           voucherType,
 
-        status: 'draft',
+        status: 'posted',
 
         message:
-          'Payment voucher created successfully',
+          'Payment voucher created and posted successfully',
       };
     } catch (error) {
       await queryRunner.rollbackTransaction();
@@ -1251,6 +1324,11 @@ export class VoucherService {
         journalLines,
       );
 
+      // Post the voucher and create GL rows in the same transaction.
+      await this.postingService.postJournalWithManager(
+        savedJournal.id, queryRunner.manager, 0, 'manual_user',
+      );
+
       await queryRunner.commitTransaction();
 
       return {
@@ -1265,10 +1343,10 @@ export class VoucherService {
         voucher_type:
           voucherType,
 
-        status: 'draft',
+        status: 'posted',
 
         message:
-          'Contra voucher created successfully',
+          'Contra voucher created and posted successfully',
       };
     } catch (error) {
       await queryRunner.rollbackTransaction();
@@ -1281,6 +1359,7 @@ export class VoucherService {
   async createManualJournal(
     dto: CreateJournalVoucherDto,
     transaction?: QueryRunner,
+    autoPost = false,
   ) {
     const ownsQueryRunner = transaction === undefined;
     const queryRunner = transaction ?? this.dataSource.createQueryRunner();
@@ -1519,6 +1598,13 @@ export class VoucherService {
       );
 
       if (ownsQueryRunner) {
+        // The Vouchers UI requests immediate posting. Other accounting
+        // workflows retain their existing explicit/deferred posting lifecycle.
+        if (autoPost) {
+          await this.postingService.postJournalWithManager(
+            savedJournal.id, queryRunner.manager, 0, 'manual_user',
+          );
+        }
         await queryRunner.commitTransaction();
       }
 
@@ -1531,10 +1617,10 @@ export class VoucherService {
         voucher_type:
           savedJournal.voucher_type,
 
-        status: 'draft',
+        status: ownsQueryRunner && autoPost ? 'posted' : 'draft',
 
         message:
-          'Journal voucher created successfully',
+          ownsQueryRunner && autoPost ? 'Journal voucher created and posted successfully' : 'Journal voucher created successfully',
       };
     } catch (error) {
       if (ownsQueryRunner) {

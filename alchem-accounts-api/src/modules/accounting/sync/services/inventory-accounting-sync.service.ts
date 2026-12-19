@@ -5,6 +5,7 @@ import { EventPostingService } from '../../posting/services/event-posting.servic
 import { AccountingEventMappingLine } from '../../entities/accounting-event-mapping-line.entity';
 import { ChartOfAccount } from '../../entities/coa.entity';
 import { SupplierLedgerService } from '../../posting/services/supplier-ledger.service';
+import { PostingHelper } from '../../posting/helpers/posting.helper';
 
 export type InventorySourceType = 'OPENING_STOCK' | 'STOCK_ADJUSTMENT' | 'SUPPLIER_MATERIAL_RETURN';
 
@@ -259,9 +260,9 @@ export class InventoryAccountingSyncService {
         const modifier = String(mapping.amountModifier).toUpperCase();
         if (modifier === 'NEGATIVE') amount *= -1;
         else if (modifier === 'ABS') amount = Math.abs(amount);
-        else if (modifier === 'ROUND') amount = Math.round((amount + Number.EPSILON) * 100) / 100;
+        else if (modifier === 'ROUND') amount = PostingHelper.round(amount);
       }
-      amount = Math.round((amount + Number.EPSILON) * 100) / 100;
+      amount = PostingHelper.round(amount);
       if (amount <= 0) continue;
       const code = account?.code || predicted?.code;
       const name = account?.name || predicted?.name;

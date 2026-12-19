@@ -50,6 +50,7 @@ const APPROVAL_MODULES: ApprovalModuleConfig[] = [
     endpoint: '/accounting/coa/approval/settings',
   },
   { key: 'client_receipt', code: 'CLIENT_RECEIPT', name: 'Client Receipt Vouchers', endpoint: '/accounting/approvals/modules/CLIENT_RECEIPT/settings' },
+  { key: 'vouchers', code: 'VOUCHERS', name: 'Vouchers (Receipt, Payment, Contra & Journal)', endpoint: '/accounting/approvals/modules/VOUCHERS/settings' },
   // Example for future modules:
   // {
   //   key: 'cash_expense',
@@ -129,7 +130,7 @@ const ApprovalSettingsMatrix: React.FC = () => {
     try {
       await Promise.all(
         dirtyRows.map((r) =>
-          api.patch(r.endpoint, r.code === 'CLIENT_RECEIPT' ? {
+          api.patch(r.endpoint, ['CLIENT_RECEIPT', 'VOUCHERS'].includes(r.code) ? {
             operations: { CREATE: r.create_enabled, EDIT: r.edit_enabled, DELETE: r.delete_enabled },
             approver_ids: [...new Set(r.approver_ids.map(Number))],
           } : {
