@@ -28,5 +28,10 @@ export class CreditNoteResponseDto {
   source_invoice_posted?: boolean;
   source_voucher_number?: string | null;
   source_journal_id?: number | null;
+  accounting_voucher_number?: string | null;
+  pv_status?: string | null;
+  payment_voucher_number?: string | null;
+  payment_journal_entry_id?: number | null;
+  pv_paid_at?: string | null;
   payment_mode_category: string | null;
 }

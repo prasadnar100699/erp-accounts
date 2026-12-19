@@ -346,7 +346,7 @@ const NewPaymentVoucher: React.FC<NewPaymentVoucherProps> = ({ open, onClose, on
       };
 
       const res = await api.post('/journals/vouchers/payment', payload);
-      message.success(`Payment Voucher created ${res.data?.voucher_number || voucherNumber}`);
+      message.success(`Payment Voucher created and posted ${res.data?.voucher_number || voucherNumber}`);
       onSuccess?.();
       onClose();
     } catch (err: any) {

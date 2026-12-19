@@ -87,6 +87,12 @@ export class SalesCreditNoteService {
       accounting_posted_at: r.accounting_posted_at ?? null,
       source_invoice_posted: r.source_invoice_posted === 1 || r.source_invoice_posted === true,
       source_journal_id: r.source_journal_id ?? null,
+      source_voucher_number: r.source_voucher_number ?? null,
+      accounting_voucher_number: r.accounting_voucher_number ?? null,
+      pv_status: r.pv_status ?? null,
+      payment_voucher_number: r.payment_voucher_number ?? null,
+      payment_journal_entry_id: r.payment_journal_entry_id ?? null,
+      pv_paid_at: r.pv_paid_at ?? null,
       payment_mode_category: r.payment_mode_category,
     };
   }

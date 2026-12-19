@@ -100,6 +100,7 @@ const BalanceSheet              = lazy(() => import('../features/reports/Balance
 const CashFlowStatement         = lazy(() => import('../features/reports/CashFlowStatement'));
 const SalesReport               = lazy(() => import('../features/sales-reports/CashSalesReport'));
 const CreditSalesReport         = lazy(() => import('../features/sales-reports/CreditSalesReport'));
+const ClientSalesReport          = lazy(() => import('../features/sales-reports/ClientSalesReport'));
 const BankPayroll               = lazy(() => import('../features/payroll/BankPayroll'));
 const EmployeeExpenses          = lazy(() => import('../features/expenses/employee-expense/EmployeeExpenses'));
 const FixedAssets                = lazy(() => import('../features/fixed-assets/FixedAssets'));
@@ -221,6 +222,7 @@ const App: React.FC = () => {
             {/* ── Cashier ─────────────────────────────────────────────────── */}
             <Route path="/cashier">
               <Route path="cash-desk"      element={<CashDesk />} />
+              <Route path="client-sales-report" element={<ClientSalesReport />} />
               <Route path="cash-expenses"  element={<CashExpenses />} />
               <Route path="cash-history"   element={<CashHistory />} />
               <Route path="sti-cash"       element={<StiCash />} />

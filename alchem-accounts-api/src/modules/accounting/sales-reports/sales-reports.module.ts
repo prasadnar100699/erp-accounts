@@ -12,15 +12,18 @@ import { CashSalesReportRepository } from './cash/repositories/cash-sales-report
 import { CreditSalesReportController } from '../sales-credit-note/credit/controllers/credit-sales-report.controller';
 import { CreditSalesReportService } from '../sales-credit-note/credit/services/credit-sales-report.service';
 import { CreditSalesReportRepository } from '../sales-credit-note/credit/repositories/credit-sales-report.repository';
+import { ClientSalesReportController } from './client-sales-report.controller';
+import { ClientSalesReportService } from './client-sales-report.service';
 
 @Module({
   // Uses the already-configured DataSources: default (Accounts), 'sales', 'users'.
-  controllers: [CashSalesReportController, CreditSalesReportController],
+  controllers: [CashSalesReportController, CreditSalesReportController, ClientSalesReportController],
   providers: [
     CashSalesReportService,
     CashSalesReportRepository,
     CreditSalesReportService,
     CreditSalesReportRepository,
+    ClientSalesReportService,
     JwtAuthGuard,
   ],
   exports: [CashSalesReportService, CreditSalesReportService],

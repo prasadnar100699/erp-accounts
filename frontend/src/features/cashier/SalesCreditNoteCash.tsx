@@ -68,7 +68,7 @@ const SalesCreditNoteCash: React.FC = () => {
         receiverName: v.receiverName.trim(),
         narration: v.narration?.trim() || undefined,
       });
-      message.success('Refund recorded against the original Credit Note Voucher');
+      message.success('Payment confirmed. The saved Accounts entry has been posted to the General Ledger.');
       setPayRow(null);
       form.resetFields();
     } catch (e: any) {
@@ -96,7 +96,17 @@ const SalesCreditNoteCash: React.FC = () => {
       title: 'Refund Amount', dataIndex: 'amount', width: 150, align: 'right',
       render: (v: number) => <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>{formatCurrency(v)}</Text>,
     },
-    { title: 'Payment Mode', dataIndex: 'paymentMode', width: 120, render: (v: string) => v || '—' },
+    {
+      title: 'Payment Mode', dataIndex: 'paymentMode', width: 170,
+      render: (v: string, r) => (
+        <div style={{ display: 'grid', gap: 2 }}>
+          <Text>{v || '—'}</Text>
+          <Text type="secondary" style={{ fontSize: 11 }}>
+            {String(r.modeCategory || '').toUpperCase() === 'CASH' ? 'Cash' : 'Other than Cash'}
+          </Text>
+        </div>
+      ),
+    },
     { title: 'Paid By', dataIndex: 'paidByName', width: 140, render: (v: string | null) => v || '—' },
     { title: 'Receiver', dataIndex: 'receiverName', width: 160, render: (v: string | null) => v || '—' },
     {
@@ -114,7 +124,7 @@ const SalesCreditNoteCash: React.FC = () => {
             <Tag color="green" style={TAG}>Settled</Tag>
           ) : (
             <Button size="small" type="primary" style={BTN} icon={<DollarOutlined />} onClick={() => openPay(r)}>
-              Mark Paid
+              Confirm Payment
             </Button>
           )}
         </Space>
@@ -172,7 +182,7 @@ const SalesCreditNoteCash: React.FC = () => {
       </Card>
 
       <Modal
-        title="Confirm Refund Payment" open={!!payRow} centered okText="Mark Paid"
+        title="Confirm Sales Credit Note Payment" open={!!payRow} centered okText="Confirm Payment & Post GL"
         confirmLoading={payM.isPending} onCancel={() => { setPayRow(null); form.resetFields(); }}
         onOk={submitPay} destroyOnHidden
       >
@@ -192,6 +202,11 @@ const SalesCreditNoteCash: React.FC = () => {
             </div>
           </div>
         )}
+        <div style={{ marginBottom: 12, padding: '10px 12px', borderRadius: 8, background: '#f0f7ff', border: '1px solid #d6e8ff' }}>
+          <Text strong style={{ fontSize: 12 }}>Posting sequence</Text>
+          <div style={{ fontSize: 12, marginTop: 4 }}>Cash: Payment confirmation → GL Posted. Other than Cash: D.M. details captured in Accounts → payment confirmation → Accounts Entry → GL Posted.</div>
+          <Text type="secondary" style={{ fontSize: 11 }}>Cashier confirmation posts the accounting lines already saved by Accounts; no ledger re-selection is required here.</Text>
+        </div>
         <Form form={form} layout="vertical">
           <Form.Item name="receiverName" label="Receiver's Name"
             rules={[{ required: true, whitespace: true, message: 'Enter the receiver name' }]}>
@@ -213,6 +228,11 @@ const SalesCreditNoteCash: React.FC = () => {
                 <Col span={12}><Text type="secondary">Payment Status</Text><div>{viewRow.status}</div></Col>
                 <Col span={12}><Text type="secondary">Receiver</Text><div>{viewRow.receiverName || '—'}</div></Col>
                 <Col span={12}><Text type="secondary">Paid By</Text><div>{viewRow.paidByName || '—'}</div></Col>
+                <Col span={24}><Text strong>D.M. Details</Text></Col>
+                <Col span={12}><Text type="secondary">Bank</Text><div>{viewRow.bankName || '—'}</div></Col>
+                <Col span={12}><Text type="secondary">Reference No.</Text><div>{viewRow.referenceNo || '—'}</div></Col>
+                <Col span={12}><Text type="secondary">Cheque No.</Text><div>{viewRow.chequeNo || '—'}</div></Col>
+                <Col span={12}><Text type="secondary">Cheque Date</Text><div>{viewRow.chequeDate ? fmtDate(viewRow.chequeDate) : '—'}</div></Col>
                 <Col span={24}><Text type="secondary">Payment Narration</Text><div>{viewRow.narration || '—'}</div></Col>
                 <Col span={24}><Text type="secondary">Paid At</Text><div>{viewRow.paidAt ? fmtDate(viewRow.paidAt) : 'Not paid yet'}</div></Col>
               </Row>

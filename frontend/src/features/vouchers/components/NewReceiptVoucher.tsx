@@ -345,7 +345,7 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
       };
 
       const res = await api.post('/journals/vouchers/receipt', payload);
-      message.success(`Receipt voucher created - ${res.data?.voucher_number || voucherNumber}`);
+      message.success(`Receipt voucher created and posted - ${res.data?.voucher_number || voucherNumber}`);
       onSuccess?.();
       onClose();
     } catch (err: any) {

@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { CreditNoteEntity } from '../../integration/entities/credit-note.entity';
 import { CreditNoteDetailEntity } from '../../integration/entities/credit-note-detail.entity';
 import { CreditNoteListQueryDto } from '../dto/credit-note-list-query.dto';
@@ -14,6 +14,9 @@ export class CreditNoteRepository {
     private readonly creditNoteRepo: Repository<CreditNoteEntity>,
     @InjectRepository(CreditNoteDetailEntity, 'sales')
     private readonly creditNoteDetailRepo: Repository<CreditNoteDetailEntity>,
+    // Default connection is Accounts DB; sales entities/query builder use the named 'sales' connection.
+    @InjectDataSource()
+    private readonly accountsDs: DataSource,
   ) {}
 
   private baseQuery() {
@@ -57,7 +60,15 @@ export class CreditNoteRepository {
     const qb = this.baseQuery()
       .andWhere(`cn.approvalStatus = 'APPROVED'`)
       .andWhere(`sh.accounting_posted = 1`)
+      // Accounts manages only outstanding credit notes. Direct Payment notes
+      // are handled through Cashier and must not appear in this Accounts list.
+      // Keep NULL/blank categories visible as Manage Outstanding for legacy
+      // credit notes, matching CreditNoteSyncService.resolveCategory().
+      .andWhere(
+        `REPLACE(REPLACE(REPLACE(UPPER(TRIM(COALESCE(cn.paymentModeCategory, 'MANAGE OUTSTANDING'))), ' ', ''), '_', ''), '-', '') = 'MANAGEOUTSTANDING'`,
+      )
       .andWhere(`COALESCE(cn.finalAmount, 0) > 0`)
+      .andWhere(`UPPER(COALESCE(cn.approvalStatus, '')) <> 'COMPLETE'`)
       .orderBy('cn.creditNoteDate', 'DESC');
 
     if (filters.companyKey) {
@@ -76,11 +87,86 @@ export class CreditNoteRepository {
       );
     }
 
-    return qb.getRawMany();
+    const rows = await qb.getRawMany();
+    const enriched = await this.attachAccountingAndPvDetails(rows);
+    // Completed credit notes and credit notes whose refund PV is already paid are hidden.
+    return enriched.filter((row: any) =>
+      String(row.approval_status ?? '').toUpperCase() !== 'COMPLETE' &&
+      String(row.pv_status ?? '').toUpperCase() !== 'PAID',
+    );
   }
 
   async findById(id: number): Promise<any | null> {
-    return this.baseQuery().andWhere('cn.creditNoteId = :id', { id }).getRawOne();
+    const row = await this.baseQuery().andWhere('cn.creditNoteId = :id', { id }).getRawOne();
+    if (!row) return null;
+
+    // Read the SQL DATE directly from the Sales connection as a formatted
+    // calendar date. This avoids losing the date through raw-query aliases or
+    // driver DATE-to-JavaScript Date conversion before journal creation.
+    const dateRows = await this.creditNoteRepo.manager.query(
+      `SELECT DATE_FORMAT(credit_note_date, '%Y-%m-%d') AS credit_note_date
+         FROM credit_note
+        WHERE credit_note_id = ?
+        LIMIT 1`,
+      [id],
+    );
+    const sourceDate = dateRows?.[0]?.credit_note_date;
+    const normalizedDate = sourceDate
+      ? String(sourceDate).slice(0, 10)
+      : row.credit_note_date
+        ? String(row.credit_note_date).slice(0, 10)
+        : null;
+
+    const [enriched] = await this.attachAccountingAndPvDetails([
+      { ...row, credit_note_date: normalizedDate },
+    ]);
+    return enriched ?? { ...row, credit_note_date: normalizedDate };
+  }
+
+  /**
+   * Credit notes/invoices belong to the Sales DB, while journal entries and
+   * sales_credit_note_refunds belong to the Accounts DB. Never join these
+   * tables through the Sales connection (which causes ER_NO_SUCH_TABLE).
+   */
+  private async attachAccountingAndPvDetails(rows: any[]): Promise<any[]> {
+    if (!rows.length) return rows;
+    const creditNoteIds = [...new Set(rows.map((r) => Number(r.credit_note_id)).filter(Number.isFinite))];
+    const journalIds = [...new Set(rows.flatMap((r) => [r.journal_entry_id, r.source_journal_id])
+      .filter((v) => v != null).map(Number).filter(Number.isFinite))];
+    const marks = (values: number[]) => values.map(() => '?').join(',');
+
+    const [refunds, journals] = await Promise.all([
+      this.accountsDs.query(
+        `SELECT credit_note_id, status AS pv_status, payment_voucher_number,
+                payment_journal_entry_id, paid_at AS pv_paid_at
+           FROM sales_credit_note_refunds
+          WHERE credit_note_id IN (${marks(creditNoteIds)})`,
+        creditNoteIds,
+      ),
+      journalIds.length
+        ? this.accountsDs.query(
+            `SELECT id, voucher_number FROM journal_entries WHERE id IN (${marks(journalIds)})`,
+            journalIds,
+          )
+        : Promise.resolve([]),
+    ]);
+
+    const refundByCreditNote = new Map<number, any>(refunds.map((r: any) => [Number(r.credit_note_id), r]));
+    const voucherByJournal = new Map<number, string>(journals.map((j: any) => [Number(j.id), j.voucher_number]));
+    return rows.map((row) => {
+      const refund = refundByCreditNote.get(Number(row.credit_note_id));
+      return {
+        ...row,
+        source_voucher_number: row.source_journal_id != null
+          ? voucherByJournal.get(Number(row.source_journal_id)) ?? null : null,
+        accounting_voucher_number: row.journal_entry_id != null
+          ? voucherByJournal.get(Number(row.journal_entry_id)) ?? null : null,
+        pv_status: refund?.pv_status ?? null,
+        payment_voucher_number: refund?.payment_voucher_number ?? null,
+        payment_journal_entry_id: refund?.payment_journal_entry_id ?? null,
+        pv_paid_at: refund?.pv_paid_at ?? null,
+      };
+    });
   }
 
   async findLinesByCreditNoteId(creditNoteId: number): Promise<CreditNoteDetailEntity[]> {

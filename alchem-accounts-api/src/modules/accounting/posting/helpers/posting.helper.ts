@@ -4,11 +4,20 @@ export class PostingHelper {
       return 0;
     }
 
-    return Number(value);
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
   }
 
+  /**
+   * Posting Centre whole-unit rounding: fractions >= .50 round up and
+   * fractions < .50 round down. Use absolute-value rounding so negative
+   * adjustment values are symmetric around zero.
+   */
   static round(value: number): number {
-    return Number(Number(value).toFixed(2));
+    const amount = Number(value);
+    if (!Number.isFinite(amount)) return 0;
+    const rounded = Math.floor(Math.abs(amount) + 0.5);
+    return amount < 0 ? -rounded : rounded;
   }
 
   static isPositive(value: number): boolean {

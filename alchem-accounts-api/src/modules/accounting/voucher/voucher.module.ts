@@ -13,15 +13,19 @@ import { GeneralLedgerEntry } from '../entities/general-ledger-entry.entity';
 import { JournalEntry } from '../entities/journal-entry.entity';
 import { JournalLine } from '../entities/journal-line.entity';
 import { ChartOfAccount } from '../entities/coa.entity';
+import { VoucherEditHistory } from '../entities/voucher-edit-history.entity';
 import { VoucherPrintService } from './services/voucher-print.service';
+import { ApprovalModule } from '../../approval/approval.module';
 
 @Module({
   imports: [
+    ApprovalModule,
     TypeOrmModule.forFeature([
       JournalEntry,
       JournalLine,
       ChartOfAccount,
       GeneralLedgerEntry,
+      VoucherEditHistory,
     ]),
   ],
   controllers: [

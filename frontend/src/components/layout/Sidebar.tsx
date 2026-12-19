@@ -122,6 +122,7 @@ const SECTIONS: NavSectionConfig[] = [
       { to: '/cashier/handovers', icon: <Banknote className={ic} />, label: 'Cash Handover' },
       { to: '/cashier/sales-credit-note-cash', icon: <DollarSign className={ic} />, label: 'Sales Credit Note' },
       { to: '/cashier/daily-cash-reports', icon: <Banknote className={ic} />, label: 'Daily Cash Reports' },
+      { to: '/cashier/client-sales-report', icon: <TrendingUp className={ic} />, label: 'Client Sales Report' },
       { to: AppRoute.STI_CASH, icon: <Wallet className={ic} />, label: 'STI Cash' },
       { to: '/cashier/cash-importation-expenses', icon: <Truck className={ic} />, label: 'Importation Cash' },
       { to: AppRoute.CASH_HISTORY, icon: <History className={ic} />, label: 'Cash History' },

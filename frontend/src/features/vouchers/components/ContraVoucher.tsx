@@ -340,7 +340,7 @@ const ContraVoucher: React.FC<ContraVoucherProps> = ({ open, onClose, onSuccess 
       };
 
       const res = await api.post('/journals/vouchers/contra', payload);
-      message.success(res.data?.message || `Contra Voucher created ${res.data?.voucher_number || voucherNumber}`);
+      message.success(res.data?.message || `Contra Voucher created and posted ${res.data?.voucher_number || voucherNumber}`);
       onSuccess?.();
       onClose();
     } catch (err: any) {
