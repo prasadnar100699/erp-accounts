@@ -1,14 +1,11 @@
 // alchem-accounts-api/src/modules/accounting/voucher/services/voucher-print.service.ts
 //
 // One print service for Receipt / Payment / Contra / Journal vouchers.
-// Same look as CashVoucherPrintService + CashReceiveVoucherPrintService:
-// A4 landscape, bilingual (FR/EN) labels, logo + activities + address strip,
-// bordered rows, signature block, footer contacts.
-//
-//   RECEIPT  (BANK_RECEIPT / CASH_RECEIPT)   -> Received In / Received From rows
-//   PAYMENT  (BANK_PAYMENT / CASH_PAYMENT)   -> Paid From / Paid To rows
-//   CONTRA                                   -> Transfer From / Transfer To rows
-//   everything else (JOURNAL, REVERSAL, ...) -> Dr/Cr entries table (multi-page safe)
+// One shared A4 portrait layout for all voucher types:
+//   header rows (No./Date, Type/Status, Source/Period, Currency/Posted On),
+//   Reference, Narration, Amount in words, then the ledger table with
+//   SR., DR/CR, CODE, PARTICULARS (LEDGER), DEBIT, CREDIT and AMOUNT columns,
+//   followed by the signature block.
 import { Injectable, Logger, NotFoundException, StreamableFile } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -136,19 +133,19 @@ interface PrintData {
   lines: PrintLine[];
   isDraft: boolean;
   postedBy: string;
+  // ── extra header details ──
+  voucherTypeText: string;
 }
 
-// ── Page geometry (pre-scale units; doc.scale(SQRT2) maps to A4 landscape) ──
+// ── Page geometry: A4 portrait, voucher occupies the top part ──
 const L = 20;
 const R = 575;
 const W = R - L;
 const CX = (L + R) / 2;
 const TOP = 32;
-const BOTTOM = 404;
 const VX = 176; // value column x
-const SIG_BOTTOM = 372;
-const JOURNAL_SIG_TOP = 316;
-const TABLE_LIMIT = 280; // last y a table row may start before totals/words/signature
+const SIG_H = 72; // height of the signature (POUR ACCORD) section
+const FOOTER_H = 24; // space under the signature section for the contacts footer
 
 @Injectable()
 export class VoucherPrintService {
@@ -238,7 +235,16 @@ export class VoucherPrintService {
       lines,
       isDraft: !j.is_posted,
       postedBy,
+      voucherTypeText: this.titleCase(type),
     };
+  }
+
+  private titleCase(v: string): string {
+    return String(v || '')
+      .replace(/_/g, ' ')
+      .toLowerCase()
+      .replace(/\b\w/g, (c) => c.toUpperCase())
+      .trim();
   }
 
   private fmtNum(n: number): string {
@@ -262,6 +268,14 @@ export class VoucherPrintService {
     return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`;
   }
 
+  private fmtDateTime(v: Date | string | null | undefined): string {
+    if (!v) return '—';
+    const d = v instanceof Date ? v : new Date(v);
+    if (Number.isNaN(d.getTime())) return '—';
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
   private namesFor(d: PrintData, side: 'Dr' | 'Cr'): string {
     return [
       ...new Set(
@@ -273,14 +287,33 @@ export class VoucherPrintService {
   }
 
   // ─────────────────────────────────────────────────────────────
-  // PDF (A4 landscape)
+  // PDF (A4 portrait)
   // ─────────────────────────────────────────────────────────────
   private render(d: PrintData): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       const cfg = KINDS[d.kind];
+
+      // ── Dynamic layout: frame height follows content ──
+      const HEAD_H = 14;
+      const TOTAL_H = 14;
+      const WORDS_H = 30;
+      const fixedTop = 108 + 24 + 20 + (d.reference ? 20 : 0) + 26 + WORDS_H;
+      const rowH = d.lines.length > 0
+        ? Math.max(
+            8,
+            Math.min(
+              13,
+              Math.floor((780 - fixedTop - HEAD_H - TOTAL_H - SIG_H - FOOTER_H - 8) / d.lines.length),
+            ),
+          )
+        : 13;
+      const tableEnd = fixedTop + HEAD_H + rowH * d.lines.length + TOTAL_H;
+      const SIG_BOTTOM = tableEnd + 4 + SIG_H;
+      const BOTTOM = SIG_BOTTOM + FOOTER_H;
+
       const doc = new PDFDocument({
         size: 'A4',
-        layout: 'landscape',
+        layout: 'portrait',
         margin: 0,
         info: { Title: `${d.title} ${d.voucherNo}` },
       });
@@ -300,13 +333,12 @@ export class VoucherPrintService {
 
       /** Page frame: title, border, logo, activities, address strip, watermark */
       const drawPage = () => {
-        doc.scale(Math.SQRT2);
-
         if (d.isDraft) {
+          const cy = (TOP + BOTTOM) / 2;
           doc.save();
-          doc.rotate(-28, { origin: [CX, 220] });
+          doc.rotate(-28, { origin: [CX, cy] });
           doc.fillColor('#999').fillOpacity(0.12).font('Helvetica-Bold').fontSize(90);
-          doc.text('DRAFT', L, 175, { width: W, align: 'center', lineBreak: false });
+          doc.text('DRAFT', L, cy - 45, { width: W, align: 'center', lineBreak: false });
           doc.restore();
         }
 
@@ -348,13 +380,11 @@ export class VoucherPrintService {
       const drawSignatures = (sigTop: number) => {
         doc.font('Helvetica-Bold').fontSize(7).text(cfg.ack, L + 6, sigTop + 4, { lineBreak: false });
 
-        const partyName = cfg.partySide ? this.namesFor(d, cfg.partySide) : '';
         const cols: Array<[string, string, string]> = [
           ['Prepared By', 'Préparé par', ''],
           ['Verified By', 'Vérifié par', ''],
           ['Approved By', 'Approuvé par', d.postedBy],
         ];
-        if (cfg.partySig) cols.push([cfg.partySig[0], cfg.partySig[1], partyName]);
 
         const colW = W / cols.length;
         cols.forEach(([en, fr, name], i) => {
@@ -379,213 +409,172 @@ export class VoucherPrintService {
         rowLine(SIG_BOTTOM);
       };
 
-      // ── Page 1 ───────────────────────────────────────────────
+      // ── One common ledger-based layout for EVERY voucher type ──
       drawPage();
       let y = 108;
 
-      // Row 1: Voucher No + Date
-      let h = 24;
-      label(cfg.noFr, cfg.noEn, y, h);
-      doc.font('Helvetica-Bold').fontSize(10).text(d.voucherNo, VX, y + 7, {
-        width: 195,
-        height: 12,
-        ellipsis: true,
-      });
-      doc.moveTo(375, y).lineTo(375, y + h).stroke();
-      doc.font('Helvetica-Bold').fontSize(7).text('DATE', 381, y + 4, { lineBreak: false });
-      doc.font('Helvetica').fontSize(6.5).text('Date', 381, y + 13, { lineBreak: false });
-      doc.font('Helvetica-Bold').fontSize(9).text(d.dateText, 415, y + 8, {
-        width: R - 415 - 4,
+      /** Two-cell row: left value at VX, right value at x=440 */
+      const splitRow = (
+        frL: string,
+        enL: string,
+        valL: string,
+        frR: string,
+        enR: string,
+        valR: string,
+        bigLeft = false,
+      ) => {
+        const rh = 24;
+        label(frL, enL, y, rh);
+        doc
+          .font('Helvetica-Bold')
+          .fontSize(bigLeft ? 10 : 9)
+          .text(valL || '—', VX, y + (bigLeft ? 7 : 8), {
+            width: 195,
+            lineBreak: false,
+            ellipsis: true,
+          });
+        doc.moveTo(375, y).lineTo(375, y + rh).stroke();
+        doc.font('Helvetica-Bold').fontSize(7).text(frR, 381, y + 4, { lineBreak: false });
+        doc.font('Helvetica').fontSize(6.5).text(enR, 381, y + 13, { lineBreak: false });
+        doc.font('Helvetica-Bold').fontSize(9).text(valR || '—', 440, y + 8, {
+          width: R - 440 - 4,
+          lineBreak: false,
+          ellipsis: true,
+        });
+        y += rh;
+        rowLine(y);
+      };
+
+      splitRow(cfg.noFr, cfg.noEn, d.voucherNo, 'DATE', 'Date', d.dateText, true);
+
+      // Voucher type (full-width row)
+      let h = 20;
+      label('TYPE DE BON', 'Voucher Type', y, h);
+      doc.font('Helvetica-Bold').fontSize(9).text(d.voucherTypeText || '—', VX, y + 6, {
+        width: R - VX - 6,
         lineBreak: false,
+        ellipsis: true,
       });
       y += h;
       rowLine(y);
 
-      if (d.kind !== 'JOURNAL') {
-        // ── Receipt / Payment / Contra: party rows ───────────────
-        for (const row of cfg.rows) {
-          h = 24;
-          label(row.fr, row.en, y, h);
-          doc.font('Helvetica-Bold').fontSize(9.5).text(this.namesFor(d, row.side) || '—', VX, y + 7, {
-            width: R - VX - 6,
-            height: 12,
-            ellipsis: true,
-          });
-          y += h;
-          rowLine(y);
-        }
-
-        // Amount
-        h = 24;
-        label('MONTANT', 'Amount', y, h);
-        doc.font('Helvetica-Bold').fontSize(11).text(`${d.currency}  ${d.amountText}`, VX, y + 6, {
+      // Reference (when supplied)
+      if (d.reference) {
+        h = 20;
+        label('RÉFÉRENCE', 'Reference', y, h);
+        doc.font('Helvetica-Bold').fontSize(8.5).text(d.reference, VX, y + 5, {
           width: R - VX - 6,
+          height: 11,
+          ellipsis: true,
+        });
+        y += h;
+        rowLine(y);
+      }
+
+      // Narration
+      h = 26;
+      label('MOTIF', 'Narration', y, h);
+      doc.font('Helvetica').fontSize(8).text(d.narration || '—', VX, y + 5, {
+        width: R - VX - 6,
+        height: h - 7,
+        ellipsis: true,
+        lineGap: 1,
+      });
+      y += h;
+      rowLine(y);
+
+      // Amount in words (now BEFORE the ledger table)
+      h = WORDS_H;
+      label('NOUS DISONS', 'In Words', y, h);
+      doc.font('Helvetica-Bold').fontSize(7.2).text(d.amountWords, VX, y + 3, {
+        width: R - VX - 6,
+        height: h - 5,
+        lineGap: 0,
+        ellipsis: false,
+      });
+      y += h;
+      rowLine(y);
+
+      // ── Ledger table: SR | DR/CR | CODE | PARTICULARS | DEBIT | CREDIT | AMOUNT ──
+      const cSr = 22;
+      const cDc = 30;
+      const cCode = 52;
+      const cAmt = 80;
+      const cName = W - cSr - cDc - cCode - cAmt * 3;
+      const xs = [
+        L,
+        L + cSr,
+        L + cSr + cDc,
+        L + cSr + cDc + cCode,
+        L + cSr + cDc + cCode + cName,
+        L + cSr + cDc + cCode + cName + cAmt,
+        L + cSr + cDc + cCode + cName + cAmt * 2,
+        R,
+      ];
+
+      const tableTop = y;
+
+      doc.rect(L, y, W, HEAD_H).fillAndStroke('#f0f0f0', '#000');
+      doc.fillColor('#000').font('Helvetica-Bold').fontSize(6.2);
+      doc.text('SR.', xs[0] + 3, y + 4, { width: cSr - 6, lineBreak: false });
+      doc.text('DR/CR', xs[1] + 3, y + 4, { width: cDc - 6, lineBreak: false });
+      doc.text('CODE', xs[2] + 3, y + 4, { width: cCode - 6, lineBreak: false });
+      doc.text('PARTICULARS (LEDGER)', xs[3] + 3, y + 4, { width: cName - 6, lineBreak: false });
+      doc.text(`DEBIT (${d.currency})`, xs[4], y + 4, { width: cAmt - 4, align: 'right', lineBreak: false });
+      doc.text(`CREDIT (${d.currency})`, xs[5], y + 4, { width: cAmt - 4, align: 'right', lineBreak: false });
+      doc.text(`AMOUNT (${d.currency})`, xs[6], y + 4, { width: cAmt - 4, align: 'right', lineBreak: false });
+      y += HEAD_H;
+
+      d.lines.forEach((ln, i) => {
+        const ty = y + Math.max(1, (rowH - 8) / 2);
+        doc.font('Helvetica').fontSize(rowH <= 9 ? 6 : 7).fillColor('#000');
+        doc.text(String(i + 1), xs[0] + 3, ty, { width: cSr - 6, lineBreak: false });
+        doc.font('Helvetica-Bold').text(ln.drCr, xs[1] + 3, ty, { width: cDc - 6, lineBreak: false });
+        doc.font('Helvetica').text(ln.code, xs[2] + 3, ty, {
+          width: cCode - 6,
+          lineBreak: false,
+          ellipsis: true,
+        });
+        doc.text(ln.name, xs[3] + 3, ty, { width: cName - 6, lineBreak: false, ellipsis: true });
+        doc.text(ln.debit > 0 ? this.fmtNum(ln.debit) : '—', xs[4], ty, {
+          width: cAmt - 4,
+          align: 'right',
           lineBreak: false,
         });
-        y += h;
-        rowLine(y);
-
-        // In words
-        h = 30;
-        label('NOUS DISONS', 'In Words', y, h);
-        doc.font('Helvetica-Bold').fontSize(9).text(d.amountWords, VX, y + 5, {
-          width: R - VX - 6,
-          height: h - 6,
-          ellipsis: true,
+        doc.text(ln.credit > 0 ? this.fmtNum(ln.credit) : '—', xs[5], ty, {
+          width: cAmt - 4,
+          align: 'right',
+          lineBreak: false,
         });
-        y += h;
-        rowLine(y);
-
-        // Narration
-        h = 48;
-        label('MOTIF', 'Narration', y, h);
-        doc.font('Helvetica').fontSize(9).text(d.narration || '—', VX, y + 6, {
-          width: R - VX - 6,
-          height: h - 8,
-          ellipsis: true,
-          lineGap: 2,
+        doc.font('Helvetica-Bold').text(this.fmtNum(Math.max(ln.debit, ln.credit)), xs[6], ty, {
+          width: cAmt - 4,
+          align: 'right',
+          lineBreak: false,
         });
-        y += h;
-        rowLine(y);
+        y += rowH;
+        doc.lineWidth(0.3).moveTo(L, y).lineTo(R, y).stroke().lineWidth(0.8);
+      });
 
-        drawSignatures(y);
-      } else {
-        // ── Journal (and other system vouchers): entries table ──
-        if (d.reference) {
-          h = 22;
-          label('RÉFÉRENCE', 'Reference', y, h);
-          doc.font('Helvetica-Bold').fontSize(9.5).text(d.reference, VX, y + 6, {
-            width: R - VX - 6,
-            height: 12,
-            ellipsis: true,
-          });
-          y += h;
-          rowLine(y);
-        }
+      // Totals row
+      doc.rect(L, y, W, TOTAL_H).fillAndStroke('#f8f8f8', '#000');
+      doc.fillColor('#000').font('Helvetica-Bold').fontSize(7.5);
+      doc.text('TOTAL', xs[3] + 3, y + 3.5, { width: cName - 6, align: 'right', lineBreak: false });
+      doc.text(this.fmtNum(d.totalDebit), xs[4], y + 3.5, { width: cAmt - 4, align: 'right', lineBreak: false });
+      doc.text(this.fmtNum(d.totalCredit), xs[5], y + 3.5, { width: cAmt - 4, align: 'right', lineBreak: false });
+      doc.text(this.fmtNum(d.amount), xs[6], y + 3.5, { width: cAmt - 4, align: 'right', lineBreak: false });
+      y += TOTAL_H;
 
-        h = 30;
-        label('MOTIF', 'Narration', y, h);
-        doc.font('Helvetica').fontSize(8.5).text(d.narration || '—', VX, y + 4, {
-          width: R - VX - 6,
-          height: h - 6,
-          ellipsis: true,
-          lineGap: 1.5,
-        });
-        y += h;
-        rowLine(y);
-
-        // Column layout
-        const cSr = 24;
-        const cDc = 30;
-        const cCode = 80;
-        const cAmt = 90;
-        const cName = W - cSr - cDc - cCode - cAmt * 2;
-        const xs = [
-          L,
-          L + cSr,
-          L + cSr + cDc,
-          L + cSr + cDc + cCode,
-          L + cSr + cDc + cCode + cName,
-          L + cSr + cDc + cCode + cName + cAmt,
-          R,
-        ];
-
-        const HEAD_H = 14;
-        const ROW_H = 13;
-        let tableTop = y;
-
-        const drawTableHead = () => {
-          tableTop = y;
-          doc.rect(L, y, W, HEAD_H).fillAndStroke('#f0f0f0', '#000');
-          doc.fillColor('#000').font('Helvetica-Bold').fontSize(6.5);
-          doc.text('SR.', xs[0] + 3, y + 4, { width: cSr - 6, lineBreak: false });
-          doc.text('DR/CR', xs[1] + 3, y + 4, { width: cDc - 6, lineBreak: false });
-          doc.text('CODE', xs[2] + 3, y + 4, { width: cCode - 6, lineBreak: false });
-          doc.text('PARTICULARS (LEDGER)', xs[3] + 3, y + 4, { width: cName - 6, lineBreak: false });
-          doc.text(`DEBIT (${d.currency})`, xs[4], y + 4, { width: cAmt - 4, align: 'right', lineBreak: false });
-          doc.text(`CREDIT (${d.currency})`, xs[5], y + 4, { width: cAmt - 4, align: 'right', lineBreak: false });
-          y += HEAD_H;
-        };
-
-        const closeTableSegment = () => {
-          // vertical separators for the rows drawn on this page
-          for (let i = 1; i < xs.length - 1; i++) {
-            doc.moveTo(xs[i], tableTop).lineTo(xs[i], y).stroke();
-          }
-        };
-
-        drawTableHead();
-
-        d.lines.forEach((ln, i) => {
-          if (y + ROW_H > TABLE_LIMIT) {
-            closeTableSegment();
-            doc.addPage();
-            drawPage();
-            y = 108;
-            doc.font('Helvetica-Oblique').fontSize(7.5).text(
-              `${d.voucherNo}  \u2014  continued / suite`,
-              L + 6,
-              y + 6,
-              { lineBreak: false },
-            );
-            y += 20;
-            rowLine(y);
-            drawTableHead();
-          }
-
-          doc.font('Helvetica').fontSize(7.5).fillColor('#000');
-          doc.text(String(i + 1), xs[0] + 3, y + 3, { width: cSr - 6, lineBreak: false });
-          doc.font('Helvetica-Bold').text(ln.drCr, xs[1] + 3, y + 3, { width: cDc - 6, lineBreak: false });
-          doc.font('Helvetica').text(ln.code, xs[2] + 3, y + 3, {
-            width: cCode - 6,
-            lineBreak: false,
-            ellipsis: true,
-          });
-          doc.text(ln.name, xs[3] + 3, y + 3, { width: cName - 6, lineBreak: false, ellipsis: true });
-          doc.text(ln.debit > 0 ? this.fmtNum(ln.debit) : '\u2014', xs[4], y + 3, {
-            width: cAmt - 4,
-            align: 'right',
-            lineBreak: false,
-          });
-          doc.text(ln.credit > 0 ? this.fmtNum(ln.credit) : '\u2014', xs[5], y + 3, {
-            width: cAmt - 4,
-            align: 'right',
-            lineBreak: false,
-          });
-          y += ROW_H;
-          doc.lineWidth(0.3).moveTo(L, y).lineTo(R, y).stroke().lineWidth(0.8);
-        });
-
-        // Totals row
-        doc.rect(L, y, W, HEAD_H).fillAndStroke('#f8f8f8', '#000');
-        doc.fillColor('#000').font('Helvetica-Bold').fontSize(8);
-        doc.text('TOTAL', xs[3] + 3, y + 3.5, { width: cName - 6, align: 'right', lineBreak: false });
-        doc.text(this.fmtNum(d.totalDebit), xs[4], y + 3.5, { width: cAmt - 4, align: 'right', lineBreak: false });
-        doc.text(this.fmtNum(d.totalCredit), xs[5], y + 3.5, { width: cAmt - 4, align: 'right', lineBreak: false });
-        y += HEAD_H;
-        closeTableSegment();
-        rowLine(y);
-
-        // In words
-        h = 22;
-        label('NOUS DISONS', 'In Words', y, h);
-        doc.font('Helvetica-Bold').fontSize(8.5).text(d.amountWords, VX, y + 4, {
-          width: R - VX - 6,
-          height: h - 5,
-          ellipsis: true,
-        });
-        y += h;
-        rowLine(y);
-
-        drawSignatures(JOURNAL_SIG_TOP);
+      // Vertical table separators
+      for (let i = 1; i < xs.length - 1; i++) {
+        doc.moveTo(xs[i], tableTop).lineTo(xs[i], y).stroke();
       }
+      rowLine(y);
+
+      // Signatures start right after the ledger table; the frame ends below them.
+      drawSignatures(y + 4);
 
       // Footer on the final page
       doc.lineWidth(0.8).strokeColor('#000').fillColor('#000');
-      if (d.kind !== 'JOURNAL') {
-        // frame/rows above end at y; extend the signature box to SIG_BOTTOM
-        // (drawSignatures already draws the bottom line at SIG_BOTTOM)
-      }
       drawFooter();
 
       doc.end();
