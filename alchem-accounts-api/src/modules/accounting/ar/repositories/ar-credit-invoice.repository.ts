@@ -37,6 +37,7 @@ export interface CreditInvoiceRow {
   /** SalesSync customer_ledger_amount = total_amount + tax_amount. */
   customerLedgerAmount: number;
   receivedAmount: number;
+  creditNoteAmount: number;
   outstandingAmount: number;
   paymentStatus: 'UNPAID' | 'PARTIAL' | 'PAID';
   journalEntryId: number;
@@ -49,6 +50,7 @@ export interface CreditInvoiceSummary {
   totalCount: number;
   totalAmount: number;
   receivedAmount: number;
+  creditNoteAmount: number;
   outstandingAmount: number;
 }
 
@@ -136,8 +138,8 @@ export class ARCreditInvoiceRepository {
     total: number;
     summary: CreditInvoiceSummary;
   }> {
-    const page = q.page ?? 1;
-    const limit = q.limit ?? 20;
+    const page = Math.max(1, q.page ?? 1);
+    const limit = Math.max(1, q.limit ?? 20);
 
     const from = `
       FROM sales_head sh
@@ -145,65 +147,87 @@ export class ARCreditInvoiceRepository {
         ON cm.client_id = sh.client_id
     `;
 
-    const listW = this.buildWhere(q, true);
-    const sumW = this.buildWhere(q, false);
+    // User filters are applied in Sales DB. Payment status is evaluated after
+    // loading AR state because AR state is the authoritative source for
+    // received/outstanding amounts after receipts and credit notes.
+    const baseW = this.buildWhere(q, false);
+    const salesRows = await this.salesDs.query(
+      `
+      SELECT
+        sh.sales_inv_id,
+        sh.sales_inv_no,
+        ${INVOICE_DATE_SQL} AS invoice_date,
+        sh.client_id,
+        cm.client_name,
+        cm.credit_period,
+        sh.company_key,
+        ${TOTAL_AMOUNT_SQL} AS total_amount,
+        COALESCE(sh.final_amount, 0) AS net_amount,
+        ${DISCOUNT_SQL} AS discount_amount,
+        ${TAX_AMOUNT_SQL} AS tax_amount,
+        ${AMOUNT_SQL} AS customer_ledger_amount,
+        ${RECEIVED_SQL} AS received_amount,
+        sh.journal_entry_id,
+        sh.accounting_posted_at
+      ${from}
+      ${baseW.whereSql}
+      ORDER BY ${INVOICE_DATE_SQL} DESC, sh.sales_inv_id DESC
+      `,
+      baseW.params,
+    );
 
-    // Fetch all sales_head invoices matching only the optional user filters.
-    const [rows, countRows, sumRows] = await Promise.all([
-      this.salesDs.query(
+    const invoiceIds = [
+      ...new Set<number>(
+        salesRows
+          .map((r: any) => Number(r.sales_inv_id))
+          .filter((id: number) => Number.isFinite(id) && id > 0),
+      ),
+    ];
+
+    // ar_invoice_state is authoritative for applied credit notes and receipts.
+    // book_value preserves the original invoice value; invoice_amount is
+    // reduced by applied credit notes. outstanding_amount is the live balance
+    // used by receipt validation.
+    const arStateMap = new Map<
+      number,
+      {
+        invoiceAmount: number;
+        bookValue: number;
+        receivedAmount: number;
+        outstandingAmount: number;
+      }
+    >();
+
+    for (let i = 0; i < invoiceIds.length; i += 500) {
+      const batch = invoiceIds.slice(i, i + 500);
+      const states = await this.accountsDs.query(
         `
         SELECT
-          sh.sales_inv_id,
-          sh.sales_inv_no,
-          ${INVOICE_DATE_SQL} AS invoice_date,
-          sh.client_id,
-          cm.client_name,
-          cm.credit_period,
-          sh.company_key,
-          ${TOTAL_AMOUNT_SQL} AS total_amount,
-          COALESCE(sh.final_amount, 0) AS net_amount,
-          ${DISCOUNT_SQL} AS discount_amount,
-          ${TAX_AMOUNT_SQL} AS tax_amount,
-          ${AMOUNT_SQL} AS customer_ledger_amount,
-          ${RECEIVED_SQL} AS received_amount,
-          sh.journal_entry_id,
-          sh.accounting_posted_at
-        ${from}
-        ${listW.whereSql}
-        ORDER BY ${INVOICE_DATE_SQL} DESC, sh.sales_inv_id DESC
-        LIMIT ? OFFSET ?
+          source_invoice_id,
+          invoice_amount,
+          book_value,
+          received_amount,
+          outstanding_amount
+        FROM ar_invoice_state
+        WHERE source_invoice_id IN (${batch.map(() => '?').join(',')})
         `,
-        [...listW.params, limit, (page - 1) * limit],
-      ),
-      this.salesDs.query(
-        `
-        SELECT COUNT(*) AS cnt
-        ${from}
-        ${listW.whereSql}
-        `,
-        listW.params,
-      ),
-      this.salesDs.query(
-        `
-        SELECT
-          COUNT(*) AS total_count,
-          COALESCE(SUM(${AMOUNT_SQL}), 0) AS total_amount,
-          COALESCE(SUM(${RECEIVED_SQL}), 0) AS received_amount,
-          COALESCE(
-            SUM(GREATEST(${AMOUNT_SQL} - ${RECEIVED_SQL}, 0)),
-            0
-          ) AS outstanding_amount
-        ${from}
-        ${sumW.whereSql}
-        `,
-        sumW.params,
-      ),
-    ]);
+        batch,
+      );
+
+      for (const state of states) {
+        arStateMap.set(Number(state.source_invoice_id), {
+          invoiceAmount: Number(state.invoice_amount ?? 0),
+          bookValue: Number(state.book_value ?? 0),
+          receivedAmount: Number(state.received_amount ?? 0),
+          outstandingAmount: Number(state.outstanding_amount ?? 0),
+        });
+      }
+    }
 
     // Voucher lookup is optional and never controls invoice visibility.
     const jeIds = [
       ...new Set<number>(
-        rows
+        salesRows
           .map((r: any) => Number(r.journal_entry_id))
           .filter((n: number) => Number.isFinite(n) && n > 0),
       ),
@@ -216,34 +240,50 @@ export class ARCreditInvoiceRepository {
 
     if (jeIds.length) {
       try {
-        const je = await this.accountsDs.query(
-          `
-          SELECT id, voucher_number, date
-          FROM journal_entries
-          WHERE id IN (${jeIds.map(() => '?').join(',')})
-          `,
-          jeIds,
-        );
+        for (let i = 0; i < jeIds.length; i += 500) {
+          const batch = jeIds.slice(i, i + 500);
+          const je = await this.accountsDs.query(
+            `
+            SELECT id, voucher_number, date
+            FROM journal_entries
+            WHERE id IN (${batch.map(() => '?').join(',')})
+            `,
+            batch,
+          );
 
-        for (const j of je) {
-          voucherMap.set(Number(j.id), {
-            no: j.voucher_number ?? null,
-            date: ymd(j.date),
-          });
+          for (const j of je) {
+            voucherMap.set(Number(j.id), {
+              no: j.voucher_number ?? null,
+              date: ymd(j.date),
+            });
+          }
         }
       } catch (e) {
         this.logger.warn(`Voucher lookup failed: ${(e as Error).message}`);
       }
     }
 
-    const mapped: CreditInvoiceRow[] = rows.map((r: any) => {
+    const mappedAll: CreditInvoiceRow[] = salesRows.map((r: any) => {
       const totalAmount = Number(r.total_amount ?? 0);
       const netAmount = Number(r.net_amount ?? 0);
       const discountAmount = Number(r.discount_amount ?? 0);
       const taxAmount = Number(r.tax_amount ?? 0);
-      const amount = Number(r.customer_ledger_amount ?? (totalAmount + taxAmount));
-      const received = Number(r.received_amount ?? 0);
-      const outstanding = Math.max(0, amount - received);
+      const salesLedgerAmount = Number(
+        r.customer_ledger_amount ?? totalAmount + taxAmount,
+      );
+      const salesReceived = Number(r.received_amount ?? 0);
+      const state = arStateMap.get(Number(r.sales_inv_id));
+
+      const originalLedgerAmount =
+        state && state.bookValue > 0 ? state.bookValue : salesLedgerAmount;
+      const creditNoteAmount =
+        state && state.bookValue > 0
+          ? Math.max(0, state.bookValue - state.invoiceAmount)
+          : 0;
+      const received = state ? state.receivedAmount : salesReceived;
+      const outstanding = state
+        ? Math.max(0, state.outstandingAmount)
+        : Math.max(0, salesLedgerAmount - salesReceived);
 
       const invDate = r.invoice_date ? new Date(r.invoice_date) : null;
       let dueDate: string | null = null;
@@ -275,8 +315,9 @@ export class ARCreditInvoiceRepository {
         netAmount,
         discountAmount,
         taxAmount,
-        customerLedgerAmount: amount,
+        customerLedgerAmount: originalLedgerAmount,
         receivedAmount: received,
+        creditNoteAmount,
         outstandingAmount: outstanding,
         paymentStatus:
           outstanding <= 0.01
@@ -293,16 +334,42 @@ export class ARCreditInvoiceRepository {
       };
     });
 
-    const s = sumRows?.[0] ?? {};
+    const statusFiltered = mappedAll.filter((invoice) => {
+      if (!q.status || q.status === 'all') return true;
+      if (q.status === 'paid') return invoice.outstandingAmount <= 0.01;
+      if (q.status === 'partial') {
+        return invoice.receivedAmount > 0 && invoice.outstandingAmount > 0.01;
+      }
+      if (q.status === 'unpaid') return invoice.receivedAmount <= 0;
+      return true;
+    });
 
+    const summary = mappedAll.reduce(
+      (acc, invoice) => {
+        acc.totalAmount += invoice.customerLedgerAmount;
+        acc.receivedAmount += invoice.receivedAmount;
+        acc.creditNoteAmount += invoice.creditNoteAmount;
+        acc.outstandingAmount += invoice.outstandingAmount;
+        return acc;
+      },
+      {
+        totalAmount: 0,
+        receivedAmount: 0,
+        creditNoteAmount: 0,
+        outstandingAmount: 0,
+      },
+    );
+
+    const offset = (page - 1) * limit;
     return {
-      rows: mapped,
-      total: Number(countRows?.[0]?.cnt ?? 0),
+      rows: statusFiltered.slice(offset, offset + limit),
+      total: statusFiltered.length,
       summary: {
-        totalCount: Number(s.total_count ?? 0),
-        totalAmount: Number(s.total_amount ?? 0),
-        receivedAmount: Number(s.received_amount ?? 0),
-        outstandingAmount: Number(s.outstanding_amount ?? 0),
+        totalCount: mappedAll.length,
+        totalAmount: summary.totalAmount,
+        receivedAmount: summary.receivedAmount,
+        creditNoteAmount: summary.creditNoteAmount,
+        outstandingAmount: summary.outstandingAmount,
       },
     };
   }

@@ -7,6 +7,7 @@ import {
   Select,
   Space,
   Table,
+  Tabs,
   Tag,
   Tooltip,
   Typography,
@@ -29,6 +30,7 @@ import { useSalesDocumentPrint } from '@/components/common/pdf/useSalesDocumentP
 import { getSalesCreditNotes, SalesCreditNote } from '../../lib/salesCreditNoteApi';
 import SalesCreditNoteDetailsModal from './SalesCreditNoteDetailsModal';
 import SalesCreditNoteAccountingModal from './SalesCreditNoteAccountingModal';
+import DirectPaymentRequests from './DirectPaymentRequests';
 
 const { Title, Text } = Typography;
 
@@ -63,11 +65,17 @@ const invoiceTypeOf = (n: Row): InvoiceType => {
 };
 
 /**
- * The API's `source_invoice_posted` flag stays false even when the invoice voucher
- * exists (e.g. SV-000004-2026), so a voucher number or journal id means the JV is created.
+ * Use the source invoice posting flag as the eligibility gate. Raw SQL drivers
+ * can return booleans, numbers, or numeric strings. A journal id or voucher
+ * number alone does not prove that the source invoice journal is posted.
  */
+const sourceInvoiceIsPosted = (n: Row): boolean => {
+  const value = n.source_invoice_posted as unknown;
+  return value === true || value === 1 || value === '1';
+};
+
 const invoiceJvOf = (n: Row): InvoiceJv =>
-  n.source_invoice_posted || n.source_voucher_number || n.source_journal_id ? 'CREATED' : 'PENDING';
+  sourceInvoiceIsPosted(n) ? 'CREATED' : 'PENDING';
 
 const paymentCategoryOf = (n: Row): 'DIRECT_PAYMENT' | 'MANAGE_OUTSTANDING' | 'OTHER' => {
   const value = String(n.payment_mode_category ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_');
@@ -185,6 +193,7 @@ const SalesCreditNotes: React.FC = () => {
 
   const [notes, setNotes] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState('credit-notes');
   const [loadError, setLoadError] = useState(false);
 
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(todayRange);
@@ -279,6 +288,16 @@ const SalesCreditNotes: React.FC = () => {
         return true;
       }),
     [notes, debouncedSearch, clientIds, approval, invoiceType, invoiceJv, cnJv, cashStage, obr],
+  );
+
+  // Keep unposted source invoices visible, but isolate them from all row actions.
+  const invoiceNotPosted = useMemo(
+    () => filtered.filter((n) => !sourceInvoiceIsPosted(n)),
+    [filtered],
+  );
+  const invoicePosted = useMemo(
+    () => filtered.filter((n) => sourceInvoiceIsPosted(n)),
+    [filtered],
   );
 
   const activeFilterCount = [
@@ -547,40 +566,54 @@ const SalesCreditNotes: React.FC = () => {
       width: 110,
       align: 'center',
       fixed: 'right',
-      render: (_, r) => (
-        <Space size={2}>
-          <Tooltip title="View details">
-            <Button
-              type="text"
-              size="small"
-              style={{ ...ACTION_BTN_STYLE, color: '#64748B' }}
-              icon={<EyeOutlined />}
-              onClick={() => openDetailsModal(r)}
-            />
-          </Tooltip>
-          {r.sales_invoice_id && (
-            <Tooltip title="Print sales invoice (PDF)">
+      render: (_, r) => {
+        // No details, print, accounting, refund, or other row action is exposed
+        // until the source sales invoice is posted.
+        if (!sourceInvoiceIsPosted(r)) {
+          return (
+            <Tooltip title="Blocked: post the source sales invoice before taking any action on this credit note.">
+              <Tag color="red" style={{ ...TAG_STYLE, cursor: 'not-allowed' }}>
+                Actions blocked
+              </Tag>
+            </Tooltip>
+          );
+        }
+
+        return (
+          <Space size={2}>
+            <Tooltip title="View details">
               <Button
                 type="text"
                 size="small"
-                style={{ ...ACTION_BTN_STYLE, color: '#0F766E' }}
-                icon={<PrinterOutlined />}
-                loading={printingId === r.sales_invoice_id}
-                onClick={() => printSalesInvoice(r.sales_invoice_id!, 'SI')}
+                style={{ ...ACTION_BTN_STYLE, color: '#64748B' }}
+                icon={<EyeOutlined />}
+                onClick={() => openDetailsModal(r)}
               />
             </Tooltip>
-          )}
-          <Tooltip title="Accounting entry">
-            <Button
-              type="text"
-              size="small"
-              style={{ ...ACTION_BTN_STYLE, color: r.accounting_posted ? '#2563EB' : '#0EA5E9' }}
-              icon={<BookOutlined />}
-              onClick={() => setAccountingModalId(r.credit_note_id)}
-            />
-          </Tooltip>
-        </Space>
-      ),
+            {r.sales_invoice_id && (
+              <Tooltip title="Print sales invoice (PDF)">
+                <Button
+                  type="text"
+                  size="small"
+                  style={{ ...ACTION_BTN_STYLE, color: '#0F766E' }}
+                  icon={<PrinterOutlined />}
+                  loading={printingId === r.sales_invoice_id}
+                  onClick={() => printSalesInvoice(r.sales_invoice_id!, 'SI')}
+                />
+              </Tooltip>
+            )}
+            <Tooltip title="Accounting entry">
+              <Button
+                type="text"
+                size="small"
+                style={{ ...ACTION_BTN_STYLE, color: r.accounting_posted ? '#2563EB' : '#0EA5E9' }}
+                icon={<BookOutlined />}
+                onClick={() => setAccountingModalId(r.credit_note_id)}
+              />
+            </Tooltip>
+          </Space>
+        );
+      },
     },
   ];
 
@@ -655,8 +688,17 @@ const SalesCreditNotes: React.FC = () => {
         </div>
       </Card>
 
-      <div className="min-h-0 flex-1 overflow-auto pb-2">
-        <Card size="small" style={{ borderRadius: 8 }} styles={{ body: { padding: 0 } }}>
+      <Tabs
+        activeKey={activeTab}
+        onChange={setActiveTab}
+        size="small"
+        items={[
+          { key: 'credit-notes', label: 'Sales Credit Notes' },
+          { key: 'direct-payment-requests', label: 'Credit Note Vouchers' },
+        ]}
+        style={{ marginBottom: 0 }}
+      />
+      {activeTab === 'direct-payment-requests' ? <DirectPaymentRequests /> : <div className="min-h-0 flex-1 overflow-auto pb-2">
         <ConfigProvider
           theme={{
             components: {
@@ -664,39 +706,92 @@ const SalesCreditNotes: React.FC = () => {
             },
           }}
         >
-          <Table<Row>
-            columns={columns}
-            dataSource={filtered}
-            rowKey="credit_note_id"
-            loading={loading}
+          <Card
             size="small"
-            sticky={{ offsetHeader: 0 }}
-            scroll={{ x: 2200, y: 'calc(100vh - 340px)' }}
-            pagination={{
-              current: page,
-              pageSize,
-              size: 'small',
-              showSizeChanger: true,
-              pageSizeOptions: ['20', '50', '100'],
-              showTotal: (total, r) =>
-                `${r[0]}-${r[1]} of ${total}${notes.length !== total ? ` (filtered from ${notes.length})` : ''}`,
-              onChange: (p, ps) => {
-                setPage(p);
-                if (ps !== pageSize) setPageSize(ps);
-              },
-              style: { margin: '6px 12px' },
-            }}
-            locale={{
-              emptyText: loadError
-                ? 'Credit notes failed to load. Try Refresh.'
-                : activeFilterCount > 0
-                  ? 'No credit notes match these filters. Clear the filters to see all.'
-                  : 'No credit notes found for this date range',
-            }}
-          />
+            style={{ borderRadius: 8, marginBottom: 8 }}
+            styles={{ body: { padding: 0 } }}
+            title={
+              <Space size={8} wrap>
+                <Title level={5} style={{ margin: 0, fontSize: 14 }}>Sales Invoice Not Posted</Title>
+                <Tag color="red">{invoiceNotPosted.length}</Tag>
+                <Text type="secondary" style={{ fontSize: 11 }}>
+                  All row actions are blocked until the source invoice is posted.
+                </Text>
+              </Space>
+            }
+          >
+            <Table<Row>
+              columns={columns}
+              dataSource={invoiceNotPosted}
+              rowKey="credit_note_id"
+              loading={loading}
+              size="small"
+              sticky
+              scroll={{ x: 2200 }}
+              pagination={{
+                pageSize: 20,
+                size: 'small',
+                showSizeChanger: true,
+                pageSizeOptions: ['20', '50', '100'],
+                showTotal: (total) => `${total} credit note(s)`,
+                style: { margin: '6px 12px' },
+              }}
+              locale={{
+                emptyText: loading
+                  ? 'Loading credit notes…'
+                  : loadError
+                    ? 'Credit notes failed to load. Try Refresh.'
+                    : 'No credit notes with an unposted source invoice.',
+              }}
+            />
+          </Card>
+
+          <Card
+            size="small"
+            style={{ borderRadius: 8 }}
+            styles={{ body: { padding: 0 } }}
+            title={
+              <Space size={8} wrap>
+                <Title level={5} style={{ margin: 0, fontSize: 14 }}>Eligible Sales Credit Notes</Title>
+                <Tag color="green">{invoicePosted.length}</Tag>
+                <Text type="secondary" style={{ fontSize: 11 }}>Source sales invoice is posted.</Text>
+              </Space>
+            }
+          >
+            <Table<Row>
+              columns={columns}
+              dataSource={invoicePosted}
+              rowKey="credit_note_id"
+              loading={loading}
+              size="small"
+              sticky
+              scroll={{ x: 2200 }}
+              pagination={{
+                current: page,
+                pageSize,
+                size: 'small',
+                showSizeChanger: true,
+                pageSizeOptions: ['20', '50', '100'],
+                showTotal: (total) => `${total} eligible credit note(s)`,
+                onChange: (p, ps) => {
+                  setPage(p);
+                  if (ps !== pageSize) setPageSize(ps);
+                },
+                style: { margin: '6px 12px' },
+              }}
+              locale={{
+                emptyText: loading
+                  ? 'Loading credit notes…'
+                  : loadError
+                    ? 'Credit notes failed to load. Try Refresh.'
+                    : activeFilterCount > 0
+                      ? 'No eligible credit notes match these filters.'
+                      : 'No eligible sales credit notes found for this date range.',
+              }}
+            />
+          </Card>
         </ConfigProvider>
-        </Card>
-      </div>
+      </div>}
 
       {selectedId !== null && (
         <SalesCreditNoteDetailsModal

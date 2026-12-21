@@ -190,20 +190,8 @@ const CreditClientPaymentFormPage: React.FC<CreditClientPaymentFormPageProps> = 
     form.setFieldValue('amount', sum > 0 ? round2(sum) : undefined);
   }, [against, amountTouched, selectedIds, invoices, form]);
 
-  // Spread the amount over ticked invoices, oldest due date first.
-  useEffect(() => {
-    let remaining = amount;
-    const next: Record<number, number> = {};
-    invoices
-      .filter((i) => selectedIds.includes(i.id))
-      .sort((a, b) => (a.dueDate || a.invoiceDate).localeCompare(b.dueDate || b.invoiceDate))
-      .forEach((inv) => {
-        const v = round2(Math.max(0, Math.min(inv.outstanding, remaining)));
-        next[inv.id] = v;
-        remaining = round2(remaining - v);
-      });
-    setApplied(next);
-  }, [amount, selectedIds, invoices]);
+  // "Apply" is fully manual: the user types the amount for every ticked invoice.
+  // Nothing is auto-spread over the invoices.
 
   const totalApplied = useMemo(
     () => round2(selectedIds.reduce((s, id) => s + (applied[id] ?? 0), 0)),
@@ -212,8 +200,7 @@ const CreditClientPaymentFormPage: React.FC<CreditClientPaymentFormPageProps> = 
   const leftOver = Math.max(0, round2(amount - totalApplied));
 
   const updateApplied = (inv: CreditSalesInvoice, value: number | null) => {
-    const others = totalApplied - (applied[inv.id] ?? 0);
-    const next = Math.max(0, Math.min(value ?? 0, inv.outstanding, amount - others));
+    const next = Math.max(0, Math.min(value ?? 0, inv.outstanding));
     setApplied((p) => ({ ...p, [inv.id]: round2(next) }));
     setInvoiceError('');
   };
@@ -252,6 +239,7 @@ const CreditClientPaymentFormPage: React.FC<CreditClientPaymentFormPageProps> = 
     setInvoiceError('');
     if (t !== 'AGAINST_INVOICE') {
       setSelectedIds([]);
+      setApplied({});
       setAmountTouched(amount > 0);
     }
   };
@@ -336,7 +324,7 @@ const CreditClientPaymentFormPage: React.FC<CreditClientPaymentFormPageProps> = 
             options={[
               { label: 'Against Invoice', value: 'AGAINST_INVOICE', disabled: !!clientId && invoices.length === 0 },
               { label: 'On Account', value: 'ON_ACCOUNT' },
-                          ]}
+            ]}
             style={{ marginBottom: 8 }}
           />
 
@@ -533,19 +521,25 @@ const CreditClientPaymentFormPage: React.FC<CreditClientPaymentFormPageProps> = 
                   selectedRowKeys: selectedIds,
                   preserveSelectedRowKeys: true,
                   onChange: (keys) => {
-                    setSelectedIds(keys.map(Number));
+                    const ids = keys.map(Number);
+                    setSelectedIds(ids);
+                    // Drop the Apply value of any invoice that was unticked.
+                    setApplied((prev) =>
+                      Object.fromEntries(Object.entries(prev).filter(([id]) => ids.includes(Number(id)))),
+                    );
                     setInvoiceError('');
                   },
                 }}
                 columns={[
-                  { title: 'Invoice No', dataIndex: 'invoiceNo', ellipsis: true },
+                  { title: 'Invoice Number', dataIndex: 'invoiceNo', ellipsis: true, width: 160 },
                   { title: 'Invoice Date', dataIndex: 'invoiceDate', width: 105, render: fmtDate },
-                  { title: 'Due Date', dataIndex: 'dueDate', width: 105, render: fmtDate },
+                  // { title: 'Due Date', dataIndex: 'dueDate', width: 105, render: fmtDate },
                   { title: 'Invoice Amt', dataIndex: 'finalAmount', width: 115, align: 'right', render: (n: number) => formatCurrency(n) },
                   { title: 'Discount Amt', dataIndex: 'discountAmount', width: 115, align: 'right', render: (n: number) => formatCurrency(n) },
                   { title: 'Tax Amt', dataIndex: 'taxAmount', width: 105, align: 'right', render: (n: number) => formatCurrency(n) },
                   { title: 'Net Amt', dataIndex: 'netAmount', width: 110, align: 'right', render: (n: number) => formatCurrency(n) },
                   { title: 'Receivable Amt', dataIndex: 'customerLedgerAmount', width: 125, align: 'right', render: (n: number) => formatCurrency(n) },
+                  { title: 'Credit Note', dataIndex: 'creditNoteAmount', width: 115, align: 'right', render: (n: number) => formatCurrency(n) },
                   { title: 'Outstanding', dataIndex: 'outstanding', width: 125, align: 'right', render: (n: number) => formatCurrency(n) },
                   {
                     title: 'Apply',
@@ -557,8 +551,9 @@ const CreditClientPaymentFormPage: React.FC<CreditClientPaymentFormPageProps> = 
                         precision={2}
                         controls={false}
                         style={{ width: '100%' }}
+                        placeholder="0.00"
                         disabled={!selectedIds.includes(inv.id)}
-                        value={applied[inv.id] ?? 0}
+                        value={applied[inv.id]}
                         onChange={(val) => updateApplied(inv, val)}
                       />
                     ),

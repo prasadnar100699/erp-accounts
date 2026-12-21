@@ -4,7 +4,7 @@ import {
   Button, Card, Col, ConfigProvider, Drawer, Form, Input, message, Modal, Row, Select,
   Space, Table, Tag, Tooltip, Typography,
 } from 'antd';
-import { DollarOutlined, EyeOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { EyeOutlined, ReloadOutlined, SearchOutlined, FileAddOutlined, PrinterOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 
@@ -12,15 +12,31 @@ import { useCompany } from '@/context/CompanyContext';
 import { formatCurrency } from '@/lib/currencyFormatting';
 import { todayYmd } from '@/lib/dateFormat';
 import {
-  useCreditNoteRefunds, usePayCreditNoteRefund, type CreditNoteRefundRow,
+  useCreditNoteRefunds, useCreateCreditNotePaymentVoucher, type CreditNoteRefundRow,
 } from './api/creditNoteRefundApi';
 import { CashierDateRangeFilter } from './components/CashierDateRangeFilter';
 import InvoiceVoucherPanel from '../sales-credit-note/InvoiceVoucherPanel';
+import { useAccountingPaymentModes, useCashLedgers, useMappedBanks } from './api/cashierReceiptApi';
+import { printVoucherPdf } from '../vouchers/utils/printVoucherPdf';
 
 const { Title, Text } = Typography;
 const fmtDate = (v?: string | null) => (v && dayjs(v).isValid() ? dayjs(v).format('DD/MM/YYYY') : '—');
 const TAG: React.CSSProperties = { margin: 0, fontSize: 11, lineHeight: '18px', padding: '0 6px', fontWeight: 500 };
 const BTN: React.CSSProperties = { height: 22, padding: '0 8px', fontSize: 12 };
+
+const escapeHtml = (value: unknown) => String(value ?? '—').replace(/[&<>"']/g, (c) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[c] as string));
+
+/** Prints the saved CNV using the shared journal voucher PDF API. */
+async function printCreditNoteVoucher(row: CreditNoteRefundRow) {
+  const journalId = Number(row.paymentJournalEntryId);
+  if (!Number.isInteger(journalId) || journalId <= 0) {
+    message.warning('The Credit Note Voucher is not available from the voucher API yet.');
+    return;
+  }
+  await printVoucherPdf(journalId);
+}
 
 const SalesCreditNoteCash: React.FC = () => {
   const company = useCompany();
@@ -36,9 +52,39 @@ const SalesCreditNoteCash: React.FC = () => {
   const [pageSize, setPageSize] = useState(20);
 
   const [payRow, setPayRow] = useState<CreditNoteRefundRow | null>(null);
+  const modesQ = useAccountingPaymentModes();
+  const cashQ = useCashLedgers();
+  const banksQ = useMappedBanks();
+  const paymentModes = modesQ.data ?? [];
+  const cashLedgers = cashQ.data ?? [];
+  const banks = banksQ.data ?? [];
   const [viewRow, setViewRow] = useState<CreditNoteRefundRow | null>(null);
-  const [form] = Form.useForm<{ receiverName: string; narration?: string }>();
-  const payM = usePayCreditNoteRefund();
+  const [form] = Form.useForm<any>();
+  const payM = useCreateCreditNotePaymentVoucher();
+  const selectedModeId = Form.useWatch('paymentModeId', form);
+  const selectedMode = paymentModes.find((m) => Number(m.id) === Number(selectedModeId));
+  const modeCategory = String(selectedMode?.category || '').trim().toUpperCase();
+  const isCashMode = modeCategory === 'CASH';
+  const ledgerOptions = isCashMode
+    ? cashLedgers.map((l) => ({ value: Number(l.ledger_account_id), label: `${l.ledger_code} — ${l.ledger_name}` }))
+    : banks.map((b) => ({ value: Number(b.ledger_account_id), label: `${b.ledger_code ?? ''} — ${b.ledger_name || b.bank_name}` }));
+  const selectedLedgerId = Form.useWatch('ledgerAccountId', form);
+
+  useEffect(() => {
+    if (!selectedMode) return;
+    form.setFieldValue('ledgerAccountId', undefined);
+  }, [selectedModeId]);
+
+  useEffect(() => {
+    if (!selectedMode || selectedLedgerId) return;
+    if (isCashMode) {
+      const preferred = cashLedgers.find((l) => /cash\s*in\s*hand/i.test(l.ledger_name ?? ''))
+        ?? cashLedgers.find((l) => l.is_default) ?? cashLedgers[0];
+      if (preferred) form.setFieldValue('ledgerAccountId', preferred.ledger_account_id);
+    } else if (banks.length === 1) {
+      form.setFieldValue('ledgerAccountId', banks[0].ledger_account_id);
+    }
+  }, [selectedModeId, selectedMode, isCashMode, cashLedgers, banks, selectedLedgerId, form]);
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(search.trim()), 400);
@@ -54,7 +100,9 @@ const SalesCreditNoteCash: React.FC = () => {
   const openPay = (r: CreditNoteRefundRow) => {
     form.setFieldsValue({
       receiverName: r.clientName,
+      ledgerAccountId: undefined,
       narration: `Refund - Credit Note ${r.creditNoteNo} - ${r.clientName}`,
+      paymentModeId: undefined, bankId: undefined, bankName: undefined, referenceNo: undefined, chequeNo: undefined, chequeDate: undefined,
     });
     setPayRow(r);
   };
@@ -64,11 +112,16 @@ const SalesCreditNoteCash: React.FC = () => {
     const v = await form.validateFields();
     try {
       await payM.mutateAsync({
-        id: payRow.id,
-        receiverName: v.receiverName.trim(),
-        narration: v.narration?.trim() || undefined,
+        id: payRow.id, paymentModeId: Number(v.paymentModeId),
+        ledgerAccountId: v.ledgerAccountId ? Number(v.ledgerAccountId) : undefined,
+        bankId: !isCashMode && v.ledgerAccountId ? banks.find((b) => Number(b.ledger_account_id) === Number(v.ledgerAccountId))?.bank_id : undefined,
+        receiverName: v.receiverName.trim(), narration: v.narration?.trim() || undefined,
+        bankId: v.bankId ? Number(v.bankId) : undefined, bankName: v.bankName?.trim() || undefined,
+        referenceNo: v.referenceNo?.trim() || undefined, chequeNo: v.chequeNo?.trim() || undefined,
+        chequeDate: v.chequeDate || undefined,
       });
-      message.success('Payment confirmed. The saved Accounts entry has been posted to the General Ledger.');
+      message.success('Credit Note Voucher created and sent to Accounts. General Ledger has not been posted.');
+      await q.refetch();
       setPayRow(null);
       form.resetFields();
     } catch (e: any) {
@@ -110,22 +163,25 @@ const SalesCreditNoteCash: React.FC = () => {
     { title: 'Paid By', dataIndex: 'paidByName', width: 140, render: (v: string | null) => v || '—' },
     { title: 'Receiver', dataIndex: 'receiverName', width: 160, render: (v: string | null) => v || '—' },
     {
-      title: 'Status', dataIndex: 'status', width: 100, align: 'center',
-      render: (v: string) => <Tag color={v === 'PAID' ? 'green' : 'red'} style={TAG}>{v === 'PAID' ? 'Paid' : 'Unpaid'}</Tag>,
+      title: 'Credit Note Voucher (CNV)', key: 'cnv', width: 220, align: 'center',
+      render: (_, r) => r.paymentVoucherNumber ? (
+        <Space size={6}>
+          <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>CNV {r.paymentVoucherNumber}</Text>
+          <Tooltip title="Print Credit Note Voucher">
+            <Button type="text" size="small" style={BTN} icon={<PrinterOutlined />} onClick={() => { void printCreditNoteVoucher(r); }} />
+          </Tooltip>
+        </Space>
+      ) : <Text type="secondary">Not created</Text>,
     },
     {
-      title: 'Action', key: 'action', width: 150, align: 'center', fixed: 'right',
+      title: 'Action', key: 'action', width: 100, align: 'center', fixed: 'right',
       render: (_, r) => (
         <Space size={2}>
-          <Tooltip title="Sales invoice voucher (reference)">
+          <Tooltip title="View credit note request">
             <Button type="text" size="small" style={BTN} icon={<EyeOutlined />} onClick={() => setViewRow(r)} />
           </Tooltip>
-          {r.status === 'PAID' ? (
-            <Tag color="green" style={TAG}>Settled</Tag>
-          ) : (
-            <Button size="small" type="primary" style={BTN} icon={<DollarOutlined />} onClick={() => openPay(r)}>
-              Confirm Payment
-            </Button>
+          {!r.paymentVoucherNumber && r.status !== 'PAID' && (
+            <Tooltip title="Create Credit Note Voucher"><Button size="small" type="primary" style={BTN} icon={<FileAddOutlined />} onClick={() => openPay(r)} /></Tooltip>
           )}
         </Space>
       ),
@@ -182,7 +238,7 @@ const SalesCreditNoteCash: React.FC = () => {
       </Card>
 
       <Modal
-        title="Confirm Sales Credit Note Payment" open={!!payRow} centered okText="Confirm Payment & Post GL"
+        title="Create Credit Note Voucher" open={!!payRow} centered okText={<><FileAddOutlined /> Create</>}
         confirmLoading={payM.isPending} onCancel={() => { setPayRow(null); form.resetFields(); }}
         onOk={submitPay} destroyOnHidden
       >
@@ -203,11 +259,22 @@ const SalesCreditNoteCash: React.FC = () => {
           </div>
         )}
         <div style={{ marginBottom: 12, padding: '10px 12px', borderRadius: 8, background: '#f0f7ff', border: '1px solid #d6e8ff' }}>
-          <Text strong style={{ fontSize: 12 }}>Posting sequence</Text>
-          <div style={{ fontSize: 12, marginTop: 4 }}>Cash: Payment confirmation → GL Posted. Other than Cash: D.M. details captured in Accounts → payment confirmation → Accounts Entry → GL Posted.</div>
-          <Text type="secondary" style={{ fontSize: 11 }}>Cashier confirmation posts the accounting lines already saved by Accounts; no ledger re-selection is required here.</Text>
+          <Text strong style={{ fontSize: 12 }}>Voucher workflow</Text>
+          <div style={{ fontSize: 12, marginTop: 4 }}>Cashier creates the Credit Note Voucher. Accounts reviews and posts it to the General Ledger.</div>
+          <Text type="secondary" style={{ fontSize: 11 }}>Creating this voucher does not post any General Ledger entry.</Text>
         </div>
         <Form form={form} layout="vertical">
+          <Form.Item name="paymentModeId" label="Payment Mode" rules={[{ required: true, message: 'Select a payment mode' }]}>
+            <Select showSearch optionFilterProp="label" loading={modesQ.isLoading} placeholder="Select active payment mode"
+              options={paymentModes.map((m) => ({ value: Number(m.id), label: m.name }))} />
+          </Form.Item>
+          {selectedMode && <Form.Item name="ledgerAccountId" label={isCashMode ? 'Cash In Hand Ledger' : 'Payment Ledger'} rules={[{ required: true, message: isCashMode ? 'Select cash ledger' : 'Select payment ledger' }]}><Select showSearch optionFilterProp="label" loading={isCashMode ? cashQ.isLoading : banksQ.isLoading} placeholder={isCashMode ? 'Select Cash In Hand ledger' : 'Select bank / payment ledger'} options={ledgerOptions} /></Form.Item>}
+          {modeCategory === 'CHEQUE' && <>
+            <Form.Item name="bankName" label="Drawee Bank Name" rules={[{ required: true, whitespace: true }]}><Input /></Form.Item>
+            <Form.Item name="chequeNo" label="Cheque Number" rules={[{ required: true, whitespace: true }]}><Input /></Form.Item>
+            <Form.Item name="chequeDate" label="Cheque Date" rules={[{ required: true }]}><Input type="date" /></Form.Item>
+          </>}
+          {(modeCategory === 'BANK' || modeCategory === 'WALLET') && <Form.Item name="referenceNo" label="Transaction / Reference Number" rules={modeCategory === 'WALLET' ? [{ required: true, whitespace: true }] : []}><Input /></Form.Item>}
           <Form.Item name="receiverName" label="Receiver's Name"
             rules={[{ required: true, whitespace: true, message: 'Enter the receiver name' }]}>
             <Input maxLength={255} autoFocus />

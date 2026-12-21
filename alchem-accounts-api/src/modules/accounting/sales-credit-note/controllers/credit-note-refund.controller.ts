@@ -1,10 +1,10 @@
 import {
-  Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req, UseGuards, UsePipes, ValidationPipe,
+  Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query, Req, UseGuards, UsePipes, ValidationPipe,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../../../../common/guards/jwt.guard';
 import { CreditNoteRefundService } from '../services/credit-note-refund.service';
-import { CreditNoteRefundListQueryDto, PayCreditNoteRefundDto } from '../dto/credit-note-refund.dto';
+import { CreateCreditNotePaymentVoucherDto, CreditNoteRefundListQueryDto } from '../dto/credit-note-refund.dto';
 
 @Controller('cashier/credit-note-refunds')
 @UseGuards(JwtAuthGuard)
@@ -17,22 +17,36 @@ export class CreditNoteRefundController {
     return this.service.list(q);
   }
 
-  @Post(':id/pay')
-  pay(
-    @Param('id', ParseIntPipe) id: number,
-    @Body() dto: PayCreditNoteRefundDto,
-    @Req() req: Request & { user?: any },
-  ) {
-    return this.service.pay(id, dto, req.user);
+  @Get('accounts/direct-payment-requests')
+  listDirectPaymentRequests() {
+    return this.service.listDirectPaymentRequests();
   }
 
-  /** Backward-compatible URL for older cashier clients. */
-  @Post(':id/pay-cash')
-  payCash(
+  @Get('accounts/direct-payment-requests/:id/review')
+  getDirectPaymentRequestReview(@Param('id', ParseIntPipe) id: number) {
+    return this.service.getDirectPaymentRequestReview(id);
+  }
+
+  @Patch('accounts/direct-payment-requests/:id/lines')
+  updateDirectPaymentRequestLines(@Param('id', ParseIntPipe) id: number, @Body() body: { lines: any[] }, @Req() req: Request & { user?: any }) {
+    return this.service.updateDirectPaymentRequestLines(id, body?.lines, req.user);
+  }
+
+  @Post('accounts/direct-payment-requests/:id/approve')
+  approveDirectPaymentRequest(@Param('id', ParseIntPipe) id: number, @Req() req: Request & { user?: any }): Promise<Record<string, any>> {
+    return this.service.approveDirectPaymentRequest(id, req.user);
+  }
+
+  @Post(':id/payment-voucher')
+  createPaymentVoucher(
     @Param('id', ParseIntPipe) id: number,
-    @Body() dto: PayCreditNoteRefundDto,
+    @Body() dto: CreateCreditNotePaymentVoucherDto,
     @Req() req: Request & { user?: any },
   ) {
-    return this.service.pay(id, dto, req.user);
+    return this.service.createPaymentVoucher(id, dto, req.user);
   }
+
+  // Legacy immediate-payment endpoints intentionally removed: Cashier must create a
+  // deferred payment voucher and Accounts must approve/post it.
+
 }

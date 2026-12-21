@@ -81,6 +81,7 @@ export interface CreditSalesInvoice {
   taxAmount: number;
   customerLedgerAmount: number;
   receivedAmount: number;
+  creditNoteAmount: number;
   outstanding: number;
 }
 
@@ -209,6 +210,7 @@ export function useClientCreditSalesInvoices(clientId?: number) {
           taxAmount: num(i.taxAmount),
           customerLedgerAmount: num(i.customerLedgerAmount ?? i.invoiceAmount),
           receivedAmount: num(i.receivedAmount),
+          creditNoteAmount: num(i.creditNoteAmount),
           outstanding: num(i.outstandingAmount),
         }))
         .filter((i) => i.id > 0 && i.outstanding > 0.01);
@@ -219,6 +221,7 @@ export function useClientCreditSalesInvoices(clientId?: number) {
           totalCount: num(summary.totalCount),
           totalAmount: num(summary.totalAmount),
           receivedAmount: num(summary.receivedAmount),
+          creditNoteAmount: num(summary.creditNoteAmount),
           outstandingAmount: num(summary.outstandingAmount),
         },
       };
