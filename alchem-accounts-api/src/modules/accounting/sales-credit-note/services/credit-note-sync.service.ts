@@ -1,6 +1,8 @@
 // src/modules/accounting/sales-credit-note/services/credit-note-sync.service.ts
 import {
   Injectable,
+  Inject,
+  forwardRef,
   Logger,
   NotFoundException,
   BadRequestException,
@@ -119,6 +121,7 @@ export class CreditNoteSyncService {
 
     private readonly salesRepository: SalesRepository,
     private readonly postingService: PostingService,
+    @Inject(forwardRef(() => CreditNoteRefundService))
     private readonly refundService: CreditNoteRefundService,
   ) {}
 

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Button, Card, Modal, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
-import { CheckCircleOutlined, EditOutlined, ReloadOutlined, SaveOutlined } from '@ant-design/icons';
+import { Button, Card, Input, InputNumber, Modal, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { CheckCircleOutlined, DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from '@ant-design/icons';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
 import { formatCurrency } from '@/lib/currencyFormatting';
@@ -89,25 +89,40 @@ export default function DirectPaymentRequests() {
     }
   };
 
-  const save = async () => {
-    if (!active) return;
+  const save = async (): Promise<boolean> => {
+    if (!active) return false;
+    if (lines.length < 2) {
+      toast.error('At least two accounting lines are required.');
+      return false;
+    }
+    const debit = lines.reduce((sum, line) => sum + toNumber(line.debit), 0);
+    const credit = lines.reduce((sum, line) => sum + toNumber(line.credit), 0);
+    if (lines.some(line => !line.account_id || (toNumber(line.debit) <= 0 && toNumber(line.credit) <= 0) || (toNumber(line.debit) > 0 && toNumber(line.credit) > 0))) {
+      toast.error('Each line needs a ledger and either a debit or a credit amount.');
+      return false;
+    }
+    if (Math.abs(debit - credit) > 0.01) {
+      toast.error('Debit and credit totals must balance before saving.');
+      return false;
+    }
     setSaving(true);
     try {
-      // Ledger IDs are editable; amounts and narration are passed unchanged.
       await api.patch(
         `/cashier/credit-note-refunds/accounts/direct-payment-requests/${active.id}/lines`,
         { lines: lines.map(line => ({
           id: line.id,
           account_id: line.account_id,
-          debit: line.debit,
-          credit: line.credit,
-          narration: line.narration,
+          debit: toNumber(line.debit),
+          credit: toNumber(line.credit),
+          narration: line.narration || '',
         })) },
       );
-      toast.success('Credit Note Voucher ledger accounts saved');
+      toast.success('All accounting lines saved');
       await load();
+      return true;
     } catch (error: any) {
-      toast.error(error?.response?.data?.message || 'Unable to save ledger accounts');
+      toast.error(error?.response?.data?.message || 'Unable to save accounting lines');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -117,9 +132,11 @@ export default function DirectPaymentRequests() {
     if (!active) return;
     Modal.confirm({
       title: 'Approve Credit Note Voucher',
-      content: `Approve ${voucherNo(active)} and post its two-line customer/bank journal to the General Ledger?`,
+      content: `Approve ${voucherNo(active)} and post all saved accounting lines to the General Ledger?`,
       okText: 'Approve & Post to GL',
       onOk: async () => {
+        const saved = await save();
+        if (!saved) return;
         setApproving(true);
         try {
           await api.post(`/cashier/credit-note-refunds/accounts/direct-payment-requests/${active.id}/approve`);
@@ -133,6 +150,18 @@ export default function DirectPaymentRequests() {
         }
       },
     });
+  };
+
+  const addLine = () => {
+    const first = accounts[0];
+    setLines(previous => [...previous, {
+      account_id: first ? Number(first.id) : 0,
+      account_code: first?.code,
+      account_name: first?.name,
+      debit: 0,
+      credit: 0,
+      narration: '',
+    }]);
   };
 
   const debitTotal = lines.reduce((sum, line) => sum + toNumber(line.debit), 0);
@@ -185,25 +214,29 @@ export default function DirectPaymentRequests() {
               <Text>Payment Mode: <b>{active.payment_mode_code || '—'} {active.payment_mode_category || ''}</b></Text>
               {active.reference_no && <Text>Reference No: <b>{active.reference_no}</b></Text>}
               {active.cheque_no && <Text>Cheque No: <b>{active.cheque_no}</b></Text>}
-              <Text type="secondary">Tally-style entry: Debit Cash/Bank and Credit Customer. Only ledger accounts can be changed; amounts and narration are read-only.</Text>
+              <Text type="secondary">Accounts owns this draft until approval. You can add or remove lines and edit every ledger, debit, credit and narration. The voucher posts only after approval.</Text>
             </Space>
           </Card>
 
-          <Text strong>Credit Note Voucher — Internal GL Entries</Text>
+          <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+            <Text strong>Credit Note Voucher — Editable GL Entries</Text>
+            <Button size="small" icon={<PlusOutlined />} onClick={addLine}>Add Line</Button>
+          </Space>
           <Table<Line>
             size="small"
-            rowKey={(line, index) => String(line.id ?? index)}
+            rowKey={(line, index) => String(line.id ?? `new-${index}`)}
             pagination={false}
             dataSource={lines}
-            locale={{ emptyText: 'No Credit Note Voucher journal lines returned by the review API.' }}
+            locale={{ emptyText: 'No journal lines. Add accounting lines to continue.' }}
             columns={[
               {
                 title: 'Ledger',
+                width: 300,
                 render: (_, line, index) => <Select
                   showSearch
                   optionFilterProp="label"
-                  style={{ width: 390 }}
-                  value={line.account_id}
+                  style={{ width: '100%' }}
+                  value={line.account_id || undefined}
                   options={accounts.map(account => ({ value: Number(account.id), label: `${account.code} — ${account.name}` }))}
                   onChange={value => {
                     const account = accounts.find(item => Number(item.id) === Number(value));
@@ -213,12 +246,50 @@ export default function DirectPaymentRequests() {
                   }}
                 />,
               },
-              { title: 'Debit', dataIndex: 'debit', align: 'right', render: value => <Text>{formatCurrency(toNumber(value))}</Text> },
-              { title: 'Credit', dataIndex: 'credit', align: 'right', render: value => <Text>{formatCurrency(toNumber(value))}</Text> },
-              { title: 'Narration', dataIndex: 'narration', render: value => <Text>{value || '—'}</Text> },
+              {
+                title: 'Debit',
+                width: 145,
+                render: (_, line, index) => <InputNumber
+                  min={0} precision={2} style={{ width: '100%' }} value={toNumber(line.debit)}
+                  onChange={value => setLines(previous => previous.map((item, itemIndex) => itemIndex === index
+                    ? { ...item, debit: toNumber(value), credit: toNumber(value) > 0 ? 0 : item.credit }
+                    : item))}
+                />,
+              },
+              {
+                title: 'Credit',
+                width: 145,
+                render: (_, line, index) => <InputNumber
+                  min={0} precision={2} style={{ width: '100%' }} value={toNumber(line.credit)}
+                  onChange={value => setLines(previous => previous.map((item, itemIndex) => itemIndex === index
+                    ? { ...item, credit: toNumber(value), debit: toNumber(value) > 0 ? 0 : item.debit }
+                    : item))}
+                />,
+              },
+              {
+                title: 'Narration',
+                render: (_, line, index) => <Input
+                  value={line.narration || ''}
+                  onChange={event => setLines(previous => previous.map((item, itemIndex) => itemIndex === index
+                    ? { ...item, narration: event.target.value }
+                    : item))}
+                />,
+              },
+              {
+                title: '',
+                width: 55,
+                render: (_, __, index) => <Button danger type="text" size="small" icon={<DeleteOutlined />}
+                  onClick={() => setLines(previous => previous.filter((_, itemIndex) => itemIndex !== index))} />,
+              },
             ]}
           />
-          <Text strong>Debit: {formatCurrency(debitTotal)} · Credit: {formatCurrency(creditTotal)}</Text>
+          <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
+            <Text strong>Debit: {formatCurrency(debitTotal)}</Text>
+            <Text strong>Credit: {formatCurrency(creditTotal)}</Text>
+            <Tag color={Math.abs(debitTotal - creditTotal) <= 0.01 ? 'success' : 'error'}>
+              {Math.abs(debitTotal - creditTotal) <= 0.01 ? 'Balanced' : 'Unbalanced'}
+            </Tag>
+          </Space>
         </Space>}
       </Modal>
     </Card>
