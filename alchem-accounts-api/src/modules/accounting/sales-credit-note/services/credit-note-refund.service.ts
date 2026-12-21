@@ -12,7 +12,7 @@ import { CashTransactionRepository } from '../../cashier/repositories/cash-trans
 import { CashierService } from '../../cashier/services/cashier.service';
 import { PaymentModeRulesService } from '../../cashier/services/payment-mode-rules.service';
 import { CreditNoteRefundDto, PostCreditNoteDto } from '../dto/credit-note-post.dto';
-import { CreditNoteRefundListQueryDto, PayCreditNoteRefundDto } from '../dto/credit-note-refund.dto';
+import { CreateCreditNotePaymentVoucherDto, CreditNoteRefundListQueryDto, PayCreditNoteRefundDto } from '../dto/credit-note-refund.dto';
 import { ARDebtorAccountRepository } from '../../ar/repositories/ar-debtor-account.repository';
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -207,6 +207,234 @@ export class CreditNoteRefundService {
       [p.actorId ?? null, p.actorName, narration, refundId],
     );
     return { refundId, status: 'PAID', modeCategory: mode.category };
+  }
+
+  // Cashier creates a deferred Credit Note Voucher. Accounts performs final GL posting.
+  async createPaymentVoucher(id: number, dto: CreateCreditNotePaymentVoucherDto, user: any) {
+    const actor = await this.cashierService.resolveActor(user);
+    const qr = this.ds.createQueryRunner();
+    await qr.connect();
+    await qr.startTransaction();
+    try {
+      const [row] = await qr.query(
+        `SELECT * FROM sales_credit_note_refunds WHERE id = ? FOR UPDATE`, [id],
+      );
+      if (!row) throw new NotFoundException('Credit note refund not found.');
+      if (row.status !== 'PENDING') throw new ConflictException('This credit note payment is no longer pending.');
+      if (Number(row.cashier_payee) !== 1) throw new BadRequestException('This credit note is not configured for Cashier payment.');
+      if (row.payment_journal_entry_id) throw new ConflictException('A Credit Note Voucher has already been created for this credit note.');
+
+      const mode = await this.modeRules.getActiveMode(dto.paymentModeId, true);
+      const modeInput = {
+        bankId: dto.bankId ?? null,
+        bankName: dto.bankName?.trim() || null,
+        referenceNo: dto.referenceNo?.trim() || null,
+        chequeNo: dto.chequeNo?.trim() || null,
+        chequeDate: dto.chequeDate ?? null,
+      };
+      this.modeRules.validateInput(mode, modeInput);
+      let ledgerId: number | null = dto.ledgerAccountId ?? mode.ledgerAccountId ?? null;
+      if (mode.category === 'BANK') {
+        const mapped = await this.modeRules.resolveLedgerId(mode, modeInput);
+        ledgerId = mapped;
+      }
+      if (!ledgerId) {
+        throw new BadRequestException('Select a ledger mapped to the selected payment mode.');
+      }
+
+      // Credit Note Voucher follows the Tally payment-entry direction:
+      // Dr selected cash/bank ledger, Cr customer/debtor.
+      // Do not copy the credit-note reversal lines (Sales/Tax/AR) into this
+      // voucher; those belong to the separate credit-note journal.
+      const customerLedgerId = Number(row.refund_account_id || 0);
+      if (!customerLedgerId) {
+        throw new BadRequestException('Customer refund/debtor ledger is not configured for this credit note.');
+      }
+      const journalLines = [
+        {
+          accountId: Number(ledgerId),
+          debit: Number(row.amount),
+          credit: 0,
+          narration: `Refund through ${mode.code} - ${row.credit_note_no}`,
+        },
+        {
+          accountId: customerLedgerId,
+          debit: 0,
+          credit: Number(row.amount),
+          narration: `Refund to ${row.client_name || 'customer'} - ${row.credit_note_no}`,
+        },
+      ];
+      const narration = dto.narration?.trim() || `Refund of Credit Note ${row.credit_note_no} to ${dto.receiverName.trim()}`;
+      const voucher = await this.postingService.createManualJournal({
+        referenceType: 'SALES_CREDIT_NOTE_VOUCHER',
+        referenceId: Number(row.credit_note_id),
+        referenceNo: row.credit_note_no || `CN-${row.credit_note_id}`,
+        date: dateOnlyAsDate(ymd(new Date())),
+        companyKey: row.company_key != null ? String(row.company_key) : undefined,
+        companyId: row.company_key != null ? Number(row.company_key) : undefined,
+        narration,
+        lines: journalLines,
+        deferPosting: true,
+        voucherType: 'CREDIT_NOTE',
+      }, qr);
+
+      await qr.query(
+        `UPDATE sales_credit_note_refunds
+            SET payment_mode_id=?, payment_mode_code=?, payment_mode_category=?,
+                ledger_account_id=?, bank_id=?, bank_name=?, reference_no=?, cheque_no=?, cheque_date=?,
+                receiver_name=?, narration=?, payment_journal_entry_id=?, payment_voucher_number=?
+          WHERE id=? AND status='PENDING'`,
+        [mode.id, mode.code, mode.category, ledgerId, dto.bankId ?? null,
+          modeInput.bankName, modeInput.referenceNo, modeInput.chequeNo, modeInput.chequeDate,
+          dto.receiverName.trim(), narration, voucher.id, voucher.voucher_number, id],
+      );
+      await qr.commitTransaction();
+      return {
+        success: true,
+        message: `Credit Note Voucher ${voucher.voucher_number} created and sent to Accounts for review. General Ledger has not been posted.`,
+        data: { refundId: id, paymentJournalEntryId: voucher.id, creditNoteVoucherNumber: voucher.voucher_number, status: 'PENDING' },
+      };
+    } catch (e) {
+      await qr.rollbackTransaction();
+      throw e;
+    } finally {
+      await qr.release();
+    }
+  }
+
+
+  // Accounts queue: Cashier-created Credit Note Vouchers awaiting accounting review.
+  async listDirectPaymentRequests() {
+    return this.ds.query(
+      `SELECT r.id, r.credit_note_id, r.credit_note_no, r.credit_note_date,
+              r.sales_invoice_no, r.client_name, r.company_key, r.amount,
+              r.payment_mode_code, r.payment_mode_category, r.payment_mode_id,
+              r.ledger_account_id, r.bank_name, r.reference_no, r.cheque_no,
+              r.cheque_date, r.receiver_name, r.narration, r.payment_voucher_number AS credit_note_voucher_number,
+              r.payment_journal_entry_id, r.created_by, r.created_at,
+              j.is_posted
+         FROM sales_credit_note_refunds r
+         LEFT JOIN journal_entries j ON j.id = r.payment_journal_entry_id
+        WHERE r.payment_journal_entry_id IS NOT NULL
+        ORDER BY r.created_at DESC, r.id DESC`,
+    );
+  }
+
+  async getDirectPaymentRequestReview(id: number) {
+    const [row] = await this.ds.query(
+      `SELECT r.*, j.date AS voucher_date, j.description AS voucher_description,
+              j.voucher_number, j.is_posted
+         FROM sales_credit_note_refunds r
+         INNER JOIN journal_entries j ON j.id = r.payment_journal_entry_id
+        WHERE r.id = ?`, [id],
+    );
+    if (!row) throw new NotFoundException('Direct payment request not found.');
+    if (Number(row.is_posted) === 1) throw new ConflictException('This Credit Note Voucher is already posted.');
+    const [storedLines, accounts] = await Promise.all([
+      this.ds.query(
+        `SELECT jl.id, jl.account_id, coa.code AS account_code, coa.name AS account_name,
+                jl.debit, jl.credit, jl.line_description AS narration
+           FROM journal_lines jl LEFT JOIN chart_of_accounts coa ON coa.id = jl.account_id
+          WHERE jl.journal_id = ? ORDER BY jl.id`, [row.payment_journal_entry_id]),
+      this.ds.query(
+        `SELECT id, code, name FROM chart_of_accounts
+          WHERE is_active = 1 AND allow_posting = 1 AND is_group = 0 ORDER BY code`),
+    ]);
+
+    // Older Cashier vouchers may have been created by copying the original
+    // Credit Note journal (Debtors/Sales/Tax). A Credit Note Voucher must instead
+    // settle the customer balance: Dr selected cash/bank, Cr customer/debtor.
+    // If the saved journal does not contain the request's selected settlement
+    // ledger on a debit line, return the correct two-line draft for Accounts
+    // to review and explicitly save before posting.
+    let lines = storedLines.map((l: any) => ({
+      ...l, debit: Number(l.debit), credit: Number(l.credit),
+    }));
+    const selectedLedgerId = Number(row.ledger_account_id || 0);
+    const hasSelectedSettlementLedger = selectedLedgerId > 0 && lines.some(
+      (line: any) => Number(line.account_id) === selectedLedgerId && Number(line.debit) > 0,
+    );
+    if (!hasSelectedSettlementLedger && selectedLedgerId > 0) {
+      const customerLedgerId = Number(row.refund_account_id || 0);
+      const amount = Number(row.amount || 0);
+      const customerLedger = accounts.find((a: any) => Number(a.id) === customerLedgerId);
+      const settlementLedger = accounts.find((a: any) => Number(a.id) === selectedLedgerId);
+      if (customerLedgerId > 0 && amount > 0 && customerLedger && settlementLedger) {
+        lines = [
+          {
+            id: undefined,
+            account_id: customerLedgerId,
+            account_code: customerLedger.code,
+            account_name: customerLedger.name,
+            debit: 0,
+            credit: amount,
+            narration: `Refund to ${row.client_name || 'customer'} - ${row.credit_note_no}`,
+          },
+          {
+            id: undefined,
+            account_id: selectedLedgerId,
+            account_code: settlementLedger.code,
+            account_name: settlementLedger.name,
+            debit: amount,
+            credit: 0,
+            narration: `Refund through ${row.payment_mode_code || 'selected payment mode'} - ${row.credit_note_no}`,
+          },
+        ];
+      }
+    }
+    return { request: row, lines, accounts };
+  }
+
+  async updateDirectPaymentRequestLines(id: number, lines: any[], user: any) {
+    if (!Array.isArray(lines) || lines.length < 2) throw new BadRequestException('At least two accounting lines are required.');
+    const actor = user?.username || user?.email || user?.name || 'Accounts';
+    const qr = this.ds.createQueryRunner(); await qr.connect(); await qr.startTransaction();
+    try {
+      const [row] = await qr.query(`SELECT r.payment_journal_entry_id, j.is_posted FROM sales_credit_note_refunds r INNER JOIN journal_entries j ON j.id=r.payment_journal_entry_id WHERE r.id=? FOR UPDATE`, [id]);
+      if (!row) throw new NotFoundException('Direct payment request not found.');
+      if (Number(row.is_posted) === 1) throw new ConflictException('Posted voucher lines cannot be edited.');
+      let debit = 0, credit = 0;
+      for (const line of lines) {
+        const accountId = Number(line.account_id);
+        const d = Number(line.debit) || 0, c = Number(line.credit) || 0;
+        if (!Number.isInteger(accountId) || accountId <= 0 || d < 0 || c < 0 || (d > 0 && c > 0) || (d <= 0 && c <= 0)) throw new BadRequestException('Each line needs a valid ledger and either a debit or credit amount.');
+        const [coa] = await qr.query(`SELECT id FROM chart_of_accounts WHERE id=? AND is_active=1 AND allow_posting=1 AND is_group=0`, [accountId]);
+        if (!coa) throw new BadRequestException(`Ledger ${accountId} is inactive or not postable.`);
+        debit += d; credit += c;
+      }
+      if (Math.abs(debit-credit) > 0.01) throw new BadRequestException('Journal debit and credit totals must balance.');
+      await qr.query(`DELETE FROM journal_lines WHERE journal_id=?`, [row.payment_journal_entry_id]);
+      for (const line of lines) await qr.query(
+        `INSERT INTO journal_lines (journal_id, account_id, debit, credit, line_description)
+         VALUES (?,?,?,?,?)`, [row.payment_journal_entry_id, Number(line.account_id), Number(line.debit)||0, Number(line.credit)||0, String(line.narration || `Updated by ${actor}`).slice(0,500)]);
+      // Keep the request's selected settlement ledger in sync with the
+      // editable debit-side line so the saved bank/cash ledger is explicit.
+      const settlementLine = lines.find((line: any) => Number(line.debit) > 0);
+      if (settlementLine) {
+        const [ledger] = await qr.query(
+          `SELECT id, name FROM chart_of_accounts WHERE id=? LIMIT 1`,
+          [Number(settlementLine.account_id)],
+        );
+        await qr.query(
+          `UPDATE sales_credit_note_refunds SET ledger_account_id=?, bank_name=? WHERE id=?`,
+          [Number(settlementLine.account_id), ledger?.name ?? null, id],
+        );
+      }
+      await qr.commitTransaction();
+      return { success: true, message: 'Credit Note Voucher ledger lines saved.' };
+    } catch (e) { await qr.rollbackTransaction(); throw e; } finally { await qr.release(); }
+  }
+
+  async approveDirectPaymentRequest(id: number, user: any): Promise<Record<string, any>> {
+    const [row] = await this.ds.query(`SELECT id, payment_journal_entry_id, status FROM sales_credit_note_refunds WHERE id=?`, [id]);
+    if (!row || !row.payment_journal_entry_id) throw new NotFoundException('Credit Note Voucher not found.');
+    const actorId = Number(user?.user_key ?? user?.id ?? 0) || 0;
+    const actorName = user?.username || user?.email || user?.name || 'Accounts';
+    const posted = await this.postingService.postJournal(Number(row.payment_journal_entry_id), actorId, actorName);
+    await this.ds.query(
+      `UPDATE sales_credit_note_refunds SET status='PAID', paid_by=?, paid_by_name=?, paid_at=NOW()
+        WHERE id=? AND payment_journal_entry_id=?`, [actorId || null, actorName, id, row.payment_journal_entry_id]);
+    return { success: true, status: 'APPROVED', journal: posted, message: 'Credit Note Voucher approved and posted to GL.' };
   }
 
   // ───────────────────────── settlement: any configured payment mode ─────────────────────────
@@ -456,6 +684,8 @@ export class CreditNoteRefundService {
         paidAt: r.paid_at ?? null,
         cashTransactionId: r.cash_transaction_id != null ? Number(r.cash_transaction_id) : null,
         voucherNumber: r.cn_voucher_number ?? null,
+        paymentVoucherNumber: r.payment_voucher_number ?? null,
+        paymentJournalEntryId: r.payment_journal_entry_id != null ? Number(r.payment_journal_entry_id) : null,
         narration: r.narration ?? null,
       })),
       pagination: {

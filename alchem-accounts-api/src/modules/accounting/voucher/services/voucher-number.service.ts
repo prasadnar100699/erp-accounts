@@ -118,6 +118,7 @@ export class VoucherNumberService {
       case 'CASH_PAYMENT': return 'CP';
       case 'CONTRA': return 'CV';
       case 'JOURNAL': return 'JV';
+      case 'CREDIT_NOTE': return 'CNV';
       case 'SALES': return 'SV';
       case 'CASH_SALES': return 'CSH';
       case 'PURCHASE': return 'PV';

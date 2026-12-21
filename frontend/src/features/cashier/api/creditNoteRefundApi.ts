@@ -21,6 +21,8 @@ export interface CreditNoteRefundRow {
   paidAt: string | null;
   cashTransactionId: number | null;
   voucherNumber: string | null;
+  paymentVoucherNumber?: string | null;
+  paymentJournalEntryId?: number | null;
 }
 
 export interface RefundSummary {
@@ -54,18 +56,20 @@ export function useCreditNoteRefunds(p: {
   });
 }
 
-export function usePayCreditNoteRefund() {
+export function useCreateCreditNotePaymentVoucher() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (v: {
-      id: number; receiverName: string; narration?: string;
+      id: number; paymentModeId: number; receiverName: string; narration?: string;
+      ledgerAccountId?: number; bankId?: number; bankName?: string; referenceNo?: string; chequeNo?: string; chequeDate?: string;
     }) => {
       const { id, ...body } = v;
-      const { data } = await api.post(`${BASE}/${id}/pay`, body);
-      return data as { success: boolean; message: string; data: { cashTransactionId: number } };
+      const { data } = await api.post(`${BASE}/${id}/payment-voucher`, body);
+      return data as { success: boolean; message: string; data: { paymentJournalEntryId: number; paymentVoucherNumber: string } };
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['cashier'] }),
   });
 }
-/** @deprecated Use usePayCreditNoteRefund. */
-export const usePayCreditNoteRefundCash = usePayCreditNoteRefund;
+// Backward compatibility for older imports; new Cashier UI uses voucher creation.
+export const usePayCreditNoteRefund = useCreateCreditNotePaymentVoucher;
+export const usePayCreditNoteRefundCash = useCreateCreditNotePaymentVoucher;

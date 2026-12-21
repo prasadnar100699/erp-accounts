@@ -59,7 +59,8 @@ export class CreditNoteRepository {
   async findAll(filters: CreditNoteListQueryDto): Promise<any[]> {
     const qb = this.baseQuery()
       .andWhere(`cn.approvalStatus = 'APPROVED'`)
-      .andWhere(`sh.accounting_posted = 1`)
+      // Keep credit notes with unposted source invoices in the result. The UI
+      // separates them and blocks every row action until the invoice is posted.
       // Accounts manages only outstanding credit notes. Direct Payment notes
       // are handled through Cashier and must not appear in this Accounts list.
       // Keep NULL/blank categories visible as Manage Outstanding for legacy

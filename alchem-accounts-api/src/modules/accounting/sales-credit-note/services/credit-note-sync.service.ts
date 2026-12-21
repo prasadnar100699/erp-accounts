@@ -134,6 +134,10 @@ export class CreditNoteSyncService {
     const note = await this.creditNoteRepository.findById(creditNoteId);
     if (!note) throw new NotFoundException(`Credit note ${creditNoteId} not found`);
 
+    // Accounting preview is an actionable workflow entry point. Apply the
+    // same source-invoice gate as final posting, including direct API calls.
+    await this.requireInvoiceVoucherForPosting(note);
+
     const totalAmount = Number(note.total_amount ?? 0);
     const discount = Number(note.discount_amount ?? 0);
     const taxAmount = Number(note.tax_amount ?? 0);

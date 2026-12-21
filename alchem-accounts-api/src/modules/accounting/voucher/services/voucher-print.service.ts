@@ -6,6 +6,9 @@
 //   Reference, Narration, Amount in words, then the ledger table with
 //   SR., DR/CR, CODE, PARTICULARS (LEDGER), DEBIT, CREDIT and AMOUNT columns,
 //   followed by the signature block.
+//
+// Layout is content-driven: ledger rows, narration and amount-in-words measure
+// their own text and grow to fit, so long ledger names never overlap the next row.
 import { Injectable, Logger, NotFoundException, StreamableFile } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -146,6 +149,9 @@ const TOP = 32;
 const VX = 176; // value column x
 const SIG_H = 72; // height of the signature (POUR ACCORD) section
 const FOOTER_H = 24; // space under the signature section for the contacts footer
+const PAGE_LIMIT = 780; // lowest y the voucher frame may reach on A4
+
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 
 @Injectable()
 export class VoucherPrintService {
@@ -192,7 +198,7 @@ export class VoucherPrintService {
       return {
         drCr: debit > 0 ? 'Dr' : 'Cr',
         code: l.account?.code ?? '',
-        name: l.account?.name ?? `Account #${l.account_id}`,
+        name: String(l.account?.name ?? `Account #${l.account_id}`).replace(/\s+/g, ' ').trim(),
         debit,
         credit,
       } as PrintLine;
@@ -293,24 +299,6 @@ export class VoucherPrintService {
     return new Promise((resolve, reject) => {
       const cfg = KINDS[d.kind];
 
-      // ── Dynamic layout: frame height follows content ──
-      const HEAD_H = 14;
-      const TOTAL_H = 14;
-      const WORDS_H = 30;
-      const fixedTop = 108 + 24 + 20 + (d.reference ? 20 : 0) + 26 + WORDS_H;
-      const rowH = d.lines.length > 0
-        ? Math.max(
-            8,
-            Math.min(
-              13,
-              Math.floor((780 - fixedTop - HEAD_H - TOTAL_H - SIG_H - FOOTER_H - 8) / d.lines.length),
-            ),
-          )
-        : 13;
-      const tableEnd = fixedTop + HEAD_H + rowH * d.lines.length + TOTAL_H;
-      const SIG_BOTTOM = tableEnd + 4 + SIG_H;
-      const BOTTOM = SIG_BOTTOM + FOOTER_H;
-
       const doc = new PDFDocument({
         size: 'A4',
         layout: 'portrait',
@@ -321,6 +309,81 @@ export class VoucherPrintService {
       doc.on('data', (c: Buffer) => chunks.push(Buffer.from(c)));
       doc.on('end', () => resolve(Buffer.concat(chunks)));
       doc.on('error', reject);
+
+      // ── Ledger table column geometry (needed for measuring) ──
+      const cSr = 22;
+      const cDc = 30;
+      const cCode = 52;
+      const cAmt = 80;
+      const cName = W - cSr - cDc - cCode - cAmt * 3;
+      const xs = [
+        L,
+        L + cSr,
+        L + cSr + cDc,
+        L + cSr + cDc + cCode,
+        L + cSr + cDc + cCode + cName,
+        L + cSr + cDc + cCode + cName + cAmt,
+        L + cSr + cDc + cCode + cName + cAmt * 2,
+        R,
+      ];
+      const nameW = cName - 6;
+      const codeW = cCode - 6;
+      const valW = R - VX - 6;
+
+      /** Cut text with "..." so it fits one line in the given width (current font). */
+      const fitText = (t: string, w: number): string => {
+        const s0 = String(t ?? '');
+        if (doc.widthOfString(s0) <= w) return s0;
+        let s = s0;
+        while (s.length > 1 && doc.widthOfString(`${s}...`) > w) s = s.slice(0, -1);
+        return `${s}...`;
+      };
+
+      // ── Dynamic layout: every block measures its own content ──
+      const HEAD_H = 14;
+      const TOTAL_H = 14;
+
+      // Narration height
+      doc.font('Helvetica').fontSize(8);
+      const narrText = d.narration || '—';
+      const narrH = clamp(doc.heightOfString(narrText, { width: valW, lineGap: 1 }) + 10, 26, 70);
+
+      // Amount-in-words height
+      doc.font('Helvetica-Bold').fontSize(7.2);
+      const wordsH = clamp(doc.heightOfString(d.amountWords || ' ', { width: valW }) + 8, 30, 60);
+
+      const fixedTop = 108 + 24 + 20 + (d.reference ? 20 : 0) + narrH + wordsH;
+      const avail = PAGE_LIMIT - fixedTop - HEAD_H - TOTAL_H - SIG_H - FOOTER_H - 8;
+
+      // Ledger rows: try font sizes from large to small until everything fits
+      // WITHOUT truncating; wrapped names make their row taller.
+      const measureRows = (pt: number): number[] =>
+        d.lines.map((ln) => {
+          doc.font('Helvetica').fontSize(pt);
+          const nameH = doc.heightOfString(ln.name || ' ', { width: nameW });
+          return Math.max(pt + 6, nameH + 5);
+        });
+
+      let fontPt = 7;
+      let rowHs: number[] = [];
+      let truncate = false;
+      for (const pt of [7, 6.5, 6, 5.5]) {
+        fontPt = pt;
+        rowHs = measureRows(pt);
+        if (rowHs.reduce((s, h) => s + h, 0) <= avail) break;
+        if (pt === 5.5) truncate = true;
+      }
+      if (truncate) {
+        // Too many lines even at the smallest size: single-line rows with "..." (never overlap).
+        const each = d.lines.length ? clamp(Math.floor(avail / d.lines.length), 8, 11.5) : 11.5;
+        rowHs = d.lines.map(() => each);
+        fontPt = each <= 9 ? 5.5 : 6;
+      }
+
+      const rowsTotal = rowHs.reduce((s, h) => s + h, 0);
+      const tableEnd = fixedTop + HEAD_H + rowsTotal + TOTAL_H;
+      const SIG_BOTTOM = tableEnd + 4 + SIG_H;
+      const BOTTOM = SIG_BOTTOM + FOOTER_H;
 
       // ── helpers ──────────────────────────────────────────────
       const rowLine = (ry: number) => doc.moveTo(L, ry).lineTo(R, ry).stroke();
@@ -451,7 +514,7 @@ export class VoucherPrintService {
       let h = 20;
       label('TYPE DE BON', 'Voucher Type', y, h);
       doc.font('Helvetica-Bold').fontSize(9).text(d.voucherTypeText || '—', VX, y + 6, {
-        width: R - VX - 6,
+        width: valW,
         lineBreak: false,
         ellipsis: true,
       });
@@ -463,7 +526,7 @@ export class VoucherPrintService {
         h = 20;
         label('RÉFÉRENCE', 'Reference', y, h);
         doc.font('Helvetica-Bold').fontSize(8.5).text(d.reference, VX, y + 5, {
-          width: R - VX - 6,
+          width: valW,
           height: 11,
           ellipsis: true,
         });
@@ -471,11 +534,11 @@ export class VoucherPrintService {
         rowLine(y);
       }
 
-      // Narration
-      h = 26;
+      // Narration (height follows the text)
+      h = narrH;
       label('MOTIF', 'Narration', y, h);
-      doc.font('Helvetica').fontSize(8).text(d.narration || '—', VX, y + 5, {
-        width: R - VX - 6,
+      doc.font('Helvetica').fontSize(8).text(narrText, VX, y + 5, {
+        width: valW,
         height: h - 7,
         ellipsis: true,
         lineGap: 1,
@@ -483,11 +546,11 @@ export class VoucherPrintService {
       y += h;
       rowLine(y);
 
-      // Amount in words (now BEFORE the ledger table)
-      h = WORDS_H;
+      // Amount in words (height follows the text)
+      h = wordsH;
       label('NOUS DISONS', 'In Words', y, h);
       doc.font('Helvetica-Bold').fontSize(7.2).text(d.amountWords, VX, y + 3, {
-        width: R - VX - 6,
+        width: valW,
         height: h - 5,
         lineGap: 0,
         ellipsis: false,
@@ -496,22 +559,6 @@ export class VoucherPrintService {
       rowLine(y);
 
       // ── Ledger table: SR | DR/CR | CODE | PARTICULARS | DEBIT | CREDIT | AMOUNT ──
-      const cSr = 22;
-      const cDc = 30;
-      const cCode = 52;
-      const cAmt = 80;
-      const cName = W - cSr - cDc - cCode - cAmt * 3;
-      const xs = [
-        L,
-        L + cSr,
-        L + cSr + cDc,
-        L + cSr + cDc + cCode,
-        L + cSr + cDc + cCode + cName,
-        L + cSr + cDc + cCode + cName + cAmt,
-        L + cSr + cDc + cCode + cName + cAmt * 2,
-        R,
-      ];
-
       const tableTop = y;
 
       doc.rect(L, y, W, HEAD_H).fillAndStroke('#f0f0f0', '#000');
@@ -526,16 +573,33 @@ export class VoucherPrintService {
       y += HEAD_H;
 
       d.lines.forEach((ln, i) => {
-        const ty = y + Math.max(1, (rowH - 8) / 2);
-        doc.font('Helvetica').fontSize(rowH <= 9 ? 6 : 7).fillColor('#000');
+        const rh = rowHs[i];
+
+        // Text block of the (possibly wrapped) ledger name
+        doc.font('Helvetica').fontSize(fontPt).fillColor('#000');
+        const nameText = truncate ? fitText(ln.name, nameW) : ln.name;
+        const nameH = truncate
+          ? fontPt
+          : doc.heightOfString(nameText, { width: nameW });
+        const nameTop = y + Math.max(1, (rh - nameH) / 2);
+        // Single-line cells are centred against the row
+        const ty = y + Math.max(1, (rh - fontPt) / 2);
+
         doc.text(String(i + 1), xs[0] + 3, ty, { width: cSr - 6, lineBreak: false });
         doc.font('Helvetica-Bold').text(ln.drCr, xs[1] + 3, ty, { width: cDc - 6, lineBreak: false });
-        doc.font('Helvetica').text(ln.code, xs[2] + 3, ty, {
-          width: cCode - 6,
+        doc.font('Helvetica').text(fitText(ln.code, codeW), xs[2] + 3, ty, {
+          width: codeW,
           lineBreak: false,
-          ellipsis: true,
         });
-        doc.text(ln.name, xs[3] + 3, ty, { width: cName - 6, lineBreak: false, ellipsis: true });
+
+        // Ledger name: wraps inside its cell; the row has already been sized for it
+        if (truncate) {
+          doc.text(nameText, xs[3] + 3, nameTop, { width: nameW, lineBreak: false });
+        } else {
+          doc.text(nameText, xs[3] + 3, nameTop, { width: nameW });
+        }
+
+        doc.font('Helvetica').fontSize(fontPt);
         doc.text(ln.debit > 0 ? this.fmtNum(ln.debit) : '—', xs[4], ty, {
           width: cAmt - 4,
           align: 'right',
@@ -551,7 +615,8 @@ export class VoucherPrintService {
           align: 'right',
           lineBreak: false,
         });
-        y += rowH;
+
+        y += rh;
         doc.lineWidth(0.3).moveTo(L, y).lineTo(R, y).stroke().lineWidth(0.8);
       });
 

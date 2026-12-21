@@ -43,6 +43,8 @@ export interface CreateManualJournalInput {
   fiscalPeriodId?: number;
   lines: ManualJournalLineInput[];
   deferPosting?: boolean;
+  /** Optional document voucher type; defaults to JOURNAL for existing callers. */
+  voucherType?: string;
 }
 
 export interface ManualJournalResult {
@@ -328,8 +330,9 @@ export class PostingService {
       ? Number(input.fiscalPeriodId)
       : await this.resolveCurrentFiscalPeriodId(queryRunner.manager);
 
+    const voucherType = String(input.voucherType || 'JOURNAL').toUpperCase();
     const voucherNumber = await this.voucherNumberService.generateVoucherNumber(
-      'JOURNAL',
+      voucherType,
       input.date,
       queryRunner,
     );
@@ -342,7 +345,7 @@ export class PostingService {
     const journal = queryRunner.manager.create(JournalEntry, {
       date: input.date.toISOString().split('T')[0],
       description: input.narration,
-      voucher_type: 'JOURNAL',
+      voucher_type: voucherType,
       voucher_number: voucherNumber,
       company_id: input.companyId ?? null,
       reference_type: input.referenceType,
