@@ -16,7 +16,7 @@ import {
 } from './api/creditNoteRefundApi';
 import { CashierDateRangeFilter } from './components/CashierDateRangeFilter';
 import InvoiceVoucherPanel from '../sales-credit-note/InvoiceVoucherPanel';
-import { useAccountingPaymentModes, useCashLedgers, useMappedBanks } from './api/cashierReceiptApi';
+import { useRefundPaymentModes, useCashLedgers, useMappedBanks } from './api/cashierReceiptApi';
 import { printVoucherPdf } from '../vouchers/utils/printVoucherPdf';
 
 const { Title, Text } = Typography;
@@ -52,7 +52,7 @@ const SalesCreditNoteCash: React.FC = () => {
   const [pageSize, setPageSize] = useState(20);
 
   const [payRow, setPayRow] = useState<CreditNoteRefundRow | null>(null);
-  const modesQ = useAccountingPaymentModes();
+  const modesQ = useRefundPaymentModes();
   const cashQ = useCashLedgers();
   const banksQ = useMappedBanks();
   const paymentModes = modesQ.data ?? [];
@@ -98,6 +98,8 @@ const SalesCreditNoteCash: React.FC = () => {
   const s = q.data?.summary;
 
   const openPay = (r: CreditNoteRefundRow) => {
+    // New source credit notes can be paid directly. The backend creates or
+    // reuses the Accounts refund row atomically from the Sales credit-note ID.
     form.setFieldsValue({
       receiverName: r.clientName,
       ledgerAccountId: undefined,
@@ -111,16 +113,48 @@ const SalesCreditNoteCash: React.FC = () => {
     if (!payRow) return;
     const v = await form.validateFields();
     try {
-      await payM.mutateAsync({
-        id: payRow.id, paymentModeId: Number(v.paymentModeId),
+      const result = await payM.mutateAsync({
+        creditNoteId: Number(payRow.creditNoteId), paymentModeId: Number(v.paymentModeId),
         ledgerAccountId: v.ledgerAccountId ? Number(v.ledgerAccountId) : undefined,
-        bankId: !isCashMode && v.ledgerAccountId ? banks.find((b) => Number(b.ledger_account_id) === Number(v.ledgerAccountId))?.bank_id : undefined,
-        receiverName: v.receiverName.trim(), narration: v.narration?.trim() || undefined,
-        bankId: v.bankId ? Number(v.bankId) : undefined, bankName: v.bankName?.trim() || undefined,
+        bankId: v.bankId
+          ? Number(v.bankId)
+          : (!isCashMode && v.ledgerAccountId
+            ? banks.find((b) => Number(b.ledger_account_id) === Number(v.ledgerAccountId))?.bank_id
+            : undefined),
+        receiverName: v.receiverName.trim(), narration: v.narration?.trim() || undefined, bankName: v.bankName?.trim() || undefined,
         referenceNo: v.referenceNo?.trim() || undefined, chequeNo: v.chequeNo?.trim() || undefined,
         chequeDate: v.chequeDate || undefined,
       });
-      message.success('Credit Note Voucher created and sent to Accounts. General Ledger has not been posted.');
+      const postedImmediately = Boolean(result?.data?.posted);
+      message.success(postedImmediately
+        ? 'Cash Credit Note Voucher created and posted to the General Ledger.'
+        : 'Credit Note Voucher created and sent to Accounts for approval.');
+      const previewLines = result?.data?.accountingPreview ?? [];
+      if (previewLines.length) {
+        Modal.info({
+          title: `Accounting Preview — ${result?.data?.paymentVoucherNumber || payRow.creditNoteNo}`,
+          width: 850,
+          content: (
+            <div>
+              <p>{postedImmediately
+                ? 'Cash entry posted successfully to the General Ledger.'
+                : 'Draft saved. Accounts will review and can edit all accounting lines before posting.'}</p>
+              <Table
+                size="small"
+                pagination={false}
+                rowKey={(_, index) => String(index)}
+                dataSource={previewLines}
+                columns={[
+                  { title: 'Ledger', render: (_: unknown, line: any) => `${line.accountCode || line.accountId} — ${line.accountName || ''}` },
+                  { title: 'Debit', dataIndex: 'debit', align: 'right' as const, render: (value: number) => formatCurrency(Number(value) || 0) },
+                  { title: 'Credit', dataIndex: 'credit', align: 'right' as const, render: (value: number) => formatCurrency(Number(value) || 0) },
+                  { title: 'Narration', dataIndex: 'narration' },
+                ]}
+              />
+            </div>
+          ),
+        });
+      }
       await q.refetch();
       setPayRow(null);
       form.resetFields();
@@ -181,7 +215,15 @@ const SalesCreditNoteCash: React.FC = () => {
             <Button type="text" size="small" style={BTN} icon={<EyeOutlined />} onClick={() => setViewRow(r)} />
           </Tooltip>
           {!r.paymentVoucherNumber && r.status !== 'PAID' && (
-            <Tooltip title="Create Credit Note Voucher"><Button size="small" type="primary" style={BTN} icon={<FileAddOutlined />} onClick={() => openPay(r)} /></Tooltip>
+            <Tooltip title="Create Credit Note Voucher">
+              <Button
+                size="small"
+                type="primary"
+                style={BTN}
+                icon={<FileAddOutlined />}
+                onClick={() => openPay(r)}
+              />
+            </Tooltip>
           )}
         </Space>
       ),
@@ -225,7 +267,8 @@ const SalesCreditNoteCash: React.FC = () => {
       <Card size="small" style={{ borderRadius: 8 }} styles={{ body: { padding: 0 } }}>
         <ConfigProvider theme={{ components: { Table: { cellPaddingBlockSM: 3, cellPaddingInlineSM: 8, cellFontSizeSM: 12, headerBg: '#fafafa' } } }}>
           <Table<CreditNoteRefundRow>
-            columns={columns} dataSource={q.data?.rows ?? []} rowKey="id" size="small"
+            columns={columns} dataSource={q.data?.rows ?? []}
+            rowKey={(r) => r.id ?? `credit-note-${r.creditNoteId}`} size="small"
             loading={q.isLoading} scroll={{ x: 1200 }}
             pagination={{
               current: page, pageSize, total: q.data?.total ?? 0, size: 'small', showSizeChanger: true,
@@ -238,7 +281,9 @@ const SalesCreditNoteCash: React.FC = () => {
       </Card>
 
       <Modal
-        title="Create Credit Note Voucher" open={!!payRow} centered okText={<><FileAddOutlined /> Create</>}
+        title={isCashMode ? 'Create & Post Cash Credit Note Voucher' : 'Create Credit Note Voucher for Accounts Approval'}
+        open={!!payRow} centered
+        okText={<><FileAddOutlined /> {isCashMode ? 'Create & Post' : 'Create & Send for Approval'}</>}
         confirmLoading={payM.isPending} onCancel={() => { setPayRow(null); form.resetFields(); }}
         onOk={submitPay} destroyOnHidden
       >

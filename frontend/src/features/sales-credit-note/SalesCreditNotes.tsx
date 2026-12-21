@@ -262,6 +262,9 @@ const SalesCreditNotes: React.FC = () => {
   const filtered = useMemo(
     () =>
       notes.filter((n) => {
+        // The Accounts credit-note work queue is for Manage Outstanding only.
+        // Direct Payment notes are handled by Cashier and their voucher-review tab.
+        if (paymentCategoryOf(n) !== 'MANAGE_OUTSTANDING') return false;
         if (debouncedSearch) {
           const hay = [
             n.credit_note_no,
@@ -623,7 +626,7 @@ const SalesCreditNotes: React.FC = () => {
     <div className="flex h-full min-h-0 flex-col overflow-hidden" style={{ background: '#f5f6f8', minWidth: 0 }}>
       <Card size="small" className="shrink-0" style={{ marginBottom: 4, borderRadius: 8 }} styles={{ body: { padding: '8px 12px' } }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <Title level={5} style={{ margin: 0 }}>Sales Credit Notes</Title>
+          <Title level={5} style={{ margin: 0 }}>Sales Credit Notes -  Manage Outstanding</Title>
           <Space size={6}>
             <Button size="small" icon={<ReloadOutlined />} onClick={fetchNotes} loading={loading}>
               Refresh
@@ -694,7 +697,7 @@ const SalesCreditNotes: React.FC = () => {
         size="small"
         items={[
           { key: 'credit-notes', label: 'Sales Credit Notes' },
-          { key: 'direct-payment-requests', label: 'Credit Note Vouchers' },
+          { key: 'direct-payment-requests', label: 'Direct Payment Voucher Approvals' },
         ]}
         style={{ marginBottom: 0 }}
       />

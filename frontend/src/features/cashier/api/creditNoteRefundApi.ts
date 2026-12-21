@@ -4,7 +4,14 @@ import api from '@/lib/api';
 const BASE = '/cashier/credit-note-refunds';
 
 export interface CreditNoteRefundRow {
-  id: number;
+  id: number | null;
+  refundId?: number | null;
+  workflowInitialized?: boolean;
+  requiresRefundSetup?: boolean;
+  cashierPayee?: boolean;
+  companyKey?: number | null;
+  accountingPosted?: boolean;
+  journalEntryId?: number | null;
   creditNoteId: number;
   creditNoteNo: string;
   creditNoteDate: string;
@@ -60,12 +67,29 @@ export function useCreateCreditNotePaymentVoucher() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (v: {
-      id: number; paymentModeId: number; receiverName: string; narration?: string;
+      creditNoteId: number; paymentModeId: number; receiverName: string; narration?: string;
       ledgerAccountId?: number; bankId?: number; bankName?: string; referenceNo?: string; chequeNo?: string; chequeDate?: string;
     }) => {
-      const { id, ...body } = v;
-      const { data } = await api.post(`${BASE}/${id}/payment-voucher`, body);
-      return data as { success: boolean; message: string; data: { paymentJournalEntryId: number; paymentVoucherNumber: string } };
+      const { creditNoteId, ...body } = v;
+      const { data } = await api.post(`${BASE}/source/${creditNoteId}/payment-voucher`, body);
+      return data as {
+        success: boolean;
+        message: string;
+        data: {
+          paymentJournalEntryId: number;
+          paymentVoucherNumber: string;
+          posted?: boolean;
+          status?: 'PENDING' | 'PAID';
+          accountingPreview?: Array<{
+            accountId: number;
+            accountCode?: string | null;
+            accountName?: string | null;
+            debit: number;
+            credit: number;
+            narration?: string;
+          }>;
+        };
+      };
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['cashier'] }),
   });
