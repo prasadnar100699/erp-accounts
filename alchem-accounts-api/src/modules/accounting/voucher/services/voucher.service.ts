@@ -52,6 +52,30 @@ export class VoucherService {
     return String(value);
   }
 
+  /**
+   * Resolve the owning company from the selected fiscal period. The fiscal
+   * period is the server-side source of truth; do not trust a company_key
+   * supplied in the request body.
+   * journal_entries.company_id stores the same company key used by
+   * fiscal_periods.company_key in this application.
+   */
+  private async resolveCompanyIdFromFiscalPeriod(
+    manager: EntityManager,
+    fiscalPeriodId: number,
+  ): Promise<number> {
+    const rows = await manager.query(
+      'SELECT company_key FROM fiscal_periods WHERE id = ? LIMIT 1',
+      [fiscalPeriodId],
+    );
+    const companyId = Number(rows?.[0]?.company_key);
+    if (!Number.isInteger(companyId) || companyId <= 0) {
+      throw new BadRequestException(
+        `Unable to resolve company for fiscal period ${fiscalPeriodId}`,
+      );
+    }
+    return companyId;
+  }
+
   async getJournals(query: VoucherQueryDto) {
     const { journals, total } = await this.journalRepository.getJournals(query);
 
@@ -563,6 +587,11 @@ export class VoucherService {
       // CREATE JOURNAL HEADER
       // =====================================================
 
+      const companyId = await this.resolveCompanyIdFromFiscalPeriod(
+        queryRunner.manager,
+        dto.fiscal_period_id,
+      );
+
       const journal =
         queryRunner.manager.create(
           JournalEntry,
@@ -584,6 +613,8 @@ export class VoucherService {
 
             reference_number:
               voucherNumber,
+
+            company_id: companyId,
 
             fiscal_period_id:
               dto.fiscal_period_id,
@@ -905,6 +936,11 @@ export class VoucherService {
       // CREATE JOURNAL HEADER
       // =====================================================
 
+      const companyId = await this.resolveCompanyIdFromFiscalPeriod(
+        queryRunner.manager,
+        dto.fiscal_period_id,
+      );
+
       const journal =
         queryRunner.manager.create(
           JournalEntry,
@@ -925,6 +961,8 @@ export class VoucherService {
 
             reference_number:
               voucherNumber,
+
+            company_id: companyId,
 
             fiscal_period_id:
               dto.fiscal_period_id,
@@ -1242,6 +1280,11 @@ export class VoucherService {
       // CREATE JOURNAL HEADER
       // =====================================================
 
+      const companyId = await this.resolveCompanyIdFromFiscalPeriod(
+        queryRunner.manager,
+        dto.fiscal_period_id,
+      );
+
       const journal =
         queryRunner.manager.create(
           JournalEntry,
@@ -1262,6 +1305,8 @@ export class VoucherService {
 
             reference_number:
               voucherNumber,
+
+            company_id: companyId,
 
             fiscal_period_id:
               dto.fiscal_period_id,
@@ -1513,6 +1558,11 @@ export class VoucherService {
       // JOURNAL HEADER
       // =====================================================
 
+      const companyId = await this.resolveCompanyIdFromFiscalPeriod(
+        queryRunner.manager,
+        dto.fiscal_period_id,
+      );
+
       const journal =
         queryRunner.manager.create(
           JournalEntry,
@@ -1534,6 +1584,8 @@ export class VoucherService {
             reference_number:
               dto.reference ||
               voucherNumber,
+
+            company_id: companyId,
 
             fiscal_period_id:
               dto.fiscal_period_id,
@@ -1869,6 +1921,8 @@ export class VoucherService {
         source: 'MANUAL_REVERSE',
         is_system_generated: false,
         is_posted: false,
+        company_id: original.company_id ?? null,
+        branch_id: original.branch_id ?? null,
         fiscal_period_id: original.fiscal_period_id,
       } as any);
 

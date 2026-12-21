@@ -336,16 +336,11 @@ export class CashReceiveVoucherPrintService {
         align: 'center',
         lineBreak: false,
       });
-      doc.font('Helvetica').fontSize(5.2).text(COMPANY.contacts.join('   |   '), L + 4, 105, {
-        width: W - 8,
-        align: 'center',
-        lineBreak: false,
-      });
-      doc.moveTo(L, 114).lineTo(R, 114).stroke();
+      doc.moveTo(L, 108).lineTo(R, 108).stroke();
 
       // ── Rows ──
       const VX = 176; // value column x
-      let y = 114;
+      let y = 108;
 
       const label = (fr: string, en: string, ry: number, rh: number) => {
         const top = ry + Math.max(3, (rh - 17) / 2);
@@ -436,9 +431,9 @@ export class CashReceiveVoucherPrintService {
       doc.font('Helvetica-Bold').fontSize(7).text('POUR ACQUIT:', L + 6, sigTop + 4, { lineBreak: false });
 
       const cols: Array<[string, string, string]> = [
-        ['Received By', "Cashier's Name & Signature", d.receivedBy],
-        ['Verified / Approved By', 'Authorized Person', d.approvedBy],
-        ['Received From', "Payer's Name & Signature", d.receivedFrom],
+        ['Prepared By', 'Préparé par', d.receivedBy],
+        ['Verified By', 'Vérifié par', ''],
+        ['Approved By', 'Approuvé par', d.approvedBy],
       ];
       const colW = W / cols.length;
       cols.forEach(([en, fr, name], i) => {

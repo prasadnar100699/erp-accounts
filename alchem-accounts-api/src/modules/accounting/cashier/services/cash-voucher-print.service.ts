@@ -503,9 +503,8 @@ export class CashVoucherPrintService {
 
       const cols: Array<[string, string, string]> = [
         ['Prepared By', 'Préparé par', d.createdBy],
-        ['Approved By', 'Approuvé par', d.approvedBy],
-        ["Receiver's Signature", 'Signature du bénéficiaire', d.receiver],
-        ['Cashier Signature', 'Signature du caissier', d.preparedBy],
+        ['Verified By', 'Vérifié par', ''],
+        ['Approved By', 'Approuvé par', d.approvedBy || d.preparedBy],
       ];
       const colW = W / cols.length;
       cols.forEach(([en, fr, name], i) => {
