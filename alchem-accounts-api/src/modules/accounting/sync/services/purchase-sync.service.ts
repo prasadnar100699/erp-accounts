@@ -210,6 +210,18 @@ export class PurchaseSyncService {
     const invoiceDate = this.toDate(invoice.invoice_date);
     const invoiceNo =
       invoice.invoice_number ?? `INV-${invoice.commercial_invoice_key}`;
+    const proformaReference =
+      await this.purchaseRepository.getProformaInvoiceReference(invoiceId);
+    const proformaInvoiceNo =
+      proformaReference.proformaInvoiceNumber ??
+      (proformaReference.proformaInvoiceId != null
+        ? `PFI-${proformaReference.proformaInvoiceId}`
+        : 'N/A');
+    const supplierName =
+      (invoice as any).supplier?.supplier_name ??
+      `Supplier ${supplierKey}`;
+    const purchaseNarration =
+      `Purchase Invoice for ${supplierName} with commercial invoice ${invoiceNo} against proforma invoice ${proformaInvoiceNo}`;
 
     await this.supplierLedgerService.ensureSupplierLedger(supplierKey);
 
@@ -266,6 +278,8 @@ export class PurchaseSyncService {
         local_currency: localCurrency,
         invoice_fx_rate: fx,
         invoice_number: invoiceNo,
+        proforma_invoice_number: proformaInvoiceNo,
+        narration: purchaseNarration,
       },
     });
 
@@ -294,7 +308,7 @@ export class PurchaseSyncService {
         effectiveCurrency !== localCurrency ? totalAmount : undefined,
 
       fiscal_period_id: undefined,
-      description: `Purchase Invoice - ${invoiceNo}`,
+      description: purchaseNarration,
     };
 
     let postingResult: any;
@@ -381,6 +395,8 @@ export class PurchaseSyncService {
     return {
       invoiceId,
       invoiceNo,
+      proformaInvoiceNo,
+      narration: purchaseNarration,
       status: 'SUCCESS',
       journalEntryId: postingResult.journalEntryId,
       currency: effectiveCurrency,
@@ -419,7 +435,15 @@ export class PurchaseSyncService {
       : null;
     const supplierLedgerCode = supplierLedger?.code || predictedSupplierLedger?.code || null;
     const supplierLedgerName = supplierLedger?.name || predictedSupplierLedger?.name || null;
-    const narration = (invoice as any).narration || (invoice as any).remark || `Purchase Invoice - ${invoice.invoice_number}`;
+    const proformaReference =
+      await this.purchaseRepository.getProformaInvoiceReference(invoiceId);
+    const proformaInvoiceNo =
+      proformaReference.proformaInvoiceNumber ??
+      (proformaReference.proformaInvoiceId != null
+        ? `PFI-${proformaReference.proformaInvoiceId}`
+        : 'N/A');
+    const narration =
+      `Purchase Invoice for ${supplierName} with commercial invoice ${invoice.invoice_number} against proforma invoice ${proformaInvoiceNo}`;
 
     const companyId = Number(invoice.company_key) || 1;
     const invoiceDate = this.toDate(invoice.invoice_date);
@@ -444,6 +468,8 @@ export class PurchaseSyncService {
         invoice: {
           invoice_id: invoice.commercial_invoice_key,
           invoice_no: invoice.invoice_number,
+          proforma_invoice_id: proformaReference.proformaInvoiceId,
+          proforma_invoice_no: proformaInvoiceNo,
           invoice_date: invoice.invoice_date,
           supplier_name: supplierName,
           supplier_key: invoice.supplier_key,
@@ -527,6 +553,8 @@ export class PurchaseSyncService {
       invoice: {
         invoice_id: invoice.commercial_invoice_key,
         invoice_no: invoice.invoice_number,
+        proforma_invoice_id: proformaReference.proformaInvoiceId,
+        proforma_invoice_no: proformaInvoiceNo,
         invoice_date: invoice.invoice_date,
         supplier_name: supplierName,
         supplier_key: invoice.supplier_key,

@@ -40,12 +40,20 @@ const FROM_SQL = `
   FROM payment_waiting_list pw
   INNER JOIN supplier_master sm ON sm.supplier_key = pw.supplier_key
   LEFT JOIN (
-    SELECT invoice_number, supplier_key,
+    SELECT invoice_number, supplier_key, company_key,
+           MAX(sup_prof_inv_key)                  AS sup_prof_inv_key,
+           MAX(total_amount)                      AS ci_total_amount,
            MAX(COALESCE(accounting_posted + 0, 0)) AS posted,
            MAX(journal_entry_id)                   AS je
       FROM commercial_invoice
-     GROUP BY invoice_number, supplier_key
-  ) ci ON ci.invoice_number = pw.invoice_number AND ci.supplier_key = pw.supplier_key
+     GROUP BY invoice_number, supplier_key, company_key
+  ) ci
+    ON ci.invoice_number = pw.invoice_number
+   AND ci.supplier_key = pw.supplier_key
+   AND ci.company_key = pw.company_key
+  LEFT JOIN sup_prof_inv spi
+    ON spi.sup_prof_inv_key = ci.sup_prof_inv_key
+   AND spi.company_key = pw.company_key
 `;
 
 const INTERNATIONAL = `LOWER(COALESCE(sm.supplier_category, 'domestic')) IN ('international','foreign','import')`;
@@ -120,8 +128,12 @@ export class PurchaseInvoiceService {
 
     const search = (q.search ?? '').trim();
     if (search) {
-      where.push(`(pw.invoice_number LIKE ? OR sm.supplier_name LIKE ?)`);
-      params.push(`%${search}%`, `%${search}%`);
+      where.push(`(
+        pw.invoice_number LIKE ?
+        OR spi.sup_prof_inv_no LIKE ?
+        OR sm.supplier_name LIKE ?
+      )`);
+      params.push(`%${search}%`, `%${search}%`, `%${search}%`);
     }
 
     return { whereSql: `WHERE ${where.join(' AND ')}`, params };
@@ -155,6 +167,8 @@ export class PurchaseInvoiceService {
           pw.amount_need_to_pay,
           pw.bank_key,
           pw.remark,
+          spi.sup_prof_inv_no          AS proforma_invoice_number,
+          ci.ci_total_amount           AS commercial_invoice_amount,
           sm.supplier_name,
           sm.supplier_category,
           sm.supplier_currency,
@@ -188,24 +202,56 @@ export class PurchaseInvoiceService {
       this.currencyMap(),
     ]);
 
-    // Bank configuration (ledger mapping / slip template) per unique bank on this page
-    const bankKeys = Array.from(
-      new Set(rows.map((r: any) => (r.bank_key != null ? Number(r.bank_key) : null)).filter(Boolean)),
-    ) as number[];
+    // payment_waiting_list.bank_key stores bank_details.bank_details_key.
+    // Resolve the selected company account first, then use its linked bank_key
+    // (bank_master key) only for ledger/slip configuration and bank-name lookup.
+    const bankDetailKeys = Array.from(
+      new Set(
+        rows
+          .map((r: any) => (r.bank_key != null ? Number(r.bank_key) : null))
+          .filter((key: number | null): key is number => key != null && key > 0),
+      ),
+    );
+    const bankDetails = new Map<number, any>();
+    if (bankDetailKeys.length) {
+      const detailRows: any[] = await this.inventoryDs.query(
+        `SELECT bank_details_key, bank_key, bank_branch_name, account_number,
+                account_holder_name, bank_currency
+           FROM bank_details
+          WHERE bank_details_key IN (${bankDetailKeys.map(() => '?').join(',')})
+            AND (active_status = 1 OR active_status IS NULL)`,
+        bankDetailKeys,
+      );
+      for (const detail of detailRows) {
+        bankDetails.set(Number(detail.bank_details_key), detail);
+      }
+    }
+
+    const bankMasterKeys = Array.from(
+      new Set(
+        Array.from(bankDetails.values())
+          .map((detail: any) => Number(detail.bank_key))
+          .filter((key: number) => Number.isFinite(key) && key > 0),
+      ),
+    );
     const bankCfg = new Map<number, any>();
     await Promise.all(
-      bankKeys.map(async (key) => {
+      bankMasterKeys.map(async (key) => {
         try {
           bankCfg.set(key, await this.bankConfigurationService.getBankConfiguration(key));
         } catch (e: any) {
-          this.logger.warn(`Bank config failed for bank ${key}: ${e?.message}`);
+          this.logger.warn(`Bank config failed for bank_master key ${key}: ${e?.message}`);
         }
       }),
     );
 
     const data = rows.map((r: any) => {
+      // Keep the original payment_waiting_list value as bankKey for existing
+      // payment payload compatibility; use bankDetails.bank_key for config.
       const bankKey = r.bank_key != null ? Number(r.bank_key) : null;
-      const cfg = bankKey ? bankCfg.get(bankKey) : null;
+      const bankDetail = bankKey ? bankDetails.get(bankKey) : null;
+      const bankMasterKey = bankDetail?.bank_key != null ? Number(bankDetail.bank_key) : null;
+      const cfg = bankMasterKey ? bankCfg.get(bankMasterKey) : null;
       const cat = String(r.supplier_category ?? 'domestic').toLowerCase();
       return {
         id: Number(r.payment_waiting_id),
@@ -218,6 +264,9 @@ export class PurchaseInvoiceService {
           : 'DOMESTIC',
         currency: ccyMap[String(r.supplier_currency)] || 'N/A',
         totalAmount: Number(r.total_amount ?? 0),
+        proformaInvoiceNumber: r.proforma_invoice_number ?? null,
+        commercialInvoiceAmount: Number(r.commercial_invoice_amount ?? 0),
+        currentRequestAmount: Number(r.amount_need_to_pay ?? 0),
         paidAmount: Number(r.partial_paid_amount ?? 0),
         payableAmount: Number(r.amount_need_to_pay ?? 0),
         approvalStatus: String(r.approval_status ?? '').toUpperCase(),
@@ -227,6 +276,9 @@ export class PurchaseInvoiceService {
         remark: r.remark ?? null,
         bankKey,
         bankName: cfg?.bankName ?? null,
+        bankDetailsKey: bankDetail?.bank_details_key != null ? Number(bankDetail.bank_details_key) : null,
+        bankBranchName: bankDetail?.bank_branch_name ?? null,
+        bankAccountNumber: bankDetail?.account_number ?? null,
         ledgerAccountId: cfg?.ledgerAccountId ?? null,
         ledgerName: cfg?.ledgerName ?? null,
         ledgerCode: cfg?.ledgerCode ?? null,

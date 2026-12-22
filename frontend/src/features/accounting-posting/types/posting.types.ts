@@ -15,6 +15,10 @@ export type ReferenceType = 'PURCHASE' | 'SALES' | 'AGENT_INVOICE' | 'PURCHASE_E
 export interface PurchaseInvoice {
   invoiceId: number;
   invoiceNumber: string;
+  proformaInvoiceId?: number | null;
+  proformaInvoiceNumber?: string | null;
+  proformaInvoiceTotalAmount?: number | string | null;
+  proformaInvoicePayableAmount?: number | string | null;
   invoiceDate: string;
 
   supplierKey: number;

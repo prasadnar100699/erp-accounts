@@ -130,7 +130,10 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
       return;
     }
     exportToCsv('purchase-postings', filteredInvoices, [
-      { header: 'Invoice No', accessor: (r) => r.invoiceNumber },
+      { header: 'Commercial Invoice No', accessor: (r) => r.invoiceNumber },
+      { header: 'Proforma Invoice No', accessor: (r) => r.proformaInvoiceNumber ?? '' },
+      { header: 'Proforma Invoice Total', accessor: (r) => Number(r.proformaInvoiceTotalAmount ?? 0) },
+      { header: 'Proforma Invoice Payable', accessor: (r) => r.proformaInvoicePayableAmount == null ? '' : Number(r.proformaInvoicePayableAmount) },
       { header: 'Date', accessor: (r) => dayjs(r.invoiceDate).format('DD/MM/YYYY') },
       { header: 'Supplier', accessor: (r) => r.supplierName },
       { header: 'Currency', accessor: (r) => r.currencyCode ?? '' },
@@ -158,6 +161,29 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
         key: 'invoiceNumber',
         width: 140,
         render: (v: string) => <Text code style={{ fontSize: 12 }}>{v}</Text>,
+      },
+      {
+        title: 'Supplier Proforma Invoice',
+        dataIndex: 'proformaInvoiceNumber',
+        key: 'proformaInvoiceNumber',
+        width: 150,
+        render: (v: string | null | undefined, row: PurchaseInvoice) =>
+          v ? <Text code>{v}</Text> : <Tooltip title={row.proformaInvoiceId ? `PFI ID: ${row.proformaInvoiceId}` : 'No proforma invoice reference'}><Text type="secondary">—</Text></Tooltip>,
+      },
+      {
+        title: 'Supplier Proforma Invoice Total',
+        dataIndex: 'proformaInvoiceTotalAmount',
+        key: 'proformaInvoiceTotalAmount',
+        align: 'right',
+        width: 150,
+        render: (v: number | string | null | undefined, row: PurchaseInvoice) =>
+          v == null ? <Text type="secondary">—</Text> : (
+            <Tooltip title={`Full proforma invoice amount${row.proformaInvoicePayableAmount != null ? `; payable: ${fmt(Number(row.proformaInvoicePayableAmount), 2, row.currencyCode)}` : ''}`}>
+              <Text strong style={{ fontFamily: 'monospace', color: '#722ed1' }}>
+                {fmt(Number(v), 2, row.currencyCode)}
+              </Text>
+            </Tooltip>
+          ),
       },
       {
         title: 'Date',

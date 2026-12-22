@@ -4,6 +4,14 @@ export class PurchaseInvoiceQueueDto {
 
   invoiceNumber: string;
 
+  /** Parent supplier proforma invoice (one PFI may have multiple commercial invoices). */
+  proformaInvoiceId?: number | null;
+  proformaInvoiceNumber?: string | null;
+  /** Full gross amount recorded on the supplier proforma invoice. */
+  proformaInvoiceTotalAmount?: number | null;
+  /** Payable amount recorded on the supplier proforma invoice, when available. */
+  proformaInvoicePayableAmount?: number | null;
+
   invoiceDate: Date;
 
   supplierKey: number;

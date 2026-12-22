@@ -7,6 +7,9 @@ export type PostingStatus = 'POSTED' | 'NOT_POSTED';
 export interface PurchaseInvoiceRow {
   id: number; // payment_waiting_id
   invoiceNumber: string;
+  proformaInvoiceNumber: string | null;
+  commercialInvoiceAmount: number;
+  currentRequestAmount: number;
   invoiceDate: string | null;
   supplierId: number;
   supplierName: string;
@@ -22,6 +25,9 @@ export interface PurchaseInvoiceRow {
   remark: string | null;
   bankKey: number | null;
   bankName: string | null;
+  bankDetailsKey: number | null;
+  bankBranchName: string | null;
+  bankAccountNumber: string | null;
   ledgerAccountId: number | null;
   ledgerName: string | null;
   ledgerCode: string | null;

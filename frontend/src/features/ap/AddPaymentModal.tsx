@@ -48,6 +48,9 @@ interface SupplierPaymentData {
   supplier_name: string;
   supplier_category?: 'INTERNATIONAL' | 'DOMESTIC';
   invoice_number: string;
+  proforma_invoice_number?: string | null;
+  commercial_invoice_amount?: number;
+  current_request_amount?: number;
   total_amount: number;
   remaining_amount: number;
   bank_key?: string | number;
@@ -506,7 +509,28 @@ const AddPaymentModal: React.FC<Props> = ({
 
           <Row gutter={16}>
             <Col span={8}>
-              <Form.Item name="amount" label={`Amount (${invoiceCurrency})`} rules={[{ required: true }]}>
+              <Form.Item label="PFI No.">
+                <Input value={paymentData.proforma_invoice_number || '—'} disabled />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item label="Commercial Invoice No.">
+                <Input value={paymentData.invoice_number || '—'} disabled />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item label={`Total CI Amount (${invoiceCurrency})`}>
+                <Input
+                  value={fmt(Number(paymentData.commercial_invoice_amount ?? 0), 2, invoiceCurrency)}
+                  disabled
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Row gutter={16}>
+            <Col span={8}>
+              <Form.Item name="amount" label={`Current Request (${invoiceCurrency})`} rules={[{ required: true }]}>
                 <InputNumber
                   style={{ width: '100%' }}
                   disabled
