@@ -166,6 +166,10 @@ export class PurchaseRepository {
       SELECT
         ci.commercial_invoice_key AS invoiceId,
         ci.invoice_number         AS invoiceNumber,
+        ci.sup_prof_inv_key       AS proformaInvoiceId,
+        COALESCE(NULLIF(TRIM(spi.sup_prof_inv_no), ''), NULLIF(TRIM(spi.custom_spfi_number), '')) AS proformaInvoiceNumber,
+        spi.gross_amount         AS proformaInvoiceTotalAmount,
+        spi.payable_amount       AS proformaInvoicePayableAmount,
         ci.invoice_date           AS invoiceDate,
         ci.supplier_key           AS supplierKey,
         supplier.supplier_name    AS supplierName,
@@ -198,6 +202,10 @@ export class PurchaseRepository {
     return rows.map((row: any) => ({
       invoiceId: Number(row.invoiceId),
       invoiceNumber: row.invoiceNumber,
+      proformaInvoiceId: row.proformaInvoiceId != null ? Number(row.proformaInvoiceId) : null,
+      proformaInvoiceNumber: row.proformaInvoiceNumber ?? null,
+      proformaInvoiceTotalAmount: row.proformaInvoiceTotalAmount != null ? Number(row.proformaInvoiceTotalAmount) : null,
+      proformaInvoicePayableAmount: row.proformaInvoicePayableAmount != null ? Number(row.proformaInvoicePayableAmount) : null,
       invoiceDate: row.invoiceDate,
       supplierKey: Number(row.supplierKey),
       supplierName: row.supplierName,
@@ -219,6 +227,34 @@ export class PurchaseRepository {
       invoiceFxRate: null,
       fxRateMissing: false,
     }));
+  }
+
+  /** Resolve the parent supplier proforma invoice for narration and AP references. */
+  public async getProformaInvoiceReference(invoiceId: number): Promise<{
+    proformaInvoiceId: number | null;
+    proformaInvoiceNumber: string | null;
+  }> {
+    const rows = await this.dataSource.query(
+      `
+      SELECT
+        ci.sup_prof_inv_key AS proformaInvoiceId,
+        COALESCE(
+          NULLIF(TRIM(spi.sup_prof_inv_no), ''),
+          NULLIF(TRIM(spi.custom_spfi_number), '')
+        ) AS proformaInvoiceNumber
+      FROM commercial_invoice ci
+      LEFT JOIN sup_prof_inv spi
+        ON spi.sup_prof_inv_key = ci.sup_prof_inv_key
+      WHERE ci.commercial_invoice_key = ?
+      LIMIT 1
+      `,
+      [invoiceId],
+    );
+    const row = rows?.[0];
+    return {
+      proformaInvoiceId: row?.proformaInvoiceId != null ? Number(row.proformaInvoiceId) : null,
+      proformaInvoiceNumber: row?.proformaInvoiceNumber ? String(row.proformaInvoiceNumber).trim() : null,
+    };
   }
 
   /**

@@ -244,21 +244,23 @@ const PurchaseInvoices: React.FC = () => {
     try {
       const all = await fetchPurchaseInvoices({ ...params, page: 1, pageSize: 5000 });
       const head = [
-        'Invoice No.', 'Date', 'Supplier', 'Category', 'Currency', 'Total',
-        'Paid', 'Payable', 'Posting', 'Payment', 'Bank',
+        'PFI No.', 'Commercial Invoice No.', 'Date', 'Supplier', 'Category',
+        'Currency', 'Total CI Amount', 'Current Request', 'Paid',
+        'Posting', 'Payment', 'Bank',
       ];
       const body = all.rows.map((r) => [
+        r.proformaInvoiceNumber ?? '',
         r.invoiceNumber,
         fmtDate(r.invoiceDate),
         r.supplierName,
         r.supplierCategory,
         r.currency,
-        r.totalAmount,
+        r.commercialInvoiceAmount,
+        r.currentRequestAmount,
         r.paidAmount,
-        r.payableAmount,
         r.postingStatus === 'POSTED' ? 'Posted' : 'Not Posted',
         r.paymentStatus,
-        r.bankName ?? '',
+        [r.bankName, r.bankBranchName, r.bankAccountNumber].filter(Boolean).join(' | '),
       ]);
       const csv = [head, ...body]
         .map((line) => line.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
@@ -279,10 +281,20 @@ const PurchaseInvoices: React.FC = () => {
   // ─── Columns ──────────────────────────────────────────────────────────────
   const columns: ColumnsType<PurchaseInvoiceRow> = [
     {
-      title: 'Invoice No.',
-      dataIndex: 'invoiceNumber',
-      width: 160,
+      title: 'PFI No.',
+      dataIndex: 'proformaInvoiceNumber',
+      width: 145,
       fixed: 'left',
+      render: (v: string | null) => (
+        <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
+          {v || '—'}
+        </Text>
+      ),
+    },
+    {
+      title: 'Commercial Invoice No.',
+      dataIndex: 'invoiceNumber',
+      width: 175,
       render: (v: string, r) => (
         <a onClick={() => handleView(r)}>
           <Text strong style={{ fontFamily: 'monospace', fontSize: 12, color: '#1d4ed8' }}>
@@ -324,9 +336,9 @@ const PurchaseInvoices: React.FC = () => {
       render: (v: string) => <Tag style={TAG_STYLE}>{v}</Tag>,
     },
     {
-      title: 'Total',
-      dataIndex: 'totalAmount',
-      width: 140,
+      title: 'Total CI Amount',
+      dataIndex: 'commercialInvoiceAmount',
+      width: 155,
       align: 'right',
       render: (v: number, r) => (
         <Text style={{ fontFamily: 'monospace', fontSize: 12 }}>{fmtAmount(v, r.currency)}</Text>
@@ -344,9 +356,9 @@ const PurchaseInvoices: React.FC = () => {
       ),
     },
     {
-      title: 'Payable',
-      dataIndex: 'payableAmount',
-      width: 145,
+      title: 'Current Request',
+      dataIndex: 'currentRequestAmount',
+      width: 155,
       align: 'right',
       render: (v: number, r) => (
         <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
@@ -375,9 +387,13 @@ const PurchaseInvoices: React.FC = () => {
     {
       title: 'Bank',
       dataIndex: 'bankName',
-      width: 170,
+      width: 210,
       ellipsis: { showTitle: false },
-      render: (v: string | null) => <Tooltip title={v}>{v || '—'}</Tooltip>,
+      render: (v: string | null, r) => {
+        const details = [r.bankBranchName, r.bankAccountNumber].filter(Boolean).join(' • ');
+        const label = [v, details].filter(Boolean).join(' — ');
+        return <Tooltip title={label}>{label || '—'}</Tooltip>;
+      },
     },
     {
       title: 'Action',
@@ -609,7 +625,10 @@ const PurchaseInvoices: React.FC = () => {
             supplier_category: voucherRow.supplierCategory,
             invoice_number: voucherRow.invoiceNumber,
             total_amount: voucherRow.totalAmount,
-            remaining_amount: voucherRow.payableAmount,
+            proforma_invoice_number: voucherRow.proformaInvoiceNumber ?? undefined,
+            commercial_invoice_amount: voucherRow.commercialInvoiceAmount,
+            current_request_amount: voucherRow.currentRequestAmount,
+            remaining_amount: voucherRow.currentRequestAmount,
             bank_key: voucherRow.bankKey ?? undefined,
             bank_name: voucherRow.bankName ?? undefined,
             ledger_account_id: voucherRow.ledgerAccountId ?? undefined,
