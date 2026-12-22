@@ -30,6 +30,13 @@ export interface CreditNoteRefundRow {
   voucherNumber: string | null;
   paymentVoucherNumber?: string | null;
   paymentJournalEntryId?: number | null;
+  salesInvoiceDetails?: any;
+  salesInvoiceVoucher?: any;
+  salesInvoicePaymentVouchers?: any[];
+  salesInvoicePaymentMode?: string | null;
+  invoiceVoucherPosted?: boolean;
+  canCreateVoucher?: boolean;
+  invoicePostingMessage?: string | null;
 }
 
 export interface RefundSummary {
@@ -97,3 +104,18 @@ export function useCreateCreditNotePaymentVoucher() {
 // Backward compatibility for older imports; new Cashier UI uses voucher creation.
 export const usePayCreditNoteRefund = useCreateCreditNotePaymentVoucher;
 export const usePayCreditNoteRefundCash = useCreateCreditNotePaymentVoucher;
+
+
+/** Backend-calculated, read-only preview for the currently selected payment ledger. */
+export function usePreviewCreditNotePaymentVoucher() {
+  return useMutation({
+    mutationFn: async (v: {
+      creditNoteId: number; paymentModeId: number; receiverName: string; narration?: string;
+      ledgerAccountId?: number; bankId?: number; bankName?: string; referenceNo?: string; chequeNo?: string; chequeDate?: string;
+    }) => {
+      const { creditNoteId, ...body } = v;
+      const { data } = await api.post(`${BASE}/source/${creditNoteId}/payment-voucher/preview`, body);
+      return data?.data ?? data;
+    },
+  });
+}

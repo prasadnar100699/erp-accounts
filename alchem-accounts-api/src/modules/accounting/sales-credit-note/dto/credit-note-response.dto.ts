@@ -34,4 +34,9 @@ export class CreditNoteResponseDto {
   payment_journal_entry_id?: number | null;
   pv_paid_at?: string | null;
   payment_mode_category: string | null;
+  si_date?: string | null;
+  si_amount?: string | null;
+  si_received?: string | null;
+  si_payment_status?: string | null;
+  source_voucher_date?: string | null;
 }

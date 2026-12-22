@@ -53,6 +53,10 @@ export class CreditNoteRepository {
         // Only source-invoice flags (these columns exist on sales_head)
         'sh.accounting_posted AS source_invoice_posted',
         'sh.journal_entry_id AS source_journal_id',
+        "DATE_FORMAT(sh.invoice_date, '%Y-%m-%d') AS si_date",
+        'sh.final_amount AS si_amount',
+        'sh.received_amount AS si_received',
+        'sh.payment_status AS si_payment_status',
       ]);
   }
 
@@ -146,7 +150,7 @@ export class CreditNoteRepository {
       ),
       journalIds.length
         ? this.accountsDs.query(
-            `SELECT id, voucher_number FROM journal_entries WHERE id IN (${marks(journalIds)})`,
+            `SELECT id, voucher_number, DATE_FORMAT(date, '%Y-%m-%d') AS voucher_date FROM journal_entries WHERE id IN (${marks(journalIds)})`,
             journalIds,
           )
         : Promise.resolve([]),
@@ -154,10 +158,12 @@ export class CreditNoteRepository {
 
     const refundByCreditNote = new Map<number, any>(refunds.map((r: any) => [Number(r.credit_note_id), r]));
     const voucherByJournal = new Map<number, string>(journals.map((j: any) => [Number(j.id), j.voucher_number]));
+    const dateByJournal = new Map<number, string>(journals.map((j: any) => [Number(j.id), j.voucher_date]));
     return rows.map((row) => {
       const refund = refundByCreditNote.get(Number(row.credit_note_id));
       return {
         ...row,
+        source_voucher_date: dateByJournal.get(Number(row.source_journal_id)) ?? null,
         source_voucher_number: row.source_journal_id != null
           ? voucherByJournal.get(Number(row.source_journal_id)) ?? null : null,
         accounting_voucher_number: row.journal_entry_id != null

@@ -221,6 +221,103 @@ export class CreditNoteRefundService {
    * created/reused inside the Accounts transaction; Cashier does not need
    * a prior Accounts initialization step.
    */
+
+  /**
+   * Read-only Cashier preview. Uses the same source credit-note reversal,
+   * payment-mode validation and selected ledger resolution as voucher creation.
+   * Does not create refund rows, journals or cash transactions.
+   */
+  async previewPaymentVoucherForCreditNote(
+    creditNoteId: number,
+    dto: CreateCreditNotePaymentVoucherDto,
+  ) {
+    const [source] = await this.salesDs.query(
+      `SELECT cn.credit_note_id, cn.credit_note_no, cn.sales_invoice_id, cn.client_id,
+              cn.company_key, cn.final_amount, cn.approval_status, cn.payment_mode_category,
+              cn.journal_entry_id, cn.accounting_posted, cm.client_name
+         FROM credit_note cn
+         LEFT JOIN client_master cm ON cm.client_id = cn.client_id
+        WHERE cn.credit_note_id = ? LIMIT 1`,
+      [creditNoteId],
+    );
+    if (!source) throw new NotFoundException('Sales credit note not found.');
+    if (String(source.approval_status || '').trim().toUpperCase() !== 'APPROVED') {
+      throw new BadRequestException('Only approved credit notes can be previewed.');
+    }
+    const category = String(source.payment_mode_category || '').trim().toUpperCase().replace(/[\s_-]/g, '');
+    if (category !== 'DIRECTPAYMENT') {
+      throw new BadRequestException('Only Direct Payment credit notes can be previewed from Cashier.');
+    }
+    const amount = round2(Number(source.final_amount || 0));
+    if (amount <= 0) throw new BadRequestException('Credit note amount must be greater than zero.');
+
+    const mode = await this.modeRules.getActiveMode(dto.paymentModeId, true);
+    const modeInput = {
+      bankId: dto.bankId ?? null, bankName: dto.bankName?.trim() || null,
+      ledgerAccountId: dto.ledgerAccountId ?? null, referenceNo: dto.referenceNo?.trim() || null,
+      chequeNo: dto.chequeNo?.trim() || null, chequeDate: dto.chequeDate ?? null,
+    };
+    this.modeRules.validateInput(mode, modeInput);
+    const ledgerId = await this.modeRules.resolveLedgerId(mode, modeInput);
+    if (!ledgerId) throw new BadRequestException('Select a valid cash or bank ledger.');
+
+    const accounting = await this.creditNoteSyncService.getAccountingPreview(creditNoteId);
+    if (!accounting?.totals?.isBalanced || !Array.isArray(accounting.accountingPreview)) {
+      throw new BadRequestException('Credit Note accounting preview is incomplete or unbalanced.');
+    }
+    const sourceLines = accounting.accountingPreview.map((line: any) => ({
+      accountId: Number(line.account_id),
+      debit: line.entry_type === 'DEBIT' ? Number(line.amount) : 0,
+      credit: line.entry_type === 'CREDIT' ? Number(line.amount) : 0,
+      narration: String(line.description || `Credit Note ${source.credit_note_no}`),
+    }));
+    const refundIndex = sourceLines.findIndex(
+      (line: any) => line.credit > 0 && Math.abs(line.credit - amount) < 0.01,
+    );
+    if (refundIndex < 0) {
+      throw new BadRequestException('Could not identify the refund-side credit line in the credit-note preview.');
+    }
+    const refundLedgerId = Number(sourceLines[refundIndex].accountId);
+    const lines = source.journal_entry_id
+      ? [
+          { accountId: refundLedgerId, debit: amount, credit: 0, narration: `Refund to ${source.client_name || 'customer'} - ${source.credit_note_no}` },
+          { accountId: Number(ledgerId), debit: 0, credit: amount, narration: `Refund through ${mode.code} - ${source.credit_note_no}` },
+        ]
+      : sourceLines.map((line: any, index: number) => index === refundIndex
+          ? { ...line, accountId: Number(ledgerId), narration: `Refund through ${mode.code} - ${source.credit_note_no}` }
+          : line);
+
+    const ids = [...new Set(lines.map((line: any) => Number(line.accountId)).filter((id: number) => Number.isInteger(id) && id > 0))];
+    const ledgerRows = ids.length
+      ? await this.ds.query(
+          `SELECT id, code, name FROM chart_of_accounts WHERE id IN (${ids.map(() => '?').join(',')})`,
+          ids,
+        )
+      : [];
+    const ledgerMap = new Map(ledgerRows.map((l: any) => [Number(l.id), l]));
+    const result = lines.map((line: any) => {
+      const ledger: any = ledgerMap.get(Number(line.accountId));
+      if (!ledger) throw new BadRequestException(`Ledger account ${line.accountId} could not be resolved.`);
+      return {
+        accountId: Number(line.accountId), accountCode: ledger.code, accountName: ledger.name,
+        debit: Number(line.debit || 0), credit: Number(line.credit || 0), narration: line.narration,
+      };
+    });
+    const totalDebit = result.reduce((sum: number, line: any) => sum + line.debit, 0);
+    const totalCredit = result.reduce((sum: number, line: any) => sum + line.credit, 0);
+    return {
+      success: true,
+      data: {
+        creditNoteId, creditNoteNo: source.credit_note_no, paymentMode: mode.code,
+        paymentModeCategory: mode.category, ledgerAccountId: Number(ledgerId),
+        amount, lines: result, totalDebit, totalCredit,
+        isBalanced: Math.abs(totalDebit - totalCredit) < 0.01,
+        postsImmediately: mode.category === 'CASH',
+        approvalRequired: mode.category !== 'CASH',
+      },
+    };
+  }
+
   async createPaymentVoucherForCreditNote(
     creditNoteId: number,
     dto: CreateCreditNotePaymentVoucherDto,
@@ -640,7 +737,7 @@ export class CreditNoteRefundService {
     );
     if (!row) throw new NotFoundException('Direct payment request not found.');
     if (Number(row.is_posted) === 1) throw new ConflictException('This Credit Note Voucher is already posted.');
-    const [storedLines, accounts] = await Promise.all([
+    const [storedLines, accounts, invoiceVoucher] = await Promise.all([
       this.ds.query(
         `SELECT jl.id, jl.account_id, coa.code AS account_code, coa.name AS account_name,
                 jl.debit, jl.credit, jl.line_description AS narration
@@ -649,6 +746,9 @@ export class CreditNoteRefundService {
       this.ds.query(
         `SELECT id, code, name FROM chart_of_accounts
           WHERE is_active = 1 AND allow_posting = 1 AND is_group = 0 ORDER BY code`),
+      row.credit_note_id
+        ? this.creditNoteSyncService.getInvoiceVoucherForCreditNote(Number(row.credit_note_id)).catch(() => null)
+        : Promise.resolve(null),
     ]);
 
     // A refund is Dr customer/debtor and Cr selected cash/bank. New Cashier
@@ -691,7 +791,31 @@ export class CreditNoteRefundService {
         ];
       }
     }
-    return { request: row, lines, accounts };
+    return {
+      request: row,
+      lines,
+      accounts,
+      // Read-only source context for Accounts: the Sales Credit Note and the
+      // posted Sales Invoice voucher it was raised against. The invoice
+      // journal is never modified by the review workflow.
+      credit_note: {
+        credit_note_id: row.credit_note_id,
+        credit_note_no: row.credit_note_no,
+        credit_note_date: row.credit_note_date,
+        sales_invoice_no: row.sales_invoice_no,
+        client_name: row.client_name,
+        amount: Number(row.amount || 0),
+        payment_mode_code: row.payment_mode_code,
+        payment_mode_category: row.payment_mode_category,
+        receiver_name: row.receiver_name,
+        bank_name: row.bank_name,
+        reference_no: row.reference_no,
+        cheque_no: row.cheque_no,
+        cheque_date: row.cheque_date,
+        narration: row.narration,
+      },
+      invoice_voucher: invoiceVoucher,
+    };
   }
 
   async updateDirectPaymentRequestLines(id: number, lines: any[], user: any) {
@@ -983,6 +1107,116 @@ export class CreditNoteRefundService {
     }, qr);
   }
 
+  /**
+   * Enrich Cashier credit-note rows with source invoice, posted invoice
+   * voucher/GL lines, and receipts linked to the source invoice.
+   */
+  private async getSalesInvoiceContext(salesInvoiceId: number | null, invoiceNo: string | null) {
+    if (!salesInvoiceId) return { invoice: null, invoiceVoucher: null, paymentVouchers: [] };
+    const [invoice] = await this.salesDs.query(
+      `SELECT sh.sales_inv_id AS salesInvoiceId, sh.sales_inv_no AS salesInvoiceNo,
+              DATE_FORMAT(sh.invoice_date, '%Y-%m-%d') AS invoiceDate,
+              DATE_FORMAT(sh.entry_date, '%Y-%m-%d') AS entryDate,
+              sh.approval_status AS approvalStatus, sh.client_id AS clientId,
+              sh.company_key AS companyKey, sh.final_total AS subtotalAmount,
+              sh.discount_amount AS discountAmount, sh.tax_amount AS taxAmount,
+              sh.final_amount AS invoiceAmount, sh.received_amount AS receivedAmount,
+              sh.payment_status AS paymentStatus, sh.client_payment_mode AS clientPaymentMode,
+              DATE_FORMAT(sh.payment_date, '%Y-%m-%d') AS paymentDate,
+              DATE_FORMAT(sh.payment_completed_date, '%Y-%m-%d') AS paymentCompletedDate,
+              sh.accounting_posted AS accountingPosted
+         FROM sales_head sh WHERE sh.sales_inv_id = ? LIMIT 1`, [salesInvoiceId]);
+
+    let journal: any = null;
+    for (const refType of ['SALES_INVOICE', 'CASH_SALES_INVOICE']) {
+      journal = await this.postingService.getExistingJournal(refType, salesInvoiceId);
+      if (journal) break;
+    }
+    let invoiceVoucher: any = null;
+    if (journal) {
+      const [lines, glLines] = await Promise.all([
+        this.postingService.getJournalLines(Number(journal.id)),
+        this.ds.query(
+          `SELECT gle.id, gle.account_id, coa.code AS account_code, coa.name AS account_name,
+                  gle.debit, gle.credit, gle.reference_type, gle.reference_id,
+                  gle.reference_number, gle.description, gle.posting_date
+             FROM general_ledger_entries gle
+             LEFT JOIN chart_of_accounts coa ON coa.id = gle.account_id
+            WHERE gle.journal_entry_id = ? ORDER BY gle.id`, [Number(journal.id)]),
+      ]);
+      invoiceVoucher = {
+        exists: true, journalId: Number(journal.id), voucherNumber: journal.voucher_number ?? null,
+        voucherDate: journal.date ? dateOnly(journal.date) : null,
+        narration: journal.narration ?? journal.description ?? null,
+        isPosted: Boolean(journal.is_posted), postedAt: journal.posted_at ?? null,
+        lines, generalLedgerEntries: glLines,
+      };
+    } else {
+      invoiceVoucher = { exists: false, journalId: null, voucherNumber: null, isPosted: false, lines: [], generalLedgerEntries: [] };
+    }
+
+    const [cashTransactions, arReceipts] = await Promise.all([
+      this.ds.query(
+        `SELECT ct.id AS cashTransactionId, ct.source_type AS sourceType,
+                ct.source_id AS sourceId, ct.source_ref AS sourceReference,
+                ct.direction, ct.payment_date AS paymentDate, ct.amount,
+                ct.currency_code AS currencyCode, ct.local_amount AS localAmount,
+                ct.payment_mode_id AS paymentModeId, ct.ledger_account_id AS ledgerAccountId,
+                coa.code AS ledgerCode, coa.name AS ledgerName,
+                ct.reference_no AS referenceNo, ct.instrument_date AS instrumentDate,
+                ct.receiver_name AS receiverName, ct.narration, ct.status,
+                ct.journal_entry_id AS journalEntryId, ct.voucher_number AS voucherNumber,
+                je.is_posted AS isPosted
+           FROM cash_transactions ct
+           LEFT JOIN chart_of_accounts coa ON coa.id = ct.ledger_account_id
+           LEFT JOIN journal_entries je ON je.id = ct.journal_entry_id
+          WHERE (ct.source_id = ? AND ct.source_type IN ('CASH_SALES_INVOICE','AR_RECEIPT','RECEIPT'))
+             OR (? IS NOT NULL AND ct.source_ref = ?)
+          ORDER BY ct.payment_date DESC, ct.id DESC`, [salesInvoiceId, invoiceNo, invoiceNo]),
+      this.ds.query(
+        `SELECT r.receipt_id AS receiptId, r.receipt_no AS voucherNumber,
+                r.receipt_date AS paymentDate, r.receipt_amount AS amount,
+                r.currency_code AS currencyCode, r.receipt_mode AS paymentMode,
+                r.ledger_account_id AS ledgerAccountId, coa.code AS ledgerCode,
+                coa.name AS ledgerName, r.bank_name AS bankName,
+                r.bank_reference AS referenceNo, r.cheque_number AS chequeNo,
+                r.cheque_date AS chequeDate, r.receipt_status AS status,
+                r.gl_journal_entry_id AS journalEntryId, je.is_posted AS isPosted,
+                pd.payment_mode AS instrumentMode, pd.transaction_id AS transactionId,
+                pd.upi_id AS upiId, pd.clearance_status AS clearanceStatus,
+                a.allocated_amount AS allocatedAmount
+           FROM ar_receipts r
+           LEFT JOIN ar_receipt_allocation a ON a.receipt_id = r.receipt_id
+           LEFT JOIN ar_receipt_payment_details pd ON pd.receipt_id = r.receipt_id
+           LEFT JOIN chart_of_accounts coa ON coa.id = r.ledger_account_id
+           LEFT JOIN journal_entries je ON je.id = r.gl_journal_entry_id
+          WHERE r.source_invoice_id = ? OR a.invoice_state_id = ?
+          ORDER BY r.receipt_date DESC, r.receipt_id DESC`, [salesInvoiceId, salesInvoiceId]),
+    ]);
+    const paymentVouchers = [
+      ...cashTransactions.map((x: any) => ({
+        ...x, voucherKind: 'Cash Transaction', amount: Number(x.amount ?? 0),
+        localAmount: Number(x.localAmount ?? 0), isPosted: Boolean(x.isPosted),
+      })),
+      ...arReceipts.map((x: any) => ({
+        ...x, cashTransactionId: `AR-${x.receiptId}`, sourceType: 'AR_RECEIPT',
+        direction: 'IN', receiverName: null, narration: null,
+        amount: Number(x.allocatedAmount ?? x.amount ?? 0), localAmount: Number(x.amount ?? 0),
+        referenceNo: x.referenceNo ?? x.transactionId ?? x.upiId ?? null,
+        voucherKind: 'Customer Receipt', isPosted: Boolean(x.isPosted),
+      })),
+    ].sort((a: any, b: any) => new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime());
+    return {
+      invoice: invoice ? {
+        ...invoice, subtotalAmount: Number(invoice.subtotalAmount ?? 0),
+        discountAmount: Number(invoice.discountAmount ?? 0), taxAmount: Number(invoice.taxAmount ?? 0),
+        invoiceAmount: Number(invoice.invoiceAmount ?? 0), receivedAmount: Number(invoice.receivedAmount ?? 0),
+      } : null,
+      invoiceVoucher,
+      paymentVouchers,
+    };
+  }
+
   // ───────────────────────── list ─────────────────────────
   /**
    * Cashier's source of truth is Sales DB credit_note, not the refund table.
@@ -1077,10 +1311,14 @@ export class CreditNoteRefundService {
       if (!refundByCreditNote.has(key)) refundByCreditNote.set(key, refund);
     }
 
-    const allRows = sourceRows.map((cn: any) => {
+    const allRows = await Promise.all(sourceRows.map(async (cn: any) => {
       const refund = refundByCreditNote.get(Number(cn.credit_note_id));
       const initialized = Boolean(refund);
       const status = refund?.status ?? 'PENDING';
+      const invoiceContext = await this.getSalesInvoiceContext(
+        cn.sales_invoice_id != null ? Number(cn.sales_invoice_id) : null,
+        cn.sales_invoice_no ?? null,
+      );
       return {
         // `id` is intentionally null until a refund workflow row exists.
         // Use creditNoteId for display/detail; do not call :id/payment-voucher
@@ -1116,8 +1354,19 @@ export class CreditNoteRefundService {
         accountingPosted: Number(cn.accounting_posted) === 1,
         journalEntryId: cn.journal_entry_id != null ? Number(cn.journal_entry_id) : null,
         narration: refund?.narration ?? null,
+        salesInvoiceDetails: invoiceContext.invoice,
+        salesInvoiceVoucher: invoiceContext.invoiceVoucher,
+        salesInvoicePaymentVouchers: invoiceContext.paymentVouchers,
+        salesInvoicePaymentMode: invoiceContext.invoice?.clientPaymentMode ?? null,
+        invoiceVoucherPosted: Boolean(invoiceContext.invoiceVoucher?.isPosted),
+        canCreateVoucher: Boolean(invoiceContext.invoiceVoucher?.isPosted),
+        invoicePostingMessage: invoiceContext.invoiceVoucher?.isPosted
+          ? null
+          : invoiceContext.invoiceVoucher?.exists
+            ? 'The Sales Invoice voucher exists but has not been posted.'
+            : 'The Sales Invoice has no accounting voucher. Post the invoice before creating a Credit Note Voucher.',
       };
-    });
+    }));
 
     const summary = {
       totalCount: allRows.length,

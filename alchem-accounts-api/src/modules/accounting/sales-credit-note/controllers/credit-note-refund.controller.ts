@@ -37,6 +37,14 @@ export class CreditNoteRefundController {
     return this.service.approveDirectPaymentRequest(id, req.user);
   }
 
+  @Post('source/:creditNoteId/payment-voucher/preview')
+  previewPaymentVoucherForCreditNote(
+    @Param('creditNoteId', ParseIntPipe) creditNoteId: number,
+    @Body() dto: CreateCreditNotePaymentVoucherDto,
+  ) {
+    return this.service.previewPaymentVoucherForCreditNote(creditNoteId, dto);
+  }
+
   @Post('source/:creditNoteId/payment-voucher')
   createPaymentVoucherForCreditNote(
     @Param('creditNoteId', ParseIntPipe) creditNoteId: number,
