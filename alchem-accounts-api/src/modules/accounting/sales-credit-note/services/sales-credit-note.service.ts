@@ -94,6 +94,11 @@ export class SalesCreditNoteService {
       payment_journal_entry_id: r.payment_journal_entry_id ?? null,
       pv_paid_at: r.pv_paid_at ?? null,
       payment_mode_category: r.payment_mode_category,
+      si_date: r.si_date ?? null,
+      si_amount: r.si_amount ?? null,
+      si_received: r.si_received ?? null,
+      si_payment_status: r.si_payment_status ?? null,
+      source_voucher_date: r.source_voucher_date ?? null,
     };
   }
 }

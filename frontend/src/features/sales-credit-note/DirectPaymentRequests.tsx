@@ -1,17 +1,26 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Button, Card, Input, InputNumber, Modal, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
-import { CheckCircleOutlined, DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from '@ant-design/icons';
+import {
+  Button, Collapse, Descriptions, Input, InputNumber, Modal, Select,
+  Space, Table, Tag, Typography,
+} from 'antd';
+import {
+  CheckCircleOutlined, DeleteOutlined, PlusOutlined,
+  SaveOutlined,
+} from '@ant-design/icons';
+import dayjs from 'dayjs';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import InvoiceVoucherPanel from './InvoiceVoucherPanel';
 
 const { Text } = Typography;
 
 type RequestRow = {
   id: number;
+  credit_note_id?: number;
   credit_note_no: string;
   credit_note_voucher_number?: string | null;
-  payment_voucher_number?: string | null; // legacy API fallback
+  payment_voucher_number?: string | null;
   sales_invoice_no?: string;
   client_name?: string;
   amount: number | string;
@@ -34,6 +43,28 @@ type Line = {
 };
 
 type AccountOption = { id: number; code: string; name: string };
+type ReviewDetails = {
+  request?: RequestRow & Record<string, any>;
+  lines?: Line[];
+  accounts?: AccountOption[];
+  credit_note?: {
+    credit_note_id?: number;
+    credit_note_no?: string;
+    credit_note_date?: string;
+    sales_invoice_no?: string;
+    client_name?: string;
+    amount?: number;
+    payment_mode_code?: string;
+    payment_mode_category?: string;
+    receiver_name?: string;
+    bank_name?: string;
+    reference_no?: string;
+    cheque_no?: string;
+    cheque_date?: string;
+    narration?: string;
+  };
+  invoice_voucher?: any;
+};
 
 const toNumber = (value: unknown): number => {
   const parsed = Number(value ?? 0);
@@ -43,10 +74,14 @@ const toNumber = (value: unknown): number => {
 const voucherNo = (row?: RequestRow | null) =>
   row?.credit_note_voucher_number || row?.payment_voucher_number || row?.credit_note_no || '';
 
-export default function DirectPaymentRequests() {
+const fmtDate = (value?: string | null) =>
+  value && dayjs(value).isValid() ? dayjs(value).format('DD/MM/YYYY') : '—';
+
+export default function DirectPaymentRequests({ reviewRow, onDone }: { reviewRow: any; onDone: () => void }) {
   const [rows, setRows] = useState<RequestRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState<RequestRow | null>(null);
+  const [reviewDetails, setReviewDetails] = useState<ReviewDetails | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
   const [saving, setSaving] = useState(false);
@@ -64,19 +99,22 @@ export default function DirectPaymentRequests() {
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  void rows; void loading;
 
   const openReview = async (row: RequestRow) => {
     setActive(row);
+    setReviewDetails(null);
     setLines([]);
     setAccounts([]);
     try {
       const res = await api.get(`/cashier/credit-note-refunds/accounts/direct-payment-requests/${row.id}/review`);
-      const data = res.data ?? {};
+      const data: ReviewDetails = res.data ?? {};
+      setReviewDetails(data);
+      if (data.request) setActive({ ...row, ...data.request });
       setAccounts(Array.isArray(data.accounts) ? data.accounts : []);
       const journalLines = Array.isArray(data.lines)
         ? data.lines
-        : Array.isArray(data.payment_journal_lines) ? data.payment_journal_lines : [];
+        : Array.isArray((data as any).payment_journal_lines) ? (data as any).payment_journal_lines : [];
       setLines(journalLines.map((line: any) => ({
         ...line,
         account_id: toNumber(line.account_id ?? line.accountId),
@@ -84,10 +122,13 @@ export default function DirectPaymentRequests() {
         credit: toNumber(line.credit),
       })));
     } catch (error: any) {
-      toast.error(error?.response?.data?.message || 'Unable to load Credit Note Voucher lines');
+      toast.error(error?.response?.data?.message || 'Unable to load Credit Note Voucher details');
       setActive(null);
+      onDone();
     }
   };
+
+  useEffect(() => { void openReview(reviewRow); }, [reviewRow.id]);
 
   const save = async (): Promise<boolean> => {
     if (!active) return false;
@@ -142,7 +183,8 @@ export default function DirectPaymentRequests() {
           await api.post(`/cashier/credit-note-refunds/accounts/direct-payment-requests/${active.id}/approve`);
           toast.success('Credit Note Voucher approved and posted to GL');
           setActive(null);
-          await load();
+          setReviewDetails(null);
+          onDone();
         } catch (error: any) {
           toast.error(error?.response?.data?.message || 'Approval failed');
         } finally {
@@ -166,57 +208,53 @@ export default function DirectPaymentRequests() {
 
   const debitTotal = lines.reduce((sum, line) => sum + toNumber(line.debit), 0);
   const creditTotal = lines.reduce((sum, line) => sum + toNumber(line.credit), 0);
+  const source = reviewDetails?.credit_note;
+  const invoiceVoucher = reviewDetails?.invoice_voucher;
 
   return (
-    <Card
-      size="small"
-      title={<Space><span>Credit Note Vouchers</span><Tag color="processing">{rows.filter(row => Number(row.is_posted) !== 1).length} Pending</Tag></Space>}
-      extra={<Tooltip title="Refresh"><Button size="small" icon={<ReloadOutlined />} onClick={load} /></Tooltip>}
-      style={{ marginBottom: 10 }}
-    >
-      <Table<RequestRow>
-        size="small"
-        rowKey="id"
-        loading={loading}
-        dataSource={rows}
-        pagination={{ pageSize: 10, showSizeChanger: true }}
-        columns={[
-          { title: 'Credit Note Voucher No.', render: (_, row) => <Text strong>{voucherNo(row) || '—'}</Text> },
-          { title: 'Credit Note', dataIndex: 'credit_note_no' },
-          { title: 'Sales Invoice', dataIndex: 'sales_invoice_no' },
-          { title: 'Customer', dataIndex: 'client_name' },
-          { title: 'Payment Mode', render: (_, row) => `${row.payment_mode_code || ''} ${row.payment_mode_category || ''}`.trim() || '—' },
-          { title: 'Amount', dataIndex: 'amount', align: 'right', render: value => formatCurrency(toNumber(value)) },
-          { title: 'Status', dataIndex: 'is_posted', render: value => Number(value) === 1 ? <Tag color="success">Posted to GL</Tag> : <Tag color="warning">Pending Approval</Tag> },
-          { title: '', key: 'action', width: 72, render: (_, row) => <Tooltip title="Review & approve"><Button size="small" icon={<EditOutlined />} onClick={() => openReview(row)} disabled={Number(row.is_posted) === 1} /></Tooltip> },
-        ]}
-      />
-
+    <>
       <Modal
         open={!!active}
-        onCancel={() => setActive(null)}
+        onCancel={() => { setActive(null); setReviewDetails(null); onDone(); }}
         title={`Review Credit Note Voucher — ${voucherNo(active)}`}
-        width={1050}
+        width={960}
+        centered
+        styles={{ body: { maxHeight: 'calc(100vh - 170px)', overflowY: 'auto' } }}
         footer={<Space>
-          <Button onClick={() => setActive(null)}>Close</Button>
+          <Button onClick={() => { setActive(null); setReviewDetails(null); onDone(); }}>Close</Button>
           <Button icon={<SaveOutlined />} loading={saving} onClick={save}>Save Ledger Changes</Button>
           <Button type="primary" icon={<CheckCircleOutlined />} loading={approving} onClick={approve}>Approve & Post to GL</Button>
         </Space>}
       >
         {active && <Space direction="vertical" style={{ width: '100%' }} size="small">
-          <Text>
-            Credit Note: <b>{active.credit_note_no}</b> · Invoice: <b>{active.sales_invoice_no || '—'}</b> · Customer: <b>{active.client_name || '—'}</b> · Amount: <b>{formatCurrency(toNumber(active.amount))}</b>
-          </Text>
-          <Card size="small" style={{ width: '100%' }}>
-            <Space direction="vertical" size={2} style={{ width: '100%' }}>
-              <Text type="secondary">Voucher Details</Text>
-              <Text>Voucher Type: <b>Credit Note Voucher (CNV)</b></Text>
-              <Text>Payment Mode: <b>{active.payment_mode_code || '—'} {active.payment_mode_category || ''}</b></Text>
-              {active.reference_no && <Text>Reference No: <b>{active.reference_no}</b></Text>}
-              {active.cheque_no && <Text>Cheque No: <b>{active.cheque_no}</b></Text>}
-              <Text type="secondary">Accounts owns this draft until approval. You can add or remove lines and edit every ledger, debit, credit and narration. The voucher posts only after approval.</Text>
-            </Space>
-          </Card>
+          <Descriptions
+            size="small" bordered column={4}
+            labelStyle={{ fontSize: 11, padding: '3px 8px', whiteSpace: 'nowrap' }}
+            contentStyle={{ fontSize: 12, padding: '3px 8px' }}
+          >
+            <Descriptions.Item label="Credit note"><Text strong>{source?.credit_note_no || active.credit_note_no || '—'}</Text></Descriptions.Item>
+            <Descriptions.Item label="Note date">{fmtDate(source?.credit_note_date)}</Descriptions.Item>
+            <Descriptions.Item label="Amount"><Text strong>{formatCurrency(toNumber(source?.amount ?? active.amount))}</Text></Descriptions.Item>
+            <Descriptions.Item label="Status"><Tag color={Number(active.is_posted) === 1 ? 'success' : 'warning'} style={{ margin: 0 }}>{Number(active.is_posted) === 1 ? 'Posted' : 'Pending approval'}</Tag></Descriptions.Item>
+            <Descriptions.Item label="Customer" span={2}>{source?.client_name || active.client_name || '—'}</Descriptions.Item>
+            <Descriptions.Item label="Sales invoice"><Text strong>{source?.sales_invoice_no || active.sales_invoice_no || '—'}</Text></Descriptions.Item>
+            <Descriptions.Item label="Voucher date">{fmtDate((active as any).voucher_date)}</Descriptions.Item>
+            <Descriptions.Item label="Mode">{active.payment_mode_code || active.payment_mode_category || '—'}</Descriptions.Item>
+            <Descriptions.Item label="Receiver">{(active as any).receiver_name || '—'}</Descriptions.Item>
+            <Descriptions.Item label="Bank / wallet">{(active as any).bank_name || '—'}</Descriptions.Item>
+            <Descriptions.Item label="Reference">{active.reference_no || '—'}</Descriptions.Item>
+            {active.cheque_no && <Descriptions.Item label="Cheque no.">{active.cheque_no}</Descriptions.Item>}
+            {active.cheque_no && <Descriptions.Item label="Cheque date">{fmtDate((active as any).cheque_date)}</Descriptions.Item>}
+            <Descriptions.Item label="Narration" span={4}>{(active as any).narration || (active as any).voucher_description || '—'}</Descriptions.Item>
+          </Descriptions>
+          <Collapse
+            size="small"
+            items={[{
+              key: 'invoice-accounting',
+              label: `Sales invoice accounting${invoiceVoucher?.voucher_number ? ` (${invoiceVoucher.voucher_number})` : ''}`,
+              children: <InvoiceVoucherPanel voucher={invoiceVoucher ?? null} invoiceNo={source?.sales_invoice_no || active.sales_invoice_no} />,
+            }]}
+          />
 
           <Space style={{ width: '100%', justifyContent: 'space-between' }}>
             <Text strong>Credit Note Voucher — Editable GL Entries</Text>
@@ -232,7 +270,7 @@ export default function DirectPaymentRequests() {
               {
                 title: 'Ledger',
                 width: 300,
-                render: (_, line, index) => <Select
+                render: (_, line, index) => <Select size="small"
                   showSearch
                   optionFilterProp="label"
                   style={{ width: '100%' }}
@@ -249,7 +287,7 @@ export default function DirectPaymentRequests() {
               {
                 title: 'Debit',
                 width: 145,
-                render: (_, line, index) => <InputNumber
+                render: (_, line, index) => <InputNumber size="small"
                   min={0} precision={2} style={{ width: '100%' }} value={toNumber(line.debit)}
                   onChange={value => setLines(previous => previous.map((item, itemIndex) => itemIndex === index
                     ? { ...item, debit: toNumber(value), credit: toNumber(value) > 0 ? 0 : item.credit }
@@ -259,7 +297,7 @@ export default function DirectPaymentRequests() {
               {
                 title: 'Credit',
                 width: 145,
-                render: (_, line, index) => <InputNumber
+                render: (_, line, index) => <InputNumber size="small"
                   min={0} precision={2} style={{ width: '100%' }} value={toNumber(line.credit)}
                   onChange={value => setLines(previous => previous.map((item, itemIndex) => itemIndex === index
                     ? { ...item, credit: toNumber(value), debit: toNumber(value) > 0 ? 0 : item.debit }
@@ -268,7 +306,7 @@ export default function DirectPaymentRequests() {
               },
               {
                 title: 'Narration',
-                render: (_, line, index) => <Input
+                render: (_, line, index) => <Input size="small"
                   value={line.narration || ''}
                   onChange={event => setLines(previous => previous.map((item, itemIndex) => itemIndex === index
                     ? { ...item, narration: event.target.value }
@@ -292,6 +330,6 @@ export default function DirectPaymentRequests() {
           </Space>
         </Space>}
       </Modal>
-    </Card>
+    </>
   );
 }
