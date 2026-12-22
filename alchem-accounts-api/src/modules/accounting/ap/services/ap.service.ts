@@ -644,6 +644,77 @@ export class ApService {
     });
   }
 
+
+  /**
+   * payment_waiting_list.bank_key stores bank_details.bank_details_key.
+   * The bank configuration service, however, expects bank_master.bank_key.
+   *
+   * The UI may send either the bank-details key (legacy invoice value) or
+   * the bank-master key (mapped-bank dropdown value), so resolve both forms
+   * against the company's active BENEFICIARY bank details.
+   */
+  private async resolveInvoiceBankConfiguration(
+    bankReference: number | string | null | undefined,
+    companyKey: number | string | null | undefined,
+  ): Promise<{ bankDetailsKey: number; bankMasterKey: number; config: any } | null> {
+    if (bankReference == null || companyKey == null) {
+      return null;
+    }
+
+    const requestedKey = Number(bankReference);
+    const companyId = Number(companyKey);
+
+    if (!Number.isFinite(requestedKey) || requestedKey <= 0 ||
+        !Number.isFinite(companyId) || companyId <= 0) {
+      return null;
+    }
+
+    const bankRows = await this.purchaseDataSource.manager.query(
+      `
+      SELECT
+        bd.bank_details_key,
+        bd.bank_key,
+        bd.company_key,
+        bd.account_number,
+        bd.account_holder_name,
+        bd.bank_branch_name,
+        bd.bank_currency,
+        bd.swift_code
+      FROM bank_details bd
+      WHERE bd.company_key = ?
+        AND bd.module_name = 'BENEFICIARY'
+        AND (bd.active_status = 1 OR bd.active_status IS NULL)
+        AND (bd.bank_details_key = ? OR bd.bank_key = ?)
+      ORDER BY
+        CASE WHEN bd.bank_details_key = ? THEN 0 ELSE 1 END,
+        bd.is_primary DESC,
+        bd.bank_details_key ASC
+      LIMIT 1
+      `,
+      [companyId, requestedKey, requestedKey, requestedKey],
+    );
+
+    const bankDetails = bankRows[0];
+    if (!bankDetails) {
+      return null;
+    }
+
+    const bankDetailsKey = Number(bankDetails.bank_details_key);
+    const bankMasterKey = Number(bankDetails.bank_key);
+
+    if (!bankDetailsKey || !bankMasterKey) {
+      return null;
+    }
+
+    const config = await this.bankConfigurationService.getBankConfiguration(bankMasterKey);
+
+    return {
+      bankDetailsKey,
+      bankMasterKey,
+      config,
+    };
+  }
+
   async getSupplierDetail(supplierId: number): Promise<SupplierWithInvoicesResponse> {
     const currencyMap: Record<string, string> = {};
     const currencies = await this.currenciesService.getCurrencies();
@@ -697,10 +768,12 @@ export class ApService {
     const invoices: InvoiceDetail[] = [];
 
     for (const row of rows) {
+      // payment_waiting_list.bank_key is a bank_details_key, not bank_master.bank_key.
       const bankKey = row.bank_key != null ? Number(row.bank_key) : null;
-      const config = bankKey
-        ? await this.bankConfigurationService.getBankConfiguration(bankKey)
+      const resolvedBank = bankKey
+        ? await this.resolveInvoiceBankConfiguration(bankKey, row.company_key)
         : null;
+      const config = resolvedBank?.config ?? null;
 
       const bankName = config?.bankName || 'N/A';
 
@@ -787,11 +860,12 @@ export class ApService {
       );
     }
 
-    const bankConfiguration = waiting.bank_key
-      ? await this.bankConfigurationService.getBankConfiguration(
-          Number(waiting.bank_key),
-        )
+    // Resolve the stored bank_details_key to bank_master.bank_key before
+    // asking BankConfigurationService for the configuration.
+    const resolvedBank = waiting.bank_key
+      ? await this.resolveInvoiceBankConfiguration(waiting.bank_key, waiting.company_key)
       : null;
+    const bankConfiguration = resolvedBank?.config ?? null;
 
     const commercialInvoices = await this.purchaseDataSource.manager.query(
       `
@@ -941,25 +1015,32 @@ export class ApService {
       }
 
       // === Bank selection ===
-      // The bank chosen in the UI wins; fall back to the invoice's own bank.
+      // payment_waiting_list.bank_key stores bank_details.bank_details_key.
+      // The mapped-bank dropdown may send bank_master.bank_key instead.
       const dtoBank = dto.bankId ?? dto.bank_id;
-      const effectiveBankKey = dtoBank ?? invoice.bank_key;
+      const requestedBankKey = dtoBank ?? invoice.bank_key;
 
-      if (!effectiveBankKey) {
+      if (!requestedBankKey) {
         throw new BadRequestException(
           'Bank is not assigned to this invoice. Please assign a bank.',
         );
       }
 
-      // Validate the bank configuration BEFORE touching the invoice, so a bad
-      // selection does not overwrite the invoice's existing bank.
-      const config = await this.bankConfigurationService.getBankConfiguration(
-        Number(effectiveBankKey),
+      // Resolve either incoming key to the company's BENEFICIARY bank details.
+      // Validate before updating the invoice so a bad selection cannot overwrite it.
+      const resolvedBank = await this.resolveInvoiceBankConfiguration(
+        requestedBankKey,
+        invoice.company_key,
       );
 
-      if (!config) {
-        throw new BadRequestException('Bank configuration not found.');
+      if (!resolvedBank?.config) {
+        throw new BadRequestException(
+          'Company bank is not configured for the selected bank.',
+        );
       }
+
+      const config = resolvedBank.config;
+      const bankDetailsKey = resolvedBank.bankDetailsKey;
 
       if (!config.hasCompanyBank) {
         throw new BadRequestException('Company bank is not configured for the selected bank.');
@@ -973,16 +1054,20 @@ export class ApService {
         throw new BadRequestException('Bank slip template is missing.');
       }
 
-      this.logger.log(`Bank Configuration Loaded :: ${config.bankName}`);
+      this.logger.log(
+        `Bank Configuration Loaded :: ${config.bankName} ` +
+        `(bank_details_key=${bankDetailsKey}, bank_master_key=${resolvedBank.bankMasterKey})`,
+      );
 
-      // Persist the bank on the invoice if it was missing or the user changed it
-      if (Number(invoice.bank_key) !== Number(effectiveBankKey)) {
+      // Always persist bank_details_key because payment_waiting_list.bank_key
+      // references bank_details.bank_details_key.
+      if (Number(invoice.bank_key) !== bankDetailsKey) {
         await this.purchaseDataSource.manager.query(
           `UPDATE payment_waiting_list SET bank_key = ? WHERE payment_waiting_id = ?`,
-          [effectiveBankKey, waitingId],
+          [bankDetailsKey, waitingId],
         );
-        invoice.bank_key = effectiveBankKey; // keep the in-memory row consistent
-        this.logger.log(`Assigned bank ${effectiveBankKey} to invoice ${waitingId}`);
+        invoice.bank_key = bankDetailsKey;
+        this.logger.log(`Assigned bank details ${bankDetailsKey} to invoice ${waitingId}`);
       }
 
       const result = dto.isInternational
