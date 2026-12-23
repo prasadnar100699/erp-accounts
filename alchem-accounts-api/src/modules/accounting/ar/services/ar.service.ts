@@ -726,14 +726,17 @@ export class ARService {
           0,
         );
 
+        const unalloc = await this.unallocatedRepo.findByReceiptId(receipt.receipt_id);
+        const remainingUnallocated = Math.max(0, Number(receipt.receipt_amount) - allocatedAmount);
         let paymentType = 'ON_ACCOUNT';
-        if (allocatedAmount > 0) {
+        if (remainingUnallocated > 0.01 && unalloc?.balance_type) {
+          // Keep the parked-balance type visible while part of this receipt
+          // remains available for further invoice allocation.
+          paymentType = unalloc.balance_type;
+        } else if (allocatedAmount > 0) {
           paymentType = 'AGAINST_INVOICE';
-        } else {
-          const unalloc = await this.unallocatedRepo.findByReceiptId(receipt.receipt_id);
-          if (unalloc?.balance_type) {
-            paymentType = unalloc.balance_type;
-          }
+        } else if (unalloc?.balance_type) {
+          paymentType = unalloc.balance_type;
         }
 
         let clientName = `Client #${receipt.client_id}`;
@@ -752,7 +755,7 @@ export class ARService {
           client_name: clientName,
           receipt_amount: Number(receipt.receipt_amount),
           allocated_amount: allocatedAmount,
-          unallocated_amount: Number(receipt.receipt_amount) - allocatedAmount,
+          unallocated_amount: remainingUnallocated,
           receipt_mode: receipt.receipt_mode,
           payment_type: paymentType,
           receipt_status: receipt.receipt_status,
@@ -953,14 +956,47 @@ export class ARService {
         throw new BadRequestException('Invoice does not belong to this client');
       }
 
-      // 2. Fetch Debtor Account — match on client_id ONLY, ignore company_key.
+      let sourceReceipt: any = null;
+      if (dto.source_receipt_id) {
+        sourceReceipt = await this.receiptRepo.findById(dto.source_receipt_id, queryRunner);
+        if (!sourceReceipt) {
+          throw new NotFoundException(`Source receipt ${dto.source_receipt_id} not found`);
+        }
+        if (Number(sourceReceipt.client_id) !== client_id) {
+          throw new BadRequestException('Source receipt does not belong to this customer');
+        }
+        if (sourceReceipt.receipt_status !== ReceiptStatus.RECEIPT_CONFIRMED) {
+          throw new BadRequestException('Only confirmed receipts can be allocated to invoices');
+        }
+        const receiptAllocations = await this.allocationRepo.findByReceipt(dto.source_receipt_id, queryRunner);
+        const receiptAllocated = receiptAllocations.reduce(
+          (sum, row) => sum + Number(row.allocated_amount || 0),
+          0,
+        );
+        const receiptAvailable = Math.max(0, Number(sourceReceipt.receipt_amount || 0) - receiptAllocated);
+        if (adjustAmount > receiptAvailable + 0.001) {
+          throw new BadRequestException(
+            `Insufficient balance on receipt ${sourceReceipt.receipt_no}. Available: ${receiptAvailable}, Requested: ${adjustAmount}`,
+          );
+        }
+        const sourceBalance = await this.unallocatedRepo.findByReceiptId(dto.source_receipt_id, queryRunner);
+        if (sourceBalance && String(sourceBalance.balance_type) !== String(from_type)) {
+          throw new BadRequestException('Selected receipt balance type does not match the adjustment source');
+        }
+      }
+
+      // 2. Fetch the matching debtor account. A receipt-specific allocation
+      // must use the same company account that owns the source receipt.
+
       // A client can have multiple debtor rows split across company_key
       // values; pick whichever row actually has enough balance for the
       // requested from_type. Fall back to the first row found (by most
       // recently updated) if none has enough, so the error message still
       // reports a real balance instead of a manufactured 0.
       const candidateDebtors = await queryRunner.manager.find(ARDebtorAccount, {
-        where: { client_id },
+        where: sourceReceipt
+          ? { client_id, company_key: sourceReceipt.company_key }
+          : { client_id },
         order: { updated_at: 'DESC' },
       });
 
@@ -975,7 +1011,7 @@ export class ARService {
         // No debtor row exists for this client under any company_key yet.
         debtor = queryRunner.manager.create(ARDebtorAccount, {
           client_id,
-          company_key: dto.company_key || 'ABC',
+          company_key: sourceReceipt?.company_key || dto.company_key || 'ABC',
           advance_amount: 0,
           on_account_amount: 0,
           total_debit: 0,
@@ -985,10 +1021,7 @@ export class ARService {
         await queryRunner.manager.save(debtor);
       }
 
-      // effectiveCompanyKey now comes from whichever debtor row we actually
-      // adjusted, not from the caller's session — so downstream records
-      // (unallocated balance, manual adjustment log, AR ledger entry) stay
-      // consistent with the row the money actually moved on.
+      // Use the company key of the debtor account that owns this balance.
       const effectiveCompanyKey = debtor.company_key;
 
       // 3. Validate available balance
@@ -1014,12 +1047,27 @@ export class ARService {
 
       await queryRunner.manager.save(invoice);
 
+      // Link the adjustment to its source receipt so the receipt list's
+      // unallocated amount is reduced and the same receipt cannot be reused.
+      if (sourceReceipt && applyAmount > 0) {
+        await this.allocationRepo.createAllocation(
+          {
+            receipt_id: Number(sourceReceipt.receipt_id),
+            invoice_state_id: Number(invoice.invoice_state_id),
+            allocated_amount: applyAmount,
+            fiscal_period_id: sourceReceipt.fiscal_period_id,
+          },
+          queryRunner,
+        );
+      }
+
       // 5. Sync to sales_head
       if (invoice.source_invoice_id) {
         try {
           await this.salesRepository.updatePaymentStatus(
             Number(invoice.source_invoice_id),
             applyAmount,
+            { markAccountingPosted: false },
           );
         } catch (e: any) {
           this.logger.warn(`[SALES SYNC FAILED] manual adjust: ${e.message}`);
@@ -1088,23 +1136,11 @@ export class ARService {
         queryRunner,
       );
 
-      // 9. AR Ledger Entry
-      await this.ledgerRepo.createEntry(
-        {
-          client_id,
-          company_key: effectiveCompanyKey,
-          entry_date: new Date(),
-          debit: 0,
-          credit: applyAmount,
-          source_type: 'ADJUSTMENT' as any,
-          source_id: invoice.invoice_state_id,
-          particulars: `Adj from ${from_type} to invoice`,
-          description: remarks || `Adjusted ${applyAmount} from ${from_type}`,
-        },
-        queryRunner,
-      );
+      // No ledger or journal entry is created for this internal allocation.
+      // The original receipt already created the accounting impact; this step
+      // only transfers the parked customer balance to the invoice subledger.
 
-      // 10. Audit
+      // 9. Audit
       this.logger.log(
         `Manual adjustment of ${applyAmount} from ${from_type} applied to invoice ${invoice.invoice_no} (company_key=${effectiveCompanyKey})`,
       );

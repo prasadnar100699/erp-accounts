@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Card, Col, ConfigProvider, Input, Row, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
-import { EyeOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { EyeOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 
@@ -11,6 +11,7 @@ import { todayYmd } from '@/lib/dateFormat';
 import { useReceiptModes } from '../api/cashierReceiptApi';
 import { CashierDateRangeFilter } from '../components/CashierDateRangeFilter';
 import CreditClientPaymentFormPage from './CreditClientPaymentFormPage';
+import ManageReceiptInvoiceAllocationModal from './ManageReceiptInvoiceAllocationModal';
 import {
   CREDIT_PAYMENT_BASE,
   modeLabel,
@@ -46,6 +47,7 @@ const CreditClientPaymentListPage: React.FC = () => {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
   const [addPaymentOpen, setAddPaymentOpen] = useState(false);
+  const [managingReceipt, setManagingReceipt] = useState<CreditClientPaymentRow | null>(null);
 
   const modesQ = useReceiptModes('CREDIT');
 
@@ -118,9 +120,24 @@ const CreditClientPaymentListPage: React.FC = () => {
       align: 'center',
       fixed: 'right',
       render: (_, r) => (
-        <Tooltip title="View payment">
-          <Button type="text" size="small" icon={<EyeOutlined />} onClick={() => navigate(`${CREDIT_PAYMENT_BASE}/${r.receipt_id}`)} />
-        </Tooltip>
+        <Space size={2}>
+          {r.receipt_status === 'RECEIPT_CONFIRMED' &&
+            Number(r.unallocated_amount) > 0.01 &&
+            ['ON_ACCOUNT', 'ADVANCE'].includes(String(r.payment_type).toUpperCase()) && (
+              <Tooltip title="Manage invoices using this On-Account / Advance balance">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<SwapOutlined />}
+                  aria-label="Manage invoice allocation"
+                  onClick={() => setManagingReceipt(r)}
+                />
+              </Tooltip>
+            )}
+          <Tooltip title="View payment">
+            <Button type="text" size="small" icon={<EyeOutlined />} onClick={() => navigate(`${CREDIT_PAYMENT_BASE}/${r.receipt_id}`)} />
+          </Tooltip>
+        </Space>
       ),
     },
   ];
@@ -138,7 +155,7 @@ const CreditClientPaymentListPage: React.FC = () => {
     <div style={{ background: '#f5f6f8', minHeight: '100%' }}>
       <Card size="small" style={{ marginBottom: 4, borderRadius: 8 }} styles={{ body: { padding: '8px 12px' } }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <Title level={5} style={{ margin: 0 }}>Credit Client Receipts</Title>
+          <Title level={5} style={{ margin: 0 }}>Customer Receipts</Title>
           <Button type="primary" size="small" icon={<PlusOutlined />} onClick={() => setAddPaymentOpen(true)}>
             Add Receipt
           </Button>
@@ -223,6 +240,16 @@ const CreditClientPaymentListPage: React.FC = () => {
           onSuccess={() => { q.refetch(); }}
         />
       )}
+
+      <ManageReceiptInvoiceAllocationModal
+        open={!!managingReceipt}
+        receipt={managingReceipt}
+        onClose={() => setManagingReceipt(null)}
+        onSuccess={() => {
+          setManagingReceipt(null);
+          void q.refetch();
+        }}
+      />
     </div>
   );
 };

@@ -162,7 +162,13 @@ const AccountModal: React.FC<AccountModalProps> = ({
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [editPartyMapping, setEditPartyMapping] = useState<any | null>(null);
-  const [editOpeningBaseline, setEditOpeningBaseline] = useState<{ debit: number; credit: number } | null>(null);
+  const [editOpeningBaseline, setEditOpeningBaseline] = useState<{
+    debit: number;
+    credit: number;
+    historyId?: number;
+    needsPosting: boolean;
+    effectiveDate: string;
+  } | null>(null);
   const [editOpeningLoading, setEditOpeningLoading] = useState(false);
   const { user } = useAuth();
   const companyKey = user?.company?.company_key;
@@ -207,11 +213,19 @@ const AccountModal: React.FC<AccountModalProps> = ({
           const historyRows = Array.isArray(historyResponse.data) ? historyResponse.data : [];
           const currentPeriodRows = historyRows
             .filter((row: any) => Number(row.fiscal_period_id) === fiscalPeriodId)
-            .sort((a: any, b: any) => Number(b.revision_no) - Number(a.revision_no));
+            .sort((a: any, b: any) =>
+              Number(b.revision_no) - Number(a.revision_no) || Number(b.id) - Number(a.id),
+            );
           const latest = currentPeriodRows[0];
           const baseline = {
             debit: Number(latest?.opening_debit ?? 0),
             credit: Number(latest?.opening_credit ?? 0),
+            historyId: latest?.id ? Number(latest.id) : undefined,
+            needsPosting: !!latest && !latest.journal_entry_id &&
+              !['CANCELLED', 'REVERSED'].includes(String(latest.operation_status || '').toUpperCase()),
+            effectiveDate: latest?.effective_date
+              ? dayjs(latest.effective_date).format('YYYY-MM-DD')
+              : dayjs().format('YYYY-MM-DD'),
           };
           if (!cancelled) {
             setEditPartyMapping(mapping);
@@ -273,7 +287,7 @@ const AccountModal: React.FC<AccountModalProps> = ({
           const amountsChanged =
             Math.round(debit * 100) !== Math.round(editOpeningBaseline.debit * 100) ||
             Math.round(credit * 100) !== Math.round(editOpeningBaseline.credit * 100);
-          if (amountsChanged) {
+          if (amountsChanged || editOpeningBaseline.needsPosting) {
             if (!companyKey) throw new Error('Company context is missing. Please re-login or select a company.');
             if (!fiscalPeriodId) throw new Error('Select a fiscal period before adding an opening balance.');
             payload.company_key = companyKey;
@@ -281,16 +295,23 @@ const AccountModal: React.FC<AccountModalProps> = ({
               enabled: true,
               debit,
               credit,
-              effective_date: dayjs().format('YYYY-MM-DD'),
+              effective_date: editOpeningBaseline.needsPosting
+                ? editOpeningBaseline.effectiveDate
+                : dayjs().format('YYYY-MM-DD'),
               fiscal_period_id: fiscalPeriodId,
+              ...(editOpeningBaseline.needsPosting && editOpeningBaseline.historyId
+                ? { history_id: editOpeningBaseline.historyId }
+                : {}),
             };
           }
         }
         const response = await api.patch(`/accounting/coa/${editAccount.id}`, payload);
         if (response.data?.pending_approval) {
           message.success('Edit submitted for approval');
-        } else if (response.data?.opening_balance_status === 'UNPOSTED') {
-          message.warning('Account updated. Opening balance saved as unposted; the existing journal and General Ledger were not changed.');
+        } else if (response.data?.opening_balance_status === 'NO_CHANGE') {
+          message.success('Opening balance already matches the General Ledger; no adjustment journal was needed.');
+        } else if (response.data?.opening_balance_status === 'POSTED') {
+          message.success('Account updated and opening balance adjustment posted to the General Ledger');
         } else {
           message.success('Account updated');
         }
@@ -367,7 +388,7 @@ const AccountModal: React.FC<AccountModalProps> = ({
         {!editAccount && createType === 'ledger' && <PartyLedgerFields form={form} enabled companyKey={companyKey} fiscalPeriodId={fiscalPeriodId} />}
         {editAccount && editPartyMapping && editOpeningBaseline && <>
           <Divider orientation="left" plain>Party opening balance</Divider>
-          <Text type="secondary">Changes are saved as unposted history only. The existing journal and General Ledger remain unchanged.</Text>
+          <Text type="secondary">Changes are posted as an Opening voucher adjustment using the entered debit and credit. Opening Balance Equity (3900) is not required.</Text>
           <Space size="middle" style={{ display: 'flex', marginTop: 12 }} align="start">
             <Form.Item label="Opening Debit" name="opening_debit" style={{ flex: 1 }}>
               <InputNumber min={0} precision={2} style={{ width: '100%' }} placeholder="0.00" />

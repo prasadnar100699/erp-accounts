@@ -142,7 +142,10 @@ export class SalesRepository {
       qb.andWhere('COALESCE(sh.invoice_date, sh.entry_date) >= :from', { from: date_from });
     }
     if (date_to) {
-      qb.andWhere('COALESCE(sh.invoice_date, sh.entry_date) <= :to', { to: date_to });
+      qb.andWhere(
+        'COALESCE(sh.invoice_date, sh.entry_date) < DATE_ADD(:to, INTERVAL 1 DAY)',
+        { to: date_to },
+      );
     }
 
     const countQb = qb.clone();
@@ -316,6 +319,7 @@ export class SalesRepository {
       receiptNo?: string;
       receiptDate?: Date;
       journalEntryId?: number;
+      markAccountingPosted?: boolean;
     },
   ): Promise<void> {
     const rows = await this.dataSource.query(
@@ -337,6 +341,22 @@ export class SalesRepository {
         : 'UNPAID';
     const now = new Date();
 
+    const accountingPostingSql = options?.markAccountingPosted === false
+      ? ''
+      : ', accounting_posted = 1, accounting_posted_at = COALESCE(accounting_posted_at, ?)';
+
+    const params: any[] = [
+      newReceived,
+      paymentStatus,
+      now,
+      isFullyPaid,
+      now,
+      options?.receiptDate ?? now,
+      options?.receiptNo ?? null,
+    ];
+    if (options?.markAccountingPosted !== false) params.push(now);
+    params.push(salesInvId);
+
     await this.dataSource.query(
       `
       UPDATE sales_head
@@ -346,22 +366,11 @@ export class SalesRepository {
         payment_date            = COALESCE(payment_date, ?),
         payment_completed_date  = CASE WHEN ? THEN ? ELSE payment_completed_date END,
         receipt_date            = COALESCE(receipt_date, ?),
-        receipt_no              = COALESCE(?, receipt_no),
-        accounting_posted       = 1,
-        accounting_posted_at    = COALESCE(accounting_posted_at, ?),
+        receipt_no              = COALESCE(?, receipt_no)
+        ${accountingPostingSql}
       WHERE sales_inv_id = ?
       `,
-      [
-        newReceived,
-        paymentStatus,
-        now,
-        isFullyPaid,
-        now,
-        options?.receiptDate ?? now,
-        options?.receiptNo ?? null,
-        now,
-        salesInvId,
-      ],
+      params,
     );
   }
 

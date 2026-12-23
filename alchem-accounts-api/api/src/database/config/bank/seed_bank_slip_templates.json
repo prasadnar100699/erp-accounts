@@ -1,0 +1,69 @@
+{
+  "template_name": "Master Bank Slip Templates",
+  "version": "1.0.0",
+  "templates": [
+    {
+      "template_no": 1,
+      "template_uid": "template_0001",
+      "bank_code": "BCB",
+      "bank_name": "Banque de Crédit de Bujumbura",
+      "slip_class": "BCBSlip",
+      "slip_module": "bcb-slip",
+      "is_active": true
+    },
+    {
+      "template_no": 2,
+      "template_uid": "template_0002",
+      "bank_code": "IBB",
+      "bank_name": "Interbank Burundi",
+      "slip_class": "IBBSlip",
+      "slip_module": "ibb-slip",
+      "is_active": true
+    },
+    {
+      "template_no": 3,
+      "template_uid": "template_0003",
+      "bank_code": "CRDB",
+      "bank_name": "CRDB Bank Burundi",
+      "slip_class": "CRDBSlip",
+      "slip_module": "crdb-slip",
+      "is_active": true
+    },
+    {
+      "template_no": 4,
+      "template_uid": "template_0004",
+      "bank_code": "ECOBANK",
+      "bank_name": "Ecobank Burundi",
+      "slip_class": "ECOBankSlip",
+      "slip_module": "ecobank-slip",
+      "is_active": true
+    },
+    {
+      "template_no": 5,
+      "template_uid": "template_0005",
+      "bank_code": "DTB",
+      "bank_name": "Diamond Trust Bank Burundi",
+      "slip_class": "DTBSlip",
+      "slip_module": "dtb-slip",
+      "is_active": true
+    },
+    {
+      "template_no": 6,
+      "template_uid": "template_0006",
+      "bank_code": "BBCI",
+      "bank_name": "Banque Burundaise pour le Commerce et l'Investissement",
+      "slip_class": "BBCISlip",
+      "slip_module": "bbci-slip",
+      "is_active": true
+    },
+    {
+      "template_no": 7,
+      "template_uid": "template_0007",
+      "bank_code": "BANCOBU",
+      "bank_name": "Banque Commerciale du Burundi",
+      "slip_class": "BancobuSlip",
+      "slip_module": "bancobu-slip",
+      "is_active": true
+    }
+  ]
+}

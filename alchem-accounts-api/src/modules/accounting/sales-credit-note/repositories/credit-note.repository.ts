@@ -51,7 +51,7 @@ export class CreditNoteRepository {
         'cn.journalEntryId AS journal_entry_id',
 
         // Only source-invoice flags (these columns exist on sales_head)
-        'sh.accounting_posted AS source_invoice_posted',
+        'CAST(COALESCE(sh.accounting_posted, 0) AS UNSIGNED) AS source_invoice_posted',
         'sh.journal_entry_id AS source_journal_id',
         "DATE_FORMAT(sh.invoice_date, '%Y-%m-%d') AS si_date",
         'sh.final_amount AS si_amount',
