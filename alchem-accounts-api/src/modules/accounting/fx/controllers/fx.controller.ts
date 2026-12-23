@@ -8,6 +8,7 @@ import { FxRevaluationService } from '../services/fx-revaluation.service';
 import { FxInvoiceQueryDto } from '../dto/fx-invoice-query.dto';
 import { SaveDailyRatesBulkDto } from '../dto/save-daily-rates-bulk.dto';
 import { AddRateDto } from '../dto/add-rate.dto';
+import { FxSettlementService } from '../services/fx-settlement.service';
 
 @ApiTags('FX')
 @Controller('fx')
@@ -17,6 +18,7 @@ export class FxController {
     private readonly fxRateService: FxRateService,
     private readonly fxValidationService: FxValidationService,
     private readonly fxRevaluationService: FxRevaluationService,
+    private readonly fxSettlementService: FxSettlementService,
   ) {}
 
   @Get('invoices')
@@ -98,6 +100,22 @@ export class FxController {
   @Post('revaluation/reverse/:runId')
   async reverseRevaluation(@Param('runId', ParseIntPipe) runId: number) {
     return this.fxRevaluationService.reverseRevaluation(runId);
+  }
+
+  @Get('settlements')
+  async getSettlementReport(
+    @Query('from_date') fromDate?: string,
+    @Query('to_date') toDate?: string,
+    @Query('transaction_type') transactionType?: string,
+    @Query('currency') currency?: string,
+    @Query('party_id') partyId?: string,
+    @Query('company_key') companyKey?: string,
+    @Query('status') status?: string,
+    @Query('invoice_number') invoiceNumber?: string,
+  ) {
+    return this.fxSettlementService.report({
+      fromDate, toDate, transactionType, currency, partyId, companyKey, status, invoiceNumber,
+    });
   }
 
   @Get('history')

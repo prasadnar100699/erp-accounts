@@ -28,39 +28,89 @@ export class ARCustomerRepository {
   // ====================== LIST CUSTOMERS ======================
   async listCustomers(dto: ARCustomerQueryDto): Promise<PaginatedARCustomersResponse> {
     try {
-      // If filtering by unallocated/advance credit, get matching client_ids from Accounts DB first
-      let allowedClientIds: number[] | undefined;
-      if (dto.status === 'unallocated') {
-        const rows = await this.accountsDataSource.query(`
-          SELECT DISTINCT client_id
-          FROM ar_debtor_account
-          WHERE COALESCE(unallocated_amount, 0) > 0
-             OR COALESCE(advance_amount, 0) > 0
-             OR COALESCE(on_account_amount, 0) > 0
-        `);
-        const clientIds = rows.map((r: any) => Number(r.client_id));
-        allowedClientIds = clientIds;
-        if (clientIds.length === 0) {
-          return { total: 0, data: [] };
-        }
+      const search = dto.search?.trim();
+
+      const where: string[] = [];
+      const params: any[] = [];
+
+      // Search directly from client_master
+      if (search) {
+        where.push(`(
+          cm.client_name LIKE ?
+          OR CAST(cm.client_id AS CHAR) LIKE ?
+        )`);
+
+        const keyword = `%${search}%`;
+        params.push(keyword, keyword);
       }
 
-      const { data: customers, total } = await this.loadCustomersWithAggregatesFromSales(
-        dto,
-        allowedClientIds,
+      // Do not filter active_status or require a sales invoice.
+      const whereSql = where.length
+        ? `WHERE ${where.join(' AND ')}`
+        : '';
+
+      const countRows = await this.salesDataSource.query(
+        `
+          SELECT COUNT(*) AS total
+          FROM client_master cm
+          ${whereSql}
+        `,
+        params,
       );
 
-      if (customers.length === 0) {
-        return { total, data: [] };
-      }
+      const total = Number(countRows[0]?.total ?? 0);
 
-      const clientIds = customers.map((c: any) => Number(c.client_id));
+      const rows = await this.salesDataSource.query(
+        `
+          SELECT
+            cm.client_id,
+            cm.client_name,
+            cm.client_type,
+            cm.active_status,
+            cm.credit_amount,
+            cm.credit_limit,
+            cm.credit_period,
+            cm.client_address,
+            cm.nif_no
+          FROM client_master cm
+          ${whereSql}
+          ORDER BY cm.client_name ASC, cm.client_id ASC
+        `,
+        params,
+      );
+
+      const clientIds = rows.map((row: any) => Number(row.client_id));
       const parkedAmounts = await this.loadParkedAmounts(clientIds);
-      const mergedData = this.mergeData(customers, parkedAmounts);
 
-      return { total, data: mergedData };
+      const data: ARCustomerResponseDto[] = rows.map((row: any) => {
+        const id = Number(row.client_id);
+        const parked = parkedAmounts.get(id) || {};
+
+        return {
+          id,
+          name: row.client_name || 'Unknown',
+          code: String(id).padStart(6, '0'),
+          creditLimit: Number(row.credit_amount || 0),
+          totalOutstanding: 0,
+          openInvoices: 0,
+          hasOverdue: false,
+          overdueStatus: 'NO',
+          currency: 'BIF',
+          debitTotal: 0,
+          creditTotal: 0,
+          advance_amount: Number(parked.advance_amount || 0),
+          on_account_amount: Number(parked.on_account_amount || 0),
+          unallocated_amount: Number(parked.unallocated_amount || 0),
+          type: row.client_type || 'Debtor',
+        };
+      });
+
+      return { total, data };
     } catch (error: any) {
-      this.logger.error(`Error listing customers: ${error.message}`, error.stack);
+      this.logger.error(
+        `Error listing customers: ${error.message}`,
+        error.stack,
+      );
       throw new InternalServerErrorException('Failed to load customers');
     }
   }
@@ -150,8 +200,7 @@ export class ARCustomerRepository {
     const sortCol = sortColumnMap[dto.sort_by || 'name'] || 'cm.client_name';
     const sortDir = dto.sort_order === 'desc' ? 'DESC' : 'ASC';
 
-    sql += ` ORDER BY ${sortCol} ${sortDir}, cm.client_name ASC LIMIT ? OFFSET ?`;
-    params.push(Number(dto.limit || 25), Number(dto.skip || 0));
+    sql += ` ORDER BY ${sortCol} ${sortDir}, cm.client_name ASC`;
 
     const data = await this.salesDataSource.query(sql, params);
 
@@ -212,8 +261,8 @@ export class ARCustomerRepository {
     const total = Number(countResult[0]?.total || 0);
 
     // Data query
-    const dataSql = sql.replace(/HAVING.*$/, '') + ` ORDER BY cm.client_name ASC LIMIT ? OFFSET ?`;
-    const data = await this.salesDataSource.query(dataSql, [...params, dto.limit || 100, dto.skip || 0]);
+    const dataSql = sql.replace(/HAVING.*$/, '') + ` ORDER BY cm.client_name ASC`;
+    const data = await this.salesDataSource.query(dataSql, params);
 
     return { data, total };
   }

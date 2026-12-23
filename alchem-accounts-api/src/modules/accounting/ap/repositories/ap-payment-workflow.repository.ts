@@ -18,12 +18,13 @@ export class ApPaymentWorkflowRepository {
     return this.repo(manager).findOne({ where: { payment_id: paymentId } });
   }
 
-  /** One query for a whole list page (avoids N+1). */
   async findByPaymentIds(paymentIds: number[], manager?: EntityManager) {
     const map = new Map<number, ApPaymentWorkflow>();
     if (!paymentIds.length) return map;
-    const rows = await this.repo(manager).find({ where: { payment_id: In(paymentIds) } });
-    rows.forEach((r) => map.set(r.payment_id, r));
+    const rows = await this.repo(manager).find({
+      where: { payment_id: In(paymentIds) },
+    });
+    rows.forEach((row) => map.set(row.payment_id, row));
     return map;
   }
 
@@ -37,16 +38,30 @@ export class ApPaymentWorkflowRepository {
       .getOne();
   }
 
-  /** Idempotent create (unique on payment_id and waiting id). */
+  /**
+   * Every AP payment record gets its own workflow record.
+   * source_payment_waiting_id is intentionally NOT unique because one
+   * commercial invoice can have multiple payment requests.
+   */
   async ensure(paymentId: number, waitingId: number, manager: EntityManager) {
     await manager
       .createQueryBuilder()
       .insert()
       .into(ApPaymentWorkflow)
-      .values({ payment_id: paymentId, source_payment_waiting_id: waitingId })
+      .values({
+        payment_id: paymentId,
+        source_payment_waiting_id: waitingId,
+      })
       .orIgnore()
       .execute();
-    return this.findByPaymentIdForUpdate(paymentId, manager);
+
+    const workflow = await this.findByPaymentIdForUpdate(paymentId, manager);
+    if (!workflow) {
+      throw new Error(
+        `Unable to create or retrieve AP payment workflow for payment_id=${paymentId}, waiting_id=${waitingId}.`,
+      );
+    }
+    return workflow;
   }
 
   async save(row: ApPaymentWorkflow, manager?: EntityManager) {

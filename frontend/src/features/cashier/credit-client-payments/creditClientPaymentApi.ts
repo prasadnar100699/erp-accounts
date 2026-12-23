@@ -161,8 +161,6 @@ export function useCreditClients(search: string) {
           status: 'all',
           sort_by: 'name',
           sort_order: 'asc',
-          skip: 0,
-          limit: 50,
           ...(search ? { search } : {}),
         },
       });

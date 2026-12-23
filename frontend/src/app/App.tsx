@@ -85,11 +85,13 @@ const PurchaseInvoices          = lazy(() => import('../features/ap/PurchaseInvo
 const APAging                   = lazy(() => import('../features/ap/APAging'));
 const TrialBalance              = lazy(() => import('../features/reports/TrialBalance'));
 const ExpensePaymentReport      = lazy(() => import('../features/reports/ExpensePaymentReport'));
+const ForeignCurrencyPaymentsReport = lazy(() => import('../features/reports/ForeignCurrencyPaymentsReport'));
 const DailyCashReport           = lazy(() => import('../features/reports/DailyCashReport'));
 const AuditTrail                = lazy(() => import('../features/audit/AuditTrail'));
 const Settings                  = lazy(() => import('../features/settings/Settings'));
 const AccountingEventConfig     = lazy(() => import('../features/accounting/AccountingEventConfig'));
 const SupplierPayments          = lazy(() => import('../features/ap/SupplierPayments'));
+const SupplierLedger            = lazy(() => import('../features/ap/SupplierLedger'));
 const AddPayment                = lazy(() => import('../features/ap/AddPayment'));
 const AgentInvoices             = lazy(() => import('../features/payables/AgentInvoices'));
 const PurchaseExpenses          = lazy(() => import('../features/payables/purchase-expense/PurchaseExpenses'));
@@ -196,6 +198,7 @@ const App: React.FC = () => {
               <Route path="suppliers/:id"    element={<SupplierRedirect />} />
               <Route path="payments"         element={<SupplierPayments />} />
               <Route path="payments/:id/add" element={<AddPayment />} />
+              <Route path="suppliers/supplier-ledger" element={<SupplierLedger />} />
               <Route path="aging"            element={<APAging />} />
               <Route path="agent-invoices"   element={<AgentInvoices />} />
               <Route path="purchase-expenses" element={<PurchaseExpenses />} />
@@ -210,6 +213,7 @@ const App: React.FC = () => {
               <Route path="sales"            element={<SalesReport />} />
               <Route path="credit-sales"     element={<CreditSalesReport />} />
               <Route path="expense-payments" element={<ExpensePaymentReport />} />
+              <Route path="foreign-currency-payments" element={<ForeignCurrencyPaymentsReport />} />
               <Route path="daily-cash"       element={<DailyCashReport />} />
             </Route>
 

@@ -13,11 +13,19 @@ import { ChartOfAccount } from '../entities/coa.entity';
 import { CoaAuditLog } from '../entities/coa-audit-log.entity';
 import { CompanyModule } from '../company/company.module';
 import { ApprovalModule } from '../../approval/approval.module';
+import { PartyCoaMappingService } from '../party-ledger/services/party-coa-mapping.service';
+import { PartyCoaMapping } from '../party-ledger/entities/party-coa-mapping.entity';
+import { PartyLedgerController } from '../party-ledger/controllers/party-ledger.controller';
+import { PartyLedgerManagementService } from '../party-ledger/services/party-ledger-management.service';
+import { VoucherModule } from '../voucher/voucher.module';
+import { CoaPartyOpeningService } from '../coa-import/services/coa-party-opening.service';
+import { JournalEntry } from '../entities/journal-entry.entity';
+import { JournalLine } from '../entities/journal-line.entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([ChartOfAccount, CoaAuditLog]), CompanyModule, ApprovalModule],
-  controllers: [CoaController],
-  providers: [CoaService, CoaRepository, CoaAuditService, CoaPrimaryGroupSeeder],
+  imports: [TypeOrmModule.forFeature([ChartOfAccount, CoaAuditLog, PartyCoaMapping, JournalEntry, JournalLine]), CompanyModule, ApprovalModule, VoucherModule],
+  controllers: [CoaController, PartyLedgerController],
+  providers: [CoaService, CoaRepository, CoaAuditService, CoaPrimaryGroupSeeder, PartyCoaMappingService, PartyLedgerManagementService, CoaPartyOpeningService],
   // CoaRepository is exported for GeneralLedgerModule; CoaAuditService is
   // exported so the import modules can write audit rows too.
   exports: [CoaService, CoaRepository, CoaAuditService],

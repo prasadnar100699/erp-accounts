@@ -1,5 +1,5 @@
 // alchem-accounts-api/src/modules/accounting/ar/dto/ar-customer-query.dto.ts
-import { IsOptional, IsString, IsInt, IsIn, IsNumber, Min, Max } from 'class-validator';
+import { IsOptional, IsString, IsInt, IsIn, IsNumber, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -20,21 +20,6 @@ export type ARCustomerSortBy =
   | 'open_invoices';
 
 export class ARCustomerQueryDto {
-  @ApiPropertyOptional({ description: 'Number of rows to skip', default: 0, minimum: 0 })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  skip: number = 0;
-
-  @ApiPropertyOptional({ description: 'Number of rows to return', default: 25, minimum: 1, maximum: 500 })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(500)
-  limit: number = 25;
-
   @ApiPropertyOptional({ description: 'Fuzzy search string for customer name or id' })
   @IsOptional()
   @IsString()
@@ -74,4 +59,5 @@ export class ARCustomerQueryDto {
   @IsInt()
   @Min(1)
   fiscal_period_id?: number;
+
 }

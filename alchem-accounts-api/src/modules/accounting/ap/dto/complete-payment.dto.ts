@@ -19,6 +19,11 @@ export class CompletePaymentDto {
   @IsString()
   remarks?: string;
 
+  /** Actual date the supplier transfer was executed. */
+  @IsOptional()
+  @IsString()
+  payment_date?: string;
+
   /** Optional FX override on complete (foreign → local). */
   @IsOptional()
   @Type(() => Number)

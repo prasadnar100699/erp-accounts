@@ -1,9 +1,11 @@
 // src/features/chart-of-accounts/ChartOfAccounts.tsx
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import {
   Button,
   Input,
+  InputNumber,
   Tag,
   Spin,
   Empty,
@@ -11,6 +13,7 @@ import {
   Modal,
   Form,
   Checkbox,
+  Divider,
   Popconfirm,
   message,
   Tooltip,
@@ -40,6 +43,9 @@ import {
 import api from '@/lib/api';
 import CoaHistoryDrawer from './CoaHistoryDrawer';
 import CoaApprovalInboxModal from './CoaApprovalInboxModal';
+import { useAuth } from '@/context/AuthContext';
+import PartyLedgerFields, { buildPartyLedgerPayload } from '@/components/coa/PartyLedgerFields';
+import LinkExistingPartyLedgerModal from '@/components/coa/LinkExistingPartyLedgerModal';
 
 const { Title, Text } = Typography;
 
@@ -155,6 +161,12 @@ const AccountModal: React.FC<AccountModalProps> = ({
 }) => {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
+  const [editPartyMapping, setEditPartyMapping] = useState<any | null>(null);
+  const [editOpeningBaseline, setEditOpeningBaseline] = useState<{ debit: number; credit: number } | null>(null);
+  const [editOpeningLoading, setEditOpeningLoading] = useState(false);
+  const { user } = useAuth();
+  const companyKey = user?.company?.company_key;
+  const fiscalPeriodId = Number(user?.fiscal?.fiscal_period_id || localStorage.getItem('current_fiscal_period_id')) || undefined;
   const primaryGroups = useMemo(() => accounts.filter(a => a.parent_id === null && a.system_account), [accounts]);
   const groups = useMemo(() => primaryGroups.flatMap(p => (p.children || []).filter(c => c.is_group).map(c => ({ ...c, primaryId: p.id }))), [primaryGroups]);
   const subGroups = useMemo(() => groups.flatMap(g => (g.children || []).filter(c => c.is_group).map(c => ({ ...c, groupId: g.id, primaryId: (g as any).primaryId }))), [groups]);
@@ -162,9 +174,65 @@ const AccountModal: React.FC<AccountModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     if (editAccount) {
-      form.setFieldsValue({ code: editAccount.code, name: editAccount.name, description: editAccount.description || '', is_group: editAccount.is_group });
-      return;
+      setEditPartyMapping(null);
+      setEditOpeningBaseline(null);
+      setEditOpeningLoading(false);
+      form.setFieldsValue({
+        code: editAccount.code,
+        name: editAccount.name,
+        description: editAccount.description || '',
+        is_group: editAccount.is_group,
+        opening_debit: 0,
+        opening_credit: 0,
+      });
+      if (editAccount.is_group || !companyKey) return;
+
+      let cancelled = false;
+      setEditOpeningLoading(true);
+      const loadOpeningBalance = async () => {
+        try {
+          const mappingsResponse = await api.get('/accounting/party-ledger', {
+            params: { company_key: companyKey },
+          });
+          const mappings = Array.isArray(mappingsResponse.data) ? mappingsResponse.data : [];
+          const mapping = mappings.find(
+            (row: any) => Number(row.coa_account_id) === Number(editAccount.id),
+          );
+          if (!mapping) return;
+
+          const historyResponse = await api.get(
+            `/accounting/coa/import/party-opening-balances/${mapping.party_type}/${mapping.party_id}`,
+            { params: { company_key: companyKey } },
+          );
+          const historyRows = Array.isArray(historyResponse.data) ? historyResponse.data : [];
+          const currentPeriodRows = historyRows
+            .filter((row: any) => Number(row.fiscal_period_id) === fiscalPeriodId)
+            .sort((a: any, b: any) => Number(b.revision_no) - Number(a.revision_no));
+          const latest = currentPeriodRows[0];
+          const baseline = {
+            debit: Number(latest?.opening_debit ?? 0),
+            credit: Number(latest?.opening_credit ?? 0),
+          };
+          if (!cancelled) {
+            setEditPartyMapping(mapping);
+            setEditOpeningBaseline(baseline);
+            form.setFieldsValue({
+              opening_debit: baseline.debit,
+              opening_credit: baseline.credit,
+            });
+          }
+        } catch {
+          if (!cancelled) message.error('Unable to load party opening balance details');
+        } finally {
+          if (!cancelled) setEditOpeningLoading(false);
+        }
+      };
+      void loadOpeningBalance();
+      return () => { cancelled = true; };
     }
+    setEditPartyMapping(null);
+    setEditOpeningBaseline(null);
+    setEditOpeningLoading(false);
     form.resetFields();
     if (createType === 'group') form.setFieldsValue({ primaryGroupId: parentAccount?.id });
     if (createType === 'subgroup' && parentAccount) {
@@ -184,7 +252,7 @@ const AccountModal: React.FC<AccountModalProps> = ({
         if (parentGroup) form.setFieldsValue({ groupId: parentGroup.id, subGroupId: parentAccount.id });
       }
     }
-  }, [isOpen, editAccount, form, createType, parentAccount, primaryGroups, groups]);
+  }, [isOpen, editAccount, form, createType, parentAccount, primaryGroups, groups, companyKey, fiscalPeriodId]);
 
   const selectedPrimaryId = Form.useWatch('primaryGroupId', form);
   const selectedGroupId = Form.useWatch('groupId', form);
@@ -199,8 +267,33 @@ const AccountModal: React.FC<AccountModalProps> = ({
         is_group: isGroup, allow_posting: !isGroup, currency: COA_CURRENCY,
       };
       if (editAccount) {
+        if (editPartyMapping && editOpeningBaseline) {
+          const debit = Number(values.opening_debit ?? 0);
+          const credit = Number(values.opening_credit ?? 0);
+          const amountsChanged =
+            Math.round(debit * 100) !== Math.round(editOpeningBaseline.debit * 100) ||
+            Math.round(credit * 100) !== Math.round(editOpeningBaseline.credit * 100);
+          if (amountsChanged) {
+            if (!companyKey) throw new Error('Company context is missing. Please re-login or select a company.');
+            if (!fiscalPeriodId) throw new Error('Select a fiscal period before adding an opening balance.');
+            payload.company_key = companyKey;
+            payload.opening_balance = {
+              enabled: true,
+              debit,
+              credit,
+              effective_date: dayjs().format('YYYY-MM-DD'),
+              fiscal_period_id: fiscalPeriodId,
+            };
+          }
+        }
         const response = await api.patch(`/accounting/coa/${editAccount.id}`, payload);
-        message.success(response.data?.pending_approval ? 'Edit submitted for approval' : 'Account updated');
+        if (response.data?.pending_approval) {
+          message.success('Edit submitted for approval');
+        } else if (response.data?.opening_balance_status === 'UNPOSTED') {
+          message.warning('Account updated. Opening balance saved as unposted; the existing journal and General Ledger were not changed.');
+        } else {
+          message.success('Account updated');
+        }
       } else {
         let parentId: number | undefined;
         if (createType === 'group') parentId = values.primaryGroupId;
@@ -209,14 +302,33 @@ const AccountModal: React.FC<AccountModalProps> = ({
         if (!parentId) { message.error('Select the parent group'); return; }
         payload.code = values.code.trim();
         payload.parent_id = parentId;
+        Object.assign(payload, buildPartyLedgerPayload(values, companyKey));
+        if (values.party_type && values.party_id) {
+          if (!companyKey) throw new Error('Company context is missing. Please re-login or select a company.');
+          try {
+            const existing = await api.get(`/accounting/party-ledger/${values.party_type}/${values.party_id}`, { params: { company_key: companyKey } });
+            if (existing.data?.coa_account_id) {
+              throw new Error(`This party already has ledger ${existing.data.coa_code} - ${existing.data.coa_name}. Use the existing ledger instead.`);
+            }
+          } catch (checkError: any) {
+            if (checkError?.message?.startsWith('This party already has ledger')) throw checkError;
+            if (checkError?.response && checkError.response.status !== 404) throw checkError;
+          }
+        }
         const response = await api.post('/accounting/coa', payload);
-        message.success(response.data?.pending_approval ? 'Creation submitted for approval' : 'Account created');
+        if (response.data?.pending_approval) {
+          message.success('Creation submitted for approval');
+        } else if (response.data?.opening_balance_status === 'POSTED') {
+          message.success('Account and opening balance journal posted to the General Ledger');
+        } else {
+          message.success('Account created');
+        }
       }
       onSuccess(); onClose();
     } catch (err: any) {
       if (err?.errorFields) return;
       const nestMsg = err.response?.data?.message;
-      const errorMsg = Array.isArray(nestMsg) ? nestMsg[0] : nestMsg || 'Failed to save account';
+      const errorMsg = Array.isArray(nestMsg) ? nestMsg[0] : nestMsg || err.message || 'Failed to save account';
       if (/code already exists|unique code/i.test(errorMsg)) form.setFields([{ name: 'code', errors: [errorMsg] }]);
       else if (/name already exists|same parent/i.test(errorMsg)) form.setFields([{ name: 'name', errors: [errorMsg] }]);
       message.error(errorMsg);
@@ -233,7 +345,7 @@ const AccountModal: React.FC<AccountModalProps> = ({
   const subGroupOptions = subGroups.filter(g => g.groupId === selectedGroupId).map(g => ({ value: g.id, label: `${g.code} · ${g.name}` }));
 
   return (
-    <Modal title={title} open={isOpen} onCancel={onClose} onOk={handleSubmit} confirmLoading={loading}
+    <Modal title={title} open={isOpen} onCancel={onClose} onOk={handleSubmit} confirmLoading={loading || editOpeningLoading}
       okText={editAccount ? 'Update' : 'Create'} destroyOnHidden width={500}>
       <Form form={form} layout="vertical" className="mt-4">
         {!editAccount && createType === 'group' && <Form.Item label="Primary Group" name="primaryGroupId" rules={[{ required: true, message: 'Select a primary group' }]}><Select showSearch optionFilterProp="label" placeholder="Select primary group" options={primaryOptions} onChange={() => form.setFieldValue('groupId', undefined)}/></Form.Item>}
@@ -252,6 +364,19 @@ const AccountModal: React.FC<AccountModalProps> = ({
           <div><div className="text-xs text-gray-400 mb-1">Currency</div><Tag style={{ margin: 0 }} className="font-mono">{COA_CURRENCY}</Tag><Text type="secondary" className="text-xs ml-2">all accounts use BIF</Text></div>
         </div>
         <Form.Item label="Description" name="description"><Input.TextArea rows={2} placeholder="Optional description"/></Form.Item>
+        {!editAccount && createType === 'ledger' && <PartyLedgerFields form={form} enabled companyKey={companyKey} fiscalPeriodId={fiscalPeriodId} />}
+        {editAccount && editPartyMapping && editOpeningBaseline && <>
+          <Divider orientation="left" plain>Party opening balance</Divider>
+          <Text type="secondary">Changes are saved as unposted history only. The existing journal and General Ledger remain unchanged.</Text>
+          <Space size="middle" style={{ display: 'flex', marginTop: 12 }} align="start">
+            <Form.Item label="Opening Debit" name="opening_debit" style={{ flex: 1 }}>
+              <InputNumber min={0} precision={2} style={{ width: '100%' }} placeholder="0.00" />
+            </Form.Item>
+            <Form.Item label="Opening Credit" name="opening_credit" style={{ flex: 1 }}>
+              <InputNumber min={0} precision={2} style={{ width: '100%' }} placeholder="0.00" />
+            </Form.Item>
+          </Space>
+        </>}
         {editAccount && <Form.Item name="is_group" valuePropName="checked"><Checkbox>This is a Group (can have sub-accounts)</Checkbox></Form.Item>}
       </Form>
     </Modal>
@@ -461,6 +586,7 @@ const ChartOfAccounts: React.FC = () => {
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('all');
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [linkPartyModalOpen, setLinkPartyModalOpen] = useState(false);
   const [editAccount, setEditAccount] = useState<Account | null>(null);
   const [parentForNew, setParentForNew] = useState<Account | null>(null);
   const [historyAccount, setHistoryAccount] = useState<Account | null>(null);
@@ -702,6 +828,7 @@ const ChartOfAccounts: React.FC = () => {
           </div>
         </div>
         <Space>
+          <Button onClick={() => setLinkPartyModalOpen(true)}>Link Existing Ledger</Button>
           <Button
             icon={<ReloadOutlined />}
             onClick={async () => {
@@ -915,6 +1042,12 @@ const ChartOfAccounts: React.FC = () => {
       </div>
 
       {/* Modal Setup */}
+      <LinkExistingPartyLedgerModal
+        open={linkPartyModalOpen}
+        onClose={() => setLinkPartyModalOpen(false)}
+        onSuccess={fetchAccounts}
+      />
+
       <AccountModal
         isOpen={modalOpen}
         onClose={closeModal}

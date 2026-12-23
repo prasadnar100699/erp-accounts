@@ -41,6 +41,15 @@ export interface PostingContext {
 
   foreign_amount?: number;
 
+  /** FX settlement values in functional/local currency, resolved from immutable settlement snapshots. */
+  payment_local_amount?: number;
+  carrying_local_amount?: number;
+  realized_fx_difference?: number;
+  realized_fx_gain_amount?: number;
+  realized_fx_loss_amount?: number;
+  invoice_exchange_rate?: number;
+  payment_exchange_rate?: number;
+
   fiscal_period_id?: number;
 
   narration?: string;

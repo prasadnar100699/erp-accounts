@@ -6,6 +6,7 @@ import {
   NotFoundException,
   ConflictException,
   InternalServerErrorException,
+  BadRequestException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, QueryRunner } from 'typeorm';
@@ -21,6 +22,7 @@ import { SupportingAccounts } from '../../integration/entities/supporting-accoun
 
 import { CompanyService } from '../../company/company.service';
 import { CurrenciesService } from '../../currency/services/currencies.service';
+import { PartyCoaMappingService } from '../../party-ledger/services/party-coa-mapping.service';
 
 /**
  * @class SupplierLedgerService
@@ -38,6 +40,7 @@ export class SupplierLedgerService {
     private readonly inventoryDataSource: DataSource,
     private readonly companyService: CompanyService,
     private readonly currenciesService: CurrenciesService,
+    private readonly partyMapping: PartyCoaMappingService,
   ) {}
 
   /**
@@ -58,6 +61,10 @@ export class SupplierLedgerService {
       `Executing supplier ledger assurance pipeline for Supplier Key: ${supplierKey}`,
     );
 
+    if (companyKey === undefined || companyKey === null || String(companyKey).trim() === '') {
+      throw new BadRequestException('Company key is required to resolve a supplier ledger.');
+    }
+
     const manager =
       queryRunner
         ? queryRunner.manager
@@ -68,6 +75,8 @@ export class SupplierLedgerService {
       await this.findExistingLedger(
         supplierKey,
         manager,
+        String(companyKey),
+        queryRunner,
       );
 
     if (existingLedgerId) {
@@ -113,6 +122,7 @@ export class SupplierLedgerService {
       const ledgerCode =
         this.buildLedgerCode(
           supplierKey,
+          String(companyKey),
         );
 
       const coa =
@@ -128,7 +138,9 @@ export class SupplierLedgerService {
         queryRunner,
         supplierKey,
         coa.id,
+        String(companyKey),
       );
+      await this.partyMapping.link(queryRunner, String(companyKey), 'SUPPLIER', supplierKey, coa.id);
 
       await this.createSupplierAccount(
         queryRunner,
@@ -162,6 +174,7 @@ export class SupplierLedgerService {
       const ledgerCode =
         this.buildLedgerCode(
           supplierKey,
+          String(companyKey),
         );
 
       const coa =
@@ -177,7 +190,9 @@ export class SupplierLedgerService {
         qr,
         supplierKey,
         coa.id,
+        String(companyKey),
       );
+      await this.partyMapping.link(qr, String(companyKey), 'SUPPLIER', supplierKey, coa.id);
 
       await this.createSupplierAccount(
         qr,
@@ -214,7 +229,26 @@ export class SupplierLedgerService {
   public async findExistingLedger(
     supplierKey: number,
     manager?: EntityManager,
+    companyKey?: string,
+    queryRunner?: QueryRunner,
   ): Promise<number | null> {
+
+    const activeManager = manager ?? this.defaultDataSource.manager;
+    if (companyKey) {
+      const canonicalRows = await activeManager.query(
+        `SELECT coa_account_id AS coaAccountId FROM party_coa_mapping
+          WHERE company_key = ? AND party_type = 'SUPPLIER' AND party_id = ? AND is_active = 1 LIMIT 1`,
+        [companyKey, supplierKey],
+      );
+      if (canonicalRows?.length) {
+        const canonicalId = Number(canonicalRows[0].coaAccountId);
+        const canonicalAccount = await activeManager.findOne(ChartOfAccount, { where: { id: canonicalId } });
+        if (!canonicalAccount || canonicalAccount.is_group || !canonicalAccount.is_active || !canonicalAccount.allow_posting) {
+          throw new ConflictException(`Supplier ${supplierKey} has an invalid mapped COA account ${canonicalId}. Reconcile before posting.`);
+        }
+        return canonicalId;
+      }
+    }
 
     const repo =
       (manager ?? this.defaultDataSource.manager)
@@ -225,6 +259,7 @@ export class SupplierLedgerService {
 
         where: {
           supplierKey,
+          ...(companyKey ? { companyKey } : {}),
         },
 
         select: {
@@ -233,9 +268,13 @@ export class SupplierLedgerService {
 
       });
 
-    return mapping
-      ? mapping.coaAccountId
-      : null;
+    if (mapping) {
+      if (queryRunner && companyKey) {
+        await this.partyMapping.link(queryRunner, companyKey, 'SUPPLIER', supplierKey, Number(mapping.coaAccountId));
+      }
+      return mapping.coaAccountId;
+    }
+    return null;
 
   }
 
@@ -309,12 +348,11 @@ export class SupplierLedgerService {
    * @param supplierKey Target system index values
    * @returns string Padded nomenclature token value matching standard ledger sizes
    */
-  public buildLedgerCode(supplierKey: number): string {
+  public buildLedgerCode(supplierKey: number, companyKey?: string): string {
     const groupPrefix = '2100';
-    
-    // Enforce standardized mathematical segment scaling formatting via zero-fill operations
     const normalizedKey = String(supplierKey).padStart(4, '0');
-    const computedCode = `${groupPrefix}-${normalizedKey}`;
+    const companySegment = String(companyKey ?? 'LEGACY').replace(/[^A-Za-z0-9]/g, '').slice(0, 12) || 'DEFAULT';
+    const computedCode = `${groupPrefix}-${companySegment}-${normalizedKey}`;
 
     this.logger.debug(`Derived analytical ledger ledger placement locator: ${computedCode}`);
     return computedCode;
@@ -379,6 +417,7 @@ export class SupplierLedgerService {
     queryRunner: QueryRunner,
     supplierKey: number,
     coaAccountId: number,
+    companyKey?: string,
   ): Promise<void> {
 
     const repo =
@@ -391,6 +430,7 @@ export class SupplierLedgerService {
 
         where: {
           supplierKey,
+          ...(companyKey ? { companyKey } : {}),
         },
 
       });
@@ -405,7 +445,7 @@ export class SupplierLedgerService {
       repo.create({
 
         supplierKey,
-
+        companyKey: companyKey ?? '0',
         coaAccountId,
 
       });

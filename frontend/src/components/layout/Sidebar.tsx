@@ -80,6 +80,7 @@ const SECTIONS: NavSectionConfig[] = [
     items: [
       { to: '/payables/invoices', icon: <FileText className={ic} />, label: 'Purchase Invoices' },
       { to: AppRoute.SUPPLIER_PAYMENTS, icon: <CreditCard className={ic} />, label: 'Supplier Payments' },
+      { to: AppRoute.SUPPLIER_LEDGER_PAGE, icon: <BookOpen className={ic} />, label: 'Supplier Ledger' },
       { to: AppRoute.AP_AGING, icon: <History className={ic} />, label: 'AP Aging' },
       { to: '/payables/agent-invoices', icon: <Truck className={ic} />, label: 'Agent Invoices' },
       { to: '/payables/purchase-expenses', icon: <Ship className={ic} />, label: 'Importation/DMC Expense' },
@@ -108,6 +109,7 @@ const SECTIONS: NavSectionConfig[] = [
       { to: '/reports/sales', icon: <TrendingUp className={ic} />, label: 'Cash Sales Report' },
       { to: '/reports/credit-sales', icon: <TrendingUp className={ic} />, label: 'Credit Sales Report' },
       { to: '/reports/expense-payments', icon: <Banknote className={ic} />, label: 'Expense & Payment Report' },
+      { to: '/reports/foreign-currency-payments', icon: <Coins className={ic} />, label: 'Foreign Currency Payments' },
       { to: '/reports/daily-cash', icon: <Banknote className={ic} />, label: 'Daily Cash Reports' },
     ],
   },

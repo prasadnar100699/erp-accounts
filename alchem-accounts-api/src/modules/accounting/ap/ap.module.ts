@@ -12,6 +12,7 @@ import { BankModule } from '../bank/bank.module';
 import { BankSlipModule } from '../bank-slip/bank-slip.module';
 import { CoaModule } from '../coa/coa.module';
 import { CompanyModule } from '../company/company.module';
+import { FxModule } from '../fx/fx.module';
 
 // Entities
 import { ApPayment } from '../entities/ap-payment.entity';
@@ -69,6 +70,7 @@ import { InvoiceDetailsController } from './controllers/invoice-details.controll
     BankModule,
     CoaModule,
     CompanyModule,
+    FxModule,
 
     // Bank slip integration
     forwardRef(() => BankSlipModule),

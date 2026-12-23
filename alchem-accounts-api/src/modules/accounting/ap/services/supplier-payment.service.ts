@@ -17,6 +17,7 @@ import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.
 import { EventPostingService } from '../../posting/services/event-posting.service';
 import type { PostingContext } from '../../posting/interfaces/posting-context.interface';
 import { ApFxRateService } from './ap-fx-rate.service';
+import { FxSettlementService } from '../../fx/services/fx-settlement.service';
 
 @Injectable()
 export class SupplierPaymentService {
@@ -33,6 +34,7 @@ export class SupplierPaymentService {
     private readonly apAuditRepository: ApAuditRepository,
     private readonly eventPostingService: EventPostingService,
     private readonly apFxRateService: ApFxRateService,
+    private readonly fxSettlementService: FxSettlementService,
   ) {}
 
   /**
@@ -69,22 +71,95 @@ export class SupplierPaymentService {
         );
       }
 
-      // === Duplicate Payment Checks ===
-      const existsByWaiting =
-        await this.apPaymentRepository.existsForWaitingInvoice(
-          invoice.payment_waiting_id,
+      // === Resolve the ORIGINAL commercial invoice state ===
+      // A subsequent payment_waiting_list row can contain only the remaining
+      // amount (for example 30.00), not the original invoice total (40.00).
+      // Always prefer the canonical AP invoice-state total for balance checks.
+      // Lock the state row so concurrent voucher creation for the same invoice
+      // serializes against the same invoice balance.
+      const invoiceCompanyKey = invoice.company_key ?? dto.companyKey ?? null;
+      const invoiceStateRows = await queryRunner.manager.query(
+        `SELECT id, source_invoice_id, total_amount, outstanding_amount
+           FROM ap_invoice_state
+          WHERE invoice_number = ?
+            AND supplier_key = ?
+            AND (? IS NULL OR company_key = ?)
+          ORDER BY id DESC
+          LIMIT 1
+          FOR UPDATE`,
+        [
+          String(invoice.invoice_number ?? dto.invoiceNumber ?? '').trim(),
+          Number(invoice.supplier_key ?? dto.supplierKey),
+          invoiceCompanyKey == null ? null : Number(invoiceCompanyKey),
+          invoiceCompanyKey == null ? null : Number(invoiceCompanyKey),
+        ],
+      );
+
+      const lockedInvoiceState = invoiceStateRows?.[0] ?? null;
+      const sourceInvoiceId = Number(
+        lockedInvoiceState?.source_invoice_id ??
+        (invoice as any).source_invoice_id ??
+        invoice.payment_waiting_id,
+      );
+
+      // === Commercial Invoice Outstanding Validation ===
+      // Multiple payment requests are allowed against one commercial invoice.
+      // Existing PAID amounts reduce the balance; active AP payment requests
+      // reserve amounts until paid, rejected, cancelled or voided.
+      const requestedAmount = Number(dto.amount);
+      if (!Number.isFinite(requestedAmount) || requestedAmount <= 0) {
+        throw new BadRequestException(
+          'Payment amount must be greater than zero.',
+        );
+      }
+
+      const invoiceTotal = Number(
+        lockedInvoiceState?.total_amount ??
+        invoice.total_amount ??
+        dto.amount,
+      );
+      if (!Number.isFinite(invoiceTotal) || invoiceTotal <= 0) {
+        throw new BadRequestException(
+          'A valid commercial invoice total is required before creating a payment request.',
+        );
+      }
+
+      const paymentTotals =
+        await this.apPaymentRepository.getInvoicePaymentTotals(
+          {
+            waitingId: Number(invoice.payment_waiting_id),
+            supplierKey: invoice.supplier_key ?? dto.supplierKey,
+            invoiceNumber: invoice.invoice_number ?? dto.invoiceNumber,
+            companyKey: invoice.company_key ?? dto.companyKey ?? null,
+          },
           queryRunner.manager,
         );
 
-      const existsByInvoice = await this.apPaymentRepository.existsForInvoice(
-        invoice.supplier_key ?? dto.supplierKey,
-        invoice.invoice_number ?? dto.invoiceNumber,
-        queryRunner.manager,
+      // payment_waiting_list.partial_paid_amount is updated on successful
+      // payment completion. Use the larger value to recover safely if legacy
+      // PAID AP rows exist but the waiting-list aggregate is behind.
+      const waitingPaidAmount = Number(invoice.partial_paid_amount ?? 0);
+      const paidAmount = Math.max(
+        waitingPaidAmount,
+        paymentTotals.paidAmount,
+      );
+      const creditAmount = Number(invoice.credit_amount ?? 0);
+      const pendingReservedAmount = paymentTotals.pendingAmount;
+
+      const outstandingAmount = Math.max(
+        0,
+        invoiceTotal - creditAmount - paidAmount - pendingReservedAmount,
       );
 
-      if (existsByWaiting || existsByInvoice) {
+      const roundedRequested = Math.round(requestedAmount * 100) / 100;
+      const roundedOutstanding = Math.round(outstandingAmount * 100) / 100;
+
+      if (roundedRequested - roundedOutstanding > 0.009) {
         throw new BadRequestException(
-          'Payment voucher already exists for this invoice.',
+          `Payment amount (${roundedRequested.toFixed(2)}) exceeds available invoice balance (${roundedOutstanding.toFixed(2)}). ` +
+            `Invoice total: ${invoiceTotal.toFixed(2)}, paid: ${paidAmount.toFixed(2)}, ` +
+            `active payment requests: ${pendingReservedAmount.toFixed(2)}, ` +
+            `credit: ${creditAmount.toFixed(2)}.`,
         );
       }
 
@@ -175,7 +250,8 @@ export class SupplierPaymentService {
       }
 
       const foreignAmount = Number(dto.amount);
-      const foreignTotal = Number(invoice.total_amount ?? dto.amount);
+      // Persist the original invoice total, never the current request amount.
+      const foreignTotal = invoiceTotal;
       const localAmount =
         Math.round(foreignAmount * paymentFxRate * 100) / 100;
       const localTotal =
@@ -231,9 +307,6 @@ export class SupplierPaymentService {
         invoice.payment_waiting_id,
       );
 
-      const sourceInvoiceId =
-        (invoice as any).source_invoice_id ?? invoice.payment_waiting_id;
-
       const existing =
         await this.apInvoiceStateRepository.findBySourceInvoiceId(
           sourceInvoiceId,
@@ -265,11 +338,9 @@ export class SupplierPaymentService {
           existing.id,
           {
             status: 'PAYMENT_CREATED',
-            payment_date: paymentDate,
-            outstanding_amount: foreignAmount,
+            base_outstanding: existing.base_outstanding ?? Math.round(foreignTotal * invoiceFxRate * 100) / 100,
             currency_code: paymentCurrency,
             invoice_fx_rate: invoiceFxRate,
-            payment_fx_rate: paymentFxRate,
             updated_at: new Date(),
           },
           queryRunner.manager,
@@ -285,12 +356,12 @@ export class SupplierPaymentService {
               invoice.invoice_date ??
               (dto.invoiceDate ? new Date(dto.invoiceDate) : undefined),
             currency_code: paymentCurrency,
-            total_amount: foreignAmount,
-            outstanding_amount: foreignAmount,
+            total_amount: foreignTotal,
+            outstanding_amount: foreignTotal,
+            base_outstanding: Math.round(foreignTotal * invoiceFxRate * 100) / 100,
             exchange_rate: invoiceFxRate,
             invoice_fx_rate: invoiceFxRate,
-            payment_fx_rate: paymentFxRate,
-            payment_date: paymentDate,
+            payment_fx_rate: null,
             company_key:
               invoice.company_key ?? dto.companyKey ?? undefined,
             status: 'PAYMENT_CREATED',
@@ -433,11 +504,21 @@ export class SupplierPaymentService {
         throw new BadRequestException('Reference number is required.');
       }
 
-      if (!proofFilePath) {
-        throw new BadRequestException('Proof file path is required.');
+      const paymentDateValue = dto.payment_date?.trim();
+      const paymentDateMatch = paymentDateValue?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const completedAt = paymentDateValue
+        ? new Date(`${paymentDateValue.slice(0, 10)}T00:00:00`)
+        : new Date();
+      if (
+        paymentDateValue &&
+        (!paymentDateMatch ||
+          Number.isNaN(completedAt.getTime()) ||
+          completedAt.getFullYear() !== Number(paymentDateMatch[1]) ||
+          completedAt.getMonth() + 1 !== Number(paymentDateMatch[2]) ||
+          completedAt.getDate() !== Number(paymentDateMatch[3]))
+      ) {
+        throw new BadRequestException('Invalid payment_date. Use a valid YYYY-MM-DD date.');
       }
-
-      const completedAt = new Date();
       const oldStatus = payment.payment_status ?? 'READY_FOR_PAYMENT';
 
       const localCurrency = await this.apFxRateService.resolveLocalCurrency();
@@ -473,22 +554,21 @@ export class SupplierPaymentService {
             : null;
 
       let paymentFxRate: number | null =
-        overrideRate != null && overrideRate > 0
-          ? overrideRate
-          : (payment as any).payment_fx_rate != null &&
-              Number((payment as any).payment_fx_rate) > 0
-            ? Number((payment as any).payment_fx_rate)
-            : invoiceState?.payment_fx_rate != null &&
-                Number(invoiceState.payment_fx_rate) > 0
-              ? Number(invoiceState.payment_fx_rate)
-              : null;
+        overrideRate != null && overrideRate > 0 ? overrideRate : null;
 
+      // Resolve the actual settlement-date rate first. The voucher-creation rate
+      // is only a fallback snapshot, not an automatic substitute for settlement date.
       if (paymentFxRate == null) {
         paymentFxRate = await this.apFxRateService.resolveApRateValue(
-          paymentCurrency,
-          completedAt,
-          localCurrency,
+          paymentCurrency, completedAt, localCurrency,
         );
+      }
+      if (paymentFxRate == null || paymentFxRate <= 0) {
+        paymentFxRate = (payment as any).payment_fx_rate != null && Number((payment as any).payment_fx_rate) > 0
+          ? Number((payment as any).payment_fx_rate)
+          : invoiceState?.payment_fx_rate != null && Number(invoiceState.payment_fx_rate) > 0
+            ? Number(invoiceState.payment_fx_rate)
+            : null;
       }
 
       // Strict: refuse if foreign and no rate
@@ -536,25 +616,6 @@ export class SupplierPaymentService {
         queryRunner.manager,
       );
 
-      if (payment.source_payment_waiting_id) {
-        const paidAmount = Number(payment.amount_need_to_pay ?? 0);
-
-        await this.paymentWaitingRepository.markPaidWithDetails(
-          payment.source_payment_waiting_id,
-          {
-            paidAmount,
-            bankReferenceNo: referenceNo,
-          },
-        );
-
-        await this.apInvoiceStateRepository.markClosed(
-          payment.source_payment_waiting_id,
-          completedAt,
-          rateForPosting,
-          queryRunner.manager,
-        );
-      }
-
       await this.apAuditRepository.logAction(
         paymentId,
         'PAYMENT_COMPLETED',
@@ -591,6 +652,49 @@ export class SupplierPaymentService {
         payment.remark != null ? payment.remark : undefined;
 
       const isForeign = paymentCurrency !== localCurrency.toUpperCase();
+      if (payment.supplier_key == null) {
+        throw new BadRequestException('Supplier is required to settle an accounts-payable invoice.');
+      }
+      const supplierNameSnapshot = await this.paymentWaitingRepository.findSupplierName(payment.supplier_key);
+      const fxSettlement = await this.fxSettlementService.settle({
+            transactionType: 'SUPPLIER',
+            paymentId: payment.id,
+            invoiceId: payment.source_payment_waiting_id ?? payment.id,
+            partyId: payment.supplier_key,
+            partyName: supplierNameSnapshot ?? (payment as any).supplier_name ?? null,
+            invoiceNumber: payment.invoice_number,
+            invoiceDate: payment.invoice_date,
+            paymentReference: referenceNo,
+            proofPath: proofFilePath,
+            bankName: payment.bank_name,
+            rateSource: overrideRate != null ? 'USER_OVERRIDE' : 'PAYMENT_DATE_OR_STORED_RATE',
+            companyKey: payment.company_key,
+            currency: paymentCurrency,
+            localCurrency,
+            foreignAmount,
+            paymentRate: rateForPosting,
+            paymentDate: completedAt,
+            fiscalPeriodId: fiscalPeriodIdForPosting,
+            bankReference: referenceNo,
+            paymentMode: payment.payment_mode,
+            bankId: payment.bank_id,
+            narration: narrationForPosting,
+            createdBy: actorUserId,
+          }, queryRunner);
+
+      const carryingLocalAmount = fxSettlement?.carryingLocalAmount ?? amountForPosting;
+      const paymentLocalAmount = fxSettlement?.paymentLocalAmount ?? amountForPosting;
+      if (payment.source_payment_waiting_id) {
+        await this.paymentWaitingRepository.markPaidWithDetails(
+          payment.source_payment_waiting_id,
+          {
+            paidAmount: foreignAmount,
+            bankReferenceNo: referenceNo,
+            paymentDate: completedAt,
+            paymentStatus: fxSettlement.outstandingForeignAmount > 0 ? 'PARTIALLY_PAID' : 'PAID',
+          },
+        );
+      }
 
       const postingContext: PostingContext = {
         reference_id: payment.id,
@@ -598,8 +702,15 @@ export class SupplierPaymentService {
         supplier_key: supplierKeyForPosting,
         company_key: companyKeyForPosting,
         company_id: companyIdForPosting,
-        amount: amountForPosting,
-        total_amount: totalAmountForPosting,
+        amount: carryingLocalAmount,
+        total_amount: carryingLocalAmount,
+        carrying_local_amount: carryingLocalAmount,
+        payment_local_amount: paymentLocalAmount,
+        realized_fx_difference: fxSettlement?.realizedFxDifference ?? 0,
+        realized_fx_gain_amount: fxSettlement?.realizedFxGainAmount ?? 0,
+        realized_fx_loss_amount: fxSettlement?.realizedFxLossAmount ?? 0,
+        invoice_exchange_rate: fxSettlement.invoiceExchangeRate,
+        payment_exchange_rate: rateForPosting,
         foreign_currency: isForeign ? paymentCurrency : undefined,
         foreign_amount: isForeign ? foreignAmount : undefined,
         exchange_rate: rateForPosting === 1 ? undefined : rateForPosting,
@@ -613,9 +724,17 @@ export class SupplierPaymentService {
       };
 
       try {
-        await this.eventPostingService.postEvent(
+        const postingResult = await this.eventPostingService.postEvent(
           'SUPPLIER_PAYMENT',
           postingContext,
+          queryRunner,
+        );
+        if (postingResult?.status !== 'SUCCESS' || !postingResult?.journalEntryId) {
+          throw new BadRequestException(`Supplier payment accounting posting failed: ${JSON.stringify(postingResult)}`);
+        }
+        await this.fxSettlementService.markPosted(
+          fxSettlement.settlementId,
+          postingResult.journalEntryId,
           queryRunner,
         );
       } catch (error) {
@@ -634,6 +753,13 @@ export class SupplierPaymentService {
         exchange_rate: rateForPosting === 1 ? null : rateForPosting,
         foreign_amount: foreignAmount,
         local_amount: amountForPosting,
+        fx_settlement: {
+          carrying_local_amount: fxSettlement.carryingLocalAmount,
+          payment_local_amount: fxSettlement.paymentLocalAmount,
+          realized_fx_difference: fxSettlement.realizedFxDifference,
+          realized_fx_type: fxSettlement.realizedFxType,
+          outstanding_foreign_amount: fxSettlement.outstandingForeignAmount,
+        },
       };
     } catch (error) {
       await queryRunner.rollbackTransaction();

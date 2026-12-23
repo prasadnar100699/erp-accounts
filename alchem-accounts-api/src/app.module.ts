@@ -114,6 +114,9 @@ import { NormalizeCashTransactionUserFields20261112175000 } from './database/mig
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
         type: 'mysql',
+        // Keep JavaScript Date <-> MySQL DATETIME conversion aligned with IST.
+        // MySQL server/session timezone is also configured as Asia/Kolkata.
+        timezone: '+05:30',
         dateStrings: ['DATE'],
 
         host: config.get<string>('DATABASE_HOST'),
@@ -156,6 +159,9 @@ import { NormalizeCashTransactionUserFields20261112175000 } from './database/mig
         name: 'users',
 
         type: 'mysql',
+        // Keep JavaScript Date <-> MySQL DATETIME conversion aligned with IST.
+        // MySQL server/session timezone is also configured as Asia/Kolkata.
+        timezone: '+05:30',
         dateStrings: ['DATE'],
 
         host: config.get<string>('USER_DB_HOST'),
@@ -192,6 +198,9 @@ import { NormalizeCashTransactionUserFields20261112175000 } from './database/mig
         name: 'inventory',
 
         type: 'mysql',
+        // Keep JavaScript Date <-> MySQL DATETIME conversion aligned with IST.
+        // MySQL server/session timezone is also configured as Asia/Kolkata.
+        timezone: '+05:30',
         dateStrings: ['DATE'],
 
         host: config.get<string>('INVENTORY_DB_HOST'),
@@ -228,6 +237,9 @@ import { NormalizeCashTransactionUserFields20261112175000 } from './database/mig
         name: 'sales',
 
         type: 'mysql',
+        // Keep JavaScript Date <-> MySQL DATETIME conversion aligned with IST.
+        // MySQL server/session timezone is also configured as Asia/Kolkata.
+        timezone: '+05:30',
         dateStrings: ['DATE'],
 
         host: config.get<string>('SALES_DB_HOST'),
@@ -265,6 +277,9 @@ import { NormalizeCashTransactionUserFields20261112175000 } from './database/mig
         name: 'hrms',
 
         type: 'mysql',
+        // Keep JavaScript Date <-> MySQL DATETIME conversion aligned with IST.
+        // MySQL server/session timezone is also configured as Asia/Kolkata.
+        timezone: '+05:30',
         dateStrings: ['DATE'],
 
         host: config.get<string>('HRMS_DB_HOST'),

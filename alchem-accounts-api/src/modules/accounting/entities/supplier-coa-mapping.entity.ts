@@ -9,15 +9,25 @@ import {
   JoinColumn,
   Index,
 } from 'typeorm';
-// Corrected relative path and class name
 import { ChartOfAccount } from './coa.entity';
 
+/**
+ * A supplier may have one payable ledger PER COMPANY.
+ *
+ * Do not put unique:true on supplierKey alone: that incorrectly makes the
+ * supplier global across all companies and prevents company-scoped mappings.
+ */
 @Entity({ name: 'supplier_coa_mapping' })
+@Index(
+  'uq_supplier_coa_mapping_supplier_company',
+  ['supplierKey', 'companyKey'],
+  { unique: true },
+)
 export class SupplierCoaMapping {
   @PrimaryGeneratedColumn({ type: 'bigint', name: 'id' })
   id: string;
 
-  @Column({ type: 'int', unique: true, name: 'supplier_key', nullable: false })
+  @Column({ type: 'int', name: 'supplier_key', nullable: false })
   supplierKey: number;
 
   @Index('IDX_supplier_coa_mapping_coa_account_id')
@@ -34,7 +44,6 @@ export class SupplierCoaMapping {
   @UpdateDateColumn({ type: 'datetime', name: 'updated_at' })
   updatedAt: Date;
 
-  // Swapped CoaEntity -> ChartOfAccount
   @ManyToOne(() => ChartOfAccount, { eager: false, cascade: false })
   @JoinColumn({ name: 'coa_account_id' })
   chartOfAccount: ChartOfAccount;

@@ -270,6 +270,72 @@ export class PaymentWorkflowService {
     };
   }
 
+  /** Save a SWIFT confirmation document and project its real document ID to Inventory. */
+  async uploadSwiftCopy(
+    paymentId: number,
+    file: {
+      path: string;
+      originalname?: string;
+      mimetype?: string;
+      size?: number;
+    },
+    user: any,
+  ) {
+    if (!file?.path) throw new BadRequestException('SWIFT file is required.');
+    const uid = await this.uid(user);
+
+    const result = await this.inTx(async (m) => {
+      const { payment } = await this.lock(paymentId, m);
+      const waitingId = payment.source_payment_waiting_id;
+      if (waitingId == null) {
+        throw new BadRequestException('Payment has no source waiting-list record.');
+      }
+      const document = await this.swiftRepo.createVersion(
+        {
+          payment_id: paymentId,
+          source_payment_waiting_id: waitingId,
+          storage_path: file.path,
+          original_name: file.originalname ?? null,
+          mime_type: file.mimetype ?? null,
+          file_size: file.size != null ? String(file.size) : null,
+          uploaded_by: uid,
+        },
+        m,
+      );
+      await this.auditRepo.logEvent(
+        {
+          paymentId,
+          sourceWaitingId: waitingId,
+          action: 'SWIFT_COPY_UPLOADED',
+          newValue: JSON.stringify({ documentId: document.id, version: document.version_no }),
+          performedBy: uid,
+        },
+        m,
+      );
+      return { document, waitingId };
+    });
+
+    const uploadedAt = result.document.uploaded_at ?? new Date();
+    await this.inventoryDs.query(
+      `UPDATE payment_waiting_list
+          SET swift_copy_id = ?,
+              swift_copy_updated_date = NOW(),
+              updated_at = NOW()
+        WHERE payment_waiting_id = ?`,
+      [String(result.document.id), result.waitingId],
+    );
+
+    return {
+      success: true,
+      paymentId,
+      paymentWaitingId: result.waitingId,
+      swift_copy_id: String(result.document.id),
+      swift_copy_updated_date: uploadedAt,
+      version_no: result.document.version_no,
+      original_name: result.document.original_name,
+    };
+  }
+
   // ───────────── Read helper (for list/detail enrichment) ─────────────
 
   view(wf: ApPaymentWorkflow | undefined | null) {
@@ -348,21 +414,40 @@ export class PaymentWorkflowService {
     const effectivePaymentStatus =
       paymentStatus ?? (wf.ovp_sent ? 'OVP_SENT' : 'BANK_SLIP_CREATED');
 
+    // Record the actual event timestamp in Inventory using MySQL NOW().
+    // NOW() follows the MySQL session timezone (configured as Asia/Kolkata).
+    // COALESCE preserves the first submission timestamp on subsequent
+    // workflow projections; a reset to NO clears it for a later resubmission.
+    await this.inventoryDs.query(
+      `UPDATE payment_waiting_list
+          SET sent_to_bank = ?,
+              sent_to_bank_date = CASE
+                WHEN ? = 'YES' THEN COALESCE(sent_to_bank_date, NOW())
+                ELSE NULL
+              END,
+              payment_status = ?,
+              updated_at = NOW()
+        WHERE payment_waiting_id = ?`,
+      [
+        sentToBankValue,
+        sentToBankValue,
+        effectivePaymentStatus,
+        wf.source_payment_waiting_id,
+      ],
+    );
+
+    // These columns are optional on older Inventory deployments.
     try {
       await this.inventoryDs.query(
         `UPDATE payment_waiting_list
-            SET sent_to_bank          = ?,
-                payment_status        = ?,
-                ovp_sent_date         = ?,
-                bank_status           = ?,
+            SET ovp_sent_date = ?,
+                bank_status = ?,
                 bank_rejection_reason = ?,
-                bank_rejected_at      = ?,
-                bank_rejected_by      = ?,
-                updated_at            = NOW()
-          WHERE payment_waiting_id    = ?`,
+                bank_rejected_at = ?,
+                bank_rejected_by = ?,
+                updated_at = NOW()
+          WHERE payment_waiting_id = ?`,
         [
-          sentToBankValue,
-          effectivePaymentStatus,
           wf.ovp_sent_date ?? null,
           wf.bank_status,
           wf.bank_rejection_reason ?? null,
@@ -372,36 +457,11 @@ export class PaymentWorkflowService {
         ],
       );
     } catch (e: any) {
-      // Fallback if optional workflow columns (ovp_sent_date, bank_status, etc.) do not exist on payment_waiting_list
-      if (e?.code === 'ER_BAD_FIELD_ERROR' || e?.errno === 1054) {
-        this.logger.warn(
-          `[PaymentWorkflowService] Extra workflow columns missing on payment_waiting_list – updating core columns only: ${e.sqlMessage}`,
+      if (e?.code !== 'ER_BAD_FIELD_ERROR' && e?.errno !== 1054) {
+        this.logger.error(
+          `Optional workflow projection failed for waiting_id=${wf.source_payment_waiting_id}: ${e?.message}`,
         );
-        try {
-          await this.inventoryDs.query(
-            `UPDATE payment_waiting_list
-                SET sent_to_bank       = ?,
-                    payment_status     = ?,
-                    updated_at         = NOW()
-              WHERE payment_waiting_id = ?`,
-            [
-              sentToBankValue,
-              effectivePaymentStatus,
-              wf.source_payment_waiting_id,
-            ],
-          );
-          return;
-        } catch (fallbackErr: any) {
-          this.logger.error(
-            `Fallback projection to payment_waiting_list failed for waiting_id=${wf.source_payment_waiting_id}: ${fallbackErr?.message}`,
-          );
-          return;
-        }
       }
-
-      this.logger.error(
-        `Projection to payment_waiting_list failed for waiting_id=${wf.source_payment_waiting_id}; Accounts DB remains authoritative: ${e?.message}`,
-      );
     }
   }
 

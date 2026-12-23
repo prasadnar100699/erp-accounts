@@ -193,9 +193,7 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
   };
 
   const buildQueryParams = useCallback(
-    (skip: number, limit: number) => ({
-      skip,
-      limit,
+    () => ({
       ...(debouncedSearch ? { search: debouncedSearch } : {}),
       ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
       ...(debouncedMinOutstanding && debouncedMinOutstanding > 0
@@ -211,9 +209,8 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
     try {
       setLoading(true);
       setError(null);
-      const skip = (page - 1) * pageSize;
       const response = await api.get('/ar/customers', {
-        params: buildQueryParams(skip, pageSize),
+        params: buildQueryParams(),
       });
       const rows: any[] = response.data.data ?? [];
       setTotal(Number(response.data.total ?? rows.length));
@@ -224,7 +221,7 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, buildQueryParams]);
+  }, [buildQueryParams]);
 
   useEffect(() => {
     fetchCustomers();
@@ -246,18 +243,8 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
   const exportCSV = async () => {
     try {
       setExporting(true);
-      const allRows: ARCustomer[] = [];
-      let skip = 0;
-      const batchSize = 500;
-      while (true) {
-        const res = await api.get('/ar/customers', {
-          params: buildQueryParams(skip, batchSize),
-        });
-        const batch = (res.data.data ?? []).map(normalizeCustomer);
-        allRows.push(...batch);
-        if (allRows.length >= Number(res.data.total ?? 0) || batch.length < batchSize) break;
-        skip += batchSize;
-      }
+      const res = await api.get('/ar/customers', { params: buildQueryParams() });
+      const allRows: ARCustomer[] = (res.data.data ?? []).map(normalizeCustomer);
 
       const headers = ['Debtor', 'Code', ...AMOUNT_COLUMNS.map((a) => a.title), 'Open Invoices'];
       const rows = allRows.map((c) => [
@@ -543,7 +530,7 @@ export const ARClientsPage: React.FC<ARClientsPageProps> = ({
             <Table.Summary fixed>
               <Table.Summary.Row>
                 <Table.Summary.Cell index={0}>
-                  <Text strong>PAGE TOTAL</Text>
+                  <Text strong>TOTAL</Text>
                 </Table.Summary.Cell>
                 <Table.Summary.Cell index={1} />
                 {AMOUNT_COLUMNS.map(({ key, type }, i) => (

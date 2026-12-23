@@ -11,8 +11,12 @@ import {
   Res,
   UploadedFile,
   UseInterceptors,
+  UseGuards,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { JwtAuthGuard } from '../../../../common/guards/jwt.guard';
+import { CreatePartyOpeningBalanceDto } from '../dto/create-party-opening-balance.dto';
+import { PartyOpeningBalanceManagementService } from '../services/party-opening-balance-management.service';
 import type { Response } from 'express';
 import { CoaPartyTemplateService } from '../services/coa-party-template.service';
 import { CoaPartyImportService } from '../services/coa-party-import.service';
@@ -49,7 +53,35 @@ export class CoaPartyImportController {
     private readonly templateService: CoaPartyTemplateService,
     private readonly importService: CoaPartyImportService,
     private readonly sessionService: CoaPartyImportSessionService,
+    private readonly openingBalanceService: PartyOpeningBalanceManagementService,
   ) {}
+
+  /** Create one balanced opening journal for an already mapped party ledger. */
+  @Post('party-opening-balances')
+  @UseGuards(JwtAuthGuard)
+  createPartyOpeningBalance(
+    @Body() dto: CreatePartyOpeningBalanceDto,
+    @Actor() actor: AuditActor,
+  ) {
+    return this.openingBalanceService.create(dto, Number(actor?.id) || undefined);
+  }
+
+  /** Read opening-balance journal history for one company-scoped party. */
+  @Get('party-opening-balances/:partyType/:partyId')
+  @UseGuards(JwtAuthGuard)
+  getPartyOpeningBalanceHistory(
+    @Param('partyType') partyType: string,
+    @Param('partyId') partyId: string,
+    @Query('company_key') companyKey: string,
+  ) {
+    const normalized = String(partyType).toUpperCase();
+    if (normalized !== 'CUSTOMER' && normalized !== 'SUPPLIER') {
+      throw new BadRequestException('partyType must be CUSTOMER or SUPPLIER.');
+    }
+    const id = Number(partyId);
+    if (!Number.isInteger(id) || id <= 0) throw new BadRequestException('partyId must be a positive integer.');
+    return this.openingBalanceService.history(companyKey, normalized as 'CUSTOMER' | 'SUPPLIER', id);
+  }
 
   // ── Suppliers: template / validate ──
 

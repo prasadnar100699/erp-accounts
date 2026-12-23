@@ -37,6 +37,15 @@ export class PaymentWaitingList {
   @Column({ type: 'datetime', nullable: true })
   invoice_date: Date | null;
 
+  @Column({ type: 'datetime', nullable: true })
+  payment_date: Date | null;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  sent_to_bank: string | null;
+
+  @Column({ type: 'datetime', nullable: true })
+  sent_to_bank_date: Date | null;
+
   @Column({ type: 'varchar', length: 255, nullable: true })
   invoice_number: string | null;
 
@@ -85,7 +94,7 @@ export class PaymentWaitingList {
   @Column({ type: 'varchar', length: 255, nullable: true })
   reason: string | null;
 
-  @Column({ type: 'date', nullable: true })
+  @Column({ type: 'datetime', nullable: true })
   swift_copy_updated_date: Date | null;
 
   @Column({ type: 'decimal', precision: 19, scale: 2, nullable: true })
