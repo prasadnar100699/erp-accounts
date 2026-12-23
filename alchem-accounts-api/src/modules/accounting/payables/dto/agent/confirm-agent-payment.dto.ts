@@ -5,8 +5,11 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsNumber,
+  IsPositive,
   MaxLength,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export class ConfirmAgentPaymentDto {
   @IsString()
@@ -21,6 +24,12 @@ export class ConfirmAgentPaymentDto {
 
   @IsDateString()
   transaction_date: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @IsPositive()
+  payment_rate?: number;
 
   @IsOptional()
   @IsString()

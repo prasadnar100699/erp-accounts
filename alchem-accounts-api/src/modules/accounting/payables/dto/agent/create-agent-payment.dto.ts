@@ -6,8 +6,10 @@ import {
   IsOptional,
   IsPositive,
   IsString,
+  IsNumber,
   MaxLength,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export class CreateAgentPaymentDto {
   @IsInt()
@@ -22,6 +24,12 @@ export class CreateAgentPaymentDto {
   @IsInt()
   @IsPositive()
   ledger_account_id: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @IsPositive()
+  amount?: number;
 
   @IsOptional()
   @IsString()

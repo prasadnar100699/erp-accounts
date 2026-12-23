@@ -5,7 +5,7 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { ApprovalService } from '../../../approval/approval.service';
 
 import { ChartOfAccount } from '../../entities/coa.entity';
@@ -14,6 +14,8 @@ import { CreateCoaDto } from '../dto/create-coa.dto';
 import { UpdateCoaDto } from '../dto/update-coa.dto';
 import { CoaAuditService } from '../audit/coa-audit.service';
 import { AuditActor, diffTracked } from '../audit/coa-audit.types';
+import { PartyCoaMappingService } from '../../party-ledger/services/party-coa-mapping.service';
+import { CoaPartyOpeningService } from '../../coa-import/services/coa-party-opening.service';
 import {
   COA_CURRENCY,
   PRIMARY_GROUP_NAMES,
@@ -27,6 +29,8 @@ export class CoaService {
     private readonly dataSource: DataSource,
     private readonly audit: CoaAuditService,
     private readonly approvalService: ApprovalService,
+    private readonly partyMapping: PartyCoaMappingService,
+    private readonly partyOpening: CoaPartyOpeningService,
   ) {}
 
   async getTree() {
@@ -195,6 +199,32 @@ export class CoaService {
       );
     }
 
+    if (!!dto.party_type !== !!dto.party_id) {
+      throw new BadRequestException('party_type and party_id must be supplied together.');
+    }
+    if (dto.party_type && !dto.company_key) {
+      throw new BadRequestException('company_key is required when linking a customer or supplier ledger.');
+    }
+    if (dto.party_type && isNaN(Number(dto.party_id))) {
+      throw new BadRequestException('A valid party_id is required for party ledger mapping.');
+    }
+    if (dto.opening_balance?.enabled) {
+      if (!dto.party_type || !dto.party_id || !dto.company_key) {
+        throw new BadRequestException('Opening balance can only be supplied when a customer or supplier party is linked to the COA.');
+      }
+      if (!dto.opening_balance.effective_date || !dto.opening_balance.fiscal_period_id) {
+        throw new BadRequestException('Opening balance effective_date and fiscal_period_id are required.');
+      }
+      const debit = Number(dto.opening_balance.debit ?? 0);
+      const credit = Number(dto.opening_balance.credit ?? 0);
+      if (!Number.isFinite(debit) || !Number.isFinite(credit) || debit < 0 || credit < 0) {
+        throw new BadRequestException('Opening debit and credit must be valid non-negative amounts.');
+      }
+      if (Math.round(debit * 100) !== debit * 100 || Math.round(credit * 100) !== credit * 100) {
+        throw new BadRequestException('Opening debit and credit support a maximum of two decimal places.');
+      }
+    }
+
     const currency = this.normalizeCurrency(dto.currency);
     const is_group = !!dto.is_group;
     const allow_posting = is_group ? false : dto.allow_posting ?? true;
@@ -219,6 +249,7 @@ export class CoaService {
     }
 
     return this.dataSource.transaction(async (manager) => {
+      let openingJournalEntryId: number | undefined;
       const created = await this.coaRepo.create(
         {
           code,
@@ -238,6 +269,60 @@ export class CoaService {
         manager,
       );
 
+      if (dto.party_type && dto.party_id) {
+        const queryRunner = manager.queryRunner;
+        if (!queryRunner) throw new BadRequestException('COA transaction context is unavailable for party mapping.');
+        await this.partyMapping.link(queryRunner, String(dto.company_key), dto.party_type, Number(dto.party_id), created.id, Number(actor?.id) || undefined);
+
+        // Opening balance is posted only when the COA is actually created.
+        // If approval is enabled, this method is invoked only after approval,
+        // because reviewApprovalRequest() calls create(..., true).
+        if (dto.opening_balance?.enabled) {
+          const debit = Number(dto.opening_balance.debit ?? 0);
+          const credit = Number(dto.opening_balance.credit ?? 0);
+          if (debit !== 0 || credit !== 0) {
+            const historyInsert: any = await manager.query(
+              `INSERT INTO party_opening_balance_history
+                (company_key, party_type, party_id, coa_account_id, fiscal_period_id,
+                 opening_debit, opening_credit, effective_date, operation_status,
+                 revision_no, created_by, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'POSTED', 1, ?, NOW())`,
+              [String(dto.company_key), dto.party_type, Number(dto.party_id), created.id,
+                Number(dto.opening_balance.fiscal_period_id), debit, credit,
+                dto.opening_balance.effective_date, Number(actor?.id) || null],
+            );
+            const historyId = Number(historyInsert?.insertId);
+            if (!historyId) throw new BadRequestException('Unable to create party opening balance history.');
+            const openingResult = await this.partyOpening.postOpeningJournal(
+              {
+                batchId: historyId,
+                sessionId: `COA-CREATE-${historyId}`,
+                type: dto.party_type === 'CUSTOMER' ? 'CLIENT' : 'SUPPLIER',
+                voucherDate: String(dto.opening_balance.effective_date),
+                fiscalPeriodId: Number(dto.opening_balance.fiscal_period_id),
+                offsetAccountId: dto.opening_balance.offset_account_id,
+                companyKey: String(dto.company_key),
+                lines: [{
+                  accountId: created.id,
+                  accountCode: created.code,
+                  accountName: created.name,
+                  debit,
+                  credit,
+                  partyKey: Number(dto.party_id),
+                }],
+              },
+              queryRunner,
+            );
+            if (!openingResult) throw new BadRequestException('Opening journal was not created.');
+            await manager.query(
+              `UPDATE party_opening_balance_history SET journal_entry_id = ? WHERE id = ?`,
+              [openingResult.journalEntryId, historyId],
+            );
+            openingJournalEntryId = openingResult.journalEntryId;
+          }
+        }
+      }
+
       await this.audit.record(
         {
           account: created,
@@ -250,7 +335,13 @@ export class CoaService {
         manager,
       );
 
-      return created;
+      return openingJournalEntryId
+        ? {
+            ...created,
+            opening_balance_status: 'POSTED',
+            opening_journal_entry_id: openingJournalEntryId,
+          }
+        : created;
     });
   }
 
@@ -260,6 +351,26 @@ export class CoaService {
     const account = await this.coaRepo.findOne(id);
     if (!account) {
       throw new NotFoundException('Account not found');
+    }
+    const openingBalanceRequested = dto.opening_balance?.enabled === true;
+    if (openingBalanceRequested && dto.opening_balance) {
+      if (account.is_group || dto.is_group === true) {
+        throw new BadRequestException('Opening balances can only be added to party ledger accounts.');
+      }
+      if (!dto.company_key?.trim()) {
+        throw new BadRequestException('company_key is required to save a party opening balance.');
+      }
+      if (!dto.opening_balance?.effective_date || !dto.opening_balance.fiscal_period_id) {
+        throw new BadRequestException('Opening balance effective_date and fiscal_period_id are required.');
+      }
+      const debit = Number(dto.opening_balance.debit ?? 0);
+      const credit = Number(dto.opening_balance.credit ?? 0);
+      if (!Number.isFinite(debit) || !Number.isFinite(credit) || debit < 0 || credit < 0) {
+        throw new BadRequestException('Opening debit and credit must be valid non-negative amounts.');
+      }
+      if (Math.round(debit * 100) !== debit * 100 || Math.round(credit * 100) !== credit * 100) {
+        throw new BadRequestException('Opening debit and credit support a maximum of two decimal places.');
+      }
     }
 
     // Lock/system flags do not hide or disable Edit/Move. Keep structural
@@ -353,7 +464,8 @@ export class CoaService {
       patch.is_active = dto.is_active;
     }
 
-    if (!bypassApproval && diffTracked(account as any, { ...account, ...patch }).changed.length > 0) {
+    const { changed } = diffTracked(account as any, { ...account, ...patch });
+    if (!bypassApproval && (changed.length > 0 || openingBalanceRequested)) {
       const pending = await this.queueForApproval('EDIT', { id, changes: dto }, actor);
       if (pending) return pending;
     }
@@ -445,8 +557,7 @@ export class CoaService {
     }
 
     // Nothing actually changed -> no write, no audit noise.
-    const { changed } = diffTracked(account as any, { ...account, ...patch });
-    if (changed.length === 0) return account;
+    if (changed.length === 0 && !openingBalanceRequested) return account;
 
     const onlyActivation = changed.length === 1 && changed[0] === 'is_active';
     const action = onlyActivation
@@ -457,24 +568,93 @@ export class CoaService {
 
     try {
       return await this.dataSource.transaction(async (manager) => {
-        const updated = await this.coaRepo.update(id, patch, manager);
-        await this.audit.record(
-          {
-            account: updated ?? account,
-            action,
-            before: account as any,
-            after: (updated ?? { ...account, ...patch }) as any,
+        const updated = changed.length > 0
+          ? await this.coaRepo.update(id, patch, manager)
+          : account;
+        const result = updated ?? account;
+        if (changed.length > 0) {
+          await this.audit.record(
+            {
+              account: result,
+              action,
+              before: account as any,
+              after: result as any,
+              actor,
+              summary: `Updated ${changed.join(', ')}`,
+            },
+            manager,
+          );
+        }
+        if (openingBalanceRequested) {
+          const historyId = await this.appendUnpostedOpeningBalance(
+            manager,
+            id,
+            dto,
             actor,
-            summary: `Updated ${changed.join(', ')}`,
-          },
-          manager,
-        );
-        return updated;
+          );
+          return {
+            ...result,
+            opening_balance_status: 'UNPOSTED',
+            opening_balance_history_id: historyId,
+          };
+        }
+        return result;
       });
     } catch (error) {
       console.error('COA UPDATE ERROR:', error);
       throw error;
     }
+  }
+
+  private async appendUnpostedOpeningBalance(
+    manager: EntityManager,
+    accountId: number,
+    dto: UpdateCoaDto,
+    actor?: AuditActor,
+  ): Promise<number> {
+    const opening = dto.opening_balance!;
+    const companyKey = dto.company_key!.trim();
+    const mappings: any[] = await manager.query(
+      `SELECT party_type, party_id
+         FROM party_coa_mapping
+        WHERE company_key = ? AND coa_account_id = ? AND is_active = 1
+        LIMIT 1 FOR UPDATE`,
+      [companyKey, accountId],
+    );
+    if (!mappings.length) {
+      throw new BadRequestException('This account is not an active party ledger for the selected company.');
+    }
+    const { party_type: partyType, party_id: partyId } = mappings[0];
+    const revisions: any[] = await manager.query(
+      `SELECT COALESCE(MAX(revision_no), 0) AS max_revision
+         FROM party_opening_balance_history
+        WHERE company_key = ? AND party_type = ? AND party_id = ?
+          AND coa_account_id = ? AND fiscal_period_id = ?`,
+      [companyKey, partyType, partyId, accountId, Number(opening.fiscal_period_id)],
+    );
+    const revisionNo = Number(revisions?.[0]?.max_revision ?? 0) + 1;
+    const result: any = await manager.query(
+      `INSERT INTO party_opening_balance_history
+        (company_key, party_type, party_id, coa_account_id, fiscal_period_id,
+         opening_debit, opening_credit, effective_date, operation_status,
+         revision_no, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'UNPOSTED', ?, ?, NOW())`,
+      [
+        companyKey,
+        partyType,
+        Number(partyId),
+        accountId,
+        Number(opening.fiscal_period_id),
+        Number(opening.debit ?? 0),
+        Number(opening.credit ?? 0),
+        opening.effective_date,
+        revisionNo,
+        Number(actor?.id) || null,
+      ],
+    );
+    const historyId = Number(result?.insertId);
+    if (!historyId) throw new BadRequestException('Unable to save unposted party opening balance.');
+    return historyId;
   }
 
   /**

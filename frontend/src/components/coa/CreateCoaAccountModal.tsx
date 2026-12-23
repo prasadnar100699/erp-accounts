@@ -9,6 +9,8 @@ import {
 } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { useAuth } from '@/context/AuthContext';
+import PartyLedgerFields, { buildPartyLedgerPayload } from './PartyLedgerFields';
 
 export const ACCOUNT_TYPE_OPTIONS = [
   { value: 'ASSET', label: 'Asset' },
@@ -91,6 +93,11 @@ export default function CreateCoaAccountModal({
 }: CreateCoaAccountModalProps) {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
+  const { user } = useAuth();
+  const companyKey = user?.company?.company_key;
+  const fiscalPeriodId = Number(user?.fiscal?.fiscal_period_id || localStorage.getItem('current_fiscal_period_id')) || undefined;
+  const partyTypeWatch = Form.useWatch('party_type', form);
+  const partyIdWatch = Form.useWatch('party_id', form);
   const isGroupChecked = Form.useWatch('is_group', form);
   const parentIdWatch = Form.useWatch('parent_id', form);
 
@@ -167,7 +174,22 @@ export default function CreateCoaAccountModal({
         )
           .toString()
           .toUpperCase(),
+        ...buildPartyLedgerPayload(values, companyKey),
       };
+
+      if (values.party_type && values.party_id) {
+        if (!companyKey) throw new Error('Company context is missing. Please re-login or select a company.');
+        try {
+          const existing = await api.get(`/accounting/party-ledger/${values.party_type}/${values.party_id}`, { params: { company_key: companyKey } });
+          if (existing.data?.coa_account_id) {
+            throw new Error(`This party already has ledger ${existing.data.coa_code} - ${existing.data.coa_name}. Select the existing ledger instead.`);
+          }
+        } catch (checkError: any) {
+          if (checkError?.message?.startsWith('This party already has ledger')) throw checkError;
+          // A 404/empty mapping response means no mapping exists; other network errors are surfaced.
+          if (checkError?.response && checkError.response.status !== 404) throw checkError;
+        }
+      }
 
       const res = await api.post('/accounting/coa', payload);
       const created = res.data;
@@ -181,7 +203,11 @@ export default function CreateCoaAccountModal({
         parent_id: created.parent_id ?? null,
       };
 
-      message.success('Account created');
+      if (created.opening_balance_status === 'POSTED') {
+        message.success('Account and opening balance journal posted to the General Ledger');
+      } else {
+        message.success('Account created');
+      }
       onSuccess(account);
       onClose();
     } catch (err: any) {
@@ -292,6 +318,12 @@ export default function CreateCoaAccountModal({
         <Form.Item label="Description" name="description">
           <Input.TextArea rows={2} placeholder="Optional description" />
         </Form.Item>
+        <PartyLedgerFields
+          form={form}
+          enabled={!isGroupChecked && !forceLedger ? true : !isGroupChecked}
+          companyKey={companyKey}
+          fiscalPeriodId={fiscalPeriodId}
+        />
       </Form>
     </Modal>
   );

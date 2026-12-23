@@ -6,10 +6,11 @@ import {
   IsNumber,
   IsIn,
   ValidateIf,
+  ValidateNested,
   MaxLength,
 } from 'class-validator';
-import { Transform } from 'class-transformer';
-import { NORMAL_BALANCES } from './create-coa.dto';
+import { Transform, Type } from 'class-transformer';
+import { CreateCoaOpeningBalanceDto, NORMAL_BALANCES } from './create-coa.dto';
 
 /** account_type is inherited from the destination primary group during transfer. */
 export class UpdateCoaDto {
@@ -61,4 +62,16 @@ export class UpdateCoaDto {
   @IsBoolean()
   @IsOptional()
   is_active?: boolean;
+
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsOptional()
+  @MaxLength(50)
+  company_key?: string;
+
+  /** Edited party opening amounts are stored as unposted history, not journal lines. */
+  @ValidateNested()
+  @Type(() => CreateCoaOpeningBalanceDto)
+  @IsOptional()
+  opening_balance?: CreateCoaOpeningBalanceDto;
 }

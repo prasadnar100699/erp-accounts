@@ -1,8 +1,15 @@
-import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  PrimaryGeneratedColumn,
+  UpdateDateColumn,
+} from 'typeorm';
 
 @Entity('ap_payment_workflow')
 @Index('uq_apw_payment', ['payment_id'], { unique: true })
-@Index('uq_apw_waiting', ['source_payment_waiting_id'], { unique: true })
+@Index('idx_apw_waiting', ['source_payment_waiting_id'])
 export class ApPaymentWorkflow {
   @PrimaryGeneratedColumn({ type: 'bigint' })
   id!: string;
@@ -74,10 +81,18 @@ export class ApPaymentWorkflow {
   @UpdateDateColumn({ type: 'datetime', precision: 6 })
   updated_at!: Date;
 
+  @Column({ type: 'varchar', length: 150, nullable: true })
+  ovp_sent_to?: string | null;
 
-  @Column({ type: 'varchar', length: 150, nullable: true }) ovp_sent_to?: string | null;
-  @Column({ type: 'datetime', precision: 6, nullable: true }) ovp_sent_at?: Date | null;
-  @Column({ type: 'varchar', length: 150, nullable: true }) ovp_updated_by_name?: string | null;
-  @Column({ type: 'varchar', length: 30, nullable: true }) bank_rejection_category?: string | null;
-  @Column({ type: 'varchar', length: 150, nullable: true }) bank_rejected_by_name?: string | null;
+  @Column({ type: 'datetime', precision: 6, nullable: true })
+  ovp_sent_at?: Date | null;
+
+  @Column({ type: 'varchar', length: 150, nullable: true })
+  ovp_updated_by_name?: string | null;
+
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  bank_rejection_category?: string | null;
+
+  @Column({ type: 'varchar', length: 150, nullable: true })
+  bank_rejected_by_name?: string | null;
 }

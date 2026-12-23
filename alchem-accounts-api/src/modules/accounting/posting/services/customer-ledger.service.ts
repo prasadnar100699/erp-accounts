@@ -16,6 +16,7 @@ import { CompanyService } from '../../company/company.service';
 
 // Sales Domain Entities (Named 'sales' Database Connection mapping)
 import { ClientMaster } from '../../integration/entities/client-master.entity';
+import { PartyCoaMappingService } from '../../party-ledger/services/party-coa-mapping.service';
 
 /**
  * @class CustomerLedgerService
@@ -33,6 +34,7 @@ export class CustomerLedgerService {
     @InjectDataSource('sales')
     private readonly salesDataSource: DataSource,
     private readonly companyService: CompanyService,
+    private readonly partyMapping: PartyCoaMappingService,
   ) {}
 
   /**
@@ -65,7 +67,7 @@ export class CustomerLedgerService {
     try {
       const customer = await this.loadCustomer(clientId);
       const parentGroup = await this.findAccountsReceivableParent(queryRunner);
-      const ledgerCode = this.buildLedgerCode(clientId);
+      const ledgerCode = this.buildLedgerCode(clientId, companyKey);
       const coaAccount = await this.createLedger(
         queryRunner,
         ledgerCode,
@@ -75,6 +77,7 @@ export class CustomerLedgerService {
       );
 
       await this.createOrUpdateDebtorAccount(queryRunner, clientId, String(companyKey), coaAccount.id);
+      await this.partyMapping.link(queryRunner, String(companyKey), 'CUSTOMER', clientId, coaAccount.id);
 
       this.logger.log(`✅ Provisioned AR Ledger for Client ${clientId} → ID: ${coaAccount.id}`);
       return coaAccount.id;
@@ -98,6 +101,9 @@ export class CustomerLedgerService {
     queryRunner: QueryRunner,
   ): Promise<number | null> {
 
+    const canonicalLedgerId = await this.partyMapping.find(queryRunner, String(companyKey), 'CUSTOMER', clientId);
+    if (canonicalLedgerId) return canonicalLedgerId;
+
     const debtorAccount = await queryRunner.manager
       .createQueryBuilder(ARDebtorAccount, 'd')
       .where('d.client_id = :clientId', { clientId })
@@ -108,7 +114,11 @@ export class CustomerLedgerService {
       .orderBy('d.id', 'ASC')
       .getOne();
 
-    return debtorAccount?.ledger_account_id ?? null;
+    if (debtorAccount?.ledger_account_id) {
+      await this.partyMapping.link(queryRunner, String(companyKey), 'CUSTOMER', clientId, Number(debtorAccount.ledger_account_id));
+      return Number(debtorAccount.ledger_account_id);
+    }
+    return null;
   }
 
   /**
@@ -182,10 +192,11 @@ export class CustomerLedgerService {
    * @param clientId Index identity parameter
    * @returns string Padded classification code string
    */
-  public buildLedgerCode(clientId: number): string {
+  public buildLedgerCode(clientId: number, companyKey?: string): string {
     const assetGroupPrefix = '1100';
     const formattedSequence = String(clientId).padStart(4, '0');
-    const computedCode = `${assetGroupPrefix}-${formattedSequence}`;
+    const companySegment = String(companyKey ?? 'LEGACY').replace(/[^A-Za-z0-9]/g, '').slice(0, 12) || 'DEFAULT';
+    const computedCode = `${assetGroupPrefix}-${companySegment}-${formattedSequence}`;
 
     this.logger.debug(`Formulated standardized analytical AR code sequence locator: ${computedCode}`);
     return computedCode;

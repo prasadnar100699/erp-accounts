@@ -2,24 +2,30 @@
 
 import {
   Body,
+  BadRequestException,
   Controller,
   Get,
   Header,
   Param,
   ParseIntPipe,
   Post,
+  Patch,
   Query,
   Req,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import * as fs from 'fs';
+import { extname, relative, resolve } from 'path';
 import { Request } from 'express';
 
 import { AgentPaymentService } from '../services/agent-payment.service';
 import { CreateAgentPaymentDto } from '../dto/agent/create-agent-payment.dto';
 import { CreateInternationalAgentPaymentDto } from '../dto/agent/create-international-agent-payment.dto';
 import { ConfirmAgentPaymentDto } from '../dto/agent/confirm-agent-payment.dto';
+import { UpdateAgentOvpDto } from '../dto/agent/update-agent-ovp.dto';
 
 type AuthRequest = Request & {
   user?: {
@@ -133,6 +139,94 @@ export class AgentPaymentController {
   @Header('Content-Type', 'application/pdf')
   async downloadBankSlip(@Param('paymentId', ParseIntPipe) paymentId: number) {
     return this.agentPaymentService.downloadBankSlip(paymentId);
+  }
+
+  /** PATCH /agent-payments/:paymentId/ovp — mark an agent payment as sent to bank. */
+  @Patch(':paymentId/ovp')
+  @UseInterceptors(
+    FileInterceptor('document', {
+      storage: diskStorage({
+        destination: (_req, _file, callback) => {
+          const uploadDir = resolve(process.cwd(), 'storage', 'agent-ovp-documents');
+          fs.mkdirSync(uploadDir, { recursive: true });
+          callback(null, uploadDir);
+        },
+        filename: (_req, file, callback) => {
+          callback(null, `${Date.now()}-${Math.round(Math.random() * 1e9)}${extname(file.originalname || 'file')}`);
+        },
+      }),
+      limits: { fileSize: 10 * 1024 * 1024 },
+    }),
+  )
+  async markOvpSent(
+    @Param('paymentId', ParseIntPipe) paymentId: number,
+    @Body() dto: UpdateAgentOvpDto,
+    @UploadedFile() file: any,
+    @Req() req: AuthRequest,
+  ) {
+    const document = file?.path
+      ? { path: relative(process.cwd(), file.path).split('\\').join('/'), name: file.originalname || file.filename }
+      : undefined;
+    return this.agentPaymentService.markOvpSent(paymentId, dto, document, req.user?.id ?? 1);
+  }
+
+  /**
+   * PATCH /agent-payments/:paymentId/reject-bank-sent
+   * Body: { reason: string }
+   */
+  @Patch(':paymentId/reject-bank-sent')
+  async rejectBankSentPayment(
+    @Param('paymentId', ParseIntPipe) paymentId: number,
+    @Body('reason') reason: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.agentPaymentService.rejectBankSentPayment(
+      paymentId,
+      reason,
+      req.user?.id ?? 1,
+    );
+  }
+
+  /** POST /agent-payments/:paymentId/upload-swift */
+  @Post(':paymentId/upload-swift')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: (_req, _file, callback) => {
+          const uploadDir = resolve(process.cwd(), 'storage', 'agent-swift-documents');
+          fs.mkdirSync(uploadDir, { recursive: true });
+          callback(null, uploadDir);
+        },
+        filename: (_req, file, callback) => {
+          callback(null, `AGENT_SWIFT_${Date.now()}_${Math.round(Math.random() * 1e9)}${extname(file.originalname || 'file')}`);
+        },
+      }),
+      limits: { fileSize: 10 * 1024 * 1024 },
+      fileFilter(_req, file, callback) {
+        const allowed = ['application/pdf', 'image/jpeg', 'image/png'];
+        if (!allowed.includes(file.mimetype)) {
+          return callback(new BadRequestException('Only PDF, JPG and PNG files are allowed'), false);
+        }
+        callback(null, true);
+      },
+    }),
+  )
+  async uploadSwiftCopy(
+    @Param('paymentId', ParseIntPipe) paymentId: number,
+    @UploadedFile() file: any,
+    @Req() req: AuthRequest,
+  ) {
+    if (!file) throw new BadRequestException('SWIFT document is required.');
+    return this.agentPaymentService.uploadSwiftCopy(
+      paymentId,
+      {
+        path: relative(process.cwd(), file.path).split('\\').join('/'),
+        originalname: file.originalname,
+        mimetype: file.mimetype,
+        size: file.size,
+      },
+      req.user?.id ?? 1,
+    );
   }
 
   /**

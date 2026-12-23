@@ -39,7 +39,7 @@ export class ApInvoiceState {
   invoice_fx_rate?: number | null;
 
   @Column('decimal', { precision: 18, scale: 6, nullable: true })
-  payment_fx_rate?: number;
+  payment_fx_rate?: number | null;
 
   @Column({ type: 'date', nullable: true })
   payment_date?: Date;

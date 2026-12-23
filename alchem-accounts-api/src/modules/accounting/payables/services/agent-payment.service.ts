@@ -17,6 +17,7 @@ import { AgentPaymentRepository } from '../repositories/agent-payment.repository
 import { EventPostingService } from '../../posting/services/event-posting.service';
 import { PostingContext } from '../../posting/interfaces/posting-context.interface';
 import { FiscalPeriodService } from '../../fiscal-period/services/fiscal-period.service';
+import { FxSettlementService } from '../../fx/services/fx-settlement.service';
 
 import { BankSlipFactory } from '../../bank-slip/factory/bank-slip.factory';
 import { PdfService } from '../../bank-slip/services/pdf.service';
@@ -47,6 +48,7 @@ export class AgentPaymentService {
     private readonly bankSlipFactory: BankSlipFactory,
     private readonly pdfService: PdfService,
     private readonly bankSlipTemplateRepository: BankSlipTemplateRepository,
+    private readonly fxSettlementService: FxSettlementService,
   ) {}
 
   async getAccountingPreview() {
@@ -83,9 +85,17 @@ export class AgentPaymentService {
       };
     }
 
-    const amountForeign = Number(invoice.total_amount ?? invoice.amount_need_to_pay ?? 0);
+    const invoiceStateRows = await this.dataSource.query(
+      `SELECT outstanding_amount FROM ap_invoice_state WHERE source_invoice_id = ? LIMIT 1`,
+      [paymentWaitingId],
+    );
+    const currentOutstanding = invoiceStateRows?.[0]?.outstanding_amount;
+    const amountForeign = Number(dto.amount ?? currentOutstanding ?? invoice.amount_need_to_pay ?? invoice.total_amount ?? 0);
     if (amountForeign <= 0) {
-      throw new BadRequestException('Agent invoice has zero/negative amount');
+      throw new BadRequestException('Agent invoice has zero/negative outstanding amount');
+    }
+    if (currentOutstanding != null && amountForeign - Number(currentOutstanding) > 0.000001) {
+      throw new BadRequestException(`Payment amount (${amountForeign}) exceeds agent invoice outstanding (${currentOutstanding}).`);
     }
 
     const paymentCurrency = String(await this.agentPaymentRepository.findCurrencyCode(
@@ -146,9 +156,40 @@ export class AgentPaymentService {
         queryRunner,
       );
 
+      await this.agentPaymentRepository.initializeAgentPaymentWorkflow(
+        paymentId,
+        createdBy ?? dto.created_by ?? 1,
+        queryRunner,
+      );
+
       // ── Domestic: post to GL immediately ──────────────────────────────
       // ── International: defer posting until confirmPayment() ───────────
       if (!isInternational) {
+        const agentNameSnapshot = await this.agentPaymentRepository.findAgentName(invoice.forwarding_agent_key);
+        const fxSettlement = await this.fxSettlementService.settle({
+          transactionType: 'AGENT',
+          paymentId,
+          invoiceId: paymentWaitingId,
+          partyId: invoice.forwarding_agent_key,
+          partyName: agentNameSnapshot ?? (invoice as any).agent_name ?? (invoice as any).supplier_name ?? null,
+          invoiceNumber: invoice.invoice_number,
+          invoiceDate: invoice.invoice_date,
+          paymentReference: dto.reference_no,
+          bankName: (invoice as any).bank_name ?? null,
+          rateSource: 'INVOICE_DATE_RATE',
+          companyKey: invoice.company_key,
+          currency: paymentCurrency,
+          localCurrency,
+          foreignAmount: amountForeign,
+          paymentRate: paymentFxRate,
+          paymentDate: invoiceDate,
+          fiscalPeriodId,
+          bankReference: dto.reference_no,
+          paymentMode: dto.payment_mode,
+          bankId: (dto as any).bank_id,
+          narration: dto.narration,
+          createdBy: createdBy,
+        }, queryRunner);
         const context: PostingContext = {
           reference_type: 'AGENT_INVOICE',
           reference_id: paymentId,
@@ -161,14 +202,21 @@ export class AgentPaymentService {
           agent_key: invoice.forwarding_agent_key,
           company_key: invoice.company_key ? String(invoice.company_key) : undefined,
           company_id: Number(invoice.company_key) || 1,
-          amount: amountLocal,
-          total_amount: amountLocal,
-          net_amount: amountLocal,
+          amount: fxSettlement.carryingLocalAmount,
+          total_amount: fxSettlement.carryingLocalAmount,
+          net_amount: fxSettlement.carryingLocalAmount,
+          carrying_local_amount: fxSettlement.carryingLocalAmount,
+          payment_local_amount: fxSettlement.paymentLocalAmount,
+          realized_fx_difference: fxSettlement.realizedFxDifference,
+          realized_fx_gain_amount: fxSettlement.realizedFxGainAmount,
+          realized_fx_loss_amount: fxSettlement.realizedFxLossAmount,
           debit_account_id: dto.ledger_account_id,
           payment_mode: dto.payment_mode,
           fiscal_period_id: fiscalPeriodId,
           currency: localCurrency,
           exchange_rate: paymentFxRate,
+          invoice_exchange_rate: fxSettlement.invoiceExchangeRate,
+          payment_exchange_rate: paymentFxRate,
           foreign_currency: paymentCurrency !== localCurrency ? paymentCurrency : undefined,
           foreign_amount: paymentCurrency !== localCurrency ? amountForeign : undefined,
           narration: dto.narration || `Agent payment ${invoice.invoice_number}`,
@@ -185,20 +233,26 @@ export class AgentPaymentService {
           throw new BadRequestException(`Posting failed: ${JSON.stringify(result)}`);
         }
 
+        await this.fxSettlementService.markPosted(fxSettlement.settlementId, result.journalEntryId, queryRunner);
         await this.agentPaymentRepository.finalizePosting(
           paymentId,
           result.journalEntryId,
           result.voucherNumber ?? '',
           queryRunner,
         );
-        await this.agentPaymentRepository.updateApInvoiceState(paymentWaitingId, queryRunner);
+        await this.agentPaymentRepository.recordWorkflowAudit(paymentId, {
+          action: 'ACCOUNTING_POSTED',
+          newStatus: 'PAYMENT_CREATED',
+          performedBy: createdBy ?? dto.created_by ?? 1,
+        }, queryRunner);
 
         await queryRunner.commitTransaction();
 
-        await this.agentPaymentRepository.updatePaymentWaitingStatus(
-          paymentWaitingId,
-          'PAYMENT_CREATED',
-        );
+        await this.agentPaymentRepository.updatePaymentWaitingList(paymentWaitingId, {
+          paymentStatus: fxSettlement.outstandingForeignAmount > 0 ? 'PARTIALLY_PAID' : 'PAID',
+          status: fxSettlement.outstandingForeignAmount > 0 ? 'PARTIALLY_PAID' : 'PAID',
+          paymentDate: invoiceDate,
+        });
 
         return {
           success: true,
@@ -255,9 +309,17 @@ export class AgentPaymentService {
       };
     }
 
-    const amountForeign = Number(invoice.total_amount ?? invoice.amount_need_to_pay ?? 0);
+    const invoiceStateRows = await this.dataSource.query(
+      `SELECT outstanding_amount FROM ap_invoice_state WHERE source_invoice_id = ? LIMIT 1`,
+      [paymentWaitingId],
+    );
+    const currentOutstanding = invoiceStateRows?.[0]?.outstanding_amount;
+    const amountForeign = Number(dto.amount ?? currentOutstanding ?? invoice.amount_need_to_pay ?? invoice.total_amount ?? 0);
     if (amountForeign <= 0) {
-      throw new BadRequestException('Agent invoice has zero/negative amount');
+      throw new BadRequestException('Agent invoice has zero/negative outstanding amount');
+    }
+    if (currentOutstanding != null && amountForeign - Number(currentOutstanding) > 0.000001) {
+      throw new BadRequestException(`Payment amount (${amountForeign}) exceeds agent invoice outstanding (${currentOutstanding}).`);
     }
 
     const paymentCurrency = String(await this.agentPaymentRepository.findCurrencyCode(
@@ -302,6 +364,12 @@ export class AgentPaymentService {
         },
         queryRunner,
       );
+
+      await this.agentPaymentRepository.initializeAgentPaymentWorkflow(
+        paymentId,
+        createdBy ?? 1,
+        queryRunner,
+      );
       await queryRunner.commitTransaction();
     } catch (error) {
       await queryRunner.rollbackTransaction();
@@ -310,8 +378,13 @@ export class AgentPaymentService {
       await queryRunner.release();
     }
 
-    // Payment voucher is already committed at this point. Bank slip generation
-    // is a best-effort follow-up — if it fails, don't fail the whole request;
+    // Synchronize Inventory immediately after the Accounts transaction commits.
+    await this.agentPaymentRepository.updatePaymentWaitingList(paymentWaitingId, {
+      paymentStatus: 'PAYMENT_CREATED',
+    });
+
+    // Bank slip generation is a best-effort follow-up — if it fails, the
+    // payment remains PAYMENT_CREATED and can be retried later.
     // the payment still exists in PAYMENT_CREATED and the slip can be produced
     // later via POST /agent-payments/:paymentId/generate-bank-slip.
     let filepath: string;
@@ -335,10 +408,14 @@ export class AgentPaymentService {
     // saveBankSlip() already moved agent_payments.payment_status to
     // BANK_SLIP_GENERATED — keep payment_waiting_list in sync with it
     // (mirrors what the explicit generateBankSlip() endpoint does below).
-    await this.agentPaymentRepository.updatePaymentWaitingStatus(
-      paymentWaitingId,
-      'BANK_SLIP_GENERATED',
-    );
+    await this.agentPaymentRepository.recordWorkflowAudit(paymentId, {
+      action: 'BANK_SLIP_GENERATED',
+      newStatus: 'BANK_SLIP_GENERATED',
+      performedBy: createdBy ?? 1,
+    });
+    await this.agentPaymentRepository.updatePaymentWaitingList(paymentWaitingId, {
+      paymentStatus: 'BANK_SLIP_GENERATED',
+    });
 
     return {
       success: true,
@@ -348,6 +425,113 @@ export class AgentPaymentService {
       bank_slip_path: filepath,
       bank_slip_url: `/api/v1/agent-payments/${paymentId}/bank-slip`,
       message: 'International Agent Payment Created Successfully',
+    };
+  }
+
+  async markOvpSent(
+    paymentId: number,
+    dto: { sent_date: string; reference_number?: string; remarks?: string },
+    document: { path: string; name: string } | undefined,
+    userId = 1,
+  ) {
+    const payment = await this.agentPaymentRepository.findPaymentById(paymentId);
+    if (!payment) throw new NotFoundException(`Payment ${paymentId} not found`);
+    if (!['BANK_SLIP_GENERATED', 'OVP_SENT', 'BANK_REJECTED'].includes(String(payment.payment_status))) {
+      throw new BadRequestException(`Send to Bank is available only after bank slip generation. Current status: ${payment.payment_status}`);
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dto.sent_date)) {
+      throw new BadRequestException('Invalid sent date. Use YYYY-MM-DD.');
+    }
+    const sentDate = new Date(`${dto.sent_date}T00:00:00`);
+    if (Number.isNaN(sentDate.getTime()) || dto.sent_date > new Date().toISOString().slice(0, 10)) {
+      throw new BadRequestException('Sent date cannot be in the future.');
+    }
+    await this.agentPaymentRepository.markOvpSent(paymentId, {
+      sentDate: dto.sent_date,
+      referenceNumber: dto.reference_number?.trim() || null,
+      remarks: dto.remarks?.trim() || null,
+      documentPath: document?.path ?? null,
+      documentName: document?.name ?? null,
+      userId,
+    });
+    const selectedBank = payment.bank_id != null
+      ? await this.agentPaymentRepository.findCompanyBankAccount(Number(payment.bank_id))
+      : null;
+    await this.agentPaymentRepository.updatePaymentWaitingList(payment.payment_waiting_id, {
+      paymentStatus: 'OVP_SENT',
+      sentToBank: selectedBank?.bank_name ?? undefined,
+      sentToBankDate: dto.sent_date,
+      remark: dto.remarks?.trim() || undefined,
+    });
+    return { success: true, payment_id: paymentId, bank_status: 'OVP_SENT', ovp_sent: true, ovp_sent_date: dto.sent_date, ovp_reference_no: dto.reference_number ?? null };
+  }
+
+  async uploadSwiftCopy(
+    paymentId: number,
+    file: { path: string; originalname?: string; mimetype?: string; size?: number },
+    userId = 1,
+  ) {
+    const payment = await this.agentPaymentRepository.findPaymentById(paymentId);
+    if (!payment) throw new NotFoundException(`Payment ${paymentId} not found`);
+    if (!file?.path) throw new BadRequestException('SWIFT document is required.');
+
+    const saved = await this.agentPaymentRepository.saveSwiftCopy(
+      paymentId,
+      Number(payment.payment_waiting_id),
+      {
+        storagePath: file.path,
+        originalName: file.originalname ?? null,
+        mimeType: file.mimetype ?? null,
+        fileSize: file.size ?? null,
+        uploadedBy: userId,
+      },
+    );
+
+    await this.agentPaymentRepository.updatePaymentWaitingList(
+      Number(payment.payment_waiting_id),
+      {
+        paymentStatus: String(payment.payment_status),
+        swiftCopyId: String(saved.id),
+        swiftCopyUpdatedDate: saved.uploadedAt,
+      },
+    );
+
+    await this.agentPaymentRepository.recordWorkflowAudit(paymentId, {
+      action: 'SWIFT_COPY_UPLOADED',
+      newStatus: String(payment.payment_status),
+      documentName: file.originalname ?? null,
+      performedBy: userId,
+    });
+
+    return {
+      success: true,
+      payment_id: paymentId,
+      swift_copy_id: String(saved.id),
+      swift_copy_updated_date: saved.uploadedAt,
+      version_no: saved.versionNo,
+    };
+  }
+
+  async rejectBankSentPayment(paymentId: number, reason: string, userId = 1) {
+    const payment = await this.agentPaymentRepository.findPaymentById(paymentId);
+    if (!payment) throw new NotFoundException(`Payment ${paymentId} not found`);
+    if (payment.payment_status !== 'OVP_SENT') {
+      throw new BadRequestException(`Only payments marked Sent to Bank can be rejected. Current status: ${payment.payment_status}`);
+    }
+    const rejectionReason = String(reason ?? '').trim();
+    if (!rejectionReason) throw new BadRequestException('Bank rejection reason is required.');
+    if (rejectionReason.length > 255) throw new BadRequestException('Bank rejection reason cannot exceed 255 characters.');
+
+    await this.agentPaymentRepository.rejectBankSentPayment(paymentId, rejectionReason, userId);
+    await this.agentPaymentRepository.updatePaymentWaitingList(payment.payment_waiting_id, {
+      paymentStatus: 'BANK_REJECTED',
+      reason: rejectionReason,
+    });
+    return {
+      success: true,
+      payment_id: paymentId,
+      payment_status: 'BANK_REJECTED',
+      message: 'Bank submission rejected and waiting-list status synchronized.',
     };
   }
 
@@ -399,10 +583,14 @@ export class AgentPaymentService {
       Number(payment.amount ?? 0),
     );
 
-    await this.agentPaymentRepository.updatePaymentWaitingStatus(
-      payment.payment_waiting_id,
-      'BANK_SLIP_GENERATED',
-    );
+    await this.agentPaymentRepository.recordWorkflowAudit(paymentId, {
+      action: 'BANK_SLIP_GENERATED',
+      newStatus: 'BANK_SLIP_GENERATED',
+      performedBy: payment.created_by ?? 1,
+    });
+    await this.agentPaymentRepository.updatePaymentWaitingList(payment.payment_waiting_id, {
+      paymentStatus: 'BANK_SLIP_GENERATED',
+    });
 
     return { success: true, message: 'Bank slip generated successfully', bank_slip_path: filepath };
   }
@@ -440,10 +628,16 @@ export class AgentPaymentService {
     const payment = await this.agentPaymentRepository.findPaymentById(paymentId);
     if (!payment) throw new NotFoundException('Payment not found');
 
-    if (payment.payment_status !== 'BANK_SLIP_GENERATED') {
+    if (!['BANK_SLIP_GENERATED', 'OVP_SENT'].includes(String(payment.payment_status))) {
       throw new BadRequestException(
-        `Cannot confirm payment. Current status: ${payment.payment_status}. Generate and download the bank slip first.`,
+        `Cannot confirm payment. Current status: ${payment.payment_status}. Generate the bank slip and, if required, mark it as sent to bank first.`,
       );
+    }
+    if (payment.is_posted || payment.journal_entry_id) {
+      throw new BadRequestException(`Payment is already posted. Existing journal entry: ${payment.journal_entry_id ?? 'N/A'}.`);
+    }
+    if (!payment.bank_slip_path) {
+      throw new BadRequestException('Bank slip has not been generated for this payment.');
     }
 
     if (!file) {
@@ -481,6 +675,7 @@ export class AgentPaymentService {
 
     let journalEntryId: number;
     let voucherNumber: string;
+    let fxSettlement: Awaited<ReturnType<FxSettlementService['settle']>>;
 
     try {
       const transactionDate = new Date(dto.transaction_date);
@@ -490,15 +685,49 @@ export class AgentPaymentService {
       const amountForeign = Number(payment.amount ?? 0);
       const paymentCurrency = String(payment.currency_code || 'BIF').trim().toUpperCase();
       const localCurrency = await this.resolveLocalCurrency(payment.company_key);
-      let paymentFxRate = payment.exchange_rate != null ? Number(payment.exchange_rate) : null;
+      let paymentFxRate = dto.payment_rate != null ? Number(dto.payment_rate) : null;
       if (paymentFxRate == null || paymentFxRate <= 0) {
         paymentFxRate = await this.resolveFxRate(paymentCurrency, transactionDate, localCurrency);
+      }
+      if (paymentFxRate == null || paymentFxRate <= 0) {
+        paymentFxRate = payment.exchange_rate != null ? Number(payment.exchange_rate) : null;
       }
       if (paymentFxRate == null) {
         const dateStr = transactionDate.toISOString().slice(0, 10);
         throw new BadRequestException(`Exchange rate not found for ${paymentCurrency} on ${dateStr}.`);
       }
       const amountLocal = Math.round(amountForeign * paymentFxRate * 100) / 100;
+      const isForeignCurrency = paymentCurrency !== localCurrency.toUpperCase();
+      const agentNameSnapshot = await this.agentPaymentRepository.findAgentName(Number(payment.agent_key));
+      fxSettlement = await this.fxSettlementService.settle({
+            transactionType: 'AGENT',
+            paymentId: payment.id,
+            invoiceId: payment.payment_waiting_id,
+            partyId: payment.agent_key,
+            partyName: agentNameSnapshot ?? (payment as any).agent_name ?? null,
+            invoiceNumber: payment.invoice_number,
+            invoiceDate: payment.invoice_date,
+            paymentReference: dto.utr_no,
+            transactionNumber: dto.transaction_no,
+            proofPath: proofRelativePath,
+            swiftReference: (payment as any).swift_reference ?? null,
+            bankName: payment.bank_name,
+            rateSource: dto.payment_rate != null ? 'USER_OVERRIDE' : 'TRANSACTION_DATE_OR_STORED_RATE',
+            companyKey: payment.company_key,
+            currency: paymentCurrency,
+            localCurrency,
+            foreignAmount: amountForeign,
+            paymentRate: paymentFxRate,
+            paymentDate: transactionDate,
+            fiscalPeriodId,
+            bankReference: dto.utr_no,
+            paymentMode: payment.payment_mode,
+            bankId: payment.bank_id,
+            narration: dto.remarks || payment.narration,
+            createdBy: userId,
+          }, queryRunner);
+      const carryingLocalAmount = fxSettlement?.carryingLocalAmount ?? amountLocal;
+      const paymentLocalAmount = fxSettlement?.paymentLocalAmount ?? amountLocal;
 
       const context: PostingContext = {
         reference_type: 'AGENT_INVOICE',
@@ -512,17 +741,24 @@ export class AgentPaymentService {
         agent_key: payment.agent_key,
         company_key: payment.company_key ? String(payment.company_key) : undefined,
         company_id: Number(payment.company_key) || 1,
-        amount: amountLocal,
-        total_amount: amountLocal,
-        net_amount: amountLocal,
+        amount: carryingLocalAmount,
+        total_amount: carryingLocalAmount,
+        net_amount: carryingLocalAmount,
+        carrying_local_amount: carryingLocalAmount,
+        payment_local_amount: paymentLocalAmount,
+        realized_fx_difference: fxSettlement?.realizedFxDifference ?? 0,
+        realized_fx_gain_amount: fxSettlement?.realizedFxGainAmount ?? 0,
+        realized_fx_loss_amount: fxSettlement?.realizedFxLossAmount ?? 0,
+        invoice_exchange_rate: fxSettlement.invoiceExchangeRate,
+        payment_exchange_rate: paymentFxRate,
         debit_account_id: payment.ledger_account_id,
         bank_id: payment.bank_id ?? undefined,
         payment_mode: payment.payment_mode,
         fiscal_period_id: fiscalPeriodId,
         currency: localCurrency,
         exchange_rate: paymentFxRate,
-        foreign_currency: paymentCurrency !== localCurrency ? paymentCurrency : undefined,
-        foreign_amount: paymentCurrency !== localCurrency ? amountForeign : undefined,
+        foreign_currency: isForeignCurrency ? paymentCurrency : undefined,
+        foreign_amount: isForeignCurrency ? amountForeign : undefined,
         narration: dto.remarks || payment.narration || `Agent Payment - UTR ${dto.utr_no}`,
         created_by: userId,
       } as PostingContext;
@@ -538,6 +774,9 @@ export class AgentPaymentService {
       }
 
       journalEntryId = result.journalEntryId;
+      if (fxSettlement) {
+        await this.fxSettlementService.markPosted(fxSettlement.settlementId, journalEntryId, queryRunner);
+      }
       voucherNumber = result.voucherNumber ?? payment.voucher_number ?? '';
 
       await this.agentPaymentRepository.finalizePosting(
@@ -562,6 +801,13 @@ export class AgentPaymentService {
         },
         queryRunner,
       );
+      await this.agentPaymentRepository.recordWorkflowAudit(paymentId, {
+        action: 'PAYMENT_CONFIRMED',
+        newStatus: 'PAID',
+        referenceNo: dto.utr_no,
+        remarks: dto.remarks ?? '',
+        performedBy: userId,
+      }, queryRunner);
 
       await queryRunner.commitTransaction();
     } catch (error) {
@@ -574,7 +820,12 @@ export class AgentPaymentService {
 
     // Inventory DB is a separate connection outside the accounts-DB
     // transaction — only touch it after the accounts-DB commit succeeds.
-    await this.agentPaymentRepository.updatePaymentWaitingStatus(payment.payment_waiting_id, 'PAID');
+    await this.agentPaymentRepository.updatePaymentWaitingList(payment.payment_waiting_id, {
+      paymentStatus: fxSettlement.outstandingForeignAmount > 0 ? 'PARTIALLY_PAID' : 'PAID',
+      status: fxSettlement.outstandingForeignAmount > 0 ? 'PARTIALLY_PAID' : 'PAID',
+      paymentDate: new Date(dto.transaction_date),
+      remark: dto.remarks?.trim() || undefined,
+    });
 
     return {
       success: true,
@@ -583,6 +834,13 @@ export class AgentPaymentService {
       journal_entry_id: journalEntryId,
       voucher_number: voucherNumber,
       payment_status: 'PAID',
+      fx_settlement: {
+        carrying_local_amount: fxSettlement.carryingLocalAmount,
+        payment_local_amount: fxSettlement.paymentLocalAmount,
+        realized_fx_difference: fxSettlement.realizedFxDifference,
+        realized_fx_type: fxSettlement.realizedFxType,
+        outstanding_foreign_amount: fxSettlement.outstandingForeignAmount,
+      },
     };
   }
 
@@ -649,10 +907,14 @@ export class AgentPaymentService {
       Number(payment.amount ?? 0),
     );
 
-    await this.agentPaymentRepository.updatePaymentWaitingStatus(
-      payment.payment_waiting_id,
-      'BANK_SLIP_GENERATED',
-    );
+    await this.agentPaymentRepository.recordWorkflowAudit(paymentId, {
+      action: 'BANK_SLIP_REGENERATED',
+      newStatus: 'BANK_SLIP_GENERATED',
+      performedBy: payment.created_by ?? 1,
+    });
+    await this.agentPaymentRepository.updatePaymentWaitingList(payment.payment_waiting_id, {
+      paymentStatus: 'BANK_SLIP_GENERATED',
+    });
 
     return { success: true, message: 'Bank slip regenerated successfully', bank_slip_path: filepath };
   }

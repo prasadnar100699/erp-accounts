@@ -16,6 +16,7 @@ import { FxRateService } from './services/fx-rate.service';
 import { FxValidationService } from './services/fx-validation.service';
 import { FxRevaluationService } from './services/fx-revaluation.service';
 import { FxMappingService } from './services/fx-mapping.service';
+import { FxSettlementService } from './services/fx-settlement.service';
 
 import { FxInvoiceRepository } from './repositories/fx-invoice.repository';
 import { FxDailyRateRepository } from './repositories/fx-daily-rate.repository';
@@ -50,6 +51,7 @@ import { FiscalPeriodModule } from '../fiscal-period/fiscal-period.module';
     FxValidationService,
     FxRevaluationService,
     FxMappingService,
+    FxSettlementService,
     FxInvoiceRepository,
     FxDailyRateRepository,
     FxRateHistoryRepository,
@@ -57,5 +59,6 @@ import { FiscalPeriodModule } from '../fiscal-period/fiscal-period.module';
     FxAccountMappingRepository,
     FxValidator,
   ],
+  exports: [FxSettlementService],
 })
 export class FxModule {}

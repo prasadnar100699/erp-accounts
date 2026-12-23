@@ -62,16 +62,17 @@ export class CoaPartyOpeningService {
   ) {}
 
   /**
-   * Resolve offset account if present. Returns null when not configured
-   * (Opening Balance Equity is optional — party ledgers still import).
+   * Resolve the explicit offset account or configured Opening Balance Equity.
+   * Returns null when no default offset is configured.
    */
   async resolveOffsetAccount(
     explicitId?: number,
   ): Promise<ChartOfAccount | null> {
-    if (!explicitId) return null;
-
-    const byId = await this.coaRepo.findOne({ where: { id: explicitId } });
+    const byId = explicitId != null
+      ? await this.coaRepo.findOne({ where: { id: explicitId } })
+      : await this.coaRepo.findOne({ where: [{ code: OPENING_BALANCE_EQUITY_CODE }, { name: OPENING_BALANCE_EQUITY_NAME }] });
     if (!byId) {
+      if (explicitId == null) return null;
       throw new BadRequestException(
         `Offset account id ${explicitId} was not found.`,
       );
@@ -127,7 +128,7 @@ export class CoaPartyOpeningService {
       type: PartyType;
       voucherDate: string;
       fiscalPeriodId: number;
-      offsetAccountId?: number; // ignored for party-only openings
+      offsetAccountId?: number;
       companyId?: number;
       companyKey?: string;
       lines: OpeningBalanceLine[];
@@ -147,10 +148,8 @@ export class CoaPartyOpeningService {
     }
 
     for (const line of material) {
-      if (line.debit > 0 && line.credit > 0) {
-        throw new BadRequestException(
-          `Account ${line.accountCode}: cannot have both Opening Debit and Opening Credit.`,
-        );
+      if (!Number.isFinite(Number(line.debit)) || !Number.isFinite(Number(line.credit)) || Number(line.debit) < 0 || Number(line.credit) < 0) {
+        throw new BadRequestException(`Account ${line.accountCode}: opening debit and credit must be valid non-negative amounts.`);
       }
     }
 
@@ -162,6 +161,17 @@ export class CoaPartyOpeningService {
     }
     totalDebit = round2(totalDebit);
     totalCredit = round2(totalCredit);
+
+    // Balance the complete opening journal through Opening Balance Equity.
+    // A party ledger may legitimately contain both debit and credit values.
+    let offsetAccount: ChartOfAccount | null = null;
+    const difference = round2(totalDebit - totalCredit);
+    if (difference !== 0) {
+      offsetAccount = await this.resolveOffsetAccount(params.offsetAccountId);
+      if (!offsetAccount) {
+        throw new BadRequestException(`Opening Balance Equity account (${OPENING_BALANCE_EQUITY_CODE} / ${OPENING_BALANCE_EQUITY_NAME}) is not configured. Configure it before posting opening balances.`);
+      }
+    }
 
     const voucherType = 'OPENING';
     const voucherNumber =
@@ -194,7 +204,7 @@ export class CoaPartyOpeningService {
 
     const savedJournal = await queryRunner.manager.save(JournalEntry, journal);
 
-    // Only party / supplier (or client) ledger lines — no equity offset
+    // The offset line balances the party-ledger opening amount when needed.
     const journalLines: JournalLine[] = material.map((line) =>
       queryRunner.manager.create(JournalLine, {
         journal_id: savedJournal.id,
@@ -208,9 +218,26 @@ export class CoaPartyOpeningService {
       } as any),
     );
 
+    if (offsetAccount && difference !== 0) {
+      journalLines.push(queryRunner.manager.create(JournalLine, {
+        journal_id: savedJournal.id,
+        account_id: offsetAccount.id,
+        debit: difference < 0 ? Math.abs(difference) : 0,
+        credit: difference > 0 ? difference : 0,
+        line_description: 'Opening balance offset – Opening Balance Equity',
+        fiscal_period_id: params.fiscalPeriodId,
+      } as any));
+    }
+
     await queryRunner.manager.save(JournalLine, journalLines);
 
-    // Posts even if Dr ≠ Cr (PostingService only warns on imbalance)
+    const balancedDebit = round2(totalDebit + (difference < 0 ? Math.abs(difference) : 0));
+    const balancedCredit = round2(totalCredit + (difference > 0 ? difference : 0));
+    if (balancedDebit !== balancedCredit) {
+      throw new BadRequestException(`Opening journal is unbalanced: debit ${balancedDebit}, credit ${balancedCredit}.`);
+    }
+
+    // Post only after the journal has been proven balanced.
     await this.postingService.postJournalWithManager(
       savedJournal.id,
       queryRunner.manager,
@@ -219,16 +246,16 @@ export class CoaPartyOpeningService {
     );
 
     this.logger.log(
-      `Opening journal ${voucherNumber} (id=${savedJournal.id}) posted with ${journalLines.length} party line(s) ` +
-        `Dr=${totalDebit} Cr=${totalCredit}.`,
+      `Opening journal ${voucherNumber} (id=${savedJournal.id}) posted with ${journalLines.length} line(s) ` +
+        `Dr=${balancedDebit} Cr=${balancedCredit}.`,
     );
 
     return {
       journalEntryId: savedJournal.id,
       voucherNumber,
       lineCount: journalLines.length,
-      totalDebit,
-      totalCredit,
+      totalDebit: balancedDebit,
+      totalCredit: balancedCredit,
     };
   }
 

@@ -33,6 +33,7 @@ import { ARModule } from '../ar/ar.module';
 import { ARBankRepository } from '../ar/repositories/ar-bank.repository';
 import { CompanyModule } from '../company/company.module';
 import { CurrenciesModule } from '../currency/currency.module';
+import { PartyCoaMappingService } from '../party-ledger/services/party-coa-mapping.service';
 
 
 @Module({
@@ -75,6 +76,7 @@ import { CurrenciesModule } from '../currency/currency.module';
     AccountingEventRepository,
     AccountingEventMappingRepository,
     ARBankRepository,
+    PartyCoaMappingService,
   ],
   exports: [
     AccountResolverService,

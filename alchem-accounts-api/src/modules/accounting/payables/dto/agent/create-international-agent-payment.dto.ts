@@ -1,8 +1,13 @@
 // src/modules/accounting/expenses/dto/agent/create-international-agent-payment.dto.ts
 
-import { IsInt, IsNotEmpty, IsPositive, IsString, MaxLength } from 'class-validator';
+import { IsInt, IsNotEmpty, IsNumber, IsOptional, IsPositive, IsString, MaxLength } from 'class-validator';
 
 export class CreateInternationalAgentPaymentDto {
+  @IsOptional()
+  @IsNumber()
+  @IsPositive()
+  amount?: number;
+
   @IsString()
   @IsNotEmpty()
   @MaxLength(50)

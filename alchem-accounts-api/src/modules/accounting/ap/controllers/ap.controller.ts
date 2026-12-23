@@ -188,6 +188,48 @@ export class ApController {
     };
   }
 
+  @Post('payments/:paymentId/upload-swift')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: (_req, _file, callback) => {
+          const uploadDir = resolve(process.cwd(), 'storage', 'swift-documents');
+          fs.mkdirSync(uploadDir, { recursive: true });
+          callback(null, uploadDir);
+        },
+        filename: (_req, file, callback) => {
+          const ext = extname(file.originalname || 'file');
+          callback(null, `AP_SWIFT_${Date.now()}_${Math.round(Math.random() * 1e9)}${ext}`);
+        },
+      }),
+      limits: { fileSize: 10 * 1024 * 1024 },
+      fileFilter(_req, file, callback) {
+        const allowed = ['application/pdf', 'image/jpeg', 'image/png'];
+        if (!allowed.includes(file.mimetype)) {
+          return callback(new BadRequestException('Only PDF, JPG and PNG files are allowed'), false);
+        }
+        callback(null, true);
+      },
+    }),
+  )
+  async uploadSwiftCopy(
+    @Param('paymentId', ParseIntPipe) paymentId: number,
+    @UploadedFile() file: any,
+    @Req() request: UserRequest,
+  ) {
+    if (!file) throw new BadRequestException('SWIFT document is required.');
+    return this.paymentWorkflowService.uploadSwiftCopy(
+      paymentId,
+      {
+        path: relative(process.cwd(), file.path).split('\\').join('/'),
+        originalname: file.originalname,
+        mimetype: file.mimetype,
+        size: file.size,
+      },
+      request.user,
+    );
+  }
+
   @Post('payments/:paymentId/complete')
   @UseInterceptors(
     FileInterceptor('proof_file', {

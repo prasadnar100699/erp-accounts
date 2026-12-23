@@ -30,6 +30,14 @@ export class PaymentWaitingRepository {
     });
   }
 
+  async findSupplierName(supplierKey: number): Promise<string | null> {
+    const rows = await this.dataSource.query(
+      `SELECT supplier_name FROM supplier_master WHERE supplier_key = ? LIMIT 1`,
+      [supplierKey],
+    );
+    return rows?.[0]?.supplier_name ?? null;
+  }
+
   async findByInvoiceNumber(
     invoiceNumber: string,
     supplierKey: number,
@@ -112,57 +120,31 @@ export class PaymentWaitingRepository {
     payload: {
       paidAmount: number;
       bankReferenceNo?: string | null;
+      paymentDate: string | Date;
+      paymentStatus?: string;
     },
-    // manager parameter can stay for future use, but we will not pass it from completePayment
     manager?: EntityManager,
   ): Promise<void> {
-    const now = new Date();
+    const ds = this.dataSource;
 
-    // Always go through the inventory DataSource
-    const ds = this.dataSource;   // injected with @InjectDataSource('inventory')
-
-    try {
-      await ds.query(
-        `
-        UPDATE payment_waiting_list
-        SET
-          payment_status          = ?,
-          partial_paid_amount     = ?,
-          bank_reference_no       = ?,
-          swift_copy_updated_date = ?,
-          updated_at              = ?
-        WHERE payment_waiting_id  = ?
-        `,
-        [
-          'PAID',
-          payload.paidAmount,
-          payload.bankReferenceNo ?? null,
-          now,
-          now,
-          waitingId,
-        ],
-      );
-    } catch (err: any) {
-      if (err?.code === 'ER_BAD_FIELD_ERROR' || err?.errno === 1054) {
-        console.warn(
-          '[PaymentWaitingRepository] Extra columns missing – falling back',
-          err.sqlMessage,
-        );
-        await ds.query(
-          `
-          UPDATE payment_waiting_list
-          SET
-            payment_status      = ?,
-            partial_paid_amount = ?,
-            updated_at          = ?
-          WHERE payment_waiting_id = ?
-          `,
-          ['PAID', payload.paidAmount, now, waitingId],
-        );
-        return;
-      }
-      throw err;
-    }
+    await ds.query(
+      `
+      UPDATE payment_waiting_list
+      SET
+        payment_status      = ?,
+        partial_paid_amount = COALESCE(partial_paid_amount, 0) + ?,
+        bank_reference_no   = ?,
+        payment_date        = NOW(),
+        updated_at          = NOW()
+      WHERE payment_waiting_id = ?
+      `,
+      [
+        payload.paymentStatus ?? 'PAID',
+        payload.paidAmount,
+        payload.bankReferenceNo ?? null,
+        waitingId,
+      ],
+    );
   }
 
   async markPaid(

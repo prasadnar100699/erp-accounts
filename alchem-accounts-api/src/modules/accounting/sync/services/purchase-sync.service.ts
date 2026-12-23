@@ -223,7 +223,11 @@ export class PurchaseSyncService {
     const purchaseNarration =
       `Purchase Invoice for ${supplierName} with commercial invoice ${invoiceNo} against proforma invoice ${proformaInvoiceNo}`;
 
-    await this.supplierLedgerService.ensureSupplierLedger(supplierKey);
+    await this.supplierLedgerService.ensureSupplierLedger(
+      supplierKey,
+      undefined,
+      companyKeyStr,
+    );
 
     // ── Currency + FX (company local currency from company_master) ──
     const rawCurrency =
