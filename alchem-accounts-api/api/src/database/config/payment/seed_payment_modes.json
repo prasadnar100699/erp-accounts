@@ -1,0 +1,48 @@
+{
+  "template_name": "Master Payment Modes",
+  "version": "1.0.0",
+  "payment_modes": [
+    {
+      "sequence": 1,
+      "name": "Cash",
+      "description": "Cash payments / deposits",
+      "is_active": true
+    },
+    {
+      "sequence": 2,
+      "name": "IBB M PLUS",
+      "code": "IBB_MPLUS",
+      "category": "WALLET",
+      "auto_post": true,
+      "allow_cash_client": true,
+      "allow_credit_client": false,
+      "show_in_cashier": true,
+      "description": "IBB M Plus payment recorded as cash for cash sales",
+      "is_active": true
+    },
+    {
+      "sequence": 3,
+      "name": "UPI",
+      "description": "UPI payments (Google Pay, PhonePe, etc.)",
+      "is_active": true
+    },
+    {
+      "sequence": 4,
+      "name": "Cheque",
+      "description": "Payment by cheque",
+      "is_active": true
+    },
+    {
+      "sequence": 5,
+      "name": "Demand Draft",
+      "description": "Payment by demand draft",
+      "is_active": true
+    },
+    {
+      "sequence": 6,
+      "name": "Bank Transfer",
+      "description": "NEFT / RTGS / IMPS / Wire Transfer",
+      "is_active": true
+    }
+  ]
+}

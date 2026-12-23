@@ -586,16 +586,17 @@ export class CoaService {
           );
         }
         if (openingBalanceRequested) {
-          const historyId = await this.appendUnpostedOpeningBalance(
+          const openingResult = await this.postOpeningBalanceRevision(
             manager,
-            id,
+            account,
             dto,
             actor,
           );
           return {
             ...result,
-            opening_balance_status: 'UNPOSTED',
-            opening_balance_history_id: historyId,
+            opening_balance_status: openingResult.status,
+            opening_balance_history_id: openingResult.historyId,
+            opening_journal_entry_id: openingResult.journalEntryId,
           };
         }
         return result;
@@ -606,55 +607,182 @@ export class CoaService {
     }
   }
 
-  private async appendUnpostedOpeningBalance(
+  private async postOpeningBalanceRevision(
     manager: EntityManager,
-    accountId: number,
+    account: ChartOfAccount,
     dto: UpdateCoaDto,
     actor?: AuditActor,
-  ): Promise<number> {
+  ): Promise<{
+    status: 'POSTED' | 'NO_CHANGE';
+    historyId: number | null;
+    journalEntryId: number | null;
+  }> {
     const opening = dto.opening_balance!;
     const companyKey = dto.company_key!.trim();
+    const fiscalPeriodId = Number(opening.fiscal_period_id);
+    const targetDebit = Number(opening.debit ?? 0);
+    const targetCredit = Number(opening.credit ?? 0);
     const mappings: any[] = await manager.query(
       `SELECT party_type, party_id
          FROM party_coa_mapping
         WHERE company_key = ? AND coa_account_id = ? AND is_active = 1
         LIMIT 1 FOR UPDATE`,
-      [companyKey, accountId],
+      [companyKey, account.id],
     );
     if (!mappings.length) {
       throw new BadRequestException('This account is not an active party ledger for the selected company.');
     }
     const { party_type: partyType, party_id: partyId } = mappings[0];
-    const revisions: any[] = await manager.query(
-      `SELECT COALESCE(MAX(revision_no), 0) AS max_revision
+    const runner = manager.queryRunner;
+    if (!runner) throw new BadRequestException('COA transaction context is unavailable for opening balance posting.');
+
+    const existingRows: any[] = opening.history_id
+      ? await manager.query(
+          `SELECT id, opening_debit, opening_credit, effective_date,
+                  operation_status, journal_entry_id, revision_no
+             FROM party_opening_balance_history
+            WHERE id = ? AND company_key = ? AND party_type = ? AND party_id = ?
+              AND coa_account_id = ? AND fiscal_period_id = ?
+            LIMIT 1 FOR UPDATE`,
+          [opening.history_id, companyKey, partyType, partyId, account.id, fiscalPeriodId],
+        )
+      : [];
+    const existing = existingRows[0];
+    if (opening.history_id && !existing) {
+      throw new NotFoundException('The opening balance history entry was not found for this party and fiscal period.');
+    }
+    if (existing?.journal_entry_id != null) {
+      if (
+        String(existing.operation_status).toUpperCase() === 'POSTED' &&
+        Number(existing.opening_debit) === targetDebit &&
+        Number(existing.opening_credit) === targetCredit
+      ) {
+        return {
+          status: 'POSTED',
+          historyId: Number(existing.id),
+          journalEntryId: Number(existing.journal_entry_id),
+        };
+      }
+      throw new ConflictException('This opening balance history entry already has a journal. Submit a new balance revision instead.');
+    }
+    if (existing && ['REVERSED', 'CANCELLED'].includes(String(existing.operation_status).toUpperCase())) {
+      throw new ConflictException('A reversed or cancelled opening balance entry cannot be posted again.');
+    }
+
+    const postedRows: any[] = await manager.query(
+      `SELECT opening_debit, opening_credit
          FROM party_opening_balance_history
         WHERE company_key = ? AND party_type = ? AND party_id = ?
-          AND coa_account_id = ? AND fiscal_period_id = ?`,
-      [companyKey, partyType, partyId, accountId, Number(opening.fiscal_period_id)],
+          AND coa_account_id = ? AND fiscal_period_id = ?
+          AND operation_status = 'POSTED' AND journal_entry_id IS NOT NULL
+        ORDER BY revision_no DESC, id DESC
+        LIMIT 1 FOR UPDATE`,
+      [companyKey, partyType, partyId, account.id, fiscalPeriodId],
     );
-    const revisionNo = Number(revisions?.[0]?.max_revision ?? 0) + 1;
-    const result: any = await manager.query(
-      `INSERT INTO party_opening_balance_history
-        (company_key, party_type, party_id, coa_account_id, fiscal_period_id,
-         opening_debit, opening_credit, effective_date, operation_status,
-         revision_no, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'UNPOSTED', ?, ?, NOW())`,
-      [
+    const postedDebit = Number(postedRows?.[0]?.opening_debit ?? 0);
+    const postedCredit = Number(postedRows?.[0]?.opening_credit ?? 0);
+    const debitChange = targetDebit - postedDebit;
+    const creditChange = targetCredit - postedCredit;
+    const adjustmentDebit = Math.round(
+      (Math.max(debitChange, 0) + Math.max(-creditChange, 0)) * 100,
+    ) / 100;
+    const adjustmentCredit = Math.round(
+      (Math.max(-debitChange, 0) + Math.max(creditChange, 0)) * 100,
+    ) / 100;
+
+    if (adjustmentDebit === 0 && adjustmentCredit === 0) {
+      if (existing) {
+        await manager.query(
+          `UPDATE party_opening_balance_history
+              SET opening_debit = ?, opening_credit = ?, effective_date = ?,
+                  operation_status = 'CANCELLED'
+            WHERE id = ?`,
+          [targetDebit, targetCredit, opening.effective_date, existing.id],
+        );
+      }
+      return {
+        status: 'NO_CHANGE',
+        historyId: existing ? Number(existing.id) : null,
+        journalEntryId: null,
+      };
+    }
+
+    let historyId: number;
+    let revisionNo: number;
+    if (existing) {
+      historyId = Number(existing.id);
+      revisionNo = Number(existing.revision_no);
+      await manager.query(
+        `UPDATE party_opening_balance_history
+            SET opening_debit = ?, opening_credit = ?, effective_date = ?,
+                operation_status = 'POSTED'
+          WHERE id = ?`,
+        [targetDebit, targetCredit, opening.effective_date, historyId],
+      );
+    } else {
+      const revisions: any[] = await manager.query(
+        `SELECT COALESCE(MAX(revision_no), 0) AS max_revision
+           FROM party_opening_balance_history
+          WHERE company_key = ? AND party_type = ? AND party_id = ?
+            AND coa_account_id = ? AND fiscal_period_id = ?`,
+        [companyKey, partyType, partyId, account.id, fiscalPeriodId],
+      );
+      revisionNo = Number(revisions?.[0]?.max_revision ?? 0) + 1;
+      const insertResult: any = await manager.query(
+        `INSERT INTO party_opening_balance_history
+          (company_key, party_type, party_id, coa_account_id, fiscal_period_id,
+           opening_debit, opening_credit, effective_date, operation_status,
+           revision_no, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'POSTED', ?, ?, NOW())`,
+        [
+          companyKey,
+          partyType,
+          Number(partyId),
+          account.id,
+          fiscalPeriodId,
+          targetDebit,
+          targetCredit,
+          opening.effective_date,
+          revisionNo,
+          Number(actor?.id) || null,
+        ],
+      );
+      historyId = Number(insertResult?.insertId);
+      if (!historyId) throw new BadRequestException('Unable to create party opening balance history.');
+    }
+
+    const journal = await this.partyOpening.postOpeningJournal(
+      {
+        batchId: historyId,
+        sessionId: `COA-EDIT-${historyId}-R${revisionNo}`,
+        type: partyType === 'CUSTOMER' ? 'CLIENT' : 'SUPPLIER',
+        voucherDate: String(opening.effective_date),
+        fiscalPeriodId,
+        offsetAccountId: opening.offset_account_id,
         companyKey,
-        partyType,
-        Number(partyId),
-        accountId,
-        Number(opening.fiscal_period_id),
-        Number(opening.debit ?? 0),
-        Number(opening.credit ?? 0),
-        opening.effective_date,
-        revisionNo,
-        Number(actor?.id) || null,
-      ],
+        lines: [{
+          accountId: account.id,
+          accountCode: account.code,
+          accountName: account.name,
+          debit: adjustmentDebit,
+          credit: adjustmentCredit,
+          partyKey: Number(partyId),
+        }],
+      },
+      runner,
     );
-    const historyId = Number(result?.insertId);
-    if (!historyId) throw new BadRequestException('Unable to save unposted party opening balance.');
-    return historyId;
+    if (!journal) throw new BadRequestException('Opening balance adjustment journal was not created.');
+    await manager.query(
+      `UPDATE party_opening_balance_history
+          SET journal_entry_id = ?, operation_status = 'POSTED'
+        WHERE id = ?`,
+      [journal.journalEntryId, historyId],
+    );
+    return {
+      status: 'POSTED',
+      historyId,
+      journalEntryId: journal.journalEntryId,
+    };
   }
 
   /**

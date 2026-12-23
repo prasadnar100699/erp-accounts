@@ -95,7 +95,7 @@ export default function PartyLedgerFields({ form, enabled, companyKey, fiscalPer
           <Checkbox>Enter opening balance now</Checkbox>
         </Form.Item>
         {!!openingEnabled && <>
-          <Text type="secondary">A balanced opening journal will be posted to the party ledger. Any net difference is balanced against Opening Balance Equity (3900), which must be configured when debit and credit differ.</Text>
+          <Text type="secondary">Opening debit and credit will be posted as entered to the party ledger through an Opening voucher. Opening Balance Equity (3900) is not required.</Text>
           <Space size="middle" style={{ display: 'flex', marginTop: 12 }} align="start">
             <Form.Item label="Opening Debit" name="opening_debit" initialValue={0} style={{ flex: 1 }} rules={[{ required: true, message: 'Enter debit amount' }]}>
               <InputNumber min={0} precision={2} style={{ width: '100%' }} placeholder="0.00" />

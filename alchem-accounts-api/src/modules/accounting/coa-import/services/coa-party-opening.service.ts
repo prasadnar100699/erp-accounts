@@ -168,9 +168,9 @@ export class CoaPartyOpeningService {
     const difference = round2(totalDebit - totalCredit);
     if (difference !== 0) {
       offsetAccount = await this.resolveOffsetAccount(params.offsetAccountId);
-      if (!offsetAccount) {
-        throw new BadRequestException(`Opening Balance Equity account (${OPENING_BALANCE_EQUITY_CODE} / ${OPENING_BALANCE_EQUITY_NAME}) is not configured. Configure it before posting opening balances.`);
-      }
+      // Opening balances are allowed to post without an offset account.
+      // In that case, preserve the user's debit/credit exactly on the ledger
+      // line; the opening voucher is intentionally permitted to be unbalanced.
     }
 
     const voucherType = 'OPENING';
@@ -184,7 +184,8 @@ export class CoaPartyOpeningService {
     const narration = `${params.type} party opening balances — import session ${params.sessionId}`;
 
     const journalCurrency =
-  params.currency || (await this.companyService.getDefaultCurrency());
+  params.currency ||
+      (await this.companyService.getDefaultCurrency(params.companyKey));
 
     const journal = queryRunner.manager.create(JournalEntry, {
       date: params.voucherDate,
@@ -233,11 +234,11 @@ export class CoaPartyOpeningService {
 
     const balancedDebit = round2(totalDebit + (difference < 0 ? Math.abs(difference) : 0));
     const balancedCredit = round2(totalCredit + (difference > 0 ? difference : 0));
-    if (balancedDebit !== balancedCredit) {
-      throw new BadRequestException(`Opening journal is unbalanced: debit ${balancedDebit}, credit ${balancedCredit}.`);
-    }
+    // Opening journals may intentionally be unbalanced when no Opening
+    // Balance Equity account is configured. PostingService supports this
+    // opening-only behavior and writes the supplied ledger lines to the GL.
 
-    // Post only after the journal has been proven balanced.
+    // Post the opening voucher and its exact debit/credit lines.
     await this.postingService.postJournalWithManager(
       savedJournal.id,
       queryRunner.manager,

@@ -24,6 +24,10 @@ export class ManualAdjustmentDto {
   from_type: AdjustmentFromType;
 
   @IsOptional()
+  @IsInt()
+  source_receipt_id?: number;
+
+  @IsOptional()
   @IsString()
   remarks?: string;
 

@@ -7,10 +7,18 @@ import {
   IsIn,
   ValidateIf,
   ValidateNested,
+  Min,
   MaxLength,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 import { CreateCoaOpeningBalanceDto, NORMAL_BALANCES } from './create-coa.dto';
+
+export class UpdateCoaOpeningBalanceDto extends CreateCoaOpeningBalanceDto {
+  @IsNumber()
+  @Min(1)
+  @IsOptional()
+  history_id?: number;
+}
 
 /** account_type is inherited from the destination primary group during transfer. */
 export class UpdateCoaDto {
@@ -69,9 +77,9 @@ export class UpdateCoaDto {
   @MaxLength(50)
   company_key?: string;
 
-  /** Edited party opening amounts are stored as unposted history, not journal lines. */
+  /** Edited party opening amounts are posted as a balanced journal revision. */
   @ValidateNested()
-  @Type(() => CreateCoaOpeningBalanceDto)
+  @Type(() => UpdateCoaOpeningBalanceDto)
   @IsOptional()
-  opening_balance?: CreateCoaOpeningBalanceDto;
+  opening_balance?: UpdateCoaOpeningBalanceDto;
 }

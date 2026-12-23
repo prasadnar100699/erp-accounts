@@ -59,6 +59,14 @@ export class SalesCreditNoteService {
     return total.toFixed(2);
   }
 
+  /** MySQL BIT(1) may be returned by mysql2 as a one-byte Buffer. */
+  private isPostedFlag(value: any): boolean {
+    if (Buffer.isBuffer(value)) {
+      return value.length > 0 && value[0] === 1;
+    }
+    return value === true || Number(value) === 1;
+  }
+
   private mapHeader(r: any): CreditNoteResponseDto {
     return {
       credit_note_id: r.credit_note_id,
@@ -82,10 +90,10 @@ export class SalesCreditNoteService {
       company_key: r.company_key,
       obr_status: r.obr_status,
       obr_invoice_no: r.obr_invoice_no,
-      accounting_posted: r.accounting_posted === 1 || r.accounting_posted === true,
+      accounting_posted: this.isPostedFlag(r.accounting_posted),
       journal_entry_id: r.journal_entry_id ?? null,
       accounting_posted_at: r.accounting_posted_at ?? null,
-      source_invoice_posted: r.source_invoice_posted === 1 || r.source_invoice_posted === true,
+      source_invoice_posted: this.isPostedFlag(r.source_invoice_posted),
       source_journal_id: r.source_journal_id ?? null,
       source_voucher_number: r.source_voucher_number ?? null,
       accounting_voucher_number: r.accounting_voucher_number ?? null,
