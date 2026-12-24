@@ -1,10 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Checkbox, DatePicker, Divider, Form, InputNumber, Select, Space, Tag, Typography, message } from 'antd';
+import React, { useEffect, useState } from 'react';
+import { Alert, Checkbox, DatePicker, Form, InputNumber, Select, message } from 'antd';
 import type { FormInstance } from 'antd';
 import dayjs from 'dayjs';
 import api from '@/lib/api';
 
-const { Text } = Typography;
 type PartyType = 'CUSTOMER' | 'SUPPLIER';
 type PartyOption = { value: number; label: string };
 
@@ -15,13 +14,20 @@ interface Props {
   fiscalPeriodId?: number;
 }
 
-const unwrapRows = (value: any): any[] => {
-  if (Array.isArray(value)) return value;
-  if (Array.isArray(value?.data)) return value.data;
-  if (Array.isArray(value?.items)) return value.items;
-  if (Array.isArray(value?.rows)) return value.rows;
-  return [];
-};
+export function SectionTitle({ title, extra }: { title: string; extra?: React.ReactNode }) {
+  return (
+    <div className="mb-3 flex items-center justify-between gap-2">
+      <h3 className="m-0 text-sm font-semibold text-slate-800">{title}</h3>
+      {extra}
+    </div>
+  );
+}
+
+const unwrapRows = (v: any): any[] =>
+  [v, v?.data, v?.items, v?.rows].find(Array.isArray) ?? [];
+
+const withCommas = (v: any) => `${v ?? ''}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+const noCommas = (v?: string) => (v ?? '').replace(/,/g, '') as unknown as number;
 
 /** Reusable customer/supplier association and opening-balance fields for COA creation. */
 export default function PartyLedgerFields({ form, enabled, companyKey, fiscalPeriodId }: Props) {
@@ -32,25 +38,23 @@ export default function PartyLedgerFields({ form, enabled, companyKey, fiscalPer
   const partyType = Form.useWatch('party_type', form) as PartyType | undefined;
   const partyId = Form.useWatch('party_id', form);
   const openingEnabled = Form.useWatch('opening_balance_enabled', form);
+  const debit = Number(Form.useWatch('opening_debit', form) ?? 0);
+  const credit = Number(Form.useWatch('opening_credit', form) ?? 0);
+  const net = Math.round((debit - credit) * 100) / 100;
 
   useEffect(() => {
     setPartyOptions([]);
-    form.setFieldValue('party_id', undefined);
     setExistingMapping(null);
     if (!enabled || !partyType) return;
     let cancelled = false;
     setPartyLoading(true);
-    const endpoint = partyType === 'CUSTOMER' ? '/ar/customers' : '/ap/suppliers';
-    api.get(endpoint)
+    api.get(partyType === 'CUSTOMER' ? '/ar/customers' : '/ap/suppliers')
       .then((res) => {
         if (cancelled) return;
-        const rows = unwrapRows(res.data);
-        const options = rows.map((row: any) => {
+        setPartyOptions(unwrapRows(res.data).map((row: any) => {
           const id = Number(partyType === 'CUSTOMER' ? (row.client_id ?? row.id) : (row.supplier_key ?? row.supplierKey ?? row.supplier_id ?? row.id));
-          const name = row.name ?? row.client_name ?? row.supplier_name ?? `Party ${id}`;
-          return { value: id, label: String(name) };
-        }).filter((x: PartyOption) => Number.isInteger(x.value) && x.value > 0);
-        setPartyOptions(options);
+          return { value: id, label: String(row.name ?? row.client_name ?? row.supplier_name ?? `Party ${id}`) };
+        }).filter((x) => Number.isInteger(x.value) && x.value > 0));
       })
       .catch(() => message.error(`Unable to load ${partyType.toLowerCase()} list`))
       .finally(() => { if (!cancelled) setPartyLoading(false); });
@@ -63,56 +67,80 @@ export default function PartyLedgerFields({ form, enabled, companyKey, fiscalPer
     let cancelled = false;
     setMappingLoading(true);
     api.get(`/accounting/party-ledger/${partyType}/${partyId}`, { params: { company_key: companyKey } })
-      .then((res) => { if (!cancelled) setExistingMapping(res.data || null); })
+      .then((res) => { if (!cancelled) setExistingMapping(res.data?.coa_account_id ? res.data : null); })
       .catch(() => { if (!cancelled) setExistingMapping(null); })
       .finally(() => { if (!cancelled) setMappingLoading(false); });
     return () => { cancelled = true; };
   }, [enabled, partyType, partyId, companyKey]);
 
-  const selectedParty = useMemo(() => partyOptions.find((p) => p.value === Number(partyId)), [partyOptions, partyId]);
   if (!enabled) return null;
+  const noun = partyType === 'SUPPLIER' ? 'supplier' : 'customer';
 
   return (
     <>
-      <Divider orientation="left" plain>Party ledger association</Divider>
-      <Form.Item label="Party Type" name="party_type">
-        <Select allowClear placeholder="Ordinary COA ledger (not linked to a party)" options={[
-          { value: 'CUSTOMER', label: 'Customer' },
-          { value: 'SUPPLIER', label: 'Supplier' },
-        ]} />
-      </Form.Item>
-      {partyType && <Form.Item label={partyType === 'CUSTOMER' ? 'Select Customer' : 'Select Supplier'} name="party_id" rules={[{ required: true, message: `Select a ${partyType.toLowerCase()}` }]}>
-        <Select showSearch optionFilterProp="label" loading={partyLoading} placeholder={`Search ${partyType.toLowerCase()}`} options={partyOptions} />
-      </Form.Item>}
-      {partyType && !companyKey && <Alert type="error" showIcon message="Company context is unavailable. Party linking is disabled until a company is selected." />}
-      {partyType && existingMapping && <Alert type="warning" showIcon message="This party already has a ledger in this company" description={<span>Existing ledger: <b>{existingMapping.coa_code} · {existingMapping.coa_name}</b>. Use the existing ledger instead of creating another one.</span>} />}
-      {partyType && partyId && !existingMapping && !mappingLoading && <Alert type="success" showIcon message={`${selectedParty?.label ?? 'Party'} can be linked to this new ledger.`} />}
-      {partyType && mappingLoading && <Text type="secondary">Checking existing party ledger…</Text>}
+      <section className="mt-3 rounded-xl border border-slate-200 p-4 pb-0">
+        <SectionTitle title="Linked party" />
+        <div className="grid grid-cols-1 gap-x-3 sm:grid-cols-3">
+          <Form.Item label="Party type" name="party_type">
+            <Select allowClear placeholder="Not linked" onChange={() => form.setFieldValue('party_id', undefined)} options={[
+              { value: 'CUSTOMER', label: 'Customer' },
+              { value: 'SUPPLIER', label: 'Supplier' },
+            ]} />
+          </Form.Item>
+          {partyType && (
+            <Form.Item className="sm:col-span-2" label={`Select ${noun}`} name="party_id"
+              rules={[{ required: true, message: `Select a ${noun}` }]}
+              extra={mappingLoading ? 'Checking for an existing ledger…' : partyId && companyKey && !existingMapping
+                ? <span className="text-green-700">✓ Ready to link to this new ledger</span> : undefined}>
+              <Select showSearch optionFilterProp="label" loading={partyLoading} placeholder={`Search ${noun}`} options={partyOptions} />
+            </Form.Item>
+          )}
+        </div>
+        {partyType && !companyKey && <Alert className="mb-4" type="error" showIcon message="Select a company before linking a party." />}
+        {partyType && existingMapping && (
+          <Alert className="mb-4" type="warning" showIcon message={`This ${noun} already has a ledger`}
+            description={<>Use <b>{existingMapping.coa_code} · {existingMapping.coa_name}</b> instead of creating another one.</>} />
+        )}
+      </section>
 
-      {partyType && <>
-        <Divider orientation="left" plain>Opening balance</Divider>
-        <Form.Item name="opening_balance_enabled" valuePropName="checked" initialValue={false}>
-          <Checkbox>Enter opening balance now</Checkbox>
-        </Form.Item>
-        {!!openingEnabled && <>
-          <Text type="secondary">Opening debit and credit will be posted as entered to the party ledger through an Opening voucher. Opening Balance Equity (3900) is not required.</Text>
-          <Space size="middle" style={{ display: 'flex', marginTop: 12 }} align="start">
-            <Form.Item label="Opening Debit" name="opening_debit" initialValue={0} style={{ flex: 1 }} rules={[{ required: true, message: 'Enter debit amount' }]}>
-              <InputNumber min={0} precision={2} style={{ width: '100%' }} placeholder="0.00" />
-            </Form.Item>
-            <Form.Item label="Opening Credit" name="opening_credit" initialValue={0} style={{ flex: 1 }} rules={[{ required: true, message: 'Enter credit amount' }]}>
-              <InputNumber min={0} precision={2} style={{ width: '100%' }} placeholder="0.00" />
-            </Form.Item>
-          </Space>
-          <Form.Item label="Effective Date" name="opening_effective_date" initialValue={dayjs()} rules={[{ required: true, message: 'Select effective date' }]}>
-            <DatePicker style={{ width: '100%' }} format="YYYY-MM-DD" />
+      {partyType && (
+        <section className="mt-3 rounded-xl border border-slate-200 p-4 pb-0">
+          <SectionTitle title="Opening balance" />
+          <Form.Item name="opening_balance_enabled" valuePropName="checked" initialValue={false}>
+            <Checkbox>Enter opening balance now</Checkbox>
           </Form.Item>
-          <Form.Item name="opening_fiscal_period_id" hidden initialValue={fiscalPeriodId}>
-            <InputNumber />
-          </Form.Item>
-          <Tag color="blue">Both debit and credit are retained separately</Tag>
-        </>}
-      </>}
+          {!!openingEnabled && (
+            <>
+              <div className="grid grid-cols-1 gap-x-3 sm:grid-cols-3">
+                {(['debit', 'credit'] as const).map((side) => (
+                  <Form.Item key={side} label={`Opening ${side}`} name={`opening_${side}`} initialValue={0}
+                    rules={[{ required: true, message: `Enter ${side} amount` }]}>
+                    <InputNumber min={0} precision={2} addonBefore="BIF" formatter={withCommas} parser={noCommas}
+                      style={{ width: '100%' }} onFocus={(e) => e.target.select()} />
+                  </Form.Item>
+                ))}
+                <Form.Item label="Effective date" name="opening_effective_date" initialValue={dayjs()}
+                  rules={[{ required: true, message: 'Select effective date' }]}>
+                  <DatePicker style={{ width: '100%' }} format="DD/MM/YYYY" />
+                </Form.Item>
+              </div>
+              <Form.Item name="opening_fiscal_period_id" hidden initialValue={fiscalPeriodId}>
+                <InputNumber />
+              </Form.Item>
+              <div className="mb-2 flex items-center justify-between rounded-lg bg-slate-800 px-4 py-3 text-white">
+                <span className="text-xs text-slate-300">Net opening balance</span>
+                <span className="text-lg font-semibold tabular-nums">
+                  BIF {Math.abs(net).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                  {net !== 0 && <span className="ml-2 text-sm text-amber-300">{net > 0 ? 'Dr' : 'Cr'}</span>}
+                </span>
+              </div>
+              <p className="mb-4 text-xs text-slate-500">
+                Debit and credit are posted separately, as entered, through an Opening voucher.
+              </p>
+            </>
+          )}
+        </section>
+      )}
     </>
   );
 }

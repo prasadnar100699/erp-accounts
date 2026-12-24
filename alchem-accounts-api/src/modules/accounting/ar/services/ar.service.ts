@@ -26,6 +26,7 @@ import { ARCreditInvoiceRepository } from '../repositories/ar-credit-invoice.rep
 // Entities
 import { ARDebtorAccount } from '../../entities/ar-debtor-account.entity';
 import { ARInvoiceState } from '../../entities/ar-invoice-state.entity';
+import { ARReceiptPaymentDetail } from '../../entities/ar-receipt-payment-detail.entity';
 import { ARUnallocatedBalance, BalanceType } from '../../entities/ar-unallocated-balance.entity';
 
 // Supporting Services
@@ -168,8 +169,13 @@ export class ARService {
         queryRunner,
       );
 
-      const isImmediate = !dto.approval_required && ARService.IMMEDIATE_POST_MODES.has(
-        dto.receipt_mode.toUpperCase().trim(),
+      // Cash receipts are always posted immediately. The approval_required
+      // flag applies only to non-cash payment channels; cash must never enter
+      // the cashier approval queue.
+      const isImmediate = isCash || (
+        !dto.approval_required && ARService.IMMEDIATE_POST_MODES.has(
+          dto.receipt_mode.toUpperCase().trim(),
+        )
       );
 
       const fiscalPeriodId = await this.resolveFiscalPeriodId(receiptDate);
@@ -694,6 +700,73 @@ export class ARService {
     return ReceiptResponseDto.fromEntity(receipt);
   }
 
+  async updateReceiptPaymentDetails(receiptId: number, dto: any, actor: { id: number; name: string }) {
+    const allowed = ['bank_name', 'bank_branch', 'bank_account_id', 'bank_reference', 'transaction_id', 'upi_id', 'cheque_number', 'cheque_date', 'dd_number', 'dd_issue_date', 'remarks'];
+    const reason = String(dto?.reason || '').trim();
+    if (!reason) throw new BadRequestException('Modification reason is required');
+    const changes = dto?.changes || {};
+    const keys = Object.keys(changes);
+    if (!keys.length || keys.some((key) => !allowed.includes(key))) throw new BadRequestException('Only permitted payment detail fields can be updated');
+
+    const runner = this.dataSource.createQueryRunner();
+    await runner.connect();
+    await runner.startTransaction();
+    try {
+      const receipt = await runner.manager.findOne(ARReceipt, { where: { receipt_id: receiptId }, lock: { mode: 'pessimistic_write' } });
+      if (!receipt) throw new NotFoundException(`Receipt ${receiptId} not found`);
+      if (receipt.receipt_status === ReceiptStatus.RECEIPT_REVERSED || receipt.receipt_status === ReceiptStatus.RECEIPT_REJECTED) {
+        throw new BadRequestException('Reversed or rejected receipts cannot be edited');
+      }
+      const detailRepo = runner.manager.getRepository(ARReceiptPaymentDetail);
+      let detail = await detailRepo.findOne({ where: { receipt_id: receiptId } });
+      if (!detail) {
+        detail = detailRepo.create({ receipt_id: receiptId, payment_mode: receipt.receipt_mode });
+      }
+      const current: Record<string, any> = {
+        bank_name: receipt.bank_name ?? detail.bank_name ?? null,
+        bank_branch: detail.bank_branch ?? null,
+        bank_account_id: receipt.bank_account_id ?? null,
+        bank_reference: receipt.bank_reference ?? detail.transaction_id ?? null,
+        transaction_id: detail.transaction_id ?? null,
+        upi_id: detail.upi_id ?? null,
+        cheque_number: receipt.cheque_number ?? detail.cheque_number ?? null,
+        cheque_date: receipt.cheque_date ?? detail.cheque_date ?? null,
+        dd_number: detail.dd_number ?? null,
+        dd_issue_date: detail.dd_issue_date ?? null,
+        remarks: receipt.remarks ?? null,
+      };
+      const next = { ...current, ...changes };
+      // Payment mode, receipt amount, customer, allocations and ledger/journal data are intentionally not accepted.
+      receipt.bank_name = next.bank_name;
+      receipt.bank_account_id = next.bank_account_id;
+      receipt.bank_reference = next.bank_reference;
+      receipt.cheque_number = next.cheque_number;
+      receipt.cheque_date = next.cheque_date;
+      receipt.remarks = next.remarks;
+      detail.bank_name = next.bank_name;
+      detail.bank_branch = next.bank_branch;
+      detail.transaction_id = next.transaction_id || next.bank_reference;
+      detail.upi_id = next.upi_id;
+      detail.cheque_number = next.cheque_number;
+      detail.cheque_date = next.cheque_date;
+      detail.dd_number = next.dd_number;
+      detail.dd_issue_date = next.dd_issue_date;
+      await runner.manager.save(ARReceipt, receipt);
+      await detailRepo.save(detail);
+      await runner.manager.query(
+        `INSERT INTO ar_receipt_edit_history (receipt_id, receipt_no, company_key, receipt_status, old_values, new_values, changed_fields, reason, edited_by_id, edited_by, edited_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+        [receiptId, receipt.receipt_no, receipt.company_key, receipt.receipt_status, JSON.stringify(current), JSON.stringify(next), JSON.stringify(keys), reason, actor.id || null, actor.name || 'Accounts'],
+      );
+      await runner.commitTransaction();
+      return { success: true, message: 'Receipt payment details updated. Amount, payment mode, allocations and accounting entries were not changed.' };
+    } catch (error) {
+      await runner.rollbackTransaction();
+      throw error;
+    } finally {
+      await runner.release();
+    }
+  }
+
   async listReceipts(filters: any) {
     const page = Number(filters.page) || 1;
     const limit = Math.min(Number(filters.limit) || 20, 100);
@@ -726,17 +799,14 @@ export class ARService {
           0,
         );
 
-        const unalloc = await this.unallocatedRepo.findByReceiptId(receipt.receipt_id);
-        const remainingUnallocated = Math.max(0, Number(receipt.receipt_amount) - allocatedAmount);
         let paymentType = 'ON_ACCOUNT';
-        if (remainingUnallocated > 0.01 && unalloc?.balance_type) {
-          // Keep the parked-balance type visible while part of this receipt
-          // remains available for further invoice allocation.
-          paymentType = unalloc.balance_type;
-        } else if (allocatedAmount > 0) {
+        if (allocatedAmount > 0) {
           paymentType = 'AGAINST_INVOICE';
-        } else if (unalloc?.balance_type) {
-          paymentType = unalloc.balance_type;
+        } else {
+          const unalloc = await this.unallocatedRepo.findByReceiptId(receipt.receipt_id);
+          if (unalloc?.balance_type) {
+            paymentType = unalloc.balance_type;
+          }
         }
 
         let clientName = `Client #${receipt.client_id}`;
@@ -755,7 +825,7 @@ export class ARService {
           client_name: clientName,
           receipt_amount: Number(receipt.receipt_amount),
           allocated_amount: allocatedAmount,
-          unallocated_amount: remainingUnallocated,
+          unallocated_amount: Number(receipt.receipt_amount) - allocatedAmount,
           receipt_mode: receipt.receipt_mode,
           payment_type: paymentType,
           receipt_status: receipt.receipt_status,
@@ -956,47 +1026,14 @@ export class ARService {
         throw new BadRequestException('Invoice does not belong to this client');
       }
 
-      let sourceReceipt: any = null;
-      if (dto.source_receipt_id) {
-        sourceReceipt = await this.receiptRepo.findById(dto.source_receipt_id, queryRunner);
-        if (!sourceReceipt) {
-          throw new NotFoundException(`Source receipt ${dto.source_receipt_id} not found`);
-        }
-        if (Number(sourceReceipt.client_id) !== client_id) {
-          throw new BadRequestException('Source receipt does not belong to this customer');
-        }
-        if (sourceReceipt.receipt_status !== ReceiptStatus.RECEIPT_CONFIRMED) {
-          throw new BadRequestException('Only confirmed receipts can be allocated to invoices');
-        }
-        const receiptAllocations = await this.allocationRepo.findByReceipt(dto.source_receipt_id, queryRunner);
-        const receiptAllocated = receiptAllocations.reduce(
-          (sum, row) => sum + Number(row.allocated_amount || 0),
-          0,
-        );
-        const receiptAvailable = Math.max(0, Number(sourceReceipt.receipt_amount || 0) - receiptAllocated);
-        if (adjustAmount > receiptAvailable + 0.001) {
-          throw new BadRequestException(
-            `Insufficient balance on receipt ${sourceReceipt.receipt_no}. Available: ${receiptAvailable}, Requested: ${adjustAmount}`,
-          );
-        }
-        const sourceBalance = await this.unallocatedRepo.findByReceiptId(dto.source_receipt_id, queryRunner);
-        if (sourceBalance && String(sourceBalance.balance_type) !== String(from_type)) {
-          throw new BadRequestException('Selected receipt balance type does not match the adjustment source');
-        }
-      }
-
-      // 2. Fetch the matching debtor account. A receipt-specific allocation
-      // must use the same company account that owns the source receipt.
-
+      // 2. Fetch Debtor Account — match on client_id ONLY, ignore company_key.
       // A client can have multiple debtor rows split across company_key
       // values; pick whichever row actually has enough balance for the
       // requested from_type. Fall back to the first row found (by most
       // recently updated) if none has enough, so the error message still
       // reports a real balance instead of a manufactured 0.
       const candidateDebtors = await queryRunner.manager.find(ARDebtorAccount, {
-        where: sourceReceipt
-          ? { client_id, company_key: sourceReceipt.company_key }
-          : { client_id },
+        where: { client_id },
         order: { updated_at: 'DESC' },
       });
 
@@ -1011,7 +1048,7 @@ export class ARService {
         // No debtor row exists for this client under any company_key yet.
         debtor = queryRunner.manager.create(ARDebtorAccount, {
           client_id,
-          company_key: sourceReceipt?.company_key || dto.company_key || 'ABC',
+          company_key: dto.company_key || 'ABC',
           advance_amount: 0,
           on_account_amount: 0,
           total_debit: 0,
@@ -1021,7 +1058,10 @@ export class ARService {
         await queryRunner.manager.save(debtor);
       }
 
-      // Use the company key of the debtor account that owns this balance.
+      // effectiveCompanyKey now comes from whichever debtor row we actually
+      // adjusted, not from the caller's session — so downstream records
+      // (unallocated balance, manual adjustment log, AR ledger entry) stay
+      // consistent with the row the money actually moved on.
       const effectiveCompanyKey = debtor.company_key;
 
       // 3. Validate available balance
@@ -1047,27 +1087,12 @@ export class ARService {
 
       await queryRunner.manager.save(invoice);
 
-      // Link the adjustment to its source receipt so the receipt list's
-      // unallocated amount is reduced and the same receipt cannot be reused.
-      if (sourceReceipt && applyAmount > 0) {
-        await this.allocationRepo.createAllocation(
-          {
-            receipt_id: Number(sourceReceipt.receipt_id),
-            invoice_state_id: Number(invoice.invoice_state_id),
-            allocated_amount: applyAmount,
-            fiscal_period_id: sourceReceipt.fiscal_period_id,
-          },
-          queryRunner,
-        );
-      }
-
       // 5. Sync to sales_head
       if (invoice.source_invoice_id) {
         try {
           await this.salesRepository.updatePaymentStatus(
             Number(invoice.source_invoice_id),
             applyAmount,
-            { markAccountingPosted: false },
           );
         } catch (e: any) {
           this.logger.warn(`[SALES SYNC FAILED] manual adjust: ${e.message}`);
@@ -1136,11 +1161,23 @@ export class ARService {
         queryRunner,
       );
 
-      // No ledger or journal entry is created for this internal allocation.
-      // The original receipt already created the accounting impact; this step
-      // only transfers the parked customer balance to the invoice subledger.
+      // 9. AR Ledger Entry
+      await this.ledgerRepo.createEntry(
+        {
+          client_id,
+          company_key: effectiveCompanyKey,
+          entry_date: new Date(),
+          debit: 0,
+          credit: applyAmount,
+          source_type: 'ADJUSTMENT' as any,
+          source_id: invoice.invoice_state_id,
+          particulars: `Adj from ${from_type} to invoice`,
+          description: remarks || `Adjusted ${applyAmount} from ${from_type}`,
+        },
+        queryRunner,
+      );
 
-      // 9. Audit
+      // 10. Audit
       this.logger.log(
         `Manual adjustment of ${applyAmount} from ${from_type} applied to invoice ${invoice.invoice_no} (company_key=${effectiveCompanyKey})`,
       );

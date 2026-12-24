@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Table, Tag, Typography, message } from 'antd';
-import { DownloadOutlined, ReloadOutlined, PrinterOutlined } from '@ant-design/icons';
-import type { ColumnsType } from 'antd/es/table';
+import { Alert, Button, Checkbox, DatePicker, Modal, Table, Tag, Typography, message } from 'antd';
+import { DownloadOutlined, ReloadOutlined, PrinterOutlined, SettingOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import * as XLSX from 'xlsx';
 import { useCompany } from '@/context/CompanyContext';
@@ -9,582 +8,278 @@ import { todayYmd } from '@/lib/dateFormat';
 import {
   fetchDailyCashFlowReport,
   printDailyCashFlowReport,
-  type DailyCashDepartmentRow,
   type DailyCashFlowReport,
-  type DailyCashTypeSummary,
+  type DailyCashTransactionRow as Txn,
 } from '@/features/cashier/api/dailyCashReportApi';
 
 const { Text } = Typography;
 
-const fmt = (value: number | string | null | undefined) =>
-  Number(value ?? 0).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+const n = (v: unknown) => Number(v ?? 0);
+const fmt = (v: unknown) =>
+  n(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const day = (v?: string) => (v && dayjs(v).isValid() ? dayjs(v).format('DD/MM/YYYY') : '—');
 
-const money = (value: number | string | null | undefined) => {
-  const n = Number(value ?? 0);
-  return Math.abs(n) < 0.005 ? (
-    <span style={{ color: '#d9d9d9' }}>—</span>
-  ) : (
-    <span className="tabular-nums">{fmt(n)}</span>
-  );
-};
-
-const formatDate = (v?: string | null) =>
-  v && dayjs(v).isValid() ? dayjs(v).format('DD MM YYYY') : v || '—';
-
-const Kpi: React.FC<{
-  label: string;
-  value: string;
-  sub?: string;
-  color?: string;
-  accent?: string;
-}> = ({ label, value, sub, color, accent }) => (
-  <div
-    className="bg-white border rounded"
-    style={{
-      padding: '4px 10px',
-      minWidth: 130,
-      flex: '1 1 130px',
-      borderLeft: `3px solid ${accent || '#d9d9d9'}`,
-    }}
-  >
-    <Text
-      type="secondary"
-      style={{ fontSize: 10, textTransform: 'uppercase', lineHeight: 1.2, display: 'block' }}
-    >
-      {label}
-    </Text>
-    <div className="tabular-nums" style={{ fontSize: 14, fontWeight: 600, color, lineHeight: 1.3 }}>
-      {value}
-    </div>
-    {sub && (
-      <Text type="secondary" style={{ fontSize: 10, lineHeight: 1.1 }}>
-        {sub}
-      </Text>
-    )}
+const text = (title: string, dataIndex: string, width?: number) => ({ title, dataIndex, width });
+const amount = (title: string, dataIndex: string) => ({
+  title, dataIndex, align: 'right' as const,
+  render: (v: unknown) => <span className="tabular-nums whitespace-nowrap">{fmt(v)}</span>,
+});
+const stack = (main: React.ReactNode, ...subs: React.ReactNode[]) => (
+  <div style={{ whiteSpace: 'normal', wordBreak: 'break-word' }}>
+    <div>{main}</div>
+    {subs.filter(Boolean).map((s, i) => <div key={i} style={{ color: '#8c8c8c', fontSize: 11 }}>{s}</div>)}
   </div>
 );
 
-const SectionCard: React.FC<{
-  title: string;
-  badge?: React.ReactNode;
-  children: React.ReactNode;
-}> = ({ title, badge, children }) => (
-  <div className="bg-white border rounded overflow-hidden flex flex-col min-w-0">
-    <div
-      className="flex items-center justify-between gap-2 border-b"
-      style={{ padding: '6px 10px', background: '#fafafa' }}
-    >
-      <Text strong style={{ fontSize: 12, textTransform: 'uppercase', letterSpacing: '.02em' }}>
-        {title}
-      </Text>
-      {badge}
+const txnColumns = [
+  { title: 'Date / Time', width: 95, render: (_: unknown, t: Txn) => stack(day(t.transactionDate), dayjs(t.transactionDate).format('HH:mm')) },
+  { title: 'Voucher / Module', width: 150, render: (_: unknown, t: Txn) => stack(<b>{t.reference}</b>, t.module) },
+  { title: 'Client / Payee and Narration', render: (_: unknown, t: Txn) => stack(t.payeeOrParty, t.narration, [t.expenseNames, t.expenseDescription].filter(Boolean).join(' — ')) },
+  { title: 'Approval / Accounting', width: 190, render: (_: unknown, t: Txn) => stack(
+    `Approved by: ${t.approvedBy || 'Not recorded'}`,
+    `Journal: ${t.journalEntryId || 'None'} | Bill: ${t.hasBill == null ? 'Not recorded' : t.hasBill ? 'Yes' : 'No'}`,
+    [t.ledgerCode, t.ledgerName].filter(Boolean).join(' - '),
+    ...(t.accountingLines ?? []).map((l) => `${l.accountCode} ${l.accountName}: Dr ${fmt(l.debit)} / Cr ${fmt(l.credit)}`),
+  ) },
+  { title: 'Mode', width: 75, render: (_: unknown, t: Txn) => stack(t.paymentMode, t.currencyCode) },
+  { title: 'Received', align: 'right' as const, width: 110, render: (_: unknown, t: Txn) => (t.direction === 'IN' ? <b style={{ color: '#237804' }}>{fmt(t.amount)}</b> : '—') },
+  { title: 'Paid', align: 'right' as const, width: 110, render: (_: unknown, t: Txn) => (t.direction === 'OUT' ? <b style={{ color: '#d46b08' }}>{fmt(t.amount)}</b> : '—') },
+];
+
+/** A section card with a table. `totals` maps a column's dataIndex (or title) to its total. */
+const Section: React.FC<{
+  title: string; rows: any[]; columns: any[]; rowKey: string;
+  loading: boolean; totals?: Record<string, unknown>;
+}> = ({ title, rows, columns, rowKey, loading, totals }) => (
+  <div className="bg-white border rounded min-w-0">
+    <div className="flex justify-between gap-2 border-b" style={{ padding: '6px 10px', background: '#fafafa' }}>
+      <Text strong style={{ fontSize: 12, textTransform: 'uppercase' }}>{title}</Text>
+      <Text type="secondary" style={{ fontSize: 11 }}>{rows.length} records</Text>
     </div>
-    <div className="p-2">{children}</div>
+    <div className="p-2">
+      <Table size="small" bordered pagination={false} loading={loading} rowKey={rowKey}
+        columns={columns} dataSource={rows} scroll={{ x: 'max-content' }} tableLayout="auto"
+        locale={{ emptyText: 'No records for the selected dates' }}
+        summary={totals && rows.length ? () => (
+          <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 600 }}>
+            {columns.map((c, i) => {
+              const v = totals[c.dataIndex ?? c.title];
+              return (
+                <Table.Summary.Cell key={i} index={i} align={c.align}>
+                  {i === 0 ? 'Total' : v == null ? '' : fmt(v)}
+                </Table.Summary.Cell>
+              );
+            })}
+          </Table.Summary.Row>
+        ) : undefined} />
+    </div>
   </div>
 );
+
+const SECTION_OPTIONS = [
+  ['salesKpis', 'Sales KPI cards'], ['cashSales', 'Cash Sales — Department Wise'],
+  ['creditSales', 'Credit Sales — Department Wise'], ['otherReceived', 'Other Cash Received'],
+  ['salesDepartment', 'Total Sales — Department Wise'], ['invoiceRegister', 'Sales Invoice Register'],
+  ['hrms', 'HRMS Expenses'], ['sti', 'STI Expenses'], ['otherPaid', 'Other Cash Paid'],
+  ['allTransactions', 'All Cash Transactions'],
+] as const;
+const TXN_COLUMN_OPTIONS = [
+  ['date', 'Date / Time'], ['voucher', 'Voucher / Module'], ['party', 'Client / Payee / Narration'],
+  ['approval', 'Approval / Accounting Lines'], ['mode', 'Payment Mode'], ['received', 'Received'], ['paid', 'Paid'],
+  ['stiRef', 'STI and Sales Invoice References'], ['stiAmounts', 'STI Original / Posted / Remaining Amounts'], ['stiRemarks', 'STI R1 / R2 / Remarks'],
+] as const;
+const defaultSections = SECTION_OPTIONS.map(([key]) => key);
+const defaultColumns = TXN_COLUMN_OPTIONS.map(([key]) => key);
 
 const DailyCashReport: React.FC = () => {
   const company = useCompany();
   const companyKey = company?.company_key ? Number(company.company_key) : undefined;
   const [report, setReport] = useState<DailyCashFlowReport | null>(null);
   const [loading, setLoading] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [fromDate, setFromDate] = useState(todayYmd());
+  const [toDate, setToDate] = useState(todayYmd());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [visibleSections, setVisibleSections] = useState<string[]>(defaultSections);
+  const [visibleTxnColumns, setVisibleTxnColumns] = useState<string[]>(defaultColumns);
 
   const load = useCallback(async () => {
-    if (!companyKey) {
-      setReport(null);
-      return;
-    }
+    if (!companyKey) return setReport(null);
     setLoading(true);
     try {
-      const today = todayYmd();
-      setReport(await fetchDailyCashFlowReport({ companyKey, fromDate: today, toDate: today }));
-    } catch (error: any) {
-      message.error(
-        error?.response?.data?.message || error?.message || 'Failed to load Daily Cash Report',
-      );
+      setReport(await fetchDailyCashFlowReport({ companyKey, fromDate, toDate }));
+    } catch (e: any) {
       setReport(null);
+      message.error(e?.response?.data?.message || e?.message || 'Failed to load Daily Cash Report');
     } finally {
       setLoading(false);
     }
-  }, [companyKey]);
+  }, [companyKey, fromDate, toDate]);
 
   useEffect(() => {
     void load();
-    const refresh = () => { void load(); };
+    const refresh = () => void load();
     window.addEventListener('daily-cash-report:refresh', refresh);
     return () => window.removeEventListener('daily-cash-report:refresh', refresh);
   }, [load]);
 
-  const openingCash = Number(report?.cashSummary?.openingCashBalance ?? 0);
-  const netSalesCash = Number(
-    report?.cashSummary?.netTotalSalesCash ?? report?.cashSales?.totals?.totalSaleCash ?? 0,
-  );
-  const otherCash = Number(
-    report?.cashSummary?.otherCashReceived ?? report?.otherCashReceived?.total ?? 0,
-  );
-  const totalCashReceived = Number(report?.cashSummary?.totalCashCollected ?? 0);
-  const allMplus = Number(report?.cashSummary?.totalIbbMPlusReceived ?? 0);
-  const totalCashPaid = Number(report?.expenses?.total ?? 0);
-  const cashAfterExpenses = Number(report?.cashSummary?.cashAfterExpenses ?? 0);
-
-  const departmentColumns: ColumnsType<DailyCashDepartmentRow> = [
-    { title: 'Department', dataIndex: 'department', ellipsis: true },
-    { title: 'Cash (BIF)', dataIndex: 'cashInHand', align: 'right', width: 130, render: money },
-    { title: 'IBB M Plus (BIF)', dataIndex: 'mplus', align: 'right', width: 135, render: money },
-    {
-      title: 'Total (BIF)',
-      key: 'total',
-      align: 'right',
-      width: 135,
-      render: (_v, row) => (
-        <Text strong className="tabular-nums">
-          {money(Number(row.cashInHand ?? 0) + Number(row.mplus ?? 0))}
-        </Text>
-      ),
-    },
-  ];
-
-  const groupedColumns: ColumnsType<DailyCashTypeSummary> = [
-    { title: 'Type / Module', dataIndex: 'type', ellipsis: true },
-    { title: 'Cash (BIF)', dataIndex: 'cash', align: 'right', width: 120, render: money },
-    { title: 'IBB M Plus (BIF)', dataIndex: 'ibbMPlus', align: 'right', width: 125, render: money },
-    {
-      title: 'Total (BIF)',
-      dataIndex: 'total',
-      align: 'right',
-      width: 125,
-      render: (v) => (
-        <Text strong className="tabular-nums">
-          {money(v)}
-        </Text>
-      ),
-    },
-    {
-      title: 'Txns',
-      dataIndex: 'count',
-      align: 'right',
-      width: 65,
-      render: (v) => <span className="tabular-nums">{v ?? 0}</span>,
-    },
+  const cs = report?.cashSummary;
+  const txns = report?.detailedTransactions ?? [];
+  const invoices = report?.salesInvoiceRegister?.rows ?? [];
+  const summary: [string, unknown, string?][] = [
+    ['Opening Cash Balance', cs?.openingCashBalance],
+    ['Net Sales Cash', cs?.netTotalSalesCash, '#1677ff'],
+    ['Credit Client Cash', report?.creditSales.totals.cashInHand, '#13c2c2'],
+    ['Other Cash Received', cs?.otherCashReceived, '#13c2c2'],
+    ['Opening + Cash Received', cs?.totalCashCollected, '#237804'],
+    ['IBB M Plus', cs?.totalIbbMPlusReceived, '#531dab'],
+    ['Cash Paid / Expenses', report?.expenses.cashTotal, '#d46b08'],
+    ['Cash After Expenses', cs?.cashAfterExpenses, '#1677ff'],
   ];
 
   const exportExcel = () => {
     if (!report) return;
-    setExporting(true);
-    try {
-      const rows: any[][] = [
-        ['DAILY CASH FLOW STATEMENT'],
-        ['Report Date', report.range.fromDate],
-        [],
-        ['DEPARTMENT-WISE CASH CLIENT'],
-        ['Department', 'Cash', 'IBB M Plus', 'Total'],
-        ...(report.cashSales?.rows ?? []).map((r) => [
-          r.department,
-          r.cashInHand,
-          r.mplus,
-          Number(r.cashInHand ?? 0) + Number(r.mplus ?? 0),
-        ]),
-        [
-          'TOTAL',
-          report.cashSales?.totals?.cashInHand ?? 0,
-          report.cashSales?.totals?.mplus ?? 0,
-          report.cashSales?.totals?.totalReceived ?? 0,
-        ],
-        [],
-        ['DEPARTMENT-WISE CREDIT CLIENT RECEIPTS'],
-        ['Department', 'Cash Received', 'IBB M Plus'],
-        ...(report.creditSales?.rows ?? []).map((r) => [r.department, r.cashInHand, r.mplus]),
-        [
-          'TOTAL',
-          report.creditSales?.totals?.cashInHand ?? 0,
-          report.creditSales?.totals?.mplus ?? 0,
-        ],
-        [],
-        ['CASH SALES RECEIPTS'],
-        ['Payment Mode', 'Amount'],
-        ['Cash', report.cashSalesReceipts?.totals?.cash ?? 0],
-        ['IBB M Plus', report.cashSalesReceipts?.totals?.ibbMPlus ?? 0],
-        ['Total', report.cashSalesReceipts?.totals?.total ?? 0],
-        [],
-        ['OTHER CASH RECEIVED BY TYPE'],
-        ['Type / Module', 'Cash', 'IBB M Plus', 'Total', 'Transactions'],
-        ...(report.otherCashReceived?.groups ?? []).map((r) => [
-          r.type,
-          r.cash,
-          r.ibbMPlus,
-          r.total,
-          r.count,
-        ]),
-        [
-          'TOTAL OTHER CASH RECEIVED',
-          report.otherCashReceived?.cashTotal ?? 0,
-          report.otherCashReceived?.ibbMPlusTotal ?? 0,
-          report.otherCashReceived?.total ?? 0,
-          report.otherCashReceived?.count ?? 0,
-        ],
-        [],
-        ['CASH PAID BY TYPE'],
-        ['Type / Module', 'Cash', 'IBB M Plus', 'Total', 'Transactions'],
-        ...(report.expenses?.groups ?? []).map((r) => [
-          r.type,
-          r.cash,
-          r.ibbMPlus,
-          r.total,
-          r.count,
-        ]),
-        [
-          'TOTAL CASH PAID',
-          report.expenses?.cashTotal ?? 0,
-          report.expenses?.ibbMPlusTotal ?? 0,
-          report.expenses?.total ?? 0,
-          report.expenses?.count ?? 0,
-        ],
-        [],
-        ['CASH SUMMARY'],
-        ['Opening Cash Balance', report.cashSummary?.openingCashBalance ?? 0],
-        ['Total Cash Received', totalCashReceived],
-        ['Total IBB M Plus Received', allMplus],
-        ['Total Cash Paid', report.expenses?.total ?? 0],
-        ['Cash After Expenses', report.cashSummary?.cashAfterExpenses ?? 0],
-      ];
-      const sheet = XLSX.utils.aoa_to_sheet(rows);
-      sheet['!cols'] = [{ wch: 36 }, { wch: 20 }, { wch: 20 }, { wch: 20 }, { wch: 16 }];
-      const book = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(book, sheet, 'Daily Cash Report');
-      XLSX.writeFile(book, `daily-cash-report_${report.range.fromDate}.xlsx`);
-      message.success('Daily Cash Report Excel downloaded.');
-    } catch {
-      message.error('Unable to export Daily Cash Report.');
-    } finally {
-      setExporting(false);
-    }
+    const book = XLSX.utils.book_new();
+    const add = (name: string, data: object[]) => {
+      const sheet = XLSX.utils.json_to_sheet(data);
+      sheet['!cols'] = Object.keys(data[0] ?? {}).map(() => ({ wch: 24 }));
+      XLSX.utils.book_append_sheet(book, sheet, name);
+    };
+    add('Executive KPIs', [
+      ...summary.map(([Particulars, v]) => ({ Particulars, 'Amount (BIF)': n(v) })),
+      { Particulars: 'Net Sales Created', 'Amount (BIF)': n(report.salesInvoiceRegister?.totals?.netAmount) },
+      { Particulars: 'Sales Outstanding', 'Amount (BIF)': n(report.salesInvoiceRegister?.totals?.outstandingAmount) },
+    ]);
+    const fullTransactions = txns.map((t) => ({
+      ...t,
+      accountingLines: (t.accountingLines ?? []).map((line) => `${line.accountCode} ${line.accountName} | Dr ${fmt(line.debit)} | Cr ${fmt(line.credit)} | ${line.description || ''}`).join(' ; '),
+    }));
+    add('All Transactions', fullTransactions);
+    add('Other Cash Received Detail', fullTransactions.filter((t) => t.direction === 'IN' && !['CASH_SALES_INVOICE', 'AR_RECEIPT'].includes(t.sourceType)));
+    add('HRMS Expenses', fullTransactions.filter((t) => ['EMPLOYEE_CLAIM', 'EMPLOYEE_ADVANCE'].includes(t.sourceType)));
+    add('STI Expenses', fullTransactions.filter((t) => t.sourceType === 'STI_EXPENSE'));
+    add('Other Cash Paid', fullTransactions.filter((t) => t.direction === 'OUT' && !['EMPLOYEE_CLAIM', 'EMPLOYEE_ADVANCE', 'STI_EXPENSE'].includes(t.sourceType)));
+    add('Sales Invoice Register', invoices);
+    add('Sales by Department', report.salesDepartmentSummary ?? []);
+    add('Cash Client', report.cashSales.rows);
+    add('Credit Client', report.creditSales.rows);
+    add('Other Received Summary', report.otherCashReceived.groups);
+    add('Cash Paid Summary', report.expenses.groups);
+    XLSX.writeFile(book, `daily-cash-report_${report.range.fromDate}_${report.range.toDate}.xlsx`);
   };
 
-  const reportDate = formatDate(report?.range?.fromDate ?? todayYmd());
-
-  const renderDepartmentTable = (
-    title: string,
-    rows: DailyCashDepartmentRow[],
-    totalCash: number,
-    totalMplus: number,
-  ) => (
-    <SectionCard
-      title={title}
-      badge={
-        <Text type="secondary" className="tabular-nums" style={{ fontSize: 11 }}>
-          Total: <b>{fmt(totalCash + totalMplus)} BIF</b>
-        </Text>
-      }
-    >
-      <Table<DailyCashDepartmentRow>
-        size="small"
-        bordered
-        loading={loading}
-        pagination={false}
-        rowKey="departmentId"
-        columns={departmentColumns}
-        dataSource={rows}
-        scroll={{ x: 480 }}
-        locale={{ emptyText: 'No transactions for this section' }}
-        summary={() => (
-          <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 600 }}>
-            <Table.Summary.Cell index={0}>Total</Table.Summary.Cell>
-            <Table.Summary.Cell index={1} align="right">
-              <span className="tabular-nums">{fmt(totalCash)}</span>
-            </Table.Summary.Cell>
-            <Table.Summary.Cell index={2} align="right">
-              <span className="tabular-nums">{fmt(totalMplus)}</span>
-            </Table.Summary.Cell>
-            <Table.Summary.Cell index={3} align="right">
-              <span className="tabular-nums">{fmt(totalCash + totalMplus)}</span>
-            </Table.Summary.Cell>
-          </Table.Summary.Row>
-        )}
-      />
-    </SectionCard>
+  const receipts = (title: string, s?: DailyCashFlowReport['cashSales']) => (
+    <Section title={title} rows={s?.rows ?? []} rowKey="departmentId" loading={loading} totals={s?.totals}
+      columns={[text('Department', 'department'), amount('Invoice Credit Sales', 'creditSaleAmount'), amount('Cash Received', 'cashInHand'), amount('IBB M Plus', 'mplus'), amount('Credit Note', 'creditNote')]} />
   );
-
-  const renderGroupedTable = (
-    title: string,
-    groups: DailyCashTypeSummary[],
-    total: number,
-    cashTotal: number,
-    mplusTotal: number,
-    countTotal: number,
-  ) => (
-    <SectionCard
-      title={title}
-      badge={
-        <Text type="secondary" className="tabular-nums" style={{ fontSize: 11 }}>
-          {countTotal} txns · <b>{fmt(total)} BIF</b>
-        </Text>
-      }
-    >
-      <Table<DailyCashTypeSummary>
-        size="small"
-        bordered
-        loading={loading}
-        pagination={false}
-        rowKey="key"
-        columns={groupedColumns}
-        dataSource={groups}
-        scroll={{ x: 520 }}
-        locale={{ emptyText: 'No Cash or IBB M Plus transactions' }}
-        summary={() => (
-          <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 600 }}>
-            <Table.Summary.Cell index={0}>Total</Table.Summary.Cell>
-            <Table.Summary.Cell index={1} align="right">
-              <span className="tabular-nums">{fmt(cashTotal)}</span>
-            </Table.Summary.Cell>
-            <Table.Summary.Cell index={2} align="right">
-              <span className="tabular-nums">{fmt(mplusTotal)}</span>
-            </Table.Summary.Cell>
-            <Table.Summary.Cell index={3} align="right">
-              <span className="tabular-nums">{fmt(total)}</span>
-            </Table.Summary.Cell>
-            <Table.Summary.Cell index={4} align="right">
-              <span className="tabular-nums">{countTotal}</span>
-            </Table.Summary.Cell>
-          </Table.Summary.Row>
-        )}
-      />
-    </SectionCard>
+  const grouped = (title: string, g?: DailyCashFlowReport['expenses']) => (
+    <Section title={title} rows={g?.groups ?? []} rowKey="key" loading={loading}
+      totals={g && { cash: g.cashTotal, ibbMPlus: g.ibbMPlusTotal, total: g.total }}
+      columns={[text('Type / Module', 'type'), amount('Cash (BIF)', 'cash'), amount('IBB M Plus', 'ibbMPlus'), amount('Total (BIF)', 'total'), text('Txns', 'count')]} />
   );
-
-  const summaryData = [
-    { key: 'opening', label: 'Opening Cash Balance', amount: openingCash },
-    { key: 'sales', label: 'Net Total Sales Cash', amount: netSalesCash },
-    { key: 'other', label: 'Other Cash Received', amount: otherCash },
-    { key: 'collected', label: 'Total Cash Collected', amount: totalCashReceived, color: '#237804' },
-    { key: 'mplus', label: 'Bill Paid via IBB M Plus', amount: allMplus, color: '#531dab' },
-    { key: 'paid', label: 'Total Cash Paid / Expenses', amount: totalCashPaid, color: '#d46b08' },
-    {
-      key: 'closing',
-      label: 'Cash After Expenses',
-      amount: cashAfterExpenses,
-      highlight: true,
-      color: cashAfterExpenses < 0 ? '#cf1322' : '#1677ff',
-    },
-  ];
-
-  const summaryColumns: ColumnsType<(typeof summaryData)[number]> = [
-    {
-      title: 'Particulars',
-      dataIndex: 'label',
-      render: (v, r) => (r.highlight ? <Text strong>{v}</Text> : v),
-    },
-    {
-      title: 'Amount (BIF)',
-      dataIndex: 'amount',
-      align: 'right',
-      width: 220,
-      render: (v, r) => (
-        <span
-          className="tabular-nums"
-          style={{
-            fontWeight: r.highlight ? 700 : 600,
-            fontSize: r.highlight ? 14 : undefined,
-            color: r.color,
-          }}
-        >
-          {fmt(v)}
-        </span>
-      ),
-    },
-  ];
+  const transactions = (title: string, types?: string[]) => {
+    const rows = types?.includes('__OTHER_RECEIVED__') ? txns.filter((t) => t.direction === 'IN' && !['CASH_SALES_INVOICE', 'AR_RECEIPT'].includes(t.sourceType)) : types?.includes('__OTHER_PAID__') ? txns.filter((t) => t.direction === 'OUT' && !['EMPLOYEE_CLAIM', 'EMPLOYEE_ADVANCE', 'STI_EXPENSE'].includes(t.sourceType)) : types ? txns.filter((t) => types.includes(t.sourceType)) : txns;
+    const total = (d: string) => rows.filter((t) => t.direction === d).reduce((s, t) => s + n(t.amount), 0);
+    const keyed = txnColumns.map((column, index) => ({
+      key: ['date','voucher','party','approval','mode','received','paid'][index], ...column,
+    })).filter((column) => visibleTxnColumns.includes(column.key));
+    return <Section title={title} rows={rows} columns={keyed} rowKey="id" loading={loading}
+      totals={{ Received: total('IN'), Paid: total('OUT') }} />;
+  };
+  const pair = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(520px, 100%), 1fr))', gap: 10 };
+  const show = (key: string) => visibleSections.includes(key);
+  const hrmsRows = txns.filter((t) => ['EMPLOYEE_CLAIM', 'EMPLOYEE_ADVANCE'].includes(t.sourceType));
+  const stiRows = txns.filter((t) => t.sourceType === 'STI_EXPENSE');
+  const otherPaidRows = txns.filter((t) => t.direction === 'OUT' && !['EMPLOYEE_CLAIM', 'EMPLOYEE_ADVANCE', 'STI_EXPENSE'].includes(t.sourceType));
+  const stiColumns = [
+    ...txnColumns.slice(0, 3).map((column, index) => ({ key: ['date','voucher','party'][index], ...column })),
+    { key: 'stiRef', title: 'STI / Sales Invoice', width: 170, render: (_: unknown, t: Txn) => stack(t.expenseNo || t.reference, `Sales Invoice: ${t.salesInvoiceNo || '—'}`) },
+    { key: 'stiAmounts', title: 'Original / Posted / Remaining', width: 155, render: (_: unknown, t: Txn) => stack(`Original: ${fmt(t.originalAmount ?? t.sourceOriginalAmount ?? t.amount)}`, `Posted: ${fmt(t.postedAmount ?? 0)}`, `Remaining: ${fmt(t.remainingAmount ?? 0)}`, `Paid: ${fmt(t.amount)}`) },
+    { key: 'stiRemarks', title: 'R1 / R2 / Remarks', width: 180, render: (_: unknown, t: Txn) => stack(`R1: ${t.r1 || '—'} | R2: ${t.r2 || '—'}`, t.remarks || t.accountingNarration || '') },
+    { key: 'approval', ...txnColumns[3] }, { key: 'mode', ...txnColumns[4] }, { key: 'paid', ...txnColumns[6] },
+  ].filter((column) => visibleTxnColumns.includes(column.key));
 
   return (
     <div className="flex flex-col h-full bg-white overflow-hidden">
-      {/* Compact Header Bar */}
-      <div className="flex-shrink-0 border-b" style={{ padding: '6px 10px' }}>
-        <div className="flex flex-wrap items-center gap-2">
-          <Text strong style={{ fontSize: 14 }}>
-            Daily Cash Report
-          </Text>
-          <Tag style={{ margin: 0 }}>{reportDate}</Tag>
-          <Tag color="green" style={{ margin: 0 }}>
-            Cash &amp; IBB M Plus Only
-          </Tag>
-          <div style={{ flex: 1 }} />
-          <Button size="small" icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
-            Refresh
-          </Button>
-          <Button
-            size="small"
-            icon={<PrinterOutlined />}
-            disabled={!report || !companyKey}
-            onClick={() =>
-              void printDailyCashFlowReport({
-                companyKey: companyKey!,
-                fromDate: report!.range.fromDate,
-                toDate: report!.range.toDate,
-              }).catch((e) => message.error(e?.message || 'Unable to print report'))
-            }
-          >
-            Print
-          </Button>
-          <Button
-            size="small"
-            type="primary"
-            icon={<DownloadOutlined />}
-            onClick={exportExcel}
-            loading={exporting}
-            disabled={!report}
-          >
-            Export XLSX
-          </Button>
-        </div>
+      <div className="flex-shrink-0 border-b flex flex-wrap items-center gap-2" style={{ padding: '6px 10px' }}>
+        <Text strong style={{ fontSize: 14 }}>Daily Cash Report</Text>
+        <Tag>{day(report?.range.fromDate ?? fromDate)} – {day(report?.range.toDate ?? toDate)}</Tag>
+        <DatePicker size="small" format="DD/MM/YYYY" allowClear={false} value={dayjs(fromDate)} onChange={(v) => v && setFromDate(v.format('YYYY-MM-DD'))} />
+        <DatePicker size="small" format="DD/MM/YYYY" allowClear={false} value={dayjs(toDate)} onChange={(v) => v && setToDate(v.format('YYYY-MM-DD'))} />
+        <div style={{ flex: 1 }} />
+        <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>Refresh</Button>
+        <Button size="small" icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>Report Settings</Button>
+        <Button size="small" icon={<PrinterOutlined />} disabled={!report}
+          onClick={() => void printDailyCashFlowReport({ companyKey: companyKey!, ...report!.range })
+            .catch((e) => message.error(e?.message || 'Unable to print report'))}>Print</Button>
+        <Button size="small" type="primary" icon={<DownloadOutlined />} disabled={!report} onClick={exportExcel}>Export XLSX</Button>
       </div>
 
-      {/* Compact Single-Strip KPI Bar */}
-      <div
-        className="flex-shrink-0 border-b flex flex-wrap gap-1.5"
-        style={{ padding: '6px 10px', background: '#fafafa' }}
-      >
-        <Kpi label="Opening Cash" value={fmt(openingCash)} sub="BIF" accent="#8c8c8c" />
-        <Kpi label="Net Sales Cash" value={fmt(netSalesCash)} sub="BIF" accent="#1677ff" />
-        <Kpi label="Other Cash Recd." value={fmt(otherCash)} sub="BIF" accent="#13c2c2" />
-        <Kpi
-          label="Total Cash Collected"
-          value={fmt(totalCashReceived)}
-          sub="BIF"
-          color="#237804"
-          accent="#52c41a"
-        />
-        <Kpi
-          label="IBB M Plus"
-          value={fmt(allMplus)}
-          sub="BIF"
-          color="#531dab"
-          accent="#722ed1"
-        />
-        <Kpi
-          label="Cash Paid / Expenses"
-          value={fmt(totalCashPaid)}
-          sub={`${report?.expenses?.count ?? 0} txns`}
-          color="#d46b08"
-          accent="#fa8c16"
-        />
-        <Kpi
-          label="Cash After Expenses"
-          value={fmt(cashAfterExpenses)}
-          sub="Closing balance (BIF)"
-          color={cashAfterExpenses < 0 ? '#cf1322' : '#1677ff'}
-          accent={cashAfterExpenses < 0 ? '#f5222d' : '#1677ff'}
-        />
-      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2.5" style={{ padding: 10, background: '#f5f5f5' }}>
+        {show('salesKpis') && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 6 }}>
+          {summary.map(([label, value, color]) => (
+            <div key={label} className="bg-white border rounded" style={{ padding: '8px 10px', borderLeft: `3px solid ${color || '#8c8c8c'}` }}>
+              <Text type="secondary" style={{ fontSize: 10, textTransform: 'uppercase' }}>{label}</Text>
+              <div className="tabular-nums" style={{ fontSize: 15, fontWeight: 600, color }}>{fmt(value)} <Text type="secondary" style={{ fontSize: 10 }}>BIF</Text></div>
+            </div>
+          ))}
+          <div className="bg-white border rounded" style={{ padding: '8px 10px' }}><Text type="secondary">Cash Client Invoices</Text><div className="text-lg font-semibold">{report?.salesInvoiceCreationSummary?.cashClientInvoices ?? 0}</div></div>
+          <div className="bg-white border rounded" style={{ padding: '8px 10px' }}><Text type="secondary">Credit Client Invoices</Text><div className="text-lg font-semibold">{report?.salesInvoiceCreationSummary?.creditClientInvoices ?? 0}</div></div>
+          <div className="bg-white border rounded" style={{ padding: '8px 10px' }}><Text type="secondary">Net Sales Created</Text><div className="text-lg font-semibold">{fmt(report?.salesInvoiceRegister?.totals?.netAmount)} BIF</div></div>
+          <div className="bg-white border rounded" style={{ padding: '8px 10px' }}><Text type="secondary">Sales Outstanding</Text><div className="text-lg font-semibold">{fmt(report?.salesInvoiceRegister?.totals?.outstandingAmount)} BIF</div></div>
+        </div>}
+        {show('salesKpis') && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 6 }}>
+          {(report?.salesDepartmentSummary ?? []).map((d) => <div key={d.department} className="bg-white border rounded" style={{ padding: '8px 10px' }}>
+            <Text strong>{d.department}</Text>
+            <div className="text-xs text-gray-500">Cash {fmt(d.cashSales)} · Credit {fmt(d.creditSales)}</div>
+            <div className="font-semibold tabular-nums">Net Sales {fmt(d.totalSales)} BIF</div>
+            <div className="text-xs text-gray-500">Received {fmt(d.received)} · Outstanding {fmt(d.outstanding)}</div>
+          </div>)}
+        </div>}
+        <Text type="secondary" style={{ fontSize: 11 }}>
+          Sales invoice creation source: Sales DB `sales_head`. Created today: <b>{report?.salesInvoiceCreationSummary?.totalCreatedToday ?? 0}</b>. Selected period: <b>{report?.salesInvoiceCreationSummary?.totalCreatedInSelectedPeriod ?? invoices.length}</b>.
+        </Text>
+        {report?.warnings?.map((w) => <Alert key={w} type="warning" showIcon message={w} />)}
 
-      {/* Scrollable Report Body */}
-      <div
-        className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2.5"
-        style={{ padding: 10, background: '#f5f5f5' }}
-      >
-        {report?.warnings?.map((warning, i) => (
-          <Alert key={i} type="warning" showIcon message={warning} />
-        ))}
-
-        {/* Department-Wise Receipts */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(460px, 1fr))',
-            gap: 10,
-          }}
-        >
-          {renderDepartmentTable(
-            'Cash Client — Department Wise',
-            report?.cashSales?.rows ?? [],
-            Number(report?.cashSales?.totals?.cashInHand ?? 0),
-            Number(report?.cashSales?.totals?.mplus ?? 0),
-          )}
-          {renderDepartmentTable(
-            'Credit Client — Department Wise',
-            report?.creditSales?.rows ?? [],
-            Number(report?.creditSales?.totals?.cashInHand ?? 0),
-            Number(report?.creditSales?.totals?.mplus ?? 0),
-          )}
+        <div style={pair}>
+          {show('cashSales') && receipts('Section 1 — Cash Sales (Cash Clients), Department Wise', report?.cashSales)}
+          {show('creditSales') && receipts('Section 1 — Credit Sales (Credit Clients), Department Wise', report?.creditSales)}
+          {show('otherReceived') && transactions('Section 2 — Other Cash Received (Every Receipt Except Sales Collections)', ['__OTHER_RECEIVED__'])}
         </div>
 
-        {/* Other Cash Received & Expenses */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(460px, 1fr))',
-            gap: 10,
-          }}
-        >
-          {renderGroupedTable(
-            'Other Cash Received',
-            report?.otherCashReceived?.groups ?? [],
-            Number(report?.otherCashReceived?.total ?? 0),
-            Number(report?.otherCashReceived?.cashTotal ?? 0),
-            Number(report?.otherCashReceived?.ibbMPlusTotal ?? 0),
-            Number(report?.otherCashReceived?.count ?? 0),
-          )}
-          {renderGroupedTable(
-            'Cash Paid / Expenses',
-            report?.expenses?.groups ?? [],
-            Number(report?.expenses?.total ?? 0),
-            Number(report?.expenses?.cashTotal ?? 0),
-            Number(report?.expenses?.ibbMPlusTotal ?? 0),
-            Number(report?.expenses?.count ?? 0),
-          )}
-        </div>
+        {show('salesDepartment') && <Section title="Sales KPI Detail — Department Wise (Cash and Credit)" rows={report?.salesDepartmentSummary ?? []} rowKey="department" loading={loading}
+          columns={[text('Department', 'department'), amount('Cash Sales', 'cashSales'), amount('Credit Sales', 'creditSales'), amount('Credit Note', 'creditNoteAmount'), amount('Total Net Sales', 'totalSales'), amount('Received', 'received'), amount('Outstanding', 'outstanding'), text('Invoices', 'invoiceCount')]} />}
 
-        {/* Cash Balance Summary */}
-        <SectionCard
-          title="Cash Balance Summary"
-          badge={
-            <Text strong className="tabular-nums" style={{ fontSize: 12, color: cashAfterExpenses < 0 ? '#cf1322' : '#1677ff' }}>
-              Closing: {fmt(cashAfterExpenses)} BIF
-            </Text>
-          }
-        >
-          <Table
-            size="small"
-            bordered
-            loading={loading}
-            pagination={false}
-            rowKey="key"
-            columns={summaryColumns}
-            dataSource={summaryData}
-            onRow={(record) => ({
-              style: record.highlight ? { background: '#f0f5ff' } : undefined,
-            })}
-          />
-          <div
-            className="flex flex-wrap justify-between gap-4 border-t mt-2.5 pt-2.5"
-            style={{ color: '#8c8c8c', fontSize: 11 }}
-          >
-            <span>
-              Prepared by:{' '}
-              <span
-                style={{
-                  display: 'inline-block',
-                  width: 150,
-                  borderBottom: '1px solid #d9d9d9',
-                  marginLeft: 6,
-                }}
-              />
-            </span>
-            <span>
-              Checked by:{' '}
-              <span
-                style={{
-                  display: 'inline-block',
-                  width: 150,
-                  borderBottom: '1px solid #d9d9d9',
-                  marginLeft: 6,
-                }}
-              />
-            </span>
-          </div>
-        </SectionCard>
+        {show('invoiceRegister') && <Section title="Sales Invoice Register — Source: sales_head" rows={invoices} rowKey="invoiceId" loading={loading} totals={report?.salesInvoiceRegister?.totals}
+          columns={[
+            { title: 'Invoice', render: (_: unknown, r: any) => stack(<b>{r.invoiceNo}</b>, day(r.invoiceDate)) },
+            { title: 'Department / Client', render: (_: unknown, r: any) => stack(r.department, `${r.clientType} client`) },
+            amount('Gross', 'grossAmount'), amount('Discount', 'discountAmount'), amount('Tax', 'taxAmount'),
+            amount('Net Sales', 'netAmount'), amount('Received', 'receivedAmount'), amount('Outstanding', 'outstandingAmount'),
+            { title: 'Status', render: (_: unknown, r: any) => stack(<Tag color={r.paymentStatus === 'PAID' ? 'green' : 'orange'}>{r.paymentStatus}</Tag>, r.approvalStatus) },
+          ]} />}
+
+        {show('hrms') && <Section title="Section 3 — HRMS Expenses Paid (Employee-wise)" rows={hrmsRows} columns={txnColumns.filter((_, i) => visibleTxnColumns.includes(['date','voucher','party','approval','mode','received','paid'][i]))} rowKey="id" loading={loading} />}
+        {show('sti') && <Section title="Section 4 — STI Expenses Paid (R1 / R2 / Sales Invoice / Accounting)" rows={stiRows} columns={stiColumns} rowKey="id" loading={loading} />}
+        {show('otherPaid') && <Section title="Section 5 — Other Cash Paid (Excluding HRMS and STI)" rows={otherPaidRows} columns={txnColumns.filter((_, i) => visibleTxnColumns.includes(['date','voucher','party','approval','mode','received','paid'][i]))} rowKey="id" loading={loading} />}
+        {show('allTransactions') && transactions('Complete Cash Transaction Register — Every Received and Paid Transaction')}
+
+        <div className="bg-white border rounded flex flex-wrap justify-between gap-4" style={{ padding: '24px 10px 8px', fontSize: 11 }}>
+          <span>Prepared by: ______________________</span>
+          <span>Checked by: ______________________</span>
+          <span>Approved by (CEO): ______________________</span>
+        </div>
       </div>
+      <Modal title="Daily Cash Report Settings" open={settingsOpen} onCancel={() => setSettingsOpen(false)} onOk={() => setSettingsOpen(false)} okText="Apply Settings" width={620}>
+        <div className="space-y-4">
+          <div><Text strong>Sections to display</Text><div className="grid grid-cols-2 gap-2 mt-2">
+            {SECTION_OPTIONS.map(([key, label]) => <Checkbox key={key} checked={show(key)} onChange={(e) => setVisibleSections((old) => e.target.checked ? [...old, key] : old.filter((v) => v !== key))}>{label}</Checkbox>)}
+          </div></div>
+          <div><Text strong>Transaction columns to display</Text><div className="grid grid-cols-2 gap-2 mt-2">
+            {TXN_COLUMN_OPTIONS.map(([key, label]) => <Checkbox key={key} checked={visibleTxnColumns.includes(key)} onChange={(e) => setVisibleTxnColumns((old) => e.target.checked ? [...old, key] : old.filter((v) => v !== key))}>{label}</Checkbox>)}
+          </div></div>
+          <div className="flex gap-2"><Button size="small" onClick={() => { setVisibleSections(defaultSections); setVisibleTxnColumns(defaultColumns); }}>Reset Defaults</Button><Text type="secondary" className="text-xs">Settings affect the on-screen sections and transaction columns. Excel and PDF exports retain all transaction details.</Text></div>
+        </div>
+      </Modal>
     </div>
   );
 };

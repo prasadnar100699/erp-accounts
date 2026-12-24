@@ -26,6 +26,8 @@ export class SalesRepository {
   constructor(
     @InjectDataSource('sales')
     private readonly dataSource: DataSource,
+    @InjectDataSource()
+    private readonly accountsDataSource: DataSource,
   ) {}
 
   /**
@@ -98,6 +100,7 @@ export class SalesRepository {
       search_customer,
       date_from,
       date_to,
+      ledger_status,
     } = params;
 
     this.logger.debug('Fetching pending sales invoices for listing...');
@@ -142,23 +145,39 @@ export class SalesRepository {
       qb.andWhere('COALESCE(sh.invoice_date, sh.entry_date) >= :from', { from: date_from });
     }
     if (date_to) {
-      qb.andWhere(
-        'COALESCE(sh.invoice_date, sh.entry_date) < DATE_ADD(:to, INTERVAL 1 DAY)',
-        { to: date_to },
-      );
+      qb.andWhere('COALESCE(sh.invoice_date, sh.entry_date) <= :to', { to: date_to });
     }
-
-    const countQb = qb.clone();
-    const totalResult = await countQb.select('COUNT(*) as total').getRawOne();
-    const total = Number(totalResult?.total || 0);
 
     const data = await qb
       .orderBy('COALESCE(sh.invoice_date, sh.entry_date)', 'DESC')
-      .limit(Number(limit))
-      .offset(Number(skip))
       .getRawMany();
 
-    const formattedData = data.map((row: any) => ({
+    const mappingByParty = await this.getCustomerLedgerMappings(data);
+    let filteredData = data.map((row: any) => {
+      const mapping = mappingByParty.get(
+        `${String(row.company_key)}:${Number(row.client_id)}`,
+      );
+      return {
+        ...row,
+        party_ledger_mapping_id: mapping?.id ?? null,
+        ledger_name: mapping?.ledgerName ?? null,
+      };
+    });
+
+    const ledgerStatus = String(ledger_status || '').toUpperCase();
+    if (ledgerStatus === 'MISSING') {
+      filteredData = filteredData.filter((row) => row.party_ledger_mapping_id == null);
+    } else if (ledgerStatus === 'CREATED') {
+      filteredData = filteredData.filter((row) => row.party_ledger_mapping_id != null);
+    }
+
+    const total = filteredData.length;
+    const pageData = filteredData.slice(
+      Number(skip),
+      Number(skip) + Number(limit),
+    );
+
+    const formattedData = pageData.map((row: any) => ({
       invoice_id: row.invoice_id,
       invoice_no: row.invoice_no,
       invoice_date: row.invoice_date,
@@ -175,9 +194,82 @@ export class SalesRepository {
       posted_at: null,
       client_id: row.client_id,
       company_key: row.company_key,
+      ledger_name: row.ledger_name || null,
+      ledger_created: row.party_ledger_mapping_id != null,
     }));
 
     return { data: formattedData, total };
+  }
+
+  private async getCustomerLedgerMappings(
+    rows: any[],
+  ): Promise<Map<string, { id: number; ledgerName: string | null }>> {
+    const companyKeys = Array.from(
+      new Set(rows.map((row) => String(row.company_key)).filter(Boolean)),
+    );
+    const partyIds = Array.from(
+      new Set(
+        rows
+          .map((row) => Number(row.client_id))
+          .filter((partyId) => Number.isFinite(partyId)),
+      ),
+    );
+    const mappings = new Map<string, { id: number; ledgerName: string | null }>();
+
+    if (!companyKeys.length || !partyIds.length) return mappings;
+
+    const companyPlaceholders = companyKeys.map(() => '?').join(', ');
+    const partyPlaceholders = partyIds.map(() => '?').join(', ');
+    const mappingRows = await this.accountsDataSource.query(
+      `SELECT m.id, m.company_key, m.party_id, c.name AS ledger_name
+         FROM party_coa_mapping m
+         LEFT JOIN chart_of_accounts c ON c.id = m.coa_account_id
+        WHERE m.party_type = 'CUSTOMER'
+          AND m.is_active = 1
+          AND m.company_key IN (${companyPlaceholders})
+          AND m.party_id IN (${partyPlaceholders})`,
+      [...companyKeys, ...partyIds],
+    );
+
+    for (const row of mappingRows) {
+      mappings.set(
+        `${String(row.company_key)}:${Number(row.party_id)}`,
+        {
+          id: Number(row.id),
+          ledgerName: row.ledger_name ?? null,
+        },
+      );
+    }
+
+    const legacyRows = await this.accountsDataSource.query(
+      `SELECT d.id, d.company_key, d.client_id AS party_id, c.name AS ledger_name
+         FROM ar_debtor_account d
+         LEFT JOIN chart_of_accounts c ON c.id = d.ledger_account_id
+        WHERE d.ledger_account_id IS NOT NULL
+          AND d.company_key IN (${companyPlaceholders})
+          AND d.client_id IN (${partyPlaceholders})
+          AND NOT EXISTS (
+            SELECT 1
+              FROM party_coa_mapping m
+             WHERE m.company_key = d.company_key
+               AND m.party_type = 'CUSTOMER'
+               AND m.party_id = d.client_id
+               AND m.is_active = 1
+          )`,
+      [...companyKeys, ...partyIds],
+    );
+
+    for (const row of legacyRows) {
+      mappings.set(
+        `${String(row.company_key)}:${Number(row.party_id)}`,
+        {
+          id: Number(row.id),
+          ledgerName: row.ledger_name ?? null,
+        },
+      );
+    }
+
+    return mappings;
   }
 
   /**
@@ -319,7 +411,6 @@ export class SalesRepository {
       receiptNo?: string;
       receiptDate?: Date;
       journalEntryId?: number;
-      markAccountingPosted?: boolean;
     },
   ): Promise<void> {
     const rows = await this.dataSource.query(
@@ -341,22 +432,6 @@ export class SalesRepository {
         : 'UNPAID';
     const now = new Date();
 
-    const accountingPostingSql = options?.markAccountingPosted === false
-      ? ''
-      : ', accounting_posted = 1, accounting_posted_at = COALESCE(accounting_posted_at, ?)';
-
-    const params: any[] = [
-      newReceived,
-      paymentStatus,
-      now,
-      isFullyPaid,
-      now,
-      options?.receiptDate ?? now,
-      options?.receiptNo ?? null,
-    ];
-    if (options?.markAccountingPosted !== false) params.push(now);
-    params.push(salesInvId);
-
     await this.dataSource.query(
       `
       UPDATE sales_head
@@ -366,11 +441,22 @@ export class SalesRepository {
         payment_date            = COALESCE(payment_date, ?),
         payment_completed_date  = CASE WHEN ? THEN ? ELSE payment_completed_date END,
         receipt_date            = COALESCE(receipt_date, ?),
-        receipt_no              = COALESCE(?, receipt_no)
-        ${accountingPostingSql}
+        receipt_no              = COALESCE(?, receipt_no),
+        accounting_posted       = 1,
+        accounting_posted_at    = COALESCE(accounting_posted_at, ?),
       WHERE sales_inv_id = ?
       `,
-      params,
+      [
+        newReceived,
+        paymentStatus,
+        now,
+        isFullyPaid,
+        now,
+        options?.receiptDate ?? now,
+        options?.receiptNo ?? null,
+        now,
+        salesInvId,
+      ],
     );
   }
 

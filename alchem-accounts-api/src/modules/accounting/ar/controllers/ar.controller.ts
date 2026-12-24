@@ -107,6 +107,19 @@ export class ARController {
     return this.arService.listReceipts(filters);
   }
 
+  @Patch('receipts/:receipt_id/payment-details')
+  @UseGuards(JwtAuthGuard)
+  async updateReceiptPaymentDetails(
+    @Param('receipt_id', ParseIntPipe) receiptId: number,
+    @Body() body: any,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const userKey = Number(user?.user_key ?? user?.id);
+    if (!Number.isInteger(userKey) || userKey <= 0) throw new BadRequestException('Unable to identify the editing user');
+    const actorName = user?.username || user?.email || 'Accounts';
+    return this.arService.updateReceiptPaymentDetails(receiptId, body, { id: userKey, name: actorName });
+  }
+
   @Post('receipts/:receipt_id/confirm')
   @UseGuards(RequireAuthHeaderGuard)
   async confirmReceipt(

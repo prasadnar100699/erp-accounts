@@ -54,6 +54,7 @@ export interface CreditClientPaymentListParams {
   search: string;
   status: string | null;
   mode: string | null;
+  paymentType: string | null;
   dateRange: [string, string] | null;
   page: number;
   limit: number;
@@ -118,6 +119,7 @@ export function useCreditClientPayments(p: CreditClientPaymentListParams) {
       if (p.search) params.search = p.search;
       if (p.status) params.status = p.status;
       if (p.mode) params.mode = p.mode;
+      if (p.paymentType) params.paymentType = p.paymentType;
       if (p.dateRange) {
         params.fromDate = p.dateRange[0];
         params.toDate = p.dateRange[1];

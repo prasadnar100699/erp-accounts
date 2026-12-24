@@ -20,7 +20,8 @@ import { ARDebtorAccount } from '../../entities/ar-debtor-account.entity';
 export interface SyncResult {
   invoiceId: number;
   invoiceNo: string | null;
-  status: 'SUCCESS' | 'SKIPPED' | 'FAILED';
+  status: 'SUCCESS' | 'SKIPPED' | 'FAILED' | 'MISSING_CUSTOMER_LEDGER';
+  customerLedgerSetup?: { clientId: number; customerName: string; companyKey: string; coaCode: string; parentId: number };
   journalEntryId?: number;
   error?: string;
   reason?: string;
@@ -116,11 +117,32 @@ export class SalesSyncService {
 
       this.validateInvoice(invoice, lines);
 
-      await this.customerLedgerService.ensureCustomerLedger(
-        Number(invoice.clientId),
-        String(invoice.companyKey),
+      // Interactive sales posting must not silently provision a customer ledger.
+      // Return setup details so the user can create the COA and party mapping first.
+      const clientId = Number(invoice.clientId);
+      const companyKey = String(invoice.companyKey ?? '0');
+      const existingCustomerLedger = await this.customerLedgerService.findExistingLedger(
+        clientId,
+        companyKey,
         queryRunner,
       );
+      if (!existingCustomerLedger) {
+        const customer = await this.customerLedgerService.loadCustomer(clientId);
+        const parentGroup = await this.customerLedgerService.findAccountsReceivableParent(queryRunner);
+        await queryRunner.rollbackTransaction();
+        return {
+          invoiceId,
+          invoiceNo: invoice.salesInvNo,
+          status: 'MISSING_CUSTOMER_LEDGER',
+          customerLedgerSetup: {
+            clientId,
+            customerName: String((customer as any).clientName ?? (customer as any).client_name ?? `Customer ${clientId}`),
+            companyKey,
+            coaCode: this.customerLedgerService.buildLedgerCode(clientId, companyKey),
+            parentId: Number(parentGroup.id),
+          },
+        };
+      }
 
       const companyId = Number(invoice.companyKey) || undefined;
       const localCurrency =
@@ -163,6 +185,23 @@ export class SalesSyncService {
 
       const exceptionMessage =
         error.message || 'Unknown integration mapping pipeline error context';
+
+      // Preserve the interactive COA setup response if a sales posting path
+      // reaches the resolver-level guard rather than the initial preflight.
+      const missingLedgerResponse = error?.response;
+      if (
+        missingLedgerResponse?.code === 'MISSING_CUSTOMER_LEDGER' &&
+        missingLedgerResponse?.customerLedgerSetup
+      ) {
+        return {
+          invoiceId,
+          invoiceNo: null,
+          status: 'MISSING_CUSTOMER_LEDGER',
+          customerLedgerSetup: missingLedgerResponse.customerLedgerSetup,
+          message: missingLedgerResponse.message,
+        } as any;
+      }
+
       this.logger.error(
         `Failed to complete structural accounting synchronization for Invoice ID: ${invoiceId}. Error: ${exceptionMessage}`,
       );

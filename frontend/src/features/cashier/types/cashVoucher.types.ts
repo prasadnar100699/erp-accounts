@@ -35,6 +35,8 @@ export interface CashVoucherRow {
   sourceId: number;
   direction: CashDirection;
   salesInvoiceNo?: string | null;
+  /** Receipt/payment voucher generated when cash is received. */
+  receiptNo?: string | null;
   contactPerson?: string | null;
   containerNo?: string | null;
 

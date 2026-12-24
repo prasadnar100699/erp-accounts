@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Card, Space, Table, Tag, Tooltip, Typography, message } from 'antd';
+import { Button, Card, Select, Space, Table, Tag, Tooltip, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { EyeOutlined, SyncOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -9,6 +9,7 @@ import { fetchSalesInvoices, syncSalesInvoice } from '../api/accountingPostingAp
 import { exportToCsv, postingStatusTag, roundPostingAmount } from '../utils/postingUtils';
 import type { SalesInvoice, PostingStatus } from '../types/posting.types';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import CreateCoaAccountModal from '@/components/coa/CreateCoaAccountModal';
 
 const { Text } = Typography;
 
@@ -56,12 +57,14 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
 
   const [searchInvoice, setSearchInvoice] = useState('');
   const [searchCustomer, setSearchCustomer] = useState('');
+  const [ledgerStatus, setLedgerStatus] = useState<'ALL' | 'MISSING' | 'CREATED'>('ALL');
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
     () => [dayjs(todayYmd()), dayjs(todayYmd())],
   );
   const [amountTypes, setAmountTypes] = useState<AmountType[]>([]);
 
   const [postingId, setPostingId] = useState<number | null>(null);
+  const [coaSetup, setCoaSetup] = useState<{ invoiceId: number; clientId: number; customerName: string; companyKey: string; coaCode: string; parentId: number } | null>(null);
 
   const fetchData = useCallback(
     async (page = pagination.current, pageSize = pagination.pageSize) => {
@@ -74,6 +77,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
           search_customer: searchCustomer || undefined,
           date_from: dateRange?.[0]?.format('YYYY-MM-DD'),
           date_to: dateRange?.[1]?.format('YYYY-MM-DD'),
+          ledger_status: ledgerStatus,
         });
         setInvoices(data.data ?? []);
         setTotal(data.total ?? 0);
@@ -83,7 +87,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         setLoading(false);
       }
     },
-    [pagination.current, pagination.pageSize, searchInvoice, searchCustomer, dateRange],
+    [pagination.current, pagination.pageSize, searchInvoice, searchCustomer, dateRange, ledgerStatus],
   );
 
   useEffect(() => {
@@ -95,7 +99,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
     fetchData(1, pagination.pageSize);
     setPagination((p) => (p.current === 1 ? p : { ...p, current: 1 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchInvoice, searchCustomer, dateRange]);
+  }, [searchInvoice, searchCustomer, dateRange, ledgerStatus]);
 
   // Only invoices that have non-zero values for every selected amount type
   const filteredInvoices = useMemo(() => {
@@ -115,6 +119,12 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
     try {
       const result = await syncSalesInvoice(invoiceId);
 
+      if (result.status === 'MISSING_CUSTOMER_LEDGER' && result.customerLedgerSetup) {
+        setCoaSetup({ invoiceId, ...result.customerLedgerSetup });
+        message.info('Customer ledger is missing. Create the customer COA to continue posting.');
+        return;
+      }
+
       if (result.status === 'SUCCESS' || result.status === 'ALREADY_POSTED') {
         const label = result.voucherNumber
           ? `Posted — Voucher: ${result.voucherNumber}`
@@ -130,12 +140,26 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
 
       fetchData(pagination.current, pagination.pageSize);
     } catch (err: any) {
-      message.error(
-        err?.response?.data?.message ??
-          err?.response?.data?.detail ??
-          err?.message ??
-          'Posting failed',
-      );
+      // The posting engine can also report this guard when the invoice is
+      // submitted through a path that reaches dynamic account resolution.
+      // Convert it into the same interactive COA setup flow as the preflight.
+      const payload = err?.response?.data;
+      const missingLedgerSetup = payload?.customerLedgerSetup;
+      if (
+        (payload?.code === 'MISSING_CUSTOMER_LEDGER' ||
+          payload?.response?.code === 'MISSING_CUSTOMER_LEDGER') &&
+        missingLedgerSetup
+      ) {
+        setCoaSetup({ invoiceId, ...missingLedgerSetup });
+        message.info('Customer ledger is missing. Create the customer COA to continue posting.');
+      } else {
+        message.error(
+          payload?.message ??
+            payload?.detail ??
+            err?.message ??
+            'Posting failed',
+        );
+      }
     } finally {
       setPostingId(null);
     }
@@ -151,6 +175,7 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
       { header: 'Invoice Type', accessor: (r) => invoiceTypeLabel(r.invoice_type) },
       { header: 'Invoice Date', accessor: (r) => dayjs(r.invoice_date).format('DD/MM/YYYY') },
       { header: 'Customer', accessor: (r) => r.customer_name },
+      { header: 'Ledger Name', accessor: (r) => r.ledger_name ?? 'Ledger not created' },
       { header: 'Currency', accessor: (r) => r.currency },
       { header: 'Invoice Amount', accessor: (r) => fmt(r.invoice_amount) },
       { header: 'Net Amount', accessor: (r) => fmt(r.final_amount) },
@@ -192,6 +217,15 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
         dataIndex: 'customer_name',
         key: 'customer_name',
         render: (v: string) => <Text strong style={{ fontSize: 13 }}>{v}</Text>,
+      },
+      {
+        title: 'Ledger Name',
+        dataIndex: 'ledger_name',
+        key: 'ledger_name',
+        width: 220,
+        render: (value?: string | null) => value
+          ? <Text>{value}</Text>
+          : <Tag color="warning">Ledger not created</Tag>,
       },
       {
         title: 'Invoice Amount',
@@ -318,6 +352,19 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <Space wrap align="center">
+        <Text strong>Customer Ledger:</Text>
+        <Select
+          value={ledgerStatus}
+          style={{ minWidth: 210 }}
+          onChange={(value) => setLedgerStatus(value)}
+          options={[
+            { label: 'All Customers', value: 'ALL' },
+            { label: 'New Clients – Ledger Not Created', value: 'MISSING' },
+            { label: 'Ledger Created', value: 'CREATED' },
+          ]}
+        />
+      </Space>
       <PostingToolbar
         searchInvoicePlaceholder="Search Invoice No"
         searchPartyPlaceholder="Search Customer"
@@ -353,6 +400,45 @@ const SalesPostingTable: React.FC<SalesPostingTableProps> = ({
           }}
         />
       </Card>
+
+      <CreateCoaAccountModal
+        open={!!coaSetup}
+        title="Create Customer COA Ledger"
+        defaultParentId={coaSetup?.parentId ?? null}
+        defaultAccountType="ASSET"
+        forceLedger
+        initialValues={coaSetup ? {
+          code: coaSetup.coaCode,
+          name: coaSetup.customerName,
+          parent_id: coaSetup.parentId,
+          account_type: 'ASSET',
+          party_type: 'CUSTOMER',
+          party_id: coaSetup.clientId,
+          opening_balance_enabled: true,
+          opening_debit: 0,
+          opening_credit: 0,
+        } : undefined}
+        onClose={() => setCoaSetup(null)}
+        onSuccess={async () => {
+          const invoiceId = coaSetup?.invoiceId;
+          setCoaSetup(null);
+          if (!invoiceId) return;
+          setPostingId(invoiceId);
+          try {
+            const result = await syncSalesInvoice(invoiceId);
+            if (result.status === 'SUCCESS' || result.status === 'ALREADY_POSTED') {
+              message.success(result.voucherNumber ? `Posted — Voucher: ${result.voucherNumber}` : 'Sales invoice posted successfully');
+            } else {
+              message.error(result.error ?? result.message ?? 'COA created, but invoice posting did not complete. Please retry.');
+            }
+            await fetchData(pagination.current, pagination.pageSize);
+          } catch (error: any) {
+            message.error(error?.response?.data?.message ?? error?.message ?? 'COA created, but invoice posting failed. Please retry.');
+          } finally {
+            setPostingId(null);
+          }
+        }}
+      />
     </div>
   );
 };

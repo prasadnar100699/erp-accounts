@@ -818,6 +818,133 @@ export class CreditNoteRefundService {
     };
   }
 
+  async updateDirectPaymentRequestDetails(id: number, dto: any, _user: any) {
+    const allowedFields = [
+      'bank_name',
+      'reference_no',
+      'cheque_no',
+      'cheque_date',
+      'receiver_name',
+      'narration',
+    ] as const;
+    const changes = dto?.changes;
+    if (!changes || typeof changes !== 'object' || Array.isArray(changes)) {
+      throw new BadRequestException('Payment detail changes are required.');
+    }
+    const keys = Object.keys(changes);
+    if (!keys.length || keys.some((key) => !allowedFields.includes(key as (typeof allowedFields)[number]))) {
+      throw new BadRequestException('Only permitted payment detail fields can be updated.');
+    }
+
+    const maxLengths: Record<(typeof allowedFields)[number], number> = {
+      bank_name: 150,
+      reference_no: 100,
+      cheque_no: 50,
+      cheque_date: 10,
+      receiver_name: 255,
+      narration: 500,
+    };
+    const normalized: Record<string, string | null> = {};
+    for (const key of keys) {
+      const value = changes[key];
+      if (value !== null && typeof value !== 'string') {
+        throw new BadRequestException(`${key} must be a string or null.`);
+      }
+      const trimmed = typeof value === 'string' ? value.trim() : '';
+      if (trimmed.length > maxLengths[key as (typeof allowedFields)[number]]) {
+        throw new BadRequestException(`${key} exceeds its maximum length.`);
+      }
+      if (key === 'cheque_date' && trimmed) {
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+        if (!match) throw new BadRequestException('cheque_date must be a valid YYYY-MM-DD date.');
+        const [year, month, day] = match.slice(1).map(Number);
+        const parsed = new Date(Date.UTC(year, month - 1, day));
+        if (
+          parsed.getUTCFullYear() !== year ||
+          parsed.getUTCMonth() + 1 !== month ||
+          parsed.getUTCDate() !== day
+        ) {
+          throw new BadRequestException('cheque_date must be a valid YYYY-MM-DD date.');
+        }
+      }
+      normalized[key] = trimmed || null;
+    }
+
+    const refundColumns: Record<string, string> = {
+      bank_name: 'bank_name',
+      reference_no: 'reference_no',
+      cheque_no: 'cheque_no',
+      cheque_date: 'cheque_date',
+      receiver_name: 'receiver_name',
+      narration: 'narration',
+    };
+    const cashColumns: Record<string, string> = {
+      reference_no: 'reference_no',
+      cheque_date: 'instrument_date',
+      receiver_name: 'receiver_name',
+      narration: 'narration',
+    };
+    const qr = this.ds.createQueryRunner();
+    await qr.connect();
+    await qr.startTransaction();
+    try {
+      const [row] = await qr.query(
+        `SELECT r.id, r.cash_transaction_id, r.payment_journal_entry_id,
+                r.status, j.is_posted
+           FROM sales_credit_note_refunds r
+           INNER JOIN journal_entries j ON j.id = r.payment_journal_entry_id
+          WHERE r.id = ?
+          FOR UPDATE`,
+        [id],
+      );
+      if (!row) throw new NotFoundException('Direct payment request not found.');
+      if (String(row.status).toUpperCase() !== 'PENDING' || Number(row.is_posted) === 1) {
+        throw new ConflictException('Payment details can only be edited before the voucher is posted.');
+      }
+
+      const refundSet = keys.map((key) => `${refundColumns[key]} = ?`).join(', ');
+      await qr.query(
+        `UPDATE sales_credit_note_refunds SET ${refundSet} WHERE id = ?`,
+        [...keys.map((key) => normalized[key]), id],
+      );
+
+      const cashKeys = keys.filter((key) => cashColumns[key]);
+      if (row.cash_transaction_id && cashKeys.length) {
+        const [cashTransaction] = await qr.query(
+          `SELECT id, status FROM cash_transactions WHERE id = ? FOR UPDATE`,
+          [row.cash_transaction_id],
+        );
+        if (!cashTransaction) throw new NotFoundException('Related cash transaction not found.');
+        if (cashTransaction.status !== 'PENDING_APPROVAL') {
+          throw new ConflictException('Payment details can only be edited while the cash transaction is pending approval.');
+        }
+        const cashSet = cashKeys.map((key) => `${cashColumns[key]} = ?`).join(', ');
+        await qr.query(
+          `UPDATE cash_transactions SET ${cashSet} WHERE id = ?`,
+          [...cashKeys.map((key) => normalized[key]), row.cash_transaction_id],
+        );
+      }
+
+      if (Object.prototype.hasOwnProperty.call(normalized, 'narration')) {
+        await qr.query(
+          `UPDATE journal_entries SET description = ? WHERE id = ? AND COALESCE(is_posted, 0) = 0`,
+          [normalized.narration ?? '', row.payment_journal_entry_id],
+        );
+      }
+
+      await qr.commitTransaction();
+      return {
+        success: true,
+        message: 'Credit Note Voucher payment details updated. Amount, payment mode, accounting lines and ledger mappings were not changed.',
+      };
+    } catch (error) {
+      await qr.rollbackTransaction();
+      throw error;
+    } finally {
+      await qr.release();
+    }
+  }
+
   async updateDirectPaymentRequestLines(id: number, lines: any[], user: any) {
     if (!Array.isArray(lines) || lines.length < 2) throw new BadRequestException('At least two accounting lines are required.');
     const actor = user?.username || user?.email || user?.name || 'Accounts';
@@ -1174,7 +1301,8 @@ export class CreditNoteRefundService {
              OR (? IS NOT NULL AND ct.source_ref = ?)
           ORDER BY ct.payment_date DESC, ct.id DESC`, [salesInvoiceId, invoiceNo, invoiceNo]),
       this.ds.query(
-        `SELECT r.receipt_id AS receiptId, r.receipt_no AS voucherNumber,
+        `SELECT DISTINCT
+                r.receipt_id AS receiptId, r.receipt_no AS voucherNumber,
                 r.receipt_date AS paymentDate, r.receipt_amount AS amount,
                 r.currency_code AS currencyCode, r.receipt_mode AS paymentMode,
                 r.ledger_account_id AS ledgerAccountId, coa.code AS ledgerCode,
@@ -1184,14 +1312,19 @@ export class CreditNoteRefundService {
                 r.gl_journal_entry_id AS journalEntryId, je.is_posted AS isPosted,
                 pd.payment_mode AS instrumentMode, pd.transaction_id AS transactionId,
                 pd.upi_id AS upiId, pd.clearance_status AS clearanceStatus,
-                a.allocated_amount AS allocatedAmount
+                CASE WHEN s.source_invoice_id = ? THEN a.allocated_amount
+                     ELSE r.receipt_amount END AS allocatedAmount
            FROM ar_receipts r
            LEFT JOIN ar_receipt_allocation a ON a.receipt_id = r.receipt_id
+           LEFT JOIN ar_invoice_state s ON s.invoice_state_id = a.invoice_state_id
            LEFT JOIN ar_receipt_payment_details pd ON pd.receipt_id = r.receipt_id
            LEFT JOIN chart_of_accounts coa ON coa.id = r.ledger_account_id
            LEFT JOIN journal_entries je ON je.id = r.gl_journal_entry_id
-          WHERE r.source_invoice_id = ? OR a.invoice_state_id = ?
-          ORDER BY r.receipt_date DESC, r.receipt_id DESC`, [salesInvoiceId, salesInvoiceId]),
+          WHERE r.source_invoice_id = ?
+             OR s.source_invoice_id = ?
+             OR r.invoice_no = ?
+          ORDER BY r.receipt_date DESC, r.receipt_id DESC`,
+        [salesInvoiceId, salesInvoiceId, salesInvoiceId, invoiceNo]),
     ]);
     const paymentVouchers = [
       ...cashTransactions.map((x: any) => ({
@@ -1319,6 +1452,29 @@ export class CreditNoteRefundService {
         cn.sales_invoice_id != null ? Number(cn.sales_invoice_id) : null,
         cn.sales_invoice_no ?? null,
       );
+      const [creditNoteAccountingLines, paymentAccountingLines] = await Promise.all([
+        cn.journal_entry_id != null
+          ? this.ds.query(
+              `SELECT jl.id, jl.account_id AS accountId, coa.code AS accountCode,
+                      coa.name AS accountName, jl.debit, jl.credit,
+                      jl.line_description AS narration
+                 FROM journal_lines jl
+                 LEFT JOIN chart_of_accounts coa ON coa.id = jl.account_id
+                WHERE jl.journal_id = ? ORDER BY jl.id`, [Number(cn.journal_entry_id)])
+          : Promise.resolve([]),
+        refund?.payment_journal_entry_id != null
+          ? this.ds.query(
+              `SELECT jl.id, jl.account_id AS accountId, coa.code AS accountCode,
+                      coa.name AS accountName, jl.debit, jl.credit,
+                      jl.line_description AS narration
+                 FROM journal_lines jl
+                 LEFT JOIN chart_of_accounts coa ON coa.id = jl.account_id
+                WHERE jl.journal_id = ? ORDER BY jl.id`, [Number(refund.payment_journal_entry_id)])
+          : Promise.resolve([]),
+      ]);
+      const normalizeJournalLines = (items: any[]) => items.map((line: any) => ({
+        ...line, debit: Number(line.debit || 0), credit: Number(line.credit || 0),
+      }));
       return {
         // `id` is intentionally null until a refund workflow row exists.
         // Use creditNoteId for display/detail; do not call :id/payment-voucher
@@ -1353,6 +1509,8 @@ export class CreditNoteRefundService {
           ? Number(refund.payment_journal_entry_id) : null,
         accountingPosted: Number(cn.accounting_posted) === 1,
         journalEntryId: cn.journal_entry_id != null ? Number(cn.journal_entry_id) : null,
+        creditNoteAccountingLines: normalizeJournalLines(creditNoteAccountingLines),
+        paymentAccountingLines: normalizeJournalLines(paymentAccountingLines),
         narration: refund?.narration ?? null,
         salesInvoiceDetails: invoiceContext.invoice,
         salesInvoiceVoucher: invoiceContext.invoiceVoucher,

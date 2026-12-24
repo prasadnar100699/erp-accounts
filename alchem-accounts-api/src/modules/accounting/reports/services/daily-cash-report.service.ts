@@ -149,11 +149,9 @@ export class DailyCashReportService {
     const cashBookPaid = eligible(outs).filter(
       (r) => r.source_type !== 'EMPLOYEE_CLAIM' && r.source_type !== 'EMPLOYEE_ADVANCE',
     );
-    let employeePaymentRows: CashBookRow[] = [];
+    let allEmployeePaymentRows: CashBookRow[] = [];
     try {
-      employeePaymentRows = eligible(
-        await this.repo.employeeExpensePayments(from, to, q.companyKey),
-      );
+      allEmployeePaymentRows = await this.repo.employeeExpensePayments(from, to, q.companyKey);
     } catch {
       warnings.push(
         'Employee expense payments could not be loaded from posted Accounts payment records. ' +
@@ -164,21 +162,22 @@ export class DailyCashReportService {
     // (without creating a duplicate GL payment voucher). Include those employee
     // rows as a fallback when no dedicated posted employee payment row exists.
     // The source key prevents counting the same claim/advance twice.
-    const employeeCashBookRows = eligible(outs).filter(
+    const employeeCashBookRows = outs.filter(
       (r) => r.source_type === 'EMPLOYEE_CLAIM' || r.source_type === 'EMPLOYEE_ADVANCE',
     );
     const dedicatedEmployeeKeys = new Set(
-      employeePaymentRows.map((r) => `${r.source_type}:${Number(r.source_id)}`),
+      allEmployeePaymentRows.map((r) => `${r.source_type}:${Number(r.source_id)}`),
     );
     for (const row of employeeCashBookRows) {
       const key = `${row.source_type}:${Number(row.source_id)}`;
       if (!dedicatedEmployeeKeys.has(key)) {
-        employeePaymentRows.push(row);
+        allEmployeePaymentRows.push(row);
         dedicatedEmployeeKeys.add(key);
       }
     }
 
-    const unbalancedEmployeeJournals = employeePaymentRows.filter((r) => r.journal_balanced === false);
+    const employeePaymentRows = eligible(allEmployeePaymentRows);
+    const unbalancedEmployeeJournals = allEmployeePaymentRows.filter((r) => r.journal_balanced === false);
     if (unbalancedEmployeeJournals.length) {
       warnings.push(
         `${unbalancedEmployeeJournals.length} employee expense payment journal(s) are unbalanced. ` +
@@ -261,6 +260,17 @@ export class DailyCashReportService {
         if (modeOf(receipt) === 'CASH') dept.cashInHand += allocatedAmount;
         if (modeOf(receipt) === 'WALLET') dept.mplus += allocatedAmount;
       }
+    }
+
+    let creditNoteRows: Awaited<ReturnType<DailyCashReportRepository['creditNotes']>> = [];
+    try {
+      creditNoteRows = await this.repo.creditNotes(from, to, q.companyKey);
+      for (const note of creditNoteRows) {
+        const target = note.isCash ? cashSales : creditSales;
+        bucket(target, Number(note.departmentId ?? 0)).creditNote += Number(note.amount ?? 0);
+      }
+    } catch {
+      warnings.push('Credit Note amounts could not be loaded for department-wise sales totals.');
     }
 
     const deptIds = [...new Set([...cashSales.keys(), ...creditSales.keys()])].filter((i) => i > 0);
@@ -384,6 +394,172 @@ export class DailyCashReportService {
     const totalExpenses = r2(dailyExpenseGroups.reduce((sum, g) => sum + g.total, 0));
     const cashSalesResult = finishDepartments(cashSales);
     const creditSalesResult = finishDepartments(creditSales);
+    // Full transaction register: include Cash, IBB M Plus, bank and other modes.
+    // Summary sections above intentionally retain their existing Cash / IBB M Plus rules.
+    const allTransactionRows = [
+      ...ins,
+      ...outs.filter((r) => r.source_type !== 'EMPLOYEE_CLAIM' && r.source_type !== 'EMPLOYEE_ADVANCE'),
+      ...allEmployeePaymentRows,
+    ].sort((a, b) => new Date(a.payment_date).getTime() - new Date(b.payment_date).getTime() || Number(a.id) - Number(b.id));
+    const allSalesInvoices = await this.repo.salesInvoiceRegister(from, to, q.companyKey);
+    const salesDepartmentIds: number[] = Array.from(
+      new Set<number>(
+        allSalesInvoices
+          .map((r: any): number => Number(r.departmentId))
+          .filter((v: number): v is number => Number.isFinite(v) && v > 0),
+      ),
+    );
+    const salesDepartmentNames = await this.repo.departmentNames(salesDepartmentIds);
+    const invoiceCollections = await this.repo.invoiceCollections(
+      allSalesInvoices.map((r: any) => Number(r.invoiceId)),
+      allSalesInvoices.map((r: any) => String(r.invoiceNo)),
+      to,
+      q.companyKey,
+    );
+    const receivedByInvoice = new Map<number, number>();
+    for (const invoice of allSalesInvoices) {
+      const amount = invoiceCollections.get(Number(invoice.invoiceId))
+        ?? (invoiceCollections as any).get(String(invoice.invoiceNo))
+        ?? 0;
+      receivedByInvoice.set(Number(invoice.invoiceId), Number(amount));
+    }
+    const salesInvoiceRegister = allSalesInvoices.map((r: any) => {
+      const receivedAmount = r2(receivedByInvoice.get(Number(r.invoiceId)) ?? 0);
+      const netAmount = r2(Number(r.netAmount ?? 0));
+      return {
+        ...r,
+        department: salesDepartmentNames.get(Number(r.departmentId)) || (r.departmentId ? `Department #${r.departmentId}` : 'Unassigned'),
+        clientType: String(r.clientType || '').toUpperCase() === 'CASH' ? 'Cash' : 'Credit',
+        grossAmount: r2(Number(r.grossAmount ?? 0)),
+        discountAmount: r2(Number(r.discountAmount ?? 0)),
+        taxAmount: r2(Number(r.taxAmount ?? 0)),
+        netAmount,
+        receivedAmount,
+        outstandingAmount: r2(Math.max(0, netAmount - receivedAmount)),
+        paymentStatus: receivedAmount >= netAmount && netAmount > 0 ? 'PAID' : receivedAmount > 0 ? 'PARTIAL' : 'UNPAID',
+      };
+    });
+    // Credit-sale value is invoice creation activity, while cashInHand / mplus
+    // above represent actual receipts. Keep these measures separate.
+    for (const invoice of salesInvoiceRegister) {
+      if (invoice.clientType !== 'Credit') continue;
+      const deptId = Number(invoice.departmentId ?? 0);
+      const deptName = deptId
+        ? salesDepartmentNames.get(deptId) || `Department #${deptId}`
+        : 'Unassigned / On Account';
+      let dept = creditSalesResult.rows.find((row: any) => Number(row.departmentId) === deptId);
+      if (!dept) {
+        dept = {
+          departmentId: deptId,
+          department: deptName,
+          cashInHand: 0,
+          mplus: 0,
+          creditNote: 0,
+          creditSaleAmount: 0,
+        };
+        creditSalesResult.rows.push(dept);
+      }
+      dept.creditSaleAmount = r2(Number(dept.creditSaleAmount ?? 0) + Number(invoice.netAmount ?? 0));
+      creditSalesResult.totals.creditSaleAmount = r2(
+        Number(creditSalesResult.totals.creditSaleAmount ?? 0) + Number(invoice.netAmount ?? 0),
+      );
+    }
+    creditSalesResult.rows.sort((a: any, b: any) => String(a.department).localeCompare(String(b.department)));
+
+    const salesDepartmentMap = new Map<string, any>();
+    for (const row of salesInvoiceRegister) {
+      const key = row.department;
+      const group = salesDepartmentMap.get(key) ?? {
+        department: key, cashSales: 0, creditSales: 0, creditNoteAmount: 0, totalSales: 0,
+        received: 0, outstanding: 0, invoiceCount: 0,
+      };
+      if (row.clientType === 'Cash') group.cashSales += row.netAmount;
+      else group.creditSales += row.netAmount;
+      group.totalSales += row.netAmount;
+      group.received += row.receivedAmount;
+      group.outstanding += row.outstandingAmount;
+      group.invoiceCount += 1;
+      salesDepartmentMap.set(key, group);
+    }
+    for (const note of creditNoteRows) {
+      const deptName = note.departmentId ? salesDepartmentNames.get(Number(note.departmentId)) || `Department #${note.departmentId}` : 'Unassigned';
+      const group = salesDepartmentMap.get(deptName);
+      if (group) {
+        group.creditNoteAmount += Number(note.amount ?? 0);
+        group.totalSales = Math.max(0, group.totalSales - Number(note.amount ?? 0));
+      }
+    }
+    const salesDepartmentSummary = [...salesDepartmentMap.values()].map((g) => ({
+      ...g,
+      cashSales: r2(g.cashSales), creditSales: r2(g.creditSales), creditNoteAmount: r2(g.creditNoteAmount), totalSales: r2(g.totalSales),
+      received: r2(g.received), outstanding: r2(g.outstanding),
+    })).sort((a, b) => a.department.localeCompare(b.department));
+
+    const claimIds = employeePaymentRows.filter((r) => r.source_type === 'EMPLOYEE_CLAIM').map((r) => Number(r.source_id));
+    const advanceIds = employeePaymentRows.filter((r) => r.source_type === 'EMPLOYEE_ADVANCE').map((r) => Number(r.source_id));
+    const [claimDetails, advanceDetails] = await Promise.all([
+      this.repo.hrmsExpenseDetails('CLAIM', [...new Set(claimIds)]).catch(() => []),
+      this.repo.hrmsExpenseDetails('ADVANCE', [...new Set(advanceIds)]).catch(() => []),
+    ]);
+    const hrmsDetailMap = new Map<string, any>();
+    for (const row of claimDetails) hrmsDetailMap.set(`EMPLOYEE_CLAIM:${Number(row.id)}`, row);
+    for (const row of advanceDetails) hrmsDetailMap.set(`EMPLOYEE_ADVANCE:${Number(row.id)}`, row);
+    const stiIds = allTransactionRows.filter((r) => r.source_type === 'STI_EXPENSE').map((r) => Number(r.source_id));
+    const purchaseIds = allTransactionRows.filter((r) => r.source_type === 'PURCHASE_EXPENSE').map((r) => Number(r.source_id));
+    const [stiApproverMap, stiDetails, purchaseBillIds] = await Promise.all([
+      this.repo.stiApprovers([...new Set(stiIds)]).catch(() => new Map<number, string>()),
+      this.repo.stiExpenseDetails([...new Set(stiIds)]).catch(() => []),
+      this.repo.expensesWithBills([...new Set(purchaseIds)]).catch(() => new Set<number>()),
+    ]);
+    const stiDetailMap = new Map<number, any>(stiDetails.map((item: any) => [Number(item.id), item]));
+
+    const linkedJournalMap = await this.repo.linkedTransactionJournalIds(
+      allTransactionRows.map((r) => ({ id: Number(r.id), source_type: r.source_type, source_id: Number(r.source_id) })),
+    );
+    for (const row of allTransactionRows) {
+      if (!Number(row.journal_entry_id) && linkedJournalMap.has(Number(row.id))) {
+        row.journal_entry_id = linkedJournalMap.get(Number(row.id))!;
+      }
+    }
+    const linkedJournalIds = [...new Set(allTransactionRows.map((r) => Number(r.journal_entry_id)).filter((v) => v > 0))];
+    let journalDetails: Awaited<ReturnType<DailyCashReportRepository['journalLineDetails']>> = [];
+    try { journalDetails = await this.repo.journalLineDetails(linkedJournalIds); }
+    catch { warnings.push('Some linked journal lines could not be loaded for transaction drill-down.'); }
+    const journalLinesById = new Map<number, typeof journalDetails>();
+    for (const line of journalDetails) {
+      journalLinesById.set(line.journalId, [...(journalLinesById.get(line.journalId) ?? []), line]);
+    }
+
+    const detailedTransactions = allTransactionRows.map((r) => {
+      const mode = modeOf(r);
+      const source = String(r.source_type || 'OTHER');
+      return {
+        id: `${source}:${r.id}`,
+        transactionId: r.id,
+        transactionDate: r.payment_date,
+        direction: r.direction,
+        module: SOURCE_LABEL[source as CashSourceType] ?? source.replace(/_/g, ' '),
+        sourceType: source,
+        reference: r.source_ref || String(r.source_id ?? ''),
+        sourceId: r.source_id,
+        payeeOrParty: r.receiver_name || '—',
+        paymentMode: mode === 'CASH' ? 'Cash' : mode === 'WALLET' ? 'IBB M Plus' : (r.pm_name || r.pm_code || 'Bank / Other'),
+        amount: r2(Number(r.amount ?? 0)),
+        currencyCode: r.currency_code || 'BIF',
+        narration: r.narration || '—',
+        ledgerCode: r.ledger_account_code || null,
+        ledgerName: r.ledger_account_name || null,
+        journalEntryId: r.journal_entry_id || null,
+        accountingLines: journalLinesById.get(Number(r.journal_entry_id)) ?? [],
+        journalBalanced: r.journal_balanced == null ? null : r.journal_balanced === true || Number(r.journal_balanced) === 1,
+        expenseDescription: hrmsDetailMap.get(`${source}:${Number(r.source_id)}`)?.expense_description || null,
+        expenseNames: hrmsDetailMap.get(`${source}:${Number(r.source_id)}`)?.expense_name || null,
+        approvedBy: hrmsDetailMap.get(`${source}:${Number(r.source_id)}`)?.approved_by || stiApproverMap.get(Number(r.source_id)) || null,
+        hasBill: source === 'PURCHASE_EXPENSE' ? purchaseBillIds.has(Number(r.source_id)) : null,
+        ...(source === 'STI_EXPENSE' ? (stiDetailMap.get(Number(r.source_id)) ?? {}) : {}),
+      };
+    });
+
     const totalCashReceived = r2(
       cashSalesReceiptTotals.cash + creditSalesResult.totals.cashInHand + otherCashTotal,
     );
@@ -401,6 +577,34 @@ export class DailyCashReportService {
         range: { fromDate: from, toDate: to },
         cashSales: cashSalesResult,
         creditSales: creditSalesResult,
+        salesDepartmentSummary,
+        salesInvoiceCreationSummary: {
+          totalCreatedToday: salesInvoiceRegister.filter((row: any) =>
+            String(row.invoiceDate ?? '').slice(0, 10) === today(),
+          ).length,
+          totalCreatedInSelectedPeriod: salesInvoiceRegister.length,
+          byApprovalStatus: salesInvoiceRegister.reduce((acc: Record<string, number>, row: any) => {
+            const status = String(row.approvalStatus || 'NOT SET').trim().toUpperCase();
+            acc[status] = (acc[status] ?? 0) + 1;
+            return acc;
+          }, {}),
+          cashClientInvoices: salesInvoiceRegister.filter((row: any) => row.clientType === 'Cash').length,
+          creditClientInvoices: salesInvoiceRegister.filter((row: any) => row.clientType === 'Credit').length,
+        },
+        salesInvoiceRegister: {
+          rows: salesInvoiceRegister,
+          totals: salesInvoiceRegister.reduce((sum: any, row: any) => ({
+            grossAmount: sum.grossAmount + row.grossAmount,
+            discountAmount: sum.discountAmount + row.discountAmount,
+            taxAmount: sum.taxAmount + row.taxAmount,
+            netAmount: sum.netAmount + row.netAmount,
+            receivedAmount: sum.receivedAmount + row.receivedAmount,
+            outstandingAmount: sum.outstandingAmount + row.outstandingAmount,
+            count: sum.count + 1,
+          }), { grossAmount: 0, discountAmount: 0, taxAmount: 0, netAmount: 0, receivedAmount: 0, outstandingAmount: 0, count: 0 }),
+        },
+        detailedTransactions,
+
         cashSalesReceipts: { totals: finishMode(cashSalesReceiptTotals) },
         otherCashReceived: {
           groups: otherGroups,

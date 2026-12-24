@@ -121,7 +121,7 @@ export class CreditSalesReportService {
       const data = await this.enrich(rows);
 
       const head = [
-        'Sr. No.', 'Invoice Date', 'Invoice Number', 'Customer Code', 'Customer Name', 'Customer Category',
+        'Sr. No.', 'Invoice Date', 'Sales Invoice No.', 'Payment Mode', 'Customer Code', 'Customer Name', 'Customer Category',
         'Dept', 'Currency', 'Payment Terms', 'Due Date', 'Net Invoice', 'Discount', 'Tax', 'Total Amt.',
         'Previous Outstanding', 'Amount Collected', 'Credit Note Adjustment',
         'Outstanding Balance', 'Days Overdue', 'Aging Category', 'Credit Limit', 'Credit Limit Status',
@@ -132,7 +132,7 @@ export class CreditSalesReportService {
       data.forEach((r, i) =>
         lines.push(
           [
-            i + 1, r.invoiceDate, r.invoiceNo, r.customerCode, r.customerName, r.customerCategory,
+            i + 1, r.invoiceDate, r.invoiceNo, r.paymentMode, r.customerCode, r.customerName, r.customerCategory,
             r.department, r.currency, r.paymentTerms, r.dueDate, r.netAmount, r.discountAmount, r.taxAmount,
             r.totalAmount, r.previousOutstanding, r.collectedAmount, r.creditNoteAmount,
             r.outstandingAmount, r.daysOverdue, r.agingCategory, r.creditLimit, r.creditLimitStatus,
@@ -200,9 +200,10 @@ export class CreditSalesReportService {
       }
     }
 
-    const [names, depts] = await Promise.all([
+    const [names, depts, receiptModes] = await Promise.all([
       fetchUserNames(this.usersDs, userKeys),
       this.repo.getDepartmentNames(rows.map((r) => r.department_id)),
+      this.repo.findReceiptModes(rows.map((r) => r.invoice_id)),
     ]);
     const nameOf = (k: number | null | undefined) =>
       k != null ? names.get(Number(k)) ?? `User #${k}` : '';
@@ -221,6 +222,7 @@ export class CreditSalesReportService {
       return {
         invoiceId: r.invoice_id,
         invoiceNo: r.invoice_no ?? `SI-${r.invoice_id}`,
+        paymentMode: receiptModes.get(r.invoice_id) || r.payment_mode || '',
         invoiceDate: this.ymd(r.invoice_date),
         customerId: r.client_id,
         customerCode: r.client_id != null ? String(r.client_id).padStart(6, '0') : '',

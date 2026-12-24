@@ -256,8 +256,26 @@ export default function DirectPaymentRequests({ reviewRow, onDone }: { reviewRow
             }]}
           />
 
+          {(invoiceVoucher?.journalLines?.length || invoiceVoucher?.lines?.length) ? (
+            <>
+              <Text strong>Posted Sales Invoice Voucher Accounting Lines</Text>
+              <Table
+                size="small" bordered pagination={false}
+                rowKey={(line: any, index: number) => String(line.id ?? `invoice-line-${index}`)}
+                dataSource={invoiceVoucher.journalLines || invoiceVoucher.lines}
+                columns={[
+                  { title: 'Ledger Code', dataIndex: 'accountCode', render: (value: string) => value || '—' },
+                  { title: 'Ledger Account', dataIndex: 'accountName', render: (value: string) => value || '—' },
+                  { title: 'Debit', dataIndex: 'debit', align: 'right' as const, render: (value: number) => formatCurrency(toNumber(value)) },
+                  { title: 'Credit', dataIndex: 'credit', align: 'right' as const, render: (value: number) => formatCurrency(toNumber(value)) },
+                  { title: 'Narration', dataIndex: 'narration', render: (value: string) => value || '—' },
+                ]}
+              />
+            </>
+          ) : null}
+
           <Space style={{ width: '100%', justifyContent: 'space-between' }}>
-            <Text strong>Credit Note Voucher — Editable GL Entries</Text>
+            <Text strong>Credit Note Voucher — Accounting Lines / GL Posting Details</Text>
             <Button size="small" icon={<PlusOutlined />} onClick={addLine}>Add Line</Button>
           </Space>
           <Table<Line>

@@ -56,7 +56,8 @@ const StiCash: React.FC = () => {
 
   const invoiceColumns: ColumnsType<StiCashInvoice> = [
     { title: 'STI Invoice No.', dataIndex: 'stiInvoiceNo', width: 145, fixed: 'left', render: (v: string, row) => <Space><Text strong code>{v || '—'}</Text>{groupedInvoiceIds.has(row.id) && <Tag color="blue">GROUPED</Tag>}</Space> },
-    { title: 'Sales Invoice No.', dataIndex: 'salesInvoiceNo', width: 150 },
+    { title: 'Sales Invoice No.', dataIndex: 'salesInvoiceNo', width: 160, render: (v: string) => v || '—' },
+    { title: 'Credit Note Amt.', dataIndex: 'creditNoteAmount', width: 145, align: 'right', render: (v: number) => formatCurrency(Number(v || 0)) },
     { title: 'Client', dataIndex: 'clientName', width: 180, ellipsis: true },
     { title: 'Contact Person', dataIndex: 'contactPersonName', width: 170, render: (v: string) => v || '—' },
     { title: 'Remark 1', dataIndex: 'r1', width: 190, ellipsis: true, render: (v: string) => v || '—' },
@@ -160,7 +161,7 @@ const StiCash: React.FC = () => {
       {invoicesQuery.error && <Alert type="error" showIcon message="Unable to load approved and verified STI invoices from Sales DB." style={{ margin: 8 }} />}
       <Table<StiCashInvoice>
         rowKey="id" size="small" loading={invoicesQuery.isLoading} dataSource={invoicesQuery.data ?? []} columns={invoiceColumns}
-        rowSelection={rowSelection} scroll={{ x: 1980 }} pagination={{ pageSize: 20, size: 'small', showSizeChanger: true }}
+        rowSelection={rowSelection} scroll={{ x: 2125 }} pagination={{ pageSize: 20, size: 'small', showSizeChanger: true }}
         locale={{ emptyText: 'No approved and verified STI invoices found.' }}
       />
     </>
@@ -175,16 +176,19 @@ const StiCash: React.FC = () => {
         expandable={{
           expandedRowRender: (group) => (
             <div style={{ padding: 8 }}>
-              <Text type="secondary">Original invoice amount is retained separately. Only the payable amount is editable while the group is in DRAFT.</Text>
+              <Text type="secondary">Edit each STI invoice payable amount while the merged group is in DRAFT. The merged group payable total is recalculated automatically from the invoice amounts.</Text>
               <Table<StiCashGroupItem>
                 rowKey="itemId" size="small" pagination={false} dataSource={group.items ?? []}
                 columns={[
                   { title: 'STI Invoice', dataIndex: 'stiInvoiceNo' },
+                  { title: 'Sales Invoice No.', dataIndex: 'salesInvoiceNo', render: (v: string) => v || '—' },
+                  { title: 'Credit Note Amt.', dataIndex: 'creditNoteAmount', align: 'right', render: (v: number) => formatCurrency(Number(v || 0)) },
                   { title: 'Original Amount', dataIndex: 'originalAmount', align: 'right', render: (v: number) => formatCurrency(Number(v)) },
                   { title: 'Payable Amount', dataIndex: 'payableAmount', align: 'right', render: (v: number, item) => group.status === 'DRAFT' ? (
                     <InputNumber min={0.01} precision={2} style={{ width: 160 }} defaultValue={Number(v)} onChange={(value) => setEditedAmounts((prev) => ({ ...prev, [item.itemId]: Number(value ?? 0) }))} onBlur={() => saveEditedAmount(group, item)} />
                   ) : formatCurrency(Number(v)) },
                 ]}
+                summary={() => <Table.Summary.Row><Table.Summary.Cell index={0} colSpan={3}><Text strong>Merged STI Total</Text></Table.Summary.Cell><Table.Summary.Cell index={3} align="right"><Text strong>{formatCurrency((group.items ?? []).reduce((sum, item) => sum + Number(editedAmounts[item.itemId] ?? item.payableAmount), 0))}</Text></Table.Summary.Cell></Table.Summary.Row>}
               />
             </div>
           ),
@@ -255,6 +259,8 @@ const StiCash: React.FC = () => {
             rowKey="id" size="small" pagination={false} dataSource={selectedInvoices}
             columns={[
               { title: 'STI Invoice', dataIndex: 'stiInvoiceNo' },
+              { title: 'Sales Invoice No.', dataIndex: 'salesInvoiceNo', render: (v: string) => v || '—' },
+              { title: 'Credit Note Amt.', dataIndex: 'creditNoteAmount', align: 'right', render: (v: number) => formatCurrency(Number(v || 0)) },
               { title: 'Original Amount', dataIndex: 'commissionAmount', align: 'right', render: (v: number) => formatCurrency(v) },
               { title: 'Payable Amount', dataIndex: 'id', align: 'right', render: (id: number, row) => (
                 <InputNumber min={0.01} precision={2} style={{ width: 170 }} value={draftAmounts[id] ?? row.commissionAmount} onChange={(v) => setDraftAmounts((prev) => ({ ...prev, [id]: Number(v ?? 0) }))} />

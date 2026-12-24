@@ -59,7 +59,7 @@ export default function MergedStiDetailsDrawer({ open, groupId, onClose }: Props
                 { title: 'Expense No.', dataIndex: 'expenseNo', width: 140 },
                 { title: 'Sales Invoice', dataIndex: 'salesInvoiceNo', width: 140, render: (v: string) => v || dash },
                 { title: 'Contact', dataIndex: 'contactPerson', width: 130, render: (v: string) => v || dash },
-                { title: 'R2', dataIndex: 'r2', width: 130, ellipsis: true, render: (v: string | null) => v || dash },
+                { title: 'Narration', dataIndex: 'r2', width: 180, ellipsis: true, render: (v: string | null) => v || dash },
                 { title: 'Original', dataIndex: 'originalAmount', width: 110, align: 'right' as const,
                   render: (_: unknown, i: { originalAmount?: number | null; amount: number }) => formatCurrency(i.originalAmount ?? i.amount) },
                 { title: 'Payable', dataIndex: 'amount', width: 110, align: 'right' as const,

@@ -113,8 +113,8 @@ export class DailyCashReportRepository {
   /**
    * Read every non-cancelled cash transaction for the requested business date
    * and direction. Do not filter by voucher/journal state or assume a particular
-   * payment-mode schema here. The service classifies Cash / IBB M Plus and keeps
-   * unrelated bank modes out of this report.
+   * payment-mode schema here. The detailed transaction register retains every
+   * payment mode; summary calculations separately classify Cash / IBB M Plus.
    */
   async cashBook(
     direction: 'IN' | 'OUT',
@@ -123,6 +123,8 @@ export class DailyCashReportRepository {
     companyKey?: number,
   ): Promise<CashBookRow[]> {
     const mode = await this.paymentModeExpressions();
+    const { columns } = await this.cashTransactionSchema();
+    const journalEntryExpr = columns.has('journal_entry_id') ? 'ct.journal_entry_id' : 'NULL';
     const params: any[] = [direction, from, to];
     // Compare legacy zero dates as strings to avoid an invalid DATETIME comparison.
     const transactionDate = `COALESCE(
@@ -143,6 +145,7 @@ export class DailyCashReportRepository {
         COALESCE(ct.local_currency, ct.currency_code) AS currency_code,
         ct.narration,
         ct.receiver_name,
+        ${journalEntryExpr} AS journal_entry_id,
         ${mode.codeExpr} AS pm_code,
         ${mode.nameExpr} AS pm_name,
         ${mode.categoryExpr} AS pm_category
@@ -253,6 +256,25 @@ export class DailyCashReportRepository {
     }));
   }
 
+  /** Posted journal lines linked to cash transactions, for drill-down audit detail. */
+  async journalLineDetails(journalIds: number[]) {
+    if (!journalIds.length) return [] as Array<{ journalId: number; accountCode: string; accountName: string; debit: number; credit: number; description: string | null }>;
+    const rows = await this.accountsDs.query(
+      `SELECT jl.journal_id AS journalId, coa.code AS accountCode, coa.name AS accountName,
+              COALESCE(jl.debit, 0) AS debit, COALESCE(jl.credit, 0) AS credit,
+              jl.description
+       FROM journal_lines jl
+       LEFT JOIN chart_of_accounts coa ON coa.id = jl.account_id
+       WHERE jl.journal_id IN (${ph(journalIds)})
+       ORDER BY jl.journal_id, jl.id`, journalIds,
+    );
+    return rows.map((row: any) => ({
+      journalId: Number(row.journalId), accountCode: String(row.accountCode ?? ''),
+      accountName: String(row.accountName ?? ''), debit: Number(row.debit ?? 0),
+      credit: Number(row.credit ?? 0), description: row.description ?? null,
+    }));
+  }
+
   /** Net physical cash in hand (Cash IN - Cash OUT) before the report date. */
   async openingCash(from: string, companyKey?: number): Promise<number> {
     const mode = await this.paymentModeExpressions();
@@ -342,6 +364,76 @@ export class DailyCashReportRepository {
     return out;
   }
 
+
+
+  /** Complete sales invoice register for the report period, including every approval status. */
+  async salesInvoiceRegister(from: string, to: string, companyKey?: number) {
+    const params: any[] = [from, to];
+    let sql = `
+      SELECT sh.sales_inv_id AS invoiceId,
+             sh.sales_inv_no AS invoiceNo,
+             COALESCE(sh.invoice_date, sh.entry_date) AS invoiceDate,
+             sh.department_id AS departmentId,
+             UPPER(TRIM(COALESCE(sh.client_payment_mode, 'CREDIT'))) AS clientType,
+             COALESCE(sh.final_total, 0) AS grossAmount,
+             COALESCE(sh.discount_amount, 0) AS discountAmount,
+             COALESCE(sh.tax_amount, 0) AS taxAmount,
+             COALESCE(NULLIF(sh.final_amount, 0), COALESCE(sh.final_total, 0) + COALESCE(sh.tax_amount, 0)) AS netAmount,
+             COALESCE(sh.approval_status, '') AS approvalStatus
+      FROM sales_head sh
+      WHERE DATE(COALESCE(sh.invoice_date, sh.entry_date)) BETWEEN ? AND ?
+        `;
+    if (companyKey != null) { sql += ` AND sh.company_key = ?`; params.push(companyKey); }
+    sql += ` ORDER BY COALESCE(sh.invoice_date, sh.entry_date), sh.sales_inv_id`;
+    return this.salesDs.query(sql, params);
+  }
+
+  /** Cumulative collections against invoice IDs/numbers up to the report end date. */
+  async invoiceCollections(invoiceIds: number[], invoiceNos: string[], to: string, companyKey?: number) {
+    const result = new Map<number, number>();
+    if (invoiceIds.length) {
+      const params: any[] = [...invoiceIds, to];
+      let sql = `SELECT ct.source_id AS invoiceId, SUM(COALESCE(ct.local_amount, ct.amount)) AS received
+                 FROM cash_transactions ct
+                 WHERE ct.direction = 'IN' AND ct.source_type = 'CASH_SALES_INVOICE'
+                   AND ct.source_id IN (${ph(invoiceIds)})
+                   AND DATE(COALESCE(
+                      CASE
+                        WHEN CAST(ct.payment_date AS CHAR) LIKE '0000-00-00%' THEN NULL
+                        ELSE ct.payment_date
+                      END,
+                      ct.created_at
+                    )) <= ?
+                   AND UPPER(TRIM(COALESCE(ct.status, ''))) <> 'CANCELLED'`;
+      if (companyKey != null) { sql += ' AND (ct.company_key = ? OR ct.company_key IS NULL)'; params.push(companyKey); }
+      sql += ' GROUP BY ct.source_id';
+      const rows = await this.accountsDs.query(sql, params);
+      for (const row of rows) result.set(Number(row.invoiceId), Number(row.received ?? 0));
+    }
+    const uniqueNos = [...new Set(invoiceNos)];
+    if (uniqueNos.length) {
+      const params: any[] = [to, ...uniqueNos];
+      let sql = `SELECT s.invoice_no AS invoiceNo, SUM(a.allocated_amount) AS received
+                 FROM ar_receipt_allocation a
+                 JOIN ar_invoice_state s ON s.invoice_state_id = a.invoice_state_id
+                 JOIN cash_transactions ct ON ct.source_type = 'AR_RECEIPT' AND ct.source_id = a.receipt_id
+                 WHERE DATE(COALESCE(
+                      CASE
+                        WHEN CAST(ct.payment_date AS CHAR) LIKE '0000-00-00%' THEN NULL
+                        ELSE ct.payment_date
+                      END,
+                      ct.created_at
+                    )) <= ?
+                   AND UPPER(TRIM(COALESCE(ct.status, ''))) <> 'CANCELLED'
+                   AND s.invoice_no IN (${ph(uniqueNos)})`;
+      if (companyKey != null) { sql += ' AND (ct.company_key = ? OR ct.company_key IS NULL)'; params.push(companyKey); }
+      sql += ' GROUP BY s.invoice_no';
+      const rows = await this.accountsDs.query(sql, params);
+      // Invoice IDs are resolved by the caller's invoice register after this query.
+      for (const row of rows) (result as any).set(String(row.invoiceNo), Number(row.received ?? 0));
+    }
+    return result;
+  }
 
   /** Credit-client invoices issued during the selected period (not cash receipts). */
   async creditClientSales(from: string, to: string, companyKey?: number) {
@@ -457,20 +549,106 @@ export class DailyCashReportRepository {
   async creditNotes(from: string, to: string, companyKey?: number) {
     const params: any[] = [from, to];
     let sql = `
-      SELECT sh.department_id,
-             UPPER(TRIM(COALESCE(sh.client_payment_mode,''))) AS pay_mode,
-             COALESCE(SUM(r.return_amount),0) AS amount
-      FROM \`${this.returnTable}\` r
-      JOIN sales_head sh ON sh.sales_inv_id = r.sales_inv_id
-      WHERE DATE(r.return_date) BETWEEN ? AND ?`;
-    if (companyKey != null) { sql += ` AND sh.company_key = ?`; params.push(companyKey); }
-    sql += ` GROUP BY sh.department_id, UPPER(TRIM(COALESCE(sh.client_payment_mode,'')))`;
+      SELECT
+        COALESCE(cn.department_key, sh.department_id, 0) AS department_id,
+        UPPER(TRIM(COALESCE(sh.client_payment_mode, 'CREDIT'))) AS pay_mode,
+        COALESCE(NULLIF(cn.final_amount, 0),
+                 COALESCE(cn.total_amount, 0) + COALESCE(cn.tax_amount, 0) - COALESCE(cn.discount_amount, 0),
+                 0) AS amount
+      FROM credit_note cn
+      LEFT JOIN sales_head sh ON sh.sales_inv_id = cn.sales_invoice_id
+      WHERE DATE(cn.credit_note_date) BETWEEN ? AND ?`;
+    if (companyKey != null) {
+      sql += ` AND cn.company_key = ?`;
+      params.push(companyKey);
+    }
+    sql += ` ORDER BY cn.credit_note_date, cn.credit_note_id`;
     const rows = await this.salesDs.query(sql, params);
     return rows.map((r: any) => ({
       departmentId: r.department_id != null ? Number(r.department_id) : 0,
-      isCash: r.pay_mode === 'CASH',
-      amount: Number(r.amount),
+      isCash: String(r.pay_mode ?? '').trim().toUpperCase() === 'CASH',
+      amount: Number(r.amount ?? 0),
     }));
+  }
+
+  /** Resolve journal IDs for transaction rows whose cash_transactions row predates journal linkage. */
+  async linkedTransactionJournalIds(rows: Array<{ id: number; source_type: string; source_id: number }>) {
+    const out = new Map<number, number>();
+    if (!rows.length) return out;
+    const transactionIds = [...new Set(rows.map((r) => Number(r.id)).filter((v) => v > 0))];
+    const arIds = [...new Set(rows.filter((r) => r.source_type === 'AR_RECEIPT').map((r) => Number(r.source_id)).filter((v) => v > 0))];
+    if (transactionIds.length) {
+      try {
+        const refunds = await this.accountsDs.query(
+          `SELECT cash_transaction_id, payment_journal_entry_id
+             FROM sales_credit_note_refunds
+            WHERE cash_transaction_id IN (${ph(transactionIds)})
+              AND payment_journal_entry_id IS NOT NULL`,
+          transactionIds,
+        );
+        for (const row of refunds) out.set(Number(row.cash_transaction_id), Number(row.payment_journal_entry_id));
+      } catch { /* Some deployments do not have the refund table. */ }
+    }
+    if (arIds.length) {
+      try {
+        const receipts = await this.accountsDs.query(
+          `SELECT receipt_id, gl_journal_entry_id
+             FROM ar_receipts
+            WHERE receipt_id IN (${ph(arIds)})
+              AND gl_journal_entry_id IS NOT NULL`,
+          arIds,
+        );
+        const byReceipt = new Map<number, number>(
+          receipts.map((r: any) => [Number(r.receipt_id), Number(r.gl_journal_entry_id)]),
+        );
+        for (const row of rows) {
+          if (row.source_type === 'AR_RECEIPT' && byReceipt.has(Number(row.source_id))) {
+            out.set(Number(row.id), byReceipt.get(Number(row.source_id))!);
+          }
+        }
+      } catch { /* Legacy AR schemas may not have GL linkage. */ }
+    }
+    return out;
+  }
+
+  /** Complete STI source and Accounts snapshot for paid STI transactions. */
+  async stiExpenseDetails(expenseIds: number[]) {
+    if (!expenseIds.length) return [];
+    const [salesRows, accountRows] = await Promise.all([
+      this.salesDs.query(
+        `SELECT si.sti_invoice AS id, si.sti_inv_no AS expense_no,
+                si.sales_inv_id AS sales_invoice_id, sh.sales_inv_no AS sales_invoice_no,
+                si.commission_amt AS source_original_amount, si.r1, si.r2
+           FROM sti_invoice si
+           LEFT JOIN sales_head sh ON sh.sales_inv_id = si.sales_inv_id
+          WHERE si.sti_invoice IN (${ph(expenseIds)})`, expenseIds,
+      ),
+      this.accountsDs.query(
+        `SELECT expense_id, expense_amount, posted_amount, remaining_amount,
+                remarks, receipt_no, voucher_number, accounting_status,
+                accounting_narration, journal_entry_id, paid_by_name
+           FROM sti_expense_details WHERE expense_id IN (${ph(expenseIds)})`, expenseIds,
+      ).catch(() => []),
+    ]);
+    const accounts = new Map<number, any>(accountRows.map((r: any) => [Number(r.expense_id), r]));
+    return salesRows.map((r: any) => {
+      const a = accounts.get(Number(r.id)) ?? {};
+      return {
+        id: Number(r.id), expenseNo: r.expense_no ?? null,
+        salesInvoiceId: r.sales_invoice_id == null ? null : Number(r.sales_invoice_id),
+        salesInvoiceNo: r.sales_invoice_no ?? null,
+        originalAmount: Number(a.expense_amount ?? r.source_original_amount ?? 0),
+        sourceOriginalAmount: Number(r.source_original_amount ?? 0),
+        postedAmount: Number(a.posted_amount ?? 0),
+        remainingAmount: Number(a.remaining_amount ?? 0),
+        r1: r.r1 ?? null, r2: r.r2 ?? null, remarks: a.remarks ?? null,
+        receiptNo: a.receipt_no ?? null, voucherNumber: a.voucher_number ?? null,
+        accountingStatus: a.accounting_status ?? null,
+        accountingNarration: a.accounting_narration ?? null,
+        journalEntryId: a.journal_entry_id == null ? null : Number(a.journal_entry_id),
+        paidByName: a.paid_by_name ?? null,
+      };
+    });
   }
 
   /** STI approver (sti_invoice.pending_by, same rule as the voucher print). */

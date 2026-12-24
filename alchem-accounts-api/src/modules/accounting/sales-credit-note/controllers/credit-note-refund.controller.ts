@@ -27,6 +27,11 @@ export class CreditNoteRefundController {
     return this.service.getDirectPaymentRequestReview(id);
   }
 
+  @Patch('accounts/direct-payment-requests/:id/payment-details')
+  updateDirectPaymentRequestDetails(@Param('id', ParseIntPipe) id: number, @Body() body: any, @Req() req: Request & { user?: any }) {
+    return this.service.updateDirectPaymentRequestDetails(id, body, req.user);
+  }
+
   @Patch('accounts/direct-payment-requests/:id/lines')
   updateDirectPaymentRequestLines(@Param('id', ParseIntPipe) id: number, @Body() body: { lines: any[] }, @Req() req: Request & { user?: any }) {
     return this.service.updateDirectPaymentRequestLines(id, body?.lines, req.user);

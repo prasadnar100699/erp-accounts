@@ -17,6 +17,7 @@ import { fetchUserNames } from '../../../../common/utils/user-key.util';
 
 // ── Company letterhead (override via env if needed) ──────────────────────
 const COMPANY = {
+  name: 'ALCHEM INDUSTRIES',
   address:
     process.env.COMPANY_ADDRESS ||
     '13, Rue de la Victoire - B.P. 2491 Bujumbura, Burundi - Tel: 22 22 26 32 / 22 24 98 84 - Mob: 75 991 785 - Fax: 22 22 29 55 - RC: ____ - NIF: 4000008291',
@@ -33,7 +34,6 @@ const COMPANY = {
     path.resolve(process.cwd(), 'storage', 'app-logo', 'alchem_logo_final.png'),
 };
 
-
 function amountToInternationalWords(amount: number): string {
   const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
     'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
@@ -41,28 +41,24 @@ function amountToInternationalWords(amount: number): string {
   const underThousand = (n: number): string => {
     const parts: string[] = [];
     if (n >= 100) { parts.push(`${ones[Math.floor(n / 100)]} Hundred`); n %= 100; }
-    if (n >= 20) { parts.push(`${tens[Math.floor(n / 10)]}${n % 10 ? ` ${ones[n % 10]}` : ''}`); n %= 10; }
+    if (n >= 20) { parts.push(tens[Math.floor(n / 10)]); n %= 10; }
     if (n > 0) parts.push(ones[n]);
     return parts.join(' ');
   };
-  const whole = Math.floor(Math.abs(Math.round(amount * 100) / 100));
-  if (whole === 0) return 'Zero Only';
-  const scales = [
-    { value: 1_000_000_000, label: 'Billion' },
-    { value: 1_000_000, label: 'Million' },
-    { value: 1_000, label: 'Thousand' },
-    { value: 1, label: '' },
-  ];
-  let remaining = whole;
-  const words: string[] = [];
-  for (const scale of scales) {
-    const count = Math.floor(remaining / scale.value);
-    if (count) {
-      words.push(`${underThousand(count)}${scale.label ? ` ${scale.label}` : ''}`);
-      remaining %= scale.value;
+  const toWords = (n: number): string => {
+    if (n >= 1_000_000_000) {
+      return [`${toWords(Math.floor(n / 1_000_000_000))} Billion`, toWords(n % 1_000_000_000)].filter(Boolean).join(' ');
     }
-  }
-  return `${words.join(' ')} Only`;
+    return [
+      n >= 1_000_000 ? `${underThousand(Math.floor(n / 1_000_000))} Million` : '',
+      n % 1_000_000 >= 1_000 ? `${underThousand(Math.floor((n % 1_000_000) / 1_000))} Thousand` : '',
+      underThousand(n % 1_000),
+    ].filter(Boolean).join(' ');
+  };
+  const totalCents = Math.round(Math.abs(amount) * 100);
+  const cents = totalCents % 100;
+  const words = toWords(Math.floor(totalCents / 100)) || 'Zero';
+  return `${words}${cents ? ` and ${String(cents).padStart(2, '0')}/100` : ''} Only`;
 }
 
 interface ReceiveVoucherData {
@@ -78,6 +74,11 @@ interface ReceiveVoucherData {
   receivedBy: string;
   createdBy: string;
   approvedBy: string;
+  paymentMode: string;
+  paymentReference: string;
+  instrumentDate: string;
+  bankName: string;
+  pendingClearance: boolean;
 }
 
 interface ReceiveVoucherContext {
@@ -100,24 +101,14 @@ export class CashReceiveVoucherPrintService {
     @InjectDataSource('users') private readonly usersDs: DataSource,
   ) {}
 
-  // ─────────────────────────────────────────────────────────────
-  async generate(
-    cashTransactionId: number,
-    payerOverride?: string,
-  ): Promise<StreamableFile> {
-    const row = await this.cashTxRepo.findById(cashTransactionId);
+  async generate(cashTransactionId: number, payerOverride?: string): Promise<StreamableFile> {
+    const row: any = await this.cashTxRepo.findById(cashTransactionId);
     if (!row) throw new NotFoundException('Cash transaction not found.');
     if (row.direction !== 'IN') {
-      throw new BadRequestException(
-        'Cash Receipt Voucher is only available for cash receives.',
-      );
+      throw new BadRequestException('Payment Receipt is only available for cash receives.');
     }
 
-    const ctx = await this.loadContext(
-      row.source_type,
-      Number(row.source_id),
-      row.source_ref,
-    );
+    const ctx = await this.loadContext(row.source_type, Number(row.source_id), row.source_ref);
 
     // Resolve all user names in one lookup
     const keys = [row.paid_by, ctx.createdByKey, ctx.approvedByKey].filter(
@@ -128,59 +119,45 @@ export class CashReceiveVoucherPrintService {
       k != null ? (names.get(Number(k)) ?? `User #${k}`) : '';
 
     const amount = Number(row.local_amount ?? row.amount ?? 0);
-    const currency = String(
-      row.local_currency || row.currency_code || 'BIF',
-    ).toUpperCase();
+    const currency = String(row.local_currency || row.currency_code || 'BIF').toUpperCase();
+    const narration = String(row.narration || '').trim();
 
-    const receivedFrom =
-      payerOverride?.trim() ||
-      row.receiver_name?.trim() ||
-      ctx.payerName ||
-      '—';
+    // Customer receipts: source_ref is the receipt number, not an invoice number
+    const isCustomerReceipt = row.source_type === 'AR_RECEIPT';
+    const isCashMode = String(row.payment_mode_name || '').trim().toUpperCase() === 'CASH';
 
     const data: ReceiveVoucherData = {
-      voucherNo: row.voucher_number || `CR-${row.id}`,
+      voucherNo: row.voucher_number || (isCustomerReceipt && row.source_ref) || `CR-${row.id}`,
       dateText: this.fmtDateTime(row.payment_date),
-      ledgerName: ctx.ledgerName,
-      invoiceNo: ctx.invoiceNo,
+      ledgerName: isCustomerReceipt && !isCashMode ? '—' : ctx.ledgerName,
+      invoiceNo: ctx.invoiceNo || (isCustomerReceipt ? '' : row.source_ref || ''),
       currency,
       amountText: amount.toLocaleString('en-US', {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
       }),
       amountWords: amountToInternationalWords(amount),
-      receivedFrom,
-      narration: [
-        row.narration?.trim(),
-        this.buildPaymentDetails(row),
-      ].filter((value, index, all) => !!value && all.indexOf(value) === index).join(' | ')
-        || `Being cash received towards ${ctx.ledgerName}`,
+      receivedFrom: payerOverride?.trim() || row.receiver_name?.trim() || ctx.payerName || '—',
+      narration: narration || `Being cash received towards ${ctx.ledgerName}`,
       receivedBy: nameOf(row.paid_by),
       createdBy: nameOf(ctx.createdByKey),
       approvedBy:
         ctx.approvedByName ??
-        (ctx.approvedByKey != null
-          ? names.get(Number(ctx.approvedByKey)) ?? ''
-          : ''),
+        (ctx.approvedByKey != null ? names.get(Number(ctx.approvedByKey)) ?? '' : ''),
+      paymentMode: String(row.payment_mode_name || '—'),
+      paymentReference: String(
+        row.cheque_no || row.cheque_number || row.reference_no || row.transaction_id || '—',
+      ),
+      instrumentDate: row.instrument_date ? this.fmtDateOnly(row.instrument_date) : '—',
+      bankName: (narration.match(/(?:^|\|\s*)Bank:\s*([^|]+)/i)?.[1] || '—').trim(),
+      pendingClearance: String(row.clearance_status || '').toUpperCase() === 'PENDING',
     };
 
     const pdf = await this.render(data);
     return new StreamableFile(pdf, {
       type: 'application/pdf',
-      disposition: `inline; filename="Cash_Receipt_Voucher_${data.voucherNo}.pdf"`,
+      disposition: `inline; filename="Payment_Receipt_${data.voucherNo}.pdf"`,
     });
-  }
-
-  private buildPaymentDetails(row: any): string {
-    const mode = String(row.payment_mode_name || '').trim();
-    if (!mode || mode.toUpperCase() === 'CASH') return '';
-    const reference = row.cheque_no || row.cheque_number || row.reference_no || row.transaction_id;
-    const details = [
-      `Payment Mode: ${mode}`,
-      reference ? `Cheque / Reference / Transaction ID: ${reference}` : '',
-      row.instrument_date ? `Cheque Date: ${this.fmtDateOnly(row.instrument_date)}` : '',
-    ].filter(Boolean);
-    return details.join(' | ');
   }
 
   private fmtDateOnly(value: Date | string): string {
@@ -189,6 +166,16 @@ export class CashReceiveVoucherPrintService {
     return new Intl.DateTimeFormat('en-GB', {
       timeZone: 'Africa/Bujumbura', day: '2-digit', month: '2-digit', year: 'numeric',
     }).format(d);
+  }
+
+  private fmtDateTime(v: Date | string): string {
+    const d = v instanceof Date ? v : new Date(v);
+    if (Number.isNaN(d.getTime())) return String(v ?? '');
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Bujumbura',
+      day: '2-digit', month: '2-digit', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).format(d).replace(',', '');
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -209,26 +196,14 @@ export class CashReceiveVoucherPrintService {
     };
 
     const toKey = (v: any) =>
-      v != null && Number.isSafeInteger(Number(v)) && Number(v) > 0
-        ? Number(v)
-        : null;
+      v != null && Number.isSafeInteger(Number(v)) && Number(v) > 0 ? Number(v) : null;
 
     try {
       const normalized = String(sourceType || '').toUpperCase().trim();
-      if (
-        normalized === 'CASH_SALES_INVOICE' ||
-        normalized === 'SALES_INVOICE' ||
-        normalized === 'SI' ||
-        normalized === 'CASH_SALES_RECEIVE'
-      ) {
+      if (['CASH_SALES_INVOICE', 'SALES_INVOICE', 'SI', 'CASH_SALES_RECEIVE'].includes(normalized)) {
         const rows = await this.salesDs.query(
           `
-          SELECT
-            sh.sales_inv_no,
-            sh.user_id,
-            sh.approval_status,
-            sh.pending_by,
-            cm.client_name
+          SELECT sh.sales_inv_no, sh.user_id, sh.approval_status, sh.pending_by, cm.client_name
           FROM sales_head sh
           LEFT JOIN client_master cm ON cm.client_id = sh.client_id
           WHERE sh.sales_inv_id = ?
@@ -240,8 +215,7 @@ export class CashReceiveVoucherPrintService {
         const x = rows?.[0];
         if (x) {
           const pendingBy = String(x.pending_by ?? '').trim();
-          const isApproved =
-            String(x.approval_status ?? '').trim().toUpperCase() === 'APPROVED';
+          const isApproved = String(x.approval_status ?? '').trim().toUpperCase() === 'APPROVED';
           const pendingByKey = isApproved ? toKey(pendingBy) : null;
 
           return {
@@ -250,8 +224,7 @@ export class CashReceiveVoucherPrintService {
             payerName: x.client_name || '',
             createdByKey: toKey(x.user_id),
             approvedByKey: pendingByKey,
-            approvedByName:
-              isApproved && pendingBy && pendingByKey == null ? pendingBy : null,
+            approvedByName: isApproved && pendingBy && pendingByKey == null ? pendingBy : null,
           };
         }
       }
@@ -264,209 +237,124 @@ export class CashReceiveVoucherPrintService {
     return fallback;
   }
 
-  private fmtDateTime(v: Date | string): string {
-    const d = v instanceof Date ? v : new Date(v);
-    if (Number.isNaN(d.getTime())) return String(v ?? '');
-    return new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Africa/Bujumbura',
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).format(d).replace(',', '');
-  }
   // ─────────────────────────────────────────────────────────────
-  // PDF (A5 landscape - default print page size)
+  // PDF: A4 portrait, voucher occupies the top half only
   // ─────────────────────────────────────────────────────────────
   private render(d: ReceiveVoucherData): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       const doc = new PDFDocument({
-        size: 'A4',            // full sheet, portrait
+        size: 'A4',
         layout: 'portrait',
         margin: 0,
-        info: { Title: `Cash_Receipt_Voucher_${d.voucherNo}` },
+        info: { Title: `Payment_Receipt_${d.voucherNo}` },
       });
       const chunks: Buffer[] = [];
       doc.on('data', (c: Buffer) => chunks.push(Buffer.from(c)));
       doc.on('end', () => resolve(Buffer.concat(chunks)));
       doc.on('error', reject);
 
-      const L = 20;
-      const R = 575;
-      const W = R - L;
-      const CX = (L + R) / 2; // horizontal centre of the box
-      const TOP = 32;
-      const BOTTOM = 404;
+      const left = 28;
+      const right = 567;
+      const width = right - left;
+      const navy = '#173B63';
+      const ink = '#101828';
+      const muted = '#667085';
+      const line = '#D0D5DD';
+      const tint = '#F2F5F9';
 
-      doc.lineWidth(0.8).strokeColor('#000').fillColor('#000');
-
-      // Title + frame
-      doc.font('Helvetica-Bold').fontSize(12).text('RECEIPT VOUCHER', L, 14, {
-        width: W,
-        align: 'center',
-      });
-      doc.rect(L, TOP, W, BOTTOM - TOP).stroke();
-
-      // ── Header: centred logo ──
-      // ── Header: logo (left) ──
-      if (fs.existsSync(COMPANY.logoPath)) {
-        const boxW = 220;
-        const boxH = 56;
-        doc.image(COMPANY.logoPath, L + 8, TOP + 4, {
-          fit: [boxW, boxH],
-          valign: 'center',
-        });
-      } else {
-        this.logger.warn(`Logo not found at ${COMPANY.logoPath}`);
-      }
-
-      // ── Header: activities (right, small) ──
-      doc.font('Helvetica').fontSize(5.8);
-      doc.text(COMPANY.activities.map((a) => `\u2022 ${a}`).join('\n'), 410, TOP + 6, {
-        width: R - 410 - 4,
-        lineGap: 1.5,
-      });
-
-      // ── Company details strip: address, NIF, phone, email and website ──
-      doc.moveTo(L, 96).lineTo(R, 96).stroke();
-      doc.font('Helvetica').fontSize(5.2).text(COMPANY.address, L + 4, 98, {
-        width: W - 8,
-        align: 'center',
-        lineBreak: false,
-      });
-      doc.moveTo(L, 108).lineTo(R, 108).stroke();
-
-      // ── Rows ──
-      const VX = 176; // value column x
-      let y = 108;
-
-      const label = (fr: string, en: string, ry: number, rh: number) => {
-        const top = ry + Math.max(3, (rh - 17) / 2);
-        doc.font('Helvetica-Bold').fontSize(7).text(fr, L + 6, top, { width: 160, lineBreak: false });
-        doc.font('Helvetica').fontSize(6.5).text(en, L + 6, top + 9, { width: 160, lineBreak: false });
+      type Opts = PDFKit.Mixins.TextOptions & { size?: number; color?: string; bold?: boolean };
+      const text = (value: string, x: number, y: number, o: Opts = {}) => {
+        const { size = 8, color = ink, bold = false, ...rest } = o;
+        doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(size).fillColor(color)
+          .text(value || '—', x, y, rest);
       };
-      const rowLine = (ry: number) => doc.moveTo(L, ry).lineTo(R, ry).stroke();
+      const rule = (x1: number, y: number, x2: number, color = line, w = 0.6) =>
+        doc.moveTo(x1, y).lineTo(x2, y).lineWidth(w).strokeColor(color).stroke();
 
-      // Row 1: Voucher No + Date
-      let h = 24;
-      label('BON DE RECETTE No.', 'Receipt Voucher No.', y, h);
-      doc.font('Helvetica-Bold').fontSize(10).text(d.voucherNo, VX, y + 7, {
-        width: 195,
-        height: 12,
-        ellipsis: true,
+      // Header
+      doc.rect(left, 18, width, 4).fill(navy);
+      if (fs.existsSync(COMPANY.logoPath)) {
+        doc.image(COMPANY.logoPath, left, 30, { fit: [160, 42] });
+      } else {
+        text(COMPANY.name, left, 42, { size: 16, bold: true, color: navy });
+      }
+      const headX = right - 260;
+      text('PAYMENT RECEIPT', headX, 30, { size: 15, bold: true, color: navy, width: 260, align: 'right' });
+      text(`No. ${d.voucherNo}`, headX, 50, { size: 10, bold: true, width: 260, align: 'right' });
+      text(`Date: ${d.dateText}`, headX, 64, { size: 8, color: muted, width: 260, align: 'right' });
+      text(COMPANY.activities.join('  •  '), left, 76, { size: 5.7, color: muted, width, height: 16, align: 'center' });
+      rule(left, 92, right, navy, 1);
+
+      // Details grid: 3 rows x 3 columns
+      const col = width / 3;
+      const cell = (label: string, value: string, c: number, r: number, span = 1) => {
+        const x = left + c * col;
+        const y = 100 + r * 30;
+        doc.rect(x, y, col * span, 30).lineWidth(0.6).strokeColor(line).stroke();
+        text(label, x + 7, y + 5, { size: 6.5, color: muted });
+        text(value, x + 7, y + 16, { size: 9, bold: true, width: col * span - 14, height: 11, ellipsis: true });
+      };
+      cell('Received from', d.receivedFrom, 0, 0, 2);
+      cell('Invoice reference', d.invoiceNo, 2, 0);
+      cell('Payment mode', d.paymentMode, 0, 1);
+      cell('Transaction / cheque reference', d.paymentReference, 1, 1);
+      cell('Cheque / instrument date', d.instrumentDate, 2, 1);
+      cell('Bank name', d.bankName, 0, 2);
+      cell('Received into ledger', d.ledgerName, 1, 2);
+      cell('Payment date', d.dateText, 2, 2);
+
+      // Amount: words on the left, figures on the right
+      const boxW = 190;
+      const boxX = right - boxW;
+      doc.rect(left, 198, width - boxW, 48).fill(tint);
+      doc.rect(boxX, 198, boxW, 48).fill(navy);
+      text('Amount in words', left + 8, 204, { size: 6.5, color: muted });
+      text(`${d.currency} ${d.amountWords}`, left + 8, 216, {
+        size: 9, bold: true, width: width - boxW - 16, height: 24, ellipsis: true,
       });
-      doc.moveTo(375, y).lineTo(375, y + h).stroke();
-      doc.font('Helvetica-Bold').fontSize(7).text('DATE', 381, y + 4, { lineBreak: false });
-      doc.font('Helvetica').fontSize(6.5).text('Date', 381, y + 13, { lineBreak: false });
-      doc.font('Helvetica-Bold').fontSize(9).text(d.dateText, 415, y + 8, {
-        width: R - 415 - 4,
-        lineBreak: false,
-      });
-      y += h;
-      rowLine(y);
+      text('Amount received', boxX + 10, 204, { size: 6.5, color: '#C7D7EA' });
+      const figure = `${d.currency} ${d.amountText}`;
+      let size = 18;
+      doc.font('Helvetica-Bold');
+      while (size > 10 && doc.fontSize(size).widthOfString(figure) > boxW - 20) size -= 0.5;
+      text(figure, boxX + 10, 220, { size, bold: true, color: '#FFFFFF', width: boxW - 20, align: 'right', lineBreak: false });
 
-      // Row 2: Ledger name / Nature of receipt
-      h = 24;
-      label('TYPE', 'Receipt Type', y, h);
-      const receiptTypeText = d.invoiceNo
-        ? `Against Invoice: ${d.invoiceNo}`
-        : d.ledgerName;
-      doc.font('Helvetica-Bold').fontSize(9.5).text(receiptTypeText, VX, y + 7, {
-        width: R - VX - 6,
-        height: 12,
-        ellipsis: true,
-      });
-      y += h;
-      rowLine(y);
-
-      // Row 3: Amount
-      h = 24;
-      label('MONTANT', 'Amount', y, h);
-      doc.font('Helvetica-Bold').fontSize(11).text(`${d.currency}  ${d.amountText}`, VX, y + 6, {
-        width: R - VX - 6,
-        lineBreak: false,
-      });
-      y += h;
-      rowLine(y);
-
-      // Row 4: In words (wraps)
-      h = 30;
-      label('NOUS DISONS', 'In Words', y, h);
-      doc.font('Helvetica-Bold').fontSize(9).text(d.amountWords, VX, y + 5, {
-        width: R - VX - 6,
-        height: h - 6,
-        ellipsis: true,
-      });
-      y += h;
-      rowLine(y);
-
-      // Row 5: Received From (payer)
-      h = 24;
-      label('REÇU DE', "Received From (Payer's Name)", y, h);
-      doc.font('Helvetica-Bold').fontSize(9.5).text(d.receivedFrom, VX, y + 7, {
-        width: R - VX - 6,
-        height: 12,
-        ellipsis: true,
-      });
-      y += h;
-      rowLine(y);
-
-      // Row 6: Narration (wraps)
-      h = 48;
-      label('MOTIF', 'Narration', y, h);
-      doc.font('Helvetica').fontSize(9).text(d.narration, VX, y + 6, {
-        width: R - VX - 6,
-        height: h - 8,
-        ellipsis: true,
-        lineGap: 2,
-      });
-      y += h;
-      rowLine(y);
-
-      // ── Signature block ──
-      const sigTop = y;
-      const sigBottom = 372;
-      doc.font('Helvetica-Bold').fontSize(7).text('POUR ACQUIT:', L + 6, sigTop + 4, { lineBreak: false });
-
-      const cols: Array<[string, string, string]> = [
-        ['Prepared By', 'Préparé par', d.receivedBy],
-        ['Verified By', 'Vérifié par', ''],
-        ['Approved By', 'Approuvé par', d.approvedBy],
-      ];
-      const colW = W / cols.length;
-      cols.forEach(([en, fr, name], i) => {
-        const x = L + i * colW;
-        if (i > 0) doc.moveTo(x, sigTop).lineTo(x, sigBottom).stroke();
-        doc.font('Helvetica-Bold').fontSize(7.5).text(en, x + 6, sigTop + 16, {
-          width: colW - 12,
-          lineBreak: false,
-        });
-        doc.font('Helvetica').fontSize(6).text(fr, x + 6, sigTop + 26, {
-          width: colW - 12,
-          lineBreak: false,
-        });
-        if (name) {
-          doc.font('Helvetica-Oblique').fontSize(8).text(name, x + 6, sigBottom - 14, {
-            width: colW - 12,
-            lineBreak: false,
-            ellipsis: true,
-          });
-        }
-      });
-      rowLine(sigBottom);
-
-      // ── Footer ──
-      doc.font('Helvetica').fontSize(6.5).text(
-        COMPANY.contacts.join('   |   '),
-        L + 8,
-        sigBottom + 11,
-        {
-          width: W - 16,
-          align: 'center',
-        },
+      // Description
+      text('Being', left, 255, { size: 6.5, color: muted });
+      text(d.narration, left, 265, { size: 8.5, width, height: 22, ellipsis: true });
+      rule(left, 290, right);
+      text(
+        d.pendingClearance
+          ? 'Received subject to realisation of the cheque.'
+          : 'Payment received with thanks.',
+        left, 295, { size: 7.5, bold: true, color: d.pendingClearance ? '#B54708' : '#067647' },
       );
+
+      // Signatures
+      const signers: Array<[string, string]> = [
+        ['Customer / payer', d.receivedFrom],
+        ['Received by (cashier)', d.receivedBy],
+        ['Prepared by', d.createdBy],
+        ['Approved by', d.approvedBy],
+      ];
+      const signW = width / signers.length;
+      signers.forEach(([role, name], i) => {
+        const x = left + i * signW + 6;
+        const w = signW - 12;
+        text(name, x, 338, { size: 8, bold: true, width: w, height: 10, ellipsis: true, align: 'center' });
+        rule(x, 352, x + w, '#98A2B3');
+        text(role, x, 356, { size: 6.5, color: muted, width: w, align: 'center' });
+      });
+
+      // Footer
+      rule(left, 372, right, navy, 1);
+      text(COMPANY.address, left, 378, { size: 6.5, color: muted, width, height: 16, align: 'center' });
+      text(COMPANY.contacts.join('  |  '), left, 397, { size: 6.5, color: navy, width, align: 'center' });
+
+      // Cut line at half page
+      doc.save().dash(3, { space: 3 });
+      rule(0, 420.9, doc.page.width, '#98A2B3', 0.5);
+      doc.restore();
 
       doc.end();
     });

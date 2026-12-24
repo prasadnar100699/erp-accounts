@@ -50,6 +50,8 @@ export interface SalesInvoice {
   invoice_no: string;
   invoice_date: string;
   customer_name: string;
+  ledger_name?: string | null;
+  ledger_created?: boolean;
   currency: string;
   invoice_type?: string;
   invoice_amount: number;
@@ -228,7 +230,8 @@ export interface PaginatedResponse<T> {
 export interface SingleSyncResult {
   invoiceId: number | string;
   invoiceNo?: string | null;
-  status: 'SUCCESS' | 'FAILED' | 'SKIPPED' | 'ALREADY_POSTED' | 'DUPLICATE';
+  status: 'SUCCESS' | 'FAILED' | 'SKIPPED' | 'ALREADY_POSTED' | 'DUPLICATE' | 'MISSING_CUSTOMER_LEDGER';
+  customerLedgerSetup?: { clientId: number; customerName: string; companyKey: string; coaCode: string; parentId: number };
   journalEntryId?: number;
   voucherNumber?: string;
   error?: string;

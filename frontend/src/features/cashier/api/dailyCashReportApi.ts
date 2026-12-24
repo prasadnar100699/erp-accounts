@@ -154,10 +154,87 @@ export interface DailyCashModeSummary {
   count: number;
 }
 
+
+export interface DailyCashSalesDepartmentRow {
+  department: string;
+  cashSales: number;
+  creditSales: number;
+  creditNoteAmount: number;
+  totalSales: number;
+  received: number;
+  outstanding: number;
+  invoiceCount: number;
+}
+
+export interface DailyCashSalesInvoiceRow {
+  invoiceId: number;
+  invoiceNo: string;
+  invoiceDate: string;
+  department: string;
+  clientType: 'Cash' | 'Credit';
+  grossAmount: number;
+  discountAmount: number;
+  taxAmount: number;
+  netAmount: number;
+  receivedAmount: number;
+  outstandingAmount: number;
+  approvalStatus: string;
+  paymentStatus: string;
+}
+
+export interface DailyCashTransactionRow {
+  id: string;
+  transactionId: number;
+  transactionDate: string;
+  direction: 'IN' | 'OUT';
+  module: string;
+  sourceType: string;
+  reference: string;
+  sourceId: number;
+  payeeOrParty: string;
+  paymentMode: string;
+  amount: number;
+  currencyCode: string;
+  narration: string;
+  ledgerCode?: string | null;
+  ledgerName?: string | null;
+  journalEntryId?: number | null;
+  accountingLines?: Array<{ journalId: number; accountCode: string; accountName: string; debit: number; credit: number; description?: string | null }>;
+  journalBalanced?: boolean | null;
+  expenseDescription?: string | null;
+  expenseNames?: string | null;
+  approvedBy?: string | null;
+  hasBill?: boolean | null;
+  expenseNo?: string | null;
+  salesInvoiceNo?: string | null;
+  originalAmount?: number;
+  sourceOriginalAmount?: number;
+  postedAmount?: number;
+  remainingAmount?: number;
+  r1?: string | null;
+  r2?: string | null;
+  remarks?: string | null;
+  receiptNo?: string | null;
+  voucherNumber?: string | null;
+  accountingStatus?: string | null;
+  accountingNarration?: string | null;
+  paidByName?: string | null;
+}
+
 export interface DailyCashFlowReport {
   range: { fromDate: string; toDate: string };
   cashSales: DailyCashDepartmentSection;
   creditSales: DailyCashDepartmentSection;
+  salesInvoiceRegister?: { rows: DailyCashSalesInvoiceRow[]; totals: Record<string, number> };
+  salesDepartmentSummary?: DailyCashSalesDepartmentRow[];
+  salesInvoiceCreationSummary?: {
+    totalCreatedToday: number;
+    totalCreatedInSelectedPeriod: number;
+    byApprovalStatus?: Record<string, number>;
+    cashClientInvoices: number;
+    creditClientInvoices: number;
+  };
+  detailedTransactions?: DailyCashTransactionRow[];
   cashSalesReceipts: { totals: DailyCashModeSummary };
   otherCashReceived: {
     groups: DailyCashTypeSummary[];
