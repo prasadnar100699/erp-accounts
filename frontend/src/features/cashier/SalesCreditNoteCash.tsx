@@ -20,6 +20,7 @@ import {
 import { CashierDateRangeFilter } from './components/CashierDateRangeFilter';
 import { useRefundPaymentModes, useCashLedgers, useMappedBanks } from './api/cashierReceiptApi';
 import { printVoucherPdf } from '../vouchers/utils/printVoucherPdf';
+import InvoiceVoucherPanel from '../sales-credit-note/InvoiceVoucherPanel';
 
 const { Title, Text } = Typography;
 const fmtDate = (v?: string | null) => (v && dayjs(v).isValid() ? dayjs(v).format('DD/MM/YYYY') : '—');
@@ -644,6 +645,13 @@ const SalesCreditNoteCash: React.FC = () => {
                 { key: 'received', label: 'Received Amount', span: 2, children: formatCurrency(invoice?.receivedAmount || 0) },
               ]}
             />
+
+            <div style={section}>
+              <InvoiceVoucherPanel
+                creditNoteId={view.creditNoteId}
+                invoiceNo={view.salesInvoiceNo}
+              />
+            </div>
 
             <Descriptions title="Payment Details" bordered size="small" column={2} style={section}
               items={[

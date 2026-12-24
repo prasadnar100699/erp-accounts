@@ -291,6 +291,7 @@ export class CreditSalesReportRepository {
     return `SELECT
       sh.sales_inv_id AS invoice_id,
       sh.sales_inv_no AS invoice_no,
+      COALESCE(sh.client_payment_mode, '') AS payment_mode,
       ${F.INV_DATE} AS invoice_date,
       sh.client_id, cm.client_name, cm.client_type,
       sh.company_key, sh.department_id,
@@ -420,6 +421,7 @@ export class CreditSalesReportRepository {
     return {
       invoice_id: Number(r.invoice_id),
       invoice_no: r.invoice_no ?? null,
+      payment_mode: String(r.payment_mode ?? ''),
       invoice_date: r.invoice_date ?? null,
       client_id: nn(r.client_id),
       client_name: r.client_name ?? null,
@@ -456,6 +458,31 @@ export class CreditSalesReportRepository {
   }
 
   // ───────────────────────── Accounts DB (tracking drawer) ──────────────────
+
+  async findReceiptModes(invoiceIds: number[]): Promise<Map<number, string>> {
+    const result = new Map<number, string>();
+    const ids = [...new Set(invoiceIds.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
+    if (!ids.length) return result;
+    try {
+      const rec = this.accountsDs.getMetadata(ARReceipt).tableName;
+      const alloc = this.accountsDs.getMetadata(ARReceiptAllocation).tableName;
+      const state = this.accountsDs.getMetadata(ARInvoiceState).tableName;
+      const rows = await this.accountsDs.query(
+        `SELECT s.source_invoice_id, GROUP_CONCAT(DISTINCT r.receipt_mode ORDER BY r.receipt_mode SEPARATOR ', ') AS payment_modes
+           FROM \`${alloc}\` a
+           JOIN \`${rec}\` r ON r.receipt_id = a.receipt_id
+           JOIN \`${state}\` s ON s.invoice_state_id = a.invoice_state_id
+          WHERE s.source_invoice_id IN (${ph(ids)})
+            AND UPPER(COALESCE(r.receipt_status, '')) = 'RECEIPT_CONFIRMED'
+          GROUP BY s.source_invoice_id`,
+        ids,
+      );
+      for (const row of rows) result.set(Number(row.source_invoice_id), String(row.payment_modes ?? ''));
+    } catch (e) {
+      this.logger.warn(`Credit sales receipt-mode lookup failed: ${(e as Error).message}`);
+    }
+    return result;
+  }
 
   async findReceipts(invoiceId: number): Promise<ReceiptView[]> {
     try {

@@ -44,16 +44,8 @@ export class CashierCustomerReceiptService {
       }
     }
 
-    // Cash customer receipts are posted immediately and must never enter the
-    // Accounts approval workflow. Keep the configured approval workflow for
-    // every non-cash payment mode.
-    const approvalConfig = mode.category === 'CASH'
-      ? null
-      : await this.approvalService.getModuleSettings(actor.id, 'CLIENT_RECEIPT');
-    const approvalRequired =
-      mode.category !== 'CASH' &&
-      !!approvalConfig?.operations.CREATE &&
-      (approvalConfig?.approvers.length ?? 0) > 0;
+    const approvalConfig = await this.approvalService.getModuleSettings(actor.id, 'CLIENT_RECEIPT');
+    const approvalRequired = !!approvalConfig.operations.CREATE && approvalConfig.approvers.length > 0;
 
     const receiptDto = Object.assign(new CreateReceiptDto(), {
       approval_required: approvalRequired,

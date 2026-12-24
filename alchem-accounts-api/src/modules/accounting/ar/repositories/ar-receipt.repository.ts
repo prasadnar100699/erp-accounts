@@ -62,6 +62,9 @@ export class ARReceiptRepository {
     date_from?: Date | string;
     date_to?: Date | string;
     fiscal_period_id?: number;
+    receipt_mode?: string;
+    search?: string;
+    payment_type?: string;
     skip?: number;
     limit?: number;
   }, qr?: QueryRunner): Promise<{ data: ARReceipt[]; total: number }> {
@@ -82,6 +85,22 @@ export class ARReceiptRepository {
     }
     if (filters.fiscal_period_id) {
       qb.andWhere('r.fiscal_period_id = :fiscalPeriodId', { fiscalPeriodId: filters.fiscal_period_id });
+    }
+    if (filters.receipt_mode) {
+      qb.andWhere('UPPER(r.receipt_mode) = :receiptMode', { receiptMode: filters.receipt_mode.toUpperCase() });
+    }
+    if (filters.search) {
+      const term = `%${filters.search.trim()}%`;
+      qb.andWhere(
+        '(r.receipt_no LIKE :term OR r.invoice_no LIKE :term OR r.bank_reference LIKE :term OR r.bank_name LIKE :term OR r.remarks LIKE :term OR CAST(r.client_id AS CHAR) LIKE :term)',
+        { term },
+      );
+    }
+    if (filters.payment_type === 'AGAINST_INVOICE') {
+      qb.andWhere('EXISTS (SELECT 1 FROM ar_receipt_allocation ra WHERE ra.receipt_id = r.receipt_id)');
+    } else if (filters.payment_type === 'ON_ACCOUNT' || filters.payment_type === 'ADVANCE') {
+      qb.andWhere('NOT EXISTS (SELECT 1 FROM ar_receipt_allocation ra WHERE ra.receipt_id = r.receipt_id)')
+        .andWhere('EXISTS (SELECT 1 FROM ar_unallocated_balance ub WHERE ub.source_receipt_id = r.receipt_id AND ub.balance_type = :balanceType)', { balanceType: filters.payment_type });
     }
 
     qb.orderBy('r.receipt_id', 'DESC');

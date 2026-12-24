@@ -101,8 +101,11 @@ export default function CashierStiVoucherModal({
     0,
   );
   const difference = totalDebit - totalCredit;
-  const isBalanced =
-    Math.abs(difference) < 0.01 && Math.abs(totalDebit - expected) < 0.01;
+  // Each voucher may settle only part of the group's outstanding balance.
+  // Journal balance is independent of the full expense amount.
+  const isJournalBalanced = Math.abs(difference) < 0.01;
+  const isWithinRemaining = totalDebit > 0 && totalDebit <= expected + 0.01;
+  const isBalanced = isJournalBalanced && isWithinRemaining;
 
   const cashBankAccounts = useMemo(
     () =>
@@ -174,9 +177,26 @@ export default function CashierStiVoucherModal({
   );
 
   const updateLine = (key: string, patch: Partial<VoucherLine>) => {
-    setLines((current) =>
-      current.map((line) => (line.key === key ? { ...line, ...patch } : line)),
-    );
+    setLines((current) => {
+      const updated = current.map((line) =>
+        line.key === key ? { ...line, ...patch } : line,
+      );
+      // Keep the single Cash-in-Hand credit line equal to this instalment's
+      // debit total, rather than forcing the entire remaining balance.
+      if (patch.amount !== undefined) {
+        const changedLine = updated.find((line) => line.key === key);
+        if (changedLine?.drCr === 'Dr') {
+          const installmentTotal = updated.reduce(
+            (sum, line) => sum + (line.drCr === 'Dr' ? Number(line.amount) : 0),
+            0,
+          );
+          return updated.map((line) =>
+            line.drCr === 'Cr' ? { ...line, amount: installmentTotal } : line,
+          );
+        }
+      }
+      return updated;
+    });
   };
 
   const openCreateCoa = (lineKey: string) => {
@@ -218,8 +238,12 @@ export default function CashierStiVoucherModal({
       );
       return;
     }
-    if (!isBalanced) {
-      setError(`Lines must balance and total ${formatCurrency(expected)}.`);
+    if (!isJournalBalanced) {
+      setError('Total debit must equal total credit for this payment voucher.');
+      return;
+    }
+    if (!isWithinRemaining) {
+      setError(`Enter a payment greater than zero and no more than the remaining amount of ${formatCurrency(expected)}.`);
       return;
     }
 
@@ -381,20 +405,26 @@ export default function CashierStiVoucherModal({
             />
           </div>
 
-          {!isBalanced && totalDebit > 0 && (
+          {totalDebit > 0 && (!isJournalBalanced || !isWithinRemaining) && (
             <Alert
               type="error"
               showIcon
-              message="Out of balance"
+              message={!isJournalBalanced ? 'Payment voucher is out of balance' : 'Payment exceeds remaining amount'}
               description={
                 <div>
-                  Debit: {formatCurrency(totalDebit)} · Credit:{' '}
-                  {formatCurrency(totalCredit)} · Diff:{' '}
-                  {formatCurrency(Math.abs(difference))}
+                  Debit: {formatCurrency(totalDebit)} · Credit: {formatCurrency(totalCredit)} · Difference: {formatCurrency(Math.abs(difference))}
                   <br />
                   Remaining amount to account: {formatCurrency(expected)}
                 </div>
               }
+            />
+          )}
+          {isBalanced && totalDebit < expected - 0.01 && (
+            <Alert
+              type="info"
+              showIcon
+              message="Partial payment"
+              description={`This voucher will post ${formatCurrency(totalDebit)}. Remaining after posting: ${formatCurrency(expected - totalDebit)}. You can create additional payment vouchers for this expense until the remaining amount reaches zero.`}
             />
           )}
 

@@ -257,13 +257,23 @@ const CashDesk: React.FC = () => {
   const columns: ColumnsType<CashVoucherRow> = [
     {
       title: 'Sales Invoice No.',
-      dataIndex: 'voucherNo',
+      dataIndex: 'salesInvoiceNo',
       width: 150,
       fixed: 'left',
-      sorter: (a, b) => a.voucherNo.localeCompare(b.voucherNo),
-      render: (value: string) => (
+      sorter: (a, b) => (a.salesInvoiceNo || '').localeCompare(b.salesInvoiceNo || ''),
+      render: (value: string | null | undefined) => (
         <Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>
-          {value}
+          {value || '—'}
+        </Text>
+      ),
+    },
+    {
+      title: 'Voucher No. Details',
+      dataIndex: 'receiptNo',
+      width: 165,
+      render: (value: string | null | undefined) => (
+        <Text style={{ fontFamily: 'monospace', fontSize: 12 }}>
+          {value || '—'}
         </Text>
       ),
     },

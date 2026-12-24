@@ -28,7 +28,12 @@ export class ReceiptPaymentService {
       cheque_date: dto.cheque_date,
       dd_number: dto.dd_number,
       dd_issue_date: dto.dd_issue_date,
-      clearance_status: ClearanceStatus.PENDING,
+      // Cash is received and available immediately; only instruments such as
+      // cheques remain pending clearance.
+      clearance_status:
+        String(dto.receipt_mode ?? '').trim().toUpperCase() === 'CASH'
+          ? ClearanceStatus.CLEARED
+          : ClearanceStatus.PENDING,
     };
 
     await this.paymentDetailRepo.createPaymentDetail(paymentData, qr);

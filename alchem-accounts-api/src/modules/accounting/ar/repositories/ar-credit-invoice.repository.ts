@@ -78,11 +78,15 @@ export class ARCreditInvoiceRepository {
 
   /**
    * Only user-selected filters are applied.
-   * No approval, accounting-posted, journal-entry, payment-mode,
-   * or minimum-invoice-amount conditions are applied.
+   * Cash-mode invoices are excluded because on-account / advance balances
+   * must only be allocated to credit or mixed-mode receivables.
+   * No approval, accounting-posted, journal-entry, or minimum-invoice-amount
+   * conditions are applied.
    */
   private buildWhere(q: ARCreditInvoiceQueryDto, withStatus: boolean) {
-    const where: string[] = [];
+    const where: string[] = [
+      `UPPER(TRIM(COALESCE(sh.client_payment_mode, ''))) <> 'CASH'`,
+    ];
     const params: any[] = [];
 
     if (q.companyKey != null) {

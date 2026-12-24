@@ -1,16 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Modal,
-  Form,
-  Input,
-  Select,
-  Checkbox,
-  message,
-} from 'antd';
+import { Modal, Form, Input, Select, Checkbox, Tag, message } from 'antd';
+import { BookOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
-import PartyLedgerFields, { buildPartyLedgerPayload } from './PartyLedgerFields';
+import PartyLedgerFields, { buildPartyLedgerPayload, SectionTitle } from './PartyLedgerFields';
+
+/** Every account is held in BIF (enforced by the API as well). */
+const COA_CURRENCY = 'BIF';
 
 export const ACCOUNT_TYPE_OPTIONS = [
   { value: 'ASSET', label: 'Asset' },
@@ -50,32 +47,20 @@ export interface CreateCoaAccountModalProps {
   defaultParentId?: number | null;
   /** Default account type when no parent (e.g. EXPENSE for PE lines) */
   defaultAccountType?: string;
-  /** Force ledger (not group) — typical for journal line pickers */
+  /** Force ledger (not group), typical for journal line pickers */
   forceLedger?: boolean;
   title?: string;
+  initialValues?: Record<string, any>;
 }
 
-function flattenGroups(
-  nodes: CoaTreeNode[],
-  level = 0,
-): { id: number; label: string; account_type: string }[] {
-  const out: { id: number; label: string; account_type: string }[] = [];
-  for (const n of nodes) {
-    if (n.is_group && n.is_active !== false) {
-      const pad = level > 0 ? `${'— '.repeat(level)}` : '';
-      out.push({
-        id: n.id,
-        label: `${pad}${n.code ? `${n.code} - ` : ''}${n.name}`,
-        account_type: n.account_type,
-      });
-      if (n.children?.length) {
-        out.push(...flattenGroups(n.children, level + 1));
-      }
-    } else if (n.children?.length) {
-      out.push(...flattenGroups(n.children, level));
-    }
-  }
-  return out;
+function flattenGroups(nodes: CoaTreeNode[], level = 0): { id: number; label: string; account_type: string }[] {
+  return nodes.flatMap((n) => {
+    const isGroup = n.is_group && n.is_active !== false;
+    const self = isGroup
+      ? [{ id: n.id, label: `${'— '.repeat(level)}${n.code ? `${n.code} - ` : ''}${n.name}`, account_type: n.account_type }]
+      : [];
+    return [...self, ...flattenGroups(n.children ?? [], isGroup ? level + 1 : level)];
+  });
 }
 
 /**
@@ -90,32 +75,19 @@ export default function CreateCoaAccountModal({
   defaultAccountType = 'EXPENSE',
   forceLedger = true,
   title = 'Create COA Account',
+  initialValues,
 }: CreateCoaAccountModalProps) {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const { user } = useAuth();
   const companyKey = user?.company?.company_key;
   const fiscalPeriodId = Number(user?.fiscal?.fiscal_period_id || localStorage.getItem('current_fiscal_period_id')) || undefined;
-  const partyTypeWatch = Form.useWatch('party_type', form);
-  const partyIdWatch = Form.useWatch('party_id', form);
   const isGroupChecked = Form.useWatch('is_group', form);
   const parentIdWatch = Form.useWatch('parent_id', form);
 
-  const { data: currencies = [] } = useQuery({
-    queryKey: ['currencies'],
-    queryFn: async () => {
-      const res = await api.get('/accounting/currencies');
-      return res.data || [];
-    },
-    enabled: open,
-  });
-
   const { data: tree = [], isLoading: treeLoading } = useQuery({
     queryKey: ['coa-tree'],
-    queryFn: async () => {
-      const res = await api.get('/accounting/coa/tree');
-      return (res.data || []) as CoaTreeNode[];
-    },
+    queryFn: async () => ((await api.get('/accounting/coa/tree')).data || []) as CoaTreeNode[],
     enabled: open,
   });
 
@@ -134,18 +106,16 @@ export default function CreateCoaAccountModal({
       code: '',
       name: '',
       description: '',
-      is_group: forceLedger ? false : false,
-      currency: undefined,
+      is_group: false,
       parent_id: defaultParentId ?? undefined,
       account_type: defaultAccountType,
+      ...(initialValues ?? {}),
     });
-  }, [open, defaultParentId, defaultAccountType, forceLedger, form]);
+  }, [open, defaultParentId, defaultAccountType, form, initialValues]);
 
   // Inherit type from parent when parent changes
   useEffect(() => {
-    if (selectedParent?.account_type) {
-      form.setFieldValue('account_type', selectedParent.account_type);
-    }
+    if (selectedParent?.account_type) form.setFieldValue('account_type', selectedParent.account_type);
   }, [selectedParent, form]);
 
   const handleSubmit = async () => {
@@ -154,26 +124,15 @@ export default function CreateCoaAccountModal({
       setLoading(true);
 
       const isGroup = forceLedger ? false : !!values.is_group;
-      const parentId =
-        values.parent_id != null && values.parent_id !== ''
-          ? Number(values.parent_id)
-          : null;
-
       const payload: Record<string, any> = {
         code: values.code.trim(),
         name: values.name.trim(),
         description: values.description?.trim() || null,
         is_group: isGroup,
         allow_posting: !isGroup,
-        currency: isGroup ? undefined : values.currency || undefined,
-        parent_id: parentId,
-        account_type: (
-          selectedParent?.account_type ||
-          values.account_type ||
-          defaultAccountType
-        )
-          .toString()
-          .toUpperCase(),
+        currency: COA_CURRENCY,
+        parent_id: values.parent_id != null && values.parent_id !== '' ? Number(values.parent_id) : null,
+        account_type: String(selectedParent?.account_type || values.account_type || defaultAccountType).toUpperCase(),
         ...buildPartyLedgerPayload(values, companyKey),
       };
 
@@ -186,14 +145,18 @@ export default function CreateCoaAccountModal({
           }
         } catch (checkError: any) {
           if (checkError?.message?.startsWith('This party already has ledger')) throw checkError;
-          // A 404/empty mapping response means no mapping exists; other network errors are surfaced.
+          // A 404 means no mapping exists; other API errors are surfaced.
           if (checkError?.response && checkError.response.status !== 404) throw checkError;
         }
       }
 
-      const res = await api.post('/accounting/coa', payload);
-      const created = res.data;
-      const account: CreatedCoaAccount = {
+      const { data: created } = await api.post('/accounting/coa', payload);
+      message.success(
+        created.opening_balance_status === 'POSTED'
+          ? 'Account and opening balance journal posted to the General Ledger'
+          : 'Account created',
+      );
+      onSuccess({
         id: Number(created.id),
         code: created.code,
         name: created.name,
@@ -201,130 +164,85 @@ export default function CreateCoaAccountModal({
         is_group: !!created.is_group,
         currency: created.currency ?? null,
         parent_id: created.parent_id ?? null,
-      };
-
-      if (created.opening_balance_status === 'POSTED') {
-        message.success('Account and opening balance journal posted to the General Ledger');
-      } else {
-        message.success('Account created');
-      }
-      onSuccess(account);
+      });
       onClose();
     } catch (err: any) {
       if (err?.errorFields) return;
-
-      const nestMsg = err?.response?.data?.message;
-      let errorMsg = Array.isArray(nestMsg) ? nestMsg[0] : nestMsg;
-      if (!errorMsg) errorMsg = 'Failed to create account';
-
-      if (/code already exists|unique code/i.test(errorMsg)) {
-        form.setFields([{ name: 'code', errors: [errorMsg] }]);
-      } else if (/name already exists|same parent/i.test(errorMsg)) {
-        form.setFields([{ name: 'name', errors: [errorMsg] }]);
-      }
+      const nestMsg = err?.response?.data?.message ?? (err?.response ? undefined : err?.message);
+      const errorMsg = (Array.isArray(nestMsg) ? nestMsg[0] : nestMsg) || 'Failed to create account';
+      if (/code already exists|unique code/i.test(errorMsg)) form.setFields([{ name: 'code', errors: [errorMsg] }]);
+      else if (/name already exists|same parent/i.test(errorMsg)) form.setFields([{ name: 'name', errors: [errorMsg] }]);
       message.error(errorMsg);
     } finally {
       setLoading(false);
     }
   };
 
-  const needsAccountType = !selectedParent;
-
   return (
     <Modal
-      title={title}
+      title={
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-lg text-blue-700">
+            <BookOutlined />
+          </span>
+          <div>
+            <div className="text-base font-semibold text-slate-800">{title}</div>
+            <div className="text-xs font-normal text-slate-500">Add the account, link its party and set the opening balance.</div>
+          </div>
+        </div>
+      }
       open={open}
       onCancel={onClose}
       onOk={handleSubmit}
       confirmLoading={loading}
-      okText="Create"
+      okText="Create ledger"
       destroyOnClose
-      width={480}
+      centered
+      width={680}
       zIndex={1100}
+      styles={{ body: { maxHeight: 'calc(100vh - 210px)', overflowY: 'auto', overflowX: 'hidden', paddingRight: 6 } }}
     >
-      <Form form={form} layout="vertical" className="mt-4">
-        <Form.Item
-          label="Code"
-          name="code"
-          rules={[{ required: true, message: 'Code is required' }]}
-        >
-          <Input placeholder="Enter account code" className="font-mono" />
-        </Form.Item>
-
-        <Form.Item
-          label="Name"
-          name="name"
-          rules={[{ required: true, message: 'Account name is required' }]}
-        >
-          <Input placeholder="Enter account name" autoFocus />
-        </Form.Item>
-
-        <Form.Item label="Parent group (optional)" name="parent_id">
-          <Select
-            allowClear
-            showSearch
-            loading={treeLoading}
-            placeholder="Select parent group"
-            optionFilterProp="label"
-            options={parentOptions.map((p) => ({
-              value: p.id,
-              label: p.label,
-            }))}
+      <Form form={form} layout="vertical" requiredMark="optional" className="mt-3">
+        <section className="rounded-xl border border-slate-200 p-4 pb-0">
+          <SectionTitle
+            title="Account details"
+            extra={<Tag className="m-0 font-mono">{COA_CURRENCY}</Tag>}
           />
-        </Form.Item>
-
-        {needsAccountType && (
-          <Form.Item
-            label="Account Type"
-            name="account_type"
-            rules={[{ required: true, message: 'Account type is required' }]}
-          >
-            <Select placeholder="Select account type" options={[...ACCOUNT_TYPE_OPTIONS]} />
+          <div className="grid grid-cols-1 gap-x-3 sm:grid-cols-3">
+            <Form.Item label="Code" name="code" rules={[{ required: true, message: 'Code is required' }]}>
+              <Input placeholder="Account code" className="font-mono" />
+            </Form.Item>
+            <Form.Item className="sm:col-span-2" label="Name" name="name" rules={[{ required: true, message: 'Account name is required' }]}>
+              <Input placeholder="Account name" autoFocus />
+            </Form.Item>
+          </div>
+          <Form.Item label="Parent group" name="parent_id">
+            <Select
+              allowClear
+              showSearch
+              loading={treeLoading}
+              placeholder="Select parent group"
+              optionFilterProp="label"
+              options={parentOptions.map((p) => ({ value: p.id, label: p.label }))}
+            />
           </Form.Item>
-        )}
-
-        {!forceLedger && (
-          <Form.Item name="is_group" valuePropName="checked">
-            <Checkbox
-              onChange={(e) => {
-                if (e.target.checked) {
-                  form.setFieldValue('currency', undefined);
-                }
-              }}
-            >
-              This is a Group (can have sub-accounts)
-            </Checkbox>
+          {!selectedParent && (
+            <Form.Item label="Account type" name="account_type" rules={[{ required: true, message: 'Account type is required' }]}>
+              <Select placeholder="Select account type" options={[...ACCOUNT_TYPE_OPTIONS]} />
+            </Form.Item>
+          )}
+          {!forceLedger && (
+            <Form.Item name="is_group" valuePropName="checked">
+              <Checkbox>This is a group (can have sub-accounts)</Checkbox>
+            </Form.Item>
+          )}
+          <Form.Item label="Description" name="description">
+            <Input.TextArea autoSize={{ minRows: 1, maxRows: 3 }} placeholder="Add a note" />
           </Form.Item>
-        )}
+        </section>
 
-        <Form.Item label="Currency" name="currency">
-          <Select
-            showSearch
-            allowClear
-            disabled={!!isGroupChecked}
-            placeholder={
-              isGroupChecked
-                ? 'Group accounts cannot have currency'
-                : 'Optional — defaults to base currency'
-            }
-            optionFilterProp="label"
-            options={currencies.map((c: any) => ({
-              value: c.currency_code,
-              label: `${c.currency_code} — ${c.currency_name}`,
-            }))}
-          />
-        </Form.Item>
-
-        <Form.Item label="Description" name="description">
-          <Input.TextArea rows={2} placeholder="Optional description" />
-        </Form.Item>
-        <PartyLedgerFields
-          form={form}
-          enabled={!isGroupChecked && !forceLedger ? true : !isGroupChecked}
-          companyKey={companyKey}
-          fiscalPeriodId={fiscalPeriodId}
-        />
+        <PartyLedgerFields form={form} enabled={!isGroupChecked} companyKey={companyKey} fiscalPeriodId={fiscalPeriodId} />
       </Form>
     </Modal>
   );
-}
+} 

@@ -1,1 +1,0 @@
-// src/modules/accounting/expenses/dto/sti/sti-accounting-preview.dto.ts

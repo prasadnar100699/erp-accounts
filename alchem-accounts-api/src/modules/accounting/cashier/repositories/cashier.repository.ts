@@ -785,7 +785,25 @@ async createMergedPayments(
       .limit(q.limit)
       .getRawMany();
 
-    return { rows, total };
+    // Credit notes linked to each sales invoice are stored in Accounts DB.
+    // Return the summed amount without changing the source Sales DB invoice rows.
+    const invoiceIds = [...new Set(rows.map((row: any) => Number(row.salesInvoiceId)).filter((id: number) => Number.isSafeInteger(id) && id > 0))];
+    const creditNoteTotals = new Map<number, number>();
+    if (invoiceIds.length) {
+      const creditRows = await this.dataSource.query(
+        `SELECT sales_invoice_id AS salesInvoiceId, COALESCE(SUM(amount), 0) AS creditNoteAmount
+           FROM sales_credit_note_refunds
+          WHERE sales_invoice_id IN (${invoiceIds.map(() => '?').join(',')})
+          GROUP BY sales_invoice_id`,
+        invoiceIds,
+      );
+      for (const creditRow of creditRows) creditNoteTotals.set(Number(creditRow.salesInvoiceId), Number(creditRow.creditNoteAmount || 0));
+    }
+    const enrichedRows = rows.map((row: any) => ({
+      ...row,
+      creditNoteAmount: creditNoteTotals.get(Number(row.salesInvoiceId)) ?? 0,
+    }));
+    return { rows: enrichedRows, total };
   }
 
   async markSalesStiInvoicesPaid(
@@ -943,7 +961,26 @@ async createMergedPayments(
     const groups = await this.dataSource.query(`SELECT id, group_no AS groupNo, company_key AS companyKey, client_id AS clientId, client_name AS clientName, contact_person_id AS contactPersonId, contact_person_name AS contactPersonName, invoice_count AS invoiceCount, total_original_amount AS totalOriginalAmount, total_payable_amount AS totalPayableAmount, payment_date AS paymentDate, paid_by AS paidBy, paid_by_name AS paidByName, status, narration, created_at AS createdAt FROM sti_cashier_payment_groups ORDER BY created_at DESC LIMIT 200`);
     for (const group of groups) {
       group.items = await this.dataSource.query(`SELECT id AS itemId, sales_sti_invoice_id AS invoiceId, sti_invoice_no AS stiInvoiceNo, sales_invoice_id AS salesInvoiceId, original_amount AS originalAmount, payable_amount AS payableAmount FROM sti_cashier_payment_group_items WHERE group_id = ? ORDER BY id`, [group.id]);
-      group.items = group.items.map((item: any) => ({ ...item, itemId: Number(item.itemId), invoiceId: Number(item.invoiceId), salesInvoiceId: item.salesInvoiceId == null ? null : Number(item.salesInvoiceId), originalAmount: Number(item.originalAmount), payableAmount: Number(item.payableAmount) }));
+      const sourceIds = group.items.map((item: any) => Number(item.invoiceId)).filter((id: number) => Number.isSafeInteger(id) && id > 0);
+      const salesInvoiceNos = sourceIds.length
+        ? await this.stiInvoiceRepository.createQueryBuilder('sti')
+            .leftJoin(SalesHead, 'sh', 'sh.salesInvId = sti.salesInvId')
+            .select('sti.id', 'invoiceId')
+            .addSelect('sh.salesInvNo', 'salesInvoiceNo')
+            .where('sti.id IN (:...sourceIds)', { sourceIds })
+            .getRawMany()
+        : [];
+      const salesNoById = new Map(salesInvoiceNos.map((row: any) => [Number(row.invoiceId), row.salesInvoiceNo || null]));
+      const salesIds = [...new Set(group.items.map((item: any) => Number(item.salesInvoiceId)).filter((id: number) => Number.isSafeInteger(id) && id > 0))];
+      const creditRows = salesIds.length
+        ? await this.dataSource.query(
+            `SELECT sales_invoice_id AS salesInvoiceId, COALESCE(SUM(amount), 0) AS creditNoteAmount
+               FROM sales_credit_note_refunds WHERE sales_invoice_id IN (${salesIds.map(() => '?').join(',')})
+              GROUP BY sales_invoice_id`, salesIds,
+          )
+        : [];
+      const creditBySalesId = new Map(creditRows.map((row: any) => [Number(row.salesInvoiceId), Number(row.creditNoteAmount || 0)]));
+      group.items = group.items.map((item: any) => ({ ...item, itemId: Number(item.itemId), invoiceId: Number(item.invoiceId), salesInvoiceId: item.salesInvoiceId == null ? null : Number(item.salesInvoiceId), salesInvoiceNo: salesNoById.get(Number(item.invoiceId)) ?? null, creditNoteAmount: creditBySalesId.get(Number(item.salesInvoiceId)) ?? 0, originalAmount: Number(item.originalAmount), payableAmount: Number(item.payableAmount) }));
       group.id = Number(group.id);
       group.invoiceCount = Number(group.invoiceCount);
       group.totalOriginalAmount = Number(group.totalOriginalAmount);

@@ -60,6 +60,18 @@ export class CreditClientPaymentService {
     if (q.clientId) qb.andWhere('r.client_id = :clientId', { clientId: q.clientId });
     if (q.status) qb.andWhere('r.receipt_status = :status', { status: q.status });
     if (q.mode) qb.andWhere('r.receipt_mode = :mode', { mode: q.mode });
+    if (q.paymentType === 'AGAINST_INVOICE') {
+      qb.andWhere(
+        'EXISTS (SELECT 1 FROM ar_receipt_allocation filter_alloc WHERE filter_alloc.receipt_id = r.receipt_id AND filter_alloc.allocated_amount > 0)',
+      );
+    } else if (q.paymentType === 'ON_ACCOUNT' || q.paymentType === 'ADVANCE') {
+      qb.andWhere(
+        'NOT EXISTS (SELECT 1 FROM ar_receipt_allocation filter_alloc WHERE filter_alloc.receipt_id = r.receipt_id AND filter_alloc.allocated_amount > 0)',
+      ).andWhere(
+        'EXISTS (SELECT 1 FROM ar_unallocated_balance filter_balance WHERE filter_balance.source_receipt_id = r.receipt_id AND filter_balance.balance_type = :paymentType)',
+        { paymentType: q.paymentType },
+      );
+    }
     if (q.fromDate) qb.andWhere('DATE(r.receipt_date) >= :fromDate', { fromDate: q.fromDate });
     if (q.toDate) qb.andWhere('DATE(r.receipt_date) <= :toDate', { toDate: q.toDate });
     if (q.search?.trim()) {
@@ -68,7 +80,15 @@ export class CreditClientPaymentService {
         new Brackets((b) => {
           b.where('r.receipt_no LIKE :s', { s })
             .orWhere('r.bank_reference LIKE :s', { s })
-            .orWhere('r.cheque_number LIKE :s', { s });
+            .orWhere('r.cheque_number LIKE :s', { s })
+            .orWhere(
+              `EXISTS (SELECT 1 FROM ar_receipt_allocation search_alloc
+                INNER JOIN ar_invoice_state search_inv
+                  ON search_inv.invoice_state_id = search_alloc.invoice_state_id
+                WHERE search_alloc.receipt_id = r.receipt_id
+                  AND search_inv.invoice_no LIKE :s)`,
+              { s },
+            );
           if (searchClientIds.length) {
             b.orWhere('r.client_id IN (:...searchClientIds)', { searchClientIds });
           }

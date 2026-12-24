@@ -1,17 +1,19 @@
 // Credit Client Payment: list page
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button, Card, Col, ConfigProvider, Input, Row, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
-import { EyeOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
+import { Button, Card, Col, ConfigProvider, Input, message, Row, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { EyeOutlined, PlusOutlined, PrinterOutlined, ReloadOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 
+import api from '@/lib/api';
 import { formatCurrency } from '@/lib/currencyFormatting';
-import { todayYmd } from '@/lib/dateFormat';
 import { useReceiptModes } from '../api/cashierReceiptApi';
-import { CashierDateRangeFilter } from '../components/CashierDateRangeFilter';
+import { printCashSalesReceiveVoucherPdf } from '../api/cashierApi';
+import { CashierDateRangeFilter, todayDateRange } from '../components/CashierDateRangeFilter';
 import CreditClientPaymentFormPage from './CreditClientPaymentFormPage';
 import ManageReceiptInvoiceAllocationModal from './ManageReceiptInvoiceAllocationModal';
+import ClientBalanceAllocationModal from './ClientBalanceAllocationModal';
 import {
   CREDIT_PAYMENT_BASE,
   modeLabel,
@@ -40,13 +42,11 @@ const CreditClientPaymentListPage: React.FC = () => {
   const [debounced, setDebounced] = useState('');
   const [status, setStatus] = useState<string | null>(null);
   const [mode, setMode] = useState<string | null>(null);
-  const [range, setRange] = useState<[string, string]>(() => [
-    dayjs(todayYmd()).startOf('month').format('YYYY-MM-DD'),
-    todayYmd(),
-  ]);
+  const [range, setRange] = useState<[string, string]>(todayDateRange);
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
   const [addPaymentOpen, setAddPaymentOpen] = useState(false);
+  const [clientAllocationOpen, setClientAllocationOpen] = useState(false);
   const [managingReceipt, setManagingReceipt] = useState<CreditClientPaymentRow | null>(null);
 
   const modesQ = useReceiptModes('CREDIT');
@@ -62,6 +62,20 @@ const CreditClientPaymentListPage: React.FC = () => {
 
   const q = useCreditClientPayments({ search: debounced, status, mode, dateRange: range, page, limit });
   const s = q.data?.summary;
+
+  const printReceipt = async (r: CreditClientPaymentRow) => {
+    try {
+      const { data } = await api.get(`${CREDIT_PAYMENT_BASE}/${r.receipt_id}`);
+      const txId = data?.data?.cash_transaction_id;
+      if (!txId) {
+        message.warning('No cash transaction for this receipt');
+        return;
+      }
+      await printCashSalesReceiveVoucherPdf(txId);
+    } catch (e: any) {
+      message.error(e?.response?.data?.message || e?.message || 'Failed to print receipt');
+    }
+  };
 
   const columns: ColumnsType<CreditClientPaymentRow> = [
     {
@@ -116,7 +130,7 @@ const CreditClientPaymentListPage: React.FC = () => {
     {
       title: 'Action',
       key: 'action',
-      width: 80,
+      width: 110,
       align: 'center',
       fixed: 'right',
       render: (_, r) => (
@@ -137,6 +151,11 @@ const CreditClientPaymentListPage: React.FC = () => {
           <Tooltip title="View payment">
             <Button type="text" size="small" icon={<EyeOutlined />} onClick={() => navigate(`${CREDIT_PAYMENT_BASE}/${r.receipt_id}`)} />
           </Tooltip>
+          {r.receipt_status !== 'RECEIPT_REVERSED' && (
+            <Tooltip title="Print payment receipt">
+              <Button type="text" size="small" icon={<PrinterOutlined />} onClick={() => printReceipt(r)} />
+            </Tooltip>
+          )}
         </Space>
       ),
     },
@@ -156,9 +175,14 @@ const CreditClientPaymentListPage: React.FC = () => {
       <Card size="small" style={{ marginBottom: 4, borderRadius: 8 }} styles={{ body: { padding: '8px 12px' } }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <Title level={5} style={{ margin: 0 }}>Customer Receipts</Title>
-          <Button type="primary" size="small" icon={<PlusOutlined />} onClick={() => setAddPaymentOpen(true)}>
-            Add Receipt
-          </Button>
+          <Space size={6}>
+            <Button size="small" icon={<SwapOutlined />} onClick={() => setClientAllocationOpen(true)}>
+              Allocate Advance / On-Account
+            </Button>
+            <Button type="primary" size="small" icon={<PlusOutlined />} onClick={() => setAddPaymentOpen(true)}>
+              Add Receipt
+            </Button>
+          </Space>
         </div>
       </Card>
 
@@ -233,6 +257,12 @@ const CreditClientPaymentListPage: React.FC = () => {
       </Card>
 
       {/* Mount the form only while open so its hooks/effects don't run (and can't loop) on the list page. */}
+      <ClientBalanceAllocationModal
+        open={clientAllocationOpen}
+        onClose={() => setClientAllocationOpen(false)}
+        onSuccess={() => { void q.refetch(); }}
+      />
+
       {addPaymentOpen && (
         <CreditClientPaymentFormPage
           open={addPaymentOpen}

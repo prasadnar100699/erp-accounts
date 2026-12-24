@@ -16,6 +16,10 @@ export class CreditClientPaymentQueryDto {
   @IsOptional() @IsString()
   mode?: string;
 
+  /** Receipt classification: invoice allocation, on-account, or advance. */
+  @IsOptional() @IsIn(['AGAINST_INVOICE', 'ON_ACCOUNT', 'ADVANCE'])
+  paymentType?: string;
+
   @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'fromDate must be YYYY-MM-DD' })
   fromDate?: string;
 

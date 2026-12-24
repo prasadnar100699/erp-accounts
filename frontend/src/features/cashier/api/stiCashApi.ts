@@ -12,6 +12,7 @@ export interface StiCashInvoice {
   contactPersonName: string;
   companyKey: number | null;
   commissionAmount: number;
+  creditNoteAmount?: number;
   invoiceCommissionValue: number | null;
   invoiceType: string;
   approvalStatus: string;
@@ -87,6 +88,7 @@ export function useStiInvoicesForPayment(search: string, dateRange: [string, str
         contactPersonId: row.contactPersonId == null ? null : Number(row.contactPersonId),
         companyKey: row.companyKey == null ? null : Number(row.companyKey),
         commissionAmount: Number(row.commissionAmount ?? 0),
+        creditNoteAmount: Number(row.creditNoteAmount ?? 0),
         invoiceCommissionValue: row.invoiceCommissionValue == null ? null : Number(row.invoiceCommissionValue),
       }));
     },

@@ -76,6 +76,28 @@ export class DailyCashReportPrintService {
               align: 'center',
             });
           doc.y = 106;
+          doc.font('Helvetica-Bold').fontSize(8).fillColor('#111')
+            .text(
+              `SALES INVOICES CREATED TODAY (ALL STATUSES): ${Number(r.salesInvoiceCreationSummary?.totalCreatedToday ?? 0).toLocaleString('en-US')}`,
+              margin,
+              doc.y,
+              { width: contentWidth, align: 'left' },
+            );
+          doc.y += 16;
+          drawSectionTitle('EXECUTIVE KPI SUMMARY');
+          const kpiRows = [
+            ['Opening Cash Balance', money(r.cashSummary?.openingCashBalance)],
+            ['Cash Sales Received', money(r.cashSummary?.netTotalSalesCash)],
+            ['Credit Client Cash Received', money(r.creditSales?.totals?.cashInHand)],
+            ['Other Cash Received', money(r.otherCashReceived?.cashTotal)],
+            ['IBB M Plus Received', money(r.cashSummary?.totalIbbMPlusReceived)],
+            ['Total Expenses Paid', money(r.expenses?.total)],
+            ['Cash After Expenses', money(r.cashSummary?.cashAfterExpenses)],
+            ['Net Sales Created', money(r.salesInvoiceRegister?.totals?.netAmount)],
+            ['Sales Outstanding', money(r.salesInvoiceRegister?.totals?.outstandingAmount)],
+          ];
+          drawTable(kpiRows, { headers: ['KPI', 'Amount (BIF)'], widths: [contentWidth - 110, 110], boldRows: new Set([6]) });
+          doc.moveDown(0.35);
         } else {
           if (fs.existsSync(logo)) {
             try { doc.image(logo, margin, 18, { fit: [72, 26] }); } catch { /* optional logo */ }
@@ -297,6 +319,73 @@ export class DailyCashReportPrintService {
         '',
       ]);
       drawTable(expenseRows, { boldRows: new Set([expenseRows.length - 1]) });
+
+      drawSectionTitle('TOTAL SALES REPORT - DEPARTMENT WISE KPI');
+      drawTable((r.salesDepartmentSummary ?? []).map((row: any) => [
+        row.department, money(row.cashSales), money(row.creditSales), money(row.creditNoteAmount),
+        money(row.totalSales), money(row.received), money(row.outstanding), String(row.invoiceCount ?? 0),
+      ]), { headers: ['Department', 'Cash Sales', 'Credit Sales', 'Credit Note', 'Net Sales', 'Received', 'Outstanding', 'Invoices'], widths: [90, 65, 65, 60, 65, 65, 65, contentWidth - 475] });
+
+      drawSectionTitle('TOTAL SALES REPORT - DEPARTMENT WISE / INVOICE CREATION TO ACCOUNTS');
+      const salesRegisterRows = (r.salesInvoiceRegister?.rows ?? []).map((row: any) => [
+        dateLabel(String(row.invoiceDate ?? '')),
+        row.invoiceNo,
+        row.department,
+        row.clientType,
+        money(row.netAmount),
+        money(row.receivedAmount),
+        money(row.outstandingAmount),
+      ]);
+      drawTable(salesRegisterRows, {
+        headers: ['Invoice Date', 'Invoice No.', 'Department', 'Client', 'Net Sales', 'Received', 'Outstanding'],
+        widths: [62, 92, 92, 48, 78, 78, 89],
+      });
+
+      const transactions = r.detailedTransactions ?? [];
+      const expenseDetailRows = (rows: any[]) => rows.map((row: any) => [
+        dateLabel(String(row.transactionDate ?? '')), row.reference, row.payeeOrParty,
+        `${money(row.amount)} ${row.currencyCode || 'BIF'}`, row.paymentMode,
+        `${row.narration || '-'} | ${row.expenseNames || ''} ${row.expenseDescription || ''}`,
+        `Approved: ${row.approvedBy || '-'} | Journal: ${row.journalEntryId || '-'} | ${(row.accountingLines || []).map((line: any) => `${line.accountCode} ${line.accountName} Dr ${money(line.debit)} Cr ${money(line.credit)}`).join('; ')}`,
+      ]);
+      const expenseHeaders = ['Date', 'Voucher', 'Employee / Payee', 'Amount', 'Mode', 'Expense Details', 'Accounting / Approval'];
+      const expenseWidths = [42, 58, 75, 58, 48, 100, contentWidth - 381];
+      const otherReceivedRows = transactions.filter((row: any) => row.direction === 'IN' && !['CASH_SALES_INVOICE', 'AR_RECEIPT'].includes(row.sourceType));
+      drawSectionTitle('SECTION 2 - OTHER CASH RECEIVED - COMPLETE TRANSACTION DETAILS');
+      drawTable(expenseDetailRows(otherReceivedRows), { headers: expenseHeaders, widths: expenseWidths });
+
+      const hrmsRows = transactions.filter((row: any) => ['EMPLOYEE_CLAIM', 'EMPLOYEE_ADVANCE'].includes(row.sourceType));
+      drawSectionTitle('SECTION 3 - HRMS EXPENSES PAID');
+      drawTable(expenseDetailRows(hrmsRows), { headers: expenseHeaders, widths: expenseWidths });
+
+      const stiRows = transactions.filter((row: any) => row.sourceType === 'STI_EXPENSE');
+      drawSectionTitle('SECTION 4 - STI EXPENSES PAID - R1 / R2 / SALES INVOICE / ACCOUNTING');
+      drawTable(stiRows.map((row: any) => [
+        dateLabel(String(row.transactionDate ?? '')), row.expenseNo || row.reference,
+        row.salesInvoiceNo || '-', `${money(row.originalAmount ?? row.sourceOriginalAmount ?? 0)} / ${money(row.amount)}`,
+        `R1: ${row.r1 || '-'} | R2: ${row.r2 || '-'}`,
+        `${row.remarks || row.accountingNarration || row.narration || '-'} | Posted: ${money(row.postedAmount)} | Remaining: ${money(row.remainingAmount)}`,
+        `Voucher: ${row.voucherNumber || '-'} | Journal: ${row.journalEntryId || '-'} | ${(row.accountingLines || []).map((line: any) => `${line.accountCode} ${line.accountName} Dr ${money(line.debit)} Cr ${money(line.credit)}`).join('; ')}`,
+      ]), { headers: ['Date', 'STI No.', 'Sales Invoice', 'Original / Paid', 'R1 / R2', 'Remarks / Updated', 'Accounting'], widths: [42, 58, 60, 70, 70, 105, contentWidth - 405] });
+
+      const otherPaidRows = transactions.filter((row: any) => row.direction === 'OUT' && !['EMPLOYEE_CLAIM', 'EMPLOYEE_ADVANCE', 'STI_EXPENSE'].includes(row.sourceType));
+      drawSectionTitle('SECTION 5 - OTHER CASH PAID - EXCLUDING HRMS AND STI');
+      drawTable(expenseDetailRows(otherPaidRows), { headers: expenseHeaders, widths: expenseWidths });
+
+      drawSectionTitle('ALL CASH TRANSACTIONS - COMPLETE DETAILS');
+      const detailRows = (r.detailedTransactions ?? []).map((row: any) => [
+        dateLabel(String(row.transactionDate ?? '')),
+        row.direction === 'IN' ? 'RECEIVED' : 'PAID',
+        row.reference,
+        row.module,
+        row.payeeOrParty,
+        `${money(row.amount)} ${row.currencyCode || 'BIF'}`,
+        `${row.paymentMode || '-'} | ${row.narration || '-'} | ${row.expenseNames || ''} ${row.expenseDescription || ''} | STI: ${row.expenseNo || '-'} / Sales Invoice: ${row.salesInvoiceNo || '-'} | R1: ${row.r1 || '-'} | R2: ${row.r2 || '-'} | Original: ${money(row.originalAmount ?? row.sourceOriginalAmount ?? 0)} | Posted: ${money(row.postedAmount)} | Remaining: ${money(row.remainingAmount)} | Approved: ${row.approvedBy || '-'} | ${(row.accountingLines || []).map((line: any) => `${line.accountCode} ${line.accountName} Dr ${money(line.debit)} Cr ${money(line.credit)}`).join('; ')}`,
+      ]);
+      drawTable(detailRows, {
+        headers: ['Date', 'Direction', 'Voucher / Ref.', 'Module', 'Party / Payee', 'Amount', 'Mode / Narration'],
+        widths: [48, 55, 83, 72, 82, 70, 129],
+      });
 
       drawSectionTitle('CASH BALANCE SUMMARY');
       const cashPaid = Number(r.expenses?.cashTotal ?? 0);

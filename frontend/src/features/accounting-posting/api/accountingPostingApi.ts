@@ -79,6 +79,7 @@ export interface FetchSalesParams {
   status?: string;
   date_from?: string;
   date_to?: string;
+  ledger_status?: 'ALL' | 'MISSING' | 'CREATED';
 }
 
 export const fetchSalesInvoices = (

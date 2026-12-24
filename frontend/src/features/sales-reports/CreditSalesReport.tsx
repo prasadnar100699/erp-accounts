@@ -26,7 +26,7 @@ type PayStatus = 'PAID' | 'PARTIAL' | 'UNPAID' | 'NOT_APPROVED';
 type LimitStatus = 'WITHIN_LIMIT' | 'NEAR_LIMIT' | 'EXCEEDED' | 'NO_LIMIT';
 
 interface Row {
-  invoiceId: number; invoiceNo: string; invoiceDate: string;
+  invoiceId: number; invoiceNo: string; paymentMode: string; invoiceDate: string;
   customerCode: string; customerName: string; customerCategory: string;
   department: string; currency: string; paymentTerms: string; dueDate: string;
   grossAmount: number; discountAmount: number; taxAmount: number; netAmount: number; totalAmount: number;
@@ -315,7 +315,8 @@ export const CreditSalesReport: React.FC = () => {
       const sheet = data.slice(0, count).map((r, i) => ({
         '#': i + 1,
         'Invoice Date': formatDate(r.invoiceDate),
-        'Invoice Number': r.invoiceNo,
+        'Sales Invoice No.': r.invoiceNo,
+        'Payment Mode': r.paymentMode || '—',
         'Customer Code': r.customerCode,
         'Customer Name': r.customerName,
         'Customer Category': r.customerCategory,
@@ -368,7 +369,7 @@ export const CreditSalesReport: React.FC = () => {
   const columns: ColumnsType<Row> = [
     { title: '#', width: 45, fixed: 'left', render: (_: unknown, __: Row, i: number) => (page - 1) * limit + i + 1 },
     {
-      title: 'Invoice No', dataIndex: 'invoiceNo', width: 150, fixed: 'left',
+      title: 'Sales Invoice No.', dataIndex: 'invoiceNo', width: 160, fixed: 'left',
       render: (v: string, r) => (
         <span style={{ borderLeft: `3px solid ${AGING_META[r.agingCategory]?.color || '#d9d9d9'}`, paddingLeft: 6 }}>
           <a onClick={() => openTrack(r.invoiceId)}>{v}</a>
@@ -400,6 +401,7 @@ export const CreditSalesReport: React.FC = () => {
     { title: 'Category', dataIndex: 'customerCategory', width: 95, ellipsis: true },
     { title: 'Dept', dataIndex: 'department', width: 110, ellipsis: true },
     { title: 'Terms', dataIndex: 'paymentTerms', width: 95 },
+    { title: 'Payment Mode', dataIndex: 'paymentMode', width: 125, render: (v: string) => v || '—' },
     {
       title: 'Due Date', dataIndex: 'dueDate', width: 100, render: formatDate,
       sorter: true, sortOrder: sortOrder('DUE_DATE'),

@@ -11,6 +11,7 @@ export function mapApiRow(item: any): CashVoucherRow {
     sourceId: Number(item.sourceId),
     direction: item.direction,
     salesInvoiceNo: item.salesInvoiceNo ?? null,
+    receiptNo: item.receiptNo ?? null,
     contactPerson: item.contactPerson ?? null,
     containerNo: item.containerNo ?? null,
     voucherNo: item.voucherNo,

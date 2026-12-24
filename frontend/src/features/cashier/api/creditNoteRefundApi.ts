@@ -30,6 +30,8 @@ export interface CreditNoteRefundRow {
   voucherNumber: string | null;
   paymentVoucherNumber?: string | null;
   paymentJournalEntryId?: number | null;
+  creditNoteAccountingLines?: Array<{ id?: number; accountId: number; accountCode?: string; accountName?: string; debit: number; credit: number; narration?: string }>;
+  paymentAccountingLines?: Array<{ id?: number; accountId: number; accountCode?: string; accountName?: string; debit: number; credit: number; narration?: string }>;
   salesInvoiceDetails?: any;
   salesInvoiceVoucher?: any;
   salesInvoicePaymentVouchers?: any[];

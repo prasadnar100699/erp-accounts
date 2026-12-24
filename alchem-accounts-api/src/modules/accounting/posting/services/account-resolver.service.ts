@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, Logger, InternalServerErrorException } from '@nestjs/common';
+import { Injectable, BadRequestException, ConflictException, Logger, InternalServerErrorException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, QueryRunner } from 'typeorm';   // ← add QueryRunner here
 import { ChartOfAccount } from '../../entities/coa.entity';
@@ -279,6 +279,44 @@ export class AccountResolverService {
           throw new BadRequestException(
               'Dynamic account configuration requires a valid customer.'
           );
+      }
+
+      // Sales invoice posting is interactive: never auto-create a customer COA
+      // from the posting engine. The caller must create it through the COA modal.
+      const isSalesInvoice =
+          String(context.reference_type || '').toUpperCase() === 'SALES_INVOICE' ||
+          String(context.event_code || '').toUpperCase() === 'SALES_INVOICE';
+
+      if (isSalesInvoice) {
+          const existingLedgerId = await this.customerLedgerService.findExistingLedger(
+              Number(clientId),
+              String(companyKey),
+              queryRunner,
+          );
+
+          if (!existingLedgerId) {
+              const customer = await this.customerLedgerService.loadCustomer(Number(clientId));
+              const parentGroup = await this.customerLedgerService.findAccountsReceivableParent(queryRunner);
+              throw new ConflictException({
+                  code: 'MISSING_CUSTOMER_LEDGER',
+                  message: 'Customer ledger is not created. Create the customer COA before posting this sales invoice.',
+                  customerLedgerSetup: {
+                      clientId: Number(clientId),
+                      customerName: String((customer as any).clientName ?? (customer as any).client_name ?? `Customer ${clientId}`),
+                      companyKey: String(companyKey),
+                      coaCode: this.customerLedgerService.buildLedgerCode(Number(clientId), String(companyKey)),
+                      parentId: Number(parentGroup.id),
+                  },
+              });
+          }
+
+          const existingAccount = await queryRunner.manager.findOne(ChartOfAccount, {
+              where: { id: existingLedgerId },
+          });
+          if (!existingAccount) {
+              throw new BadRequestException('Mapped customer COA account does not exist.');
+          }
+          return existingAccount;
       }
 
       const accountId =

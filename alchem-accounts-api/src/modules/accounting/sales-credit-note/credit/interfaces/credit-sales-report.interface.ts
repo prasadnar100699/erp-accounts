@@ -9,6 +9,7 @@ export type CreditLimitStatus = 'WITHIN_LIMIT' | 'NEAR_LIMIT' | 'EXCEEDED' | 'NO
 export interface CreditInvoiceRaw {
   invoice_id: number;
   invoice_no: string | null;
+  payment_mode: string;
   invoice_date: Date | string | null;
   client_id: number | null;
   client_name: string | null;
@@ -49,6 +50,7 @@ export interface CreditInvoiceRaw {
 export interface CreditSalesReportRow {
   invoiceId: number;
   invoiceNo: string;
+  paymentMode: string;
   invoiceDate: string;
   customerId: number | null;
   customerCode: string;
