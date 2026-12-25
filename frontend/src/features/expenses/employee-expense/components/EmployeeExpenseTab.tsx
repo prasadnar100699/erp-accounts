@@ -1,6 +1,6 @@
 import { DateRangeFilter } from '../../../../components/common/DateRangeFilter';
 import { useMemo, useState } from 'react';
-import { Button, Card, ConfigProvider, DatePicker, Input, Popover, Select, Space, Typography } from 'antd';
+import { Button, Card, ConfigProvider, Input, Popover, Select, Space, Typography } from 'antd';
 import {
   ClearOutlined,
   InfoCircleOutlined,
@@ -19,7 +19,7 @@ import { ExpenseClaimTable } from './ExpenseClaimTable';
 import {
   applyBaseFilters,
   belongsToTab,
-  defaultFilters,
+  createDefaultFilters,
   isDefaultFilters,
   sum,
   type ExpenseFilters,
@@ -28,9 +28,13 @@ import { formatCurrency } from '@/lib/currencyFormatting';
 import { useFillHeight } from '../hooks/useFillHeight';
 
 const { Text } = Typography;
-const { RangePicker } = DatePicker;
 
 type Row = AdvanceExpense | ExpenseClaim;
+
+const filterOptions = (values: Array<string | null | undefined>) =>
+  [...new Set(values.map((value) => String(value ?? '').trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b))
+    .map((value) => ({ value, label: value.replace(/_/g, ' ') }));
 
 interface Props {
   kind: EmployeeExpenseKind;
@@ -59,10 +63,37 @@ export function EmployeeExpenseTab({
   onCreatePayment,
   onDownloadVoucher,
 }: Props) {
-  const [filters, setFilters] = useState<ExpenseFilters>(defaultFilters);
+  const [filters, setFilters] = useState<ExpenseFilters>(() => createDefaultFilters());
   const set = (patch: Partial<ExpenseFilters>) => setFilters((f) => ({ ...f, ...patch }));
 
   const baseRows = useMemo(() => applyBaseFilters(kind, data, filters) as Row[], [kind, data, filters]);
+  const approvalStatusOptions = useMemo(
+    () =>
+      filterOptions(
+        data.map((r) =>
+          kind === 'advance'
+            ? (r as AdvanceExpense).approvalStatus
+            : (r as ExpenseClaim).status,
+        ),
+      ),
+    [data, kind],
+  );
+  const paymentModeOptions = useMemo(
+    () => filterOptions(data.map((r) => r.paymentMode)),
+    [data],
+  );
+  const expenseOptions = useMemo(
+    () =>
+      filterOptions(
+        kind === 'advance'
+          ? data.flatMap((r) => {
+              const advance = r as AdvanceExpense;
+              return [advance.expenseName, advance.expenseCategory];
+            })
+          : data.map((r) => (r as ExpenseClaim).expenseName),
+      ),
+    [data, kind],
+  );
   const fixedCount = useMemo(
     () => baseRows.filter((d) => belongsToTab(d.expenseNature, 'FIXED', d as any)).length,
     [baseRows],
@@ -168,6 +199,37 @@ export function EmployeeExpenseTab({
         />
         <Select
           size="small"
+          showSearch
+          allowClear
+          optionFilterProp="label"
+          placeholder={kind === 'advance' ? 'Approval status' : 'Claim status'}
+          style={{ width: 145 }}
+          value={filters.approvalStatus ?? undefined}
+          options={approvalStatusOptions}
+          onChange={(v) => set({ approvalStatus: v ?? null })}
+        />
+        <Select
+          size="small"
+          allowClear
+          placeholder="Payment mode"
+          style={{ width: 130 }}
+          value={filters.paymentMode ?? undefined}
+          options={paymentModeOptions}
+          onChange={(v) => set({ paymentMode: v ?? null })}
+        />
+        <Select
+          size="small"
+          showSearch
+          allowClear
+          optionFilterProp="label"
+          placeholder="Expense / category"
+          style={{ width: 160 }}
+          value={filters.expense ?? undefined}
+          options={expenseOptions}
+          onChange={(v) => set({ expense: v ?? null })}
+        />
+        <Select
+          size="small"
           style={{ width: 125 }}
           value={filters.accounting}
           onChange={(v) => set({ accounting: v })}
@@ -220,7 +282,7 @@ export function EmployeeExpenseTab({
             type="link"
             icon={<ClearOutlined />}
             onClick={() => {
-              setFilters(defaultFilters);
+              setFilters(createDefaultFilters());
               onSearchChange('');
             }}
           >

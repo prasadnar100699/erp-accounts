@@ -55,8 +55,8 @@ export class SyncController {
   @Get('purchase/pending')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get Pending Purchase Invoices' })
-  public async getPendingPurchaseInvoices() {
-    return this.fullSyncService.getPendingPurchaseInvoices();
+  public async getPendingPurchaseInvoices(@Query('ledger_status') ledgerStatus: string = 'ALL') {
+    return this.fullSyncService.getPendingPurchaseInvoices(ledgerStatus);
   }
 
   @Post('purchase/post/pending')

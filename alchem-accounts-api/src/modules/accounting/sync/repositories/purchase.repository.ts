@@ -19,6 +19,9 @@ export class PurchaseRepository {
 
     @InjectDataSource('users')
     private readonly usersDataSource: DataSource,
+
+    @InjectDataSource()
+    private readonly accountsDataSource: DataSource,
   ) {}
 
   private get userDb(): string {
@@ -160,7 +163,7 @@ export class PurchaseRepository {
    * invoiceFxRate / localCurrency / fxRateMissing are filled by the service layer
    * (ApSyncRepository) so FX logic stays in one place.
    */
-  public async getPendingInvoiceQueue(): Promise<PurchaseInvoiceQueueDto[]> {
+  public async getPendingInvoiceQueue(ledgerStatus: string = 'ALL'): Promise<PurchaseInvoiceQueueDto[]> {
     const rows = await this.dataSource.query(
       `
       SELECT
@@ -199,7 +202,53 @@ export class PurchaseRepository {
       `,
     );
 
-    return rows.map((row: any) => ({
+    const companyKeys = Array.from(new Set(rows.map((row: any) => String(row.companyKey)).filter(Boolean)));
+    const supplierKeys = Array.from(new Set(rows.map((row: any) => Number(row.supplierKey)).filter((id: number) => Number.isFinite(id))));
+    const ledgerMappings = new Map<string, { ledgerName: string | null }>();
+
+    if (companyKeys.length && supplierKeys.length) {
+      const companyPlaceholders = companyKeys.map(() => '?').join(', ');
+      const supplierPlaceholders = supplierKeys.map(() => '?').join(', ');
+      const canonicalRows = await this.accountsDataSource.query(
+        `SELECT m.company_key, m.party_id AS supplier_key, c.name AS ledger_name
+           FROM party_coa_mapping m
+           LEFT JOIN chart_of_accounts c ON c.id = m.coa_account_id
+          WHERE m.party_type = 'SUPPLIER'
+            AND m.is_active = 1
+            AND m.company_key IN (${companyPlaceholders})
+            AND m.party_id IN (${supplierPlaceholders})`,
+        [...companyKeys, ...supplierKeys],
+      );
+      for (const mapping of canonicalRows) {
+        ledgerMappings.set(`${String(mapping.company_key)}:${Number(mapping.supplier_key)}`, { ledgerName: mapping.ledger_name ?? null });
+      }
+
+      const legacyRows = await this.accountsDataSource.query(
+        `SELECT d.company_key, d.supplier_key, c.name AS ledger_name
+           FROM supplier_coa_mapping d
+           LEFT JOIN chart_of_accounts c ON c.id = d.coa_account_id
+          WHERE d.company_key IN (${companyPlaceholders})
+            AND d.supplier_key IN (${supplierPlaceholders})`,
+        [...companyKeys, ...supplierKeys],
+      );
+      for (const mapping of legacyRows) {
+        const key = `${String(mapping.company_key)}:${Number(mapping.supplier_key)}`;
+        if (!ledgerMappings.has(key)) ledgerMappings.set(key, { ledgerName: mapping.ledger_name ?? null });
+      }
+    }
+
+    const mappedRows = rows.map((row: any) => {
+      const mapping = ledgerMappings.get(`${String(row.companyKey)}:${Number(row.supplierKey)}`);
+      return { row, ledgerCreated: !!mapping, ledgerName: mapping?.ledgerName ?? null };
+    });
+    const normalizedLedgerStatus = String(ledgerStatus || 'ALL').toUpperCase();
+    const filteredRows = normalizedLedgerStatus === 'MISSING'
+      ? mappedRows.filter((item) => !item.ledgerCreated)
+      : normalizedLedgerStatus === 'CREATED'
+        ? mappedRows.filter((item) => item.ledgerCreated)
+        : mappedRows;
+
+    return filteredRows.map(({ row, ledgerCreated, ledgerName }) => ({
       invoiceId: Number(row.invoiceId),
       invoiceNumber: row.invoiceNumber,
       proformaInvoiceId: row.proformaInvoiceId != null ? Number(row.proformaInvoiceId) : null,
@@ -226,6 +275,8 @@ export class PurchaseRepository {
       localCurrency: null,
       invoiceFxRate: null,
       fxRateMissing: false,
+      ledgerCreated,
+      ledgerName,
     }));
   }
 

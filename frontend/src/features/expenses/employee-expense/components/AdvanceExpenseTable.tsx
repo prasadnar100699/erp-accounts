@@ -10,6 +10,7 @@ import {
   paymentModeTagColor,
   normalizePaymentMode,
   rowKeyOf,
+  statusTagColor,
 } from '../utils/employeeExpense.utils';
 import { EmployeePaymentCell } from './EmployeePaymentCell';
 import { AttachmentCell } from './EmployeeExpenseAttachments';
@@ -68,6 +69,36 @@ export function AdvanceExpenseTable({
       render: (v) => <span style={{ fontSize: 12 }}>{formatDate(v)}</span>,
     },
     {
+      title: 'Approval',
+      key: 'approval',
+      width: 140,
+      render: (_, r) => (
+        <div>
+          <Tag color={statusTagColor(r.approvalStatus)} style={{ margin: 0, fontSize: 11 }}>
+            {r.approvalStatus || '—'}
+          </Tag>
+          {r.approvalDate && (
+            <div className="text-slate-500" style={{ fontSize: 11 }}>
+              {formatDate(r.approvalDate)}
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      title: 'Status',
+      key: 'status',
+      width: 105,
+      render: (_, r) => {
+        const status = r.closed ? 'CLOSED' : r.overdue ? 'OVERDUE' : r.advanceStatus || 'OPEN';
+        return (
+          <Tag color={statusTagColor(status)} style={{ margin: 0, fontSize: 11 }}>
+            {status}
+          </Tag>
+        );
+      },
+    },
+    {
       title: 'Employee',
       dataIndex: 'employeeName',
       width: 160,
@@ -82,6 +113,12 @@ export function AdvanceExpenseTable({
         ) : (
           dash
         ),
+    },
+    {
+      title: 'Department',
+      dataIndex: 'departmentId',
+      width: 95,
+      render: (v) => v ?? dash,
     },
     {
       title: 'Expense',
@@ -99,6 +136,16 @@ export function AdvanceExpenseTable({
         ) : (
           dash
         ),
+    },
+    {
+        title: 'Category',
+        dataIndex: 'expenseCategory',
+        width: 130,
+        ellipsis: true,
+        render: (v) =>
+          v ? (
+            <Tooltip title={v}><span style={{ fontSize: 12 }}>{v}</span></Tooltip>
+          ) : dash,
     },
     {
       title: 'Purpose / Description',
@@ -165,6 +212,34 @@ export function AdvanceExpenseTable({
       render: (v, r) => money(v, r.currency),
     },
     {
+      title: 'Fixed Amount',
+      dataIndex: 'fixedAmount',
+      align: 'right',
+      width: 125,
+      render: (v, r) => money(v, r.currency),
+    },
+    {
+      title: 'Variable Amount',
+      dataIndex: 'variableAmount',
+      align: 'right',
+      width: 135,
+      render: (v, r) => money(v, r.currency),
+    },
+    {
+      title: 'Utilised',
+      dataIndex: 'amountUtilised',
+      align: 'right',
+      width: 120,
+      render: (v, r) => money(v, r.currency),
+    },
+    {
+      title: 'Outstanding',
+      dataIndex: 'outstandingBalance',
+      align: 'right',
+      width: 125,
+      render: (v, r) => money(v, r.currency),
+    },
+    {
       title: 'Attachments',
       key: 'attachments',
       width: 110,
@@ -214,7 +289,17 @@ export function AdvanceExpenseTable({
         const isCashPaid = r.cashierStatus === 'PAID' || Boolean(r.cashPaid);
 
         if (isCashPaid) {
-          return <Tag color="green" style={{ margin: 0, fontSize: 11 }}>Cash Paid</Tag>;
+          return (
+            <div>
+              <Tag color="green" style={{ margin: 0, fontSize: 11 }}>Cash Paid</Tag>
+              {(r.cashPaidAmount != null || r.cashPaidAt) && (
+                <div className="text-slate-500" style={{ fontSize: 11 }}>
+                  {r.cashPaidAmount != null ? money(r.cashPaidAmount, r.currency) : null}
+                  {r.cashPaidAt ? ` · ${formatDate(r.cashPaidAt)}` : ''}
+                </div>
+              )}
+            </div>
+          );
         }
         if (isCash) {
           return <Tag color="orange" style={{ margin: 0, fontSize: 11 }}>Pending</Tag>;
@@ -285,7 +370,7 @@ export function AdvanceExpenseTable({
       loading={loading}
       size="small"
       tableLayout="fixed"
-      scroll={{ y: scrollY ?? 'calc(100vh - 340px)', x: 2010 }}
+      scroll={{ y: scrollY ?? 'calc(100vh - 340px)', x: 3050 }}
       pagination={{
         pageSize: 50,
         showSizeChanger: true,

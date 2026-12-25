@@ -56,8 +56,8 @@ export class PurchaseSyncService {
 
   // ==================== LISTING ====================
 
-  public async getPendingInvoices(): Promise<PurchaseInvoiceQueueDto[]> {
-    const queue = await this.purchaseRepository.getPendingInvoiceQueue();
+  public async getPendingInvoices(ledgerStatus: string = 'ALL'): Promise<PurchaseInvoiceQueueDto[]> {
+    const queue = await this.purchaseRepository.getPendingInvoiceQueue(ledgerStatus);
 
     const enriched = await Promise.all(
       queue.map(async (item) => {
@@ -222,6 +222,50 @@ export class PurchaseSyncService {
       `Supplier ${supplierKey}`;
     const purchaseNarration =
       `Purchase Invoice for ${supplierName} with commercial invoice ${invoiceNo} against proforma invoice ${proformaInvoiceNo}`;
+
+    // Interactive Posting Center flow: do not silently provision a supplier
+    // ledger. Return setup metadata so the user can create/link the COA and
+    // enter debit/credit opening balances in the same modal used by Sales.
+    const existingSupplierLedger = await this.supplierLedgerService.findExistingLedger(
+      supplierKey,
+      undefined,
+      companyKeyStr,
+    );
+    if (!existingSupplierLedger) {
+      const supplier = await this.purchaseRepository.getSupplier(supplierKey);
+      const coaRepository = this.accountsDataSource.getRepository(ChartOfAccount);
+      let parentGroup = await coaRepository.findOne({
+        where: { name: 'Accounts Payable (Creditors)', is_group: true },
+      });
+      if (!parentGroup) {
+        parentGroup = await coaRepository.findOne({
+          where: { code: '2100', is_group: true },
+        });
+      }
+      if (!parentGroup) {
+        throw new BadRequestException(
+          'Accounts Payable (Creditors) parent group was not found in Chart of Accounts.',
+        );
+      }
+      const supplierName = String(
+        (supplier as any)?.supplier_name ??
+        (supplier as any)?.supplierName ??
+        `Supplier ${supplierKey}`,
+      );
+      return {
+        invoiceId,
+        invoiceNo,
+        status: 'MISSING_SUPPLIER_LEDGER',
+        supplierLedgerSetup: {
+          supplierKey,
+          supplierName,
+          companyKey: companyKeyStr,
+          coaCode: this.supplierLedgerService.buildLedgerCode(supplierKey, companyKeyStr),
+          parentId: Number(parentGroup.id),
+        },
+        message: 'Supplier COA ledger is not linked. Create or link the supplier ledger with opening balances before posting.',
+      };
+    }
 
     await this.supplierLedgerService.ensureSupplierLedger(
       supplierKey,

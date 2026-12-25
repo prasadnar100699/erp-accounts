@@ -256,7 +256,7 @@ export default function DirectPaymentRequests({ reviewRow, onDone }: { reviewRow
             }]}
           />
 
-          {(invoiceVoucher?.journalLines?.length || invoiceVoucher?.lines?.length) ? (
+          {/* {(invoiceVoucher?.journalLines?.length || invoiceVoucher?.lines?.length) ? (
             <>
               <Text strong>Posted Sales Invoice Voucher Accounting Lines</Text>
               <Table
@@ -272,7 +272,7 @@ export default function DirectPaymentRequests({ reviewRow, onDone }: { reviewRow
                 ]}
               />
             </>
-          ) : null}
+          ) : null} */}
 
           <Space style={{ width: '100%', justifyContent: 'space-between' }}>
             <Text strong>Credit Note Voucher — Accounting Lines / GL Posting Details</Text>

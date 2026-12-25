@@ -30,7 +30,10 @@ export default function DirectPaymentTab() {
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [range, setRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
-    () => [dayjs(todayYmd()).startOf('year'), dayjs(todayYmd())],
+    () => {
+      const today = dayjs(todayYmd());
+      return [today, today];
+    },
   );
   const [search, setSearch] = useState('');
   const [client, setClient] = useState<string>();

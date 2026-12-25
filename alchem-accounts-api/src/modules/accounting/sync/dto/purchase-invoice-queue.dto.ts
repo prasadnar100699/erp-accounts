@@ -51,4 +51,8 @@ export class PurchaseInvoiceQueueDto {
 
   /** True when foreign currency and no rate found for (or before) invoice date. */
   fxRateMissing?: boolean;
+  ledgerCreated?: boolean;
+  ledgerName?: string | null;
 }
+
+// Supplier COA status used by the Accounting Posting Center ledger filter.

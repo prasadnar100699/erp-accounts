@@ -181,12 +181,10 @@ export class ApPaymentRepository {
   }
 
   /**
-   * Returns the amount already paid and the amount reserved by active payment
-   * requests for the same commercial invoice.
-   *
-   * A commercial invoice may have multiple AP payment requests. Pending requests
-   * reserve part of the invoice balance so that parallel/additional requests do
-   * not exceed the total payable amount.
+   * Returns paid and reserved amounts for one exact payment-waiting-list row.
+   * Under the independent-payment flow, proforma and commercial invoice
+   * requests never share payment totals. Multiple requests against the same
+   * waiting-list row still reserve that row's balance.
    *
    * PAID rows are counted separately. REJECTED/CANCELLED/VOID/deleted rows do
    * not reserve any amount and therefore do not block a new request.
@@ -200,6 +198,10 @@ export class ApPaymentRepository {
     },
     manager?: EntityManager,
   ): Promise<{ paidAmount: number; pendingAmount: number }> {
+    // OPTION B: Aggregate only payments created from this exact
+    // payment_waiting_list row. Do not aggregate by supplier/invoice number/
+    // company because proforma and commercial invoice requests are separate
+    // obligations, even when they share supplier and invoice identifiers.
     const qb = this.getRepository(manager)
       .createQueryBuilder('payment')
       .select(
@@ -223,30 +225,23 @@ export class ApPaymentRepository {
         ), 0)`,
         'pendingAmount',
       )
-      .where('payment.is_deleted = 0');
+      .where('payment.is_deleted = 0')
+      .andWhere('payment.source_payment_waiting_id = :waitingId', {
+        waitingId: Number(params.waitingId),
+      })
+      // A source ID alone is not sufficient for legacy data: an old/corrupt
+      // AP row may point at a waiting ID belonging to another supplier or
+      // invoice. Count only rows whose business identity also matches.
+      .andWhere('payment.supplier_key = :supplierKey', {
+        supplierKey: Number(params.supplierKey),
+      })
+      .andWhere('payment.invoice_number = :invoiceNumber', {
+        invoiceNumber: String(params.invoiceNumber ?? ''),
+      });
 
-    const supplierKey = Number(params.supplierKey);
-    const invoiceNumber = params.invoiceNumber?.trim();
-    const companyKey = params.companyKey;
-
-    if (Number.isFinite(supplierKey) && supplierKey > 0 && invoiceNumber) {
-      qb.andWhere('payment.supplier_key = :supplierKey', { supplierKey })
-        .andWhere('payment.invoice_number = :invoiceNumber', { invoiceNumber });
-
-      if (companyKey != null && String(companyKey).trim() !== '') {
-        qb.andWhere('payment.company_key = :companyKey', {
-          companyKey: Number(companyKey),
-        });
-      } else {
-        // If company context is unavailable, stay scoped to the source waiting
-        // record instead of accidentally combining same-number invoices.
-        qb.andWhere('payment.source_payment_waiting_id = :waitingId', {
-          waitingId: params.waitingId,
-        });
-      }
-    } else {
-      qb.andWhere('payment.source_payment_waiting_id = :waitingId', {
-        waitingId: params.waitingId,
+    if (params.companyKey != null) {
+      qb.andWhere('payment.company_key = :companyKey', {
+        companyKey: Number(params.companyKey),
       });
     }
 
