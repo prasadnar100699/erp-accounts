@@ -71,41 +71,42 @@ export class SupplierPaymentService {
         );
       }
 
-      // === Resolve the ORIGINAL commercial invoice state ===
-      // A subsequent payment_waiting_list row can contain only the remaining
-      // amount (for example 30.00), not the original invoice total (40.00).
-      // Always prefer the canonical AP invoice-state total for balance checks.
-      // Lock the state row so concurrent voucher creation for the same invoice
-      // serializes against the same invoice balance.
-      const invoiceCompanyKey = invoice.company_key ?? dto.companyKey ?? null;
+      // === Resolve the exact payment-waiting invoice state ===
+      // OPTION B: Proforma and commercial-invoice payment requests are
+      // independent. Never resolve an AP state by supplier + invoice number:
+      // a proforma and one or more commercial invoices can share the same
+      // supplier and parent transaction, but each waiting-list row owns its
+      // own payment balance. source_invoice_id is the payment_waiting_id.
+      // Lock only this waiting-list row's AP state to serialize concurrent
+      // voucher creation for this exact payment request source.
+      const sourceInvoiceId = Number(invoice.payment_waiting_id);
       const invoiceStateRows = await queryRunner.manager.query(
-        `SELECT id, source_invoice_id, total_amount, outstanding_amount
+        `SELECT id, source_invoice_id, supplier_key, invoice_number,
+                company_key, currency_code, total_amount, outstanding_amount
            FROM ap_invoice_state
-          WHERE invoice_number = ?
+          WHERE source_invoice_id = ?
             AND supplier_key = ?
+            AND invoice_number = ?
             AND (? IS NULL OR company_key = ?)
           ORDER BY id DESC
           LIMIT 1
           FOR UPDATE`,
         [
-          String(invoice.invoice_number ?? dto.invoiceNumber ?? '').trim(),
+          sourceInvoiceId,
           Number(invoice.supplier_key ?? dto.supplierKey),
-          invoiceCompanyKey == null ? null : Number(invoiceCompanyKey),
-          invoiceCompanyKey == null ? null : Number(invoiceCompanyKey),
+          String(invoice.invoice_number ?? dto.invoiceNumber ?? ''),
+          invoice.company_key ?? dto.companyKey ?? null,
+          invoice.company_key ?? dto.companyKey ?? null,
         ],
       );
 
       const lockedInvoiceState = invoiceStateRows?.[0] ?? null;
-      const sourceInvoiceId = Number(
-        lockedInvoiceState?.source_invoice_id ??
-        (invoice as any).source_invoice_id ??
-        invoice.payment_waiting_id,
-      );
 
-      // === Commercial Invoice Outstanding Validation ===
-      // Multiple payment requests are allowed against one commercial invoice.
-      // Existing PAID amounts reduce the balance; active AP payment requests
-      // reserve amounts until paid, rejected, cancelled or voided.
+      // === Independent payment-request balance validation ===
+      // Proforma and commercial requests are independent. A historical AP
+      // state row is trusted only when source ID, supplier, invoice number,
+      // and company all match this waiting-list row. This prevents stale or
+      // cross-linked AP state from supplying another invoice's total.
       const requestedAmount = Number(dto.amount);
       if (!Number.isFinite(requestedAmount) || requestedAmount <= 0) {
         throw new BadRequestException(
@@ -136,8 +137,9 @@ export class SupplierPaymentService {
         );
 
       // payment_waiting_list.partial_paid_amount is updated on successful
-      // payment completion. Use the larger value to recover safely if legacy
-      // PAID AP rows exist but the waiting-list aggregate is behind.
+      // payment completion. AP totals are scoped to this exact waiting row
+      // AND matching supplier/invoice/company, so corrupt legacy rows with a
+      // reused source_payment_waiting_id cannot reserve this invoice's balance.
       const waitingPaidAmount = Number(invoice.partial_paid_amount ?? 0);
       const paidAmount = Math.max(
         waitingPaidAmount,

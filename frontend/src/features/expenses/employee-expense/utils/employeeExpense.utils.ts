@@ -131,6 +131,9 @@ export type ExpenseFilters = {
   accounting: 'ALL' | 'BOOKED' | 'NOT_BOOKED';
   payment: 'ALL' | 'PAID' | 'UNPAID';
   status: 'ALL' | 'OPEN' | 'OVERDUE' | 'CLOSED'; // advances only
+  approvalStatus: string | null;
+  paymentMode: string | null;
+  expense: string | null;
   employeeId: number | null;
   from: string | null; // YYYY-MM-DD
   to: string | null;
@@ -138,20 +141,30 @@ export type ExpenseFilters = {
 
 const todayYmd = businessTodayYmd;
 
-export const defaultFilters: ExpenseFilters = {
-  nature: 'ALL',
-  accounting: 'ALL',
-  payment: 'ALL',
-  status: 'ALL',
-  employeeId: null,
-  from: null,
-  to: null,
-};
+export function createDefaultFilters(): ExpenseFilters {
+  const today = todayYmd();
+  return {
+    nature: 'ALL',
+    accounting: 'ALL',
+    payment: 'ALL',
+    status: 'ALL',
+    approvalStatus: null,
+    paymentMode: null,
+    expense: null,
+    employeeId: null,
+    from: today,
+    to: today,
+  };
+}
 
-export const isDefaultFilters = (f: ExpenseFilters) =>
-  (Object.keys(defaultFilters) as (keyof ExpenseFilters)[]).every(
-    (k) => f[k] === defaultFilters[k],
+export const defaultFilters = createDefaultFilters();
+
+export const isDefaultFilters = (f: ExpenseFilters) => {
+  const defaults = createDefaultFilters();
+  return (Object.keys(defaults) as (keyof ExpenseFilters)[]).every(
+    (k) => f[k] === defaults[k],
   );
+};
 
 /** Every filter except nature (used for the nature counts). */
 export function applyBaseFilters(
@@ -165,6 +178,23 @@ export function applyBaseFilters(
     const paid = r.paymentPosted || r.cashPaid;
     if (f.payment === 'PAID' && !paid) return false;
     if (f.payment === 'UNPAID' && paid) return false;
+    const approvalStatus = kind === 'advance' ? r.approvalStatus : r.status;
+    if (
+      f.approvalStatus &&
+      String(approvalStatus ?? '').trim().toLowerCase() !== f.approvalStatus.toLowerCase()
+    ) return false;
+    if (
+      f.paymentMode &&
+      String(r.paymentMode ?? '').trim().toLowerCase() !== f.paymentMode.toLowerCase()
+    ) return false;
+    if (f.expense) {
+      const expenseValues = [r.expenseName, kind === 'advance' ? r.expenseCategory : null];
+      if (
+        !expenseValues.some(
+          (value) => String(value ?? '').trim().toLowerCase() === f.expense?.toLowerCase(),
+        )
+      ) return false;
+    }
     if (f.employeeId != null && Number(r.employeeId) !== f.employeeId) return false;
     if (kind === 'advance' && f.status !== 'ALL') {
       const s = r.closed ? 'CLOSED' : r.overdue ? 'OVERDUE' : 'OPEN';

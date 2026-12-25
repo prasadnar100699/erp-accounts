@@ -10,6 +10,7 @@ import { fetchAgentInvoices, syncAgentInvoice } from '../api/accountingPostingAp
 import { exportToCsv, postingStatusTag, roundPostingAmount } from '../utils/postingUtils';
 import type { AgentInvoice, PostingStatus } from '../types/posting.types';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import CreateCoaAccountModal from '@/components/coa/CreateCoaAccountModal';
 
 const { Text } = Typography;
 
@@ -34,6 +35,7 @@ const AgentInvoicePostingTable: React.FC<AgentInvoicePostingTableProps> = ({
   const [invoices, setInvoices] = useState<AgentInvoice[]>([]);
   const [loading, setLoading] = useState(false);
   const [postingId, setPostingId] = useState<number | null>(null);
+  const [coaSetup, setCoaSetup] = useState<{ invoiceId: number; agentKey: number; agentName: string; companyKey: string; coaCode: string; parentId: number } | null>(null);
 
   const [searchInvoice, setSearchInvoice] = useState('');
   const [searchSupplier, setSearchSupplier] = useState('');
@@ -97,6 +99,11 @@ const AgentInvoicePostingTable: React.FC<AgentInvoicePostingTableProps> = ({
     setPostingId(invoiceId);
     try {
       const result = await syncAgentInvoice(invoiceId);
+      if (result.status === 'MISSING_AGENT_LEDGER' && result.agentLedgerSetup) {
+        setCoaSetup({ invoiceId, ...result.agentLedgerSetup });
+        message.info('Agent ledger is missing. Create the agent COA and enter opening balances to continue posting.');
+        return;
+      }
       const rate =
         result?.invoice_fx_rate != null
           ? ` @ FX ${Number(result.invoice_fx_rate).toLocaleString()}`
@@ -118,7 +125,14 @@ const AgentInvoicePostingTable: React.FC<AgentInvoicePostingTableProps> = ({
         msg = data.error;
       else if (typeof err?.message === 'string' && !err.message.includes('status code'))
         msg = err.message;
-      message.error(msg || 'Posting failed');
+      const setup = data?.agentLedgerSetup ?? data?.response?.agentLedgerSetup;
+      const code = data?.code ?? data?.response?.code;
+      if (code === 'MISSING_AGENT_LEDGER' && setup) {
+        setCoaSetup({ invoiceId, ...setup });
+        message.info('Agent ledger is not linked. Create the agent COA and enter opening balances to continue posting.');
+      } else {
+        message.error(msg || 'Posting failed');
+      }
     } finally {
       setPostingId(null);
     }
@@ -317,6 +331,47 @@ const AgentInvoicePostingTable: React.FC<AgentInvoicePostingTableProps> = ({
           pagination={false}
         />
       </Card>
+
+      <CreateCoaAccountModal
+        open={!!coaSetup}
+        title="Create Agent COA Ledger"
+        defaultParentId={coaSetup?.parentId ?? null}
+        defaultAccountType="LIABILITY"
+        forceLedger
+        initialValues={coaSetup ? {
+          code: coaSetup.coaCode,
+          name: coaSetup.agentName,
+          parent_id: coaSetup.parentId,
+          account_type: 'LIABILITY',
+          party_type: 'SUPPLIER',
+          party_id: coaSetup.agentKey,
+          opening_balance_enabled: true,
+          opening_debit: 0,
+          opening_credit: 0,
+        } : undefined}
+        onClose={() => setCoaSetup(null)}
+        onSuccess={async () => {
+          const invoiceId = coaSetup?.invoiceId;
+          setCoaSetup(null);
+          if (!invoiceId) return;
+          setPostingId(invoiceId);
+          try {
+            const result = await syncAgentInvoice(invoiceId);
+            if (result.status === 'SUCCESS' || result.status === 'ALREADY_POSTED') {
+              const rate = result.invoice_fx_rate != null ? ` @ FX ${Number(result.invoice_fx_rate).toLocaleString()}` : '';
+              message.success(`Agent invoice posted successfully${rate}`);
+              onPosted?.();
+            } else {
+              message.error(result.error ?? result.message ?? 'Agent COA created, but invoice posting did not complete. Please retry.');
+            }
+            await fetchData();
+          } catch (error: any) {
+            message.error(error?.response?.data?.message ?? error?.message ?? 'Agent COA created, but invoice posting failed. Please retry.');
+          } finally {
+            setPostingId(null);
+          }
+        }}
+      />
     </div>
   );
 };

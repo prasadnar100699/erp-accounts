@@ -271,6 +271,44 @@ export class AgentInvoiceSyncService {
     const companyKeyStr =
       invoice.company_key != null ? String(invoice.company_key) : '1';
 
+    // Do not silently provision an agent ledger during Posting Center posting.
+    // Ask the user to create/link the COA first, with opening balances if needed.
+    const agentKey = Number(invoice.forwarding_agent_key);
+    const existingAgentLedger = agentKey > 0
+      ? await this.supplierLedgerService.findExistingLedger(agentKey, undefined, companyKeyStr)
+      : null;
+    if (!existingAgentLedger) {
+      const parentRows = await this.accountsDataSource.query(
+        `SELECT id FROM chart_of_accounts
+         WHERE (LOWER(TRIM(name)) = LOWER('Accounts Payable (Creditors)') OR code = '2100')
+           AND is_group = 1 AND is_active = 1
+         ORDER BY CASE WHEN LOWER(TRIM(name)) = LOWER('Accounts Payable (Creditors)') THEN 0 ELSE 1 END
+         LIMIT 1`,
+      );
+      const parentId = Number(parentRows?.[0]?.id);
+      if (!agentKey || !parentId) {
+        throw new BadRequestException(
+          !agentKey
+            ? 'Agent is not linked to this invoice.'
+            : 'Accounts Payable (Creditors) parent COA was not found. Configure the parent account before posting.',
+        );
+      }
+      return {
+        success: false,
+        status: 'MISSING_AGENT_LEDGER',
+        payment_waiting_id: paymentWaitingId,
+        invoice_number: invoice.invoice_number,
+        agentLedgerSetup: {
+          agentKey,
+          agentName: invoice.agent_name || `Agent ${agentKey}`,
+          companyKey: companyKeyStr,
+          coaCode: this.supplierLedgerService.buildLedgerCode(agentKey, companyKeyStr),
+          parentId,
+        },
+        message: 'Agent COA ledger is not linked. Create or link the agent ledger with opening balances before posting.',
+      };
+    }
+
     const invoiceDate =
       invoice.invoice_date instanceof Date
         ? invoice.invoice_date

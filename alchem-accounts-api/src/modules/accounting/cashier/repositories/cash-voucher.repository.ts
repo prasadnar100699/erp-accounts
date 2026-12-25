@@ -611,13 +611,13 @@ export class CashVoucherRepository {
           r.id AS source_id,
           r.advance_id AS ref_no,
           r.date_of_creation AS doc_date,
-          COALESCE(r.approved_amount, r.advance_amount, 0) AS amount,
+          COALESCE(r.approved_amount, r.expense_amount, 0) AS amount,
           UPPER(COALESCE(NULLIF(TRIM(r.currency), ''), 'BIF')) AS currency_code,
           r.company_key,
           r.employee_id,
           CONCAT_WS(' ', u.first_name, NULLIF(u.middle_name, ''), u.last_name) AS employee_name,
           l.expense_names,
-          r.purpose,
+          r.description AS purpose,
           r.payment_status
         FROM ${h}.expense_advance_request r
         JOIN (

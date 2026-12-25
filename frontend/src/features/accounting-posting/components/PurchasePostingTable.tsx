@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Card, Space, Table, Tag, Tooltip, Typography, message } from 'antd';
+import { Button, Card, Select, Space, Table, Tag, Tooltip, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { EyeOutlined, SyncOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -10,6 +10,7 @@ import { fetchPurchaseInvoices, syncPurchaseInvoice } from '../api/accountingPos
 import { exportToCsv, postingStatusTag, roundPostingAmount } from '../utils/postingUtils';
 import type { PurchaseInvoice, PostingStatus } from '../types/posting.types';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import CreateCoaAccountModal from '@/components/coa/CreateCoaAccountModal';
 
 const { Text } = Typography;
 
@@ -34,10 +35,12 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
   const [invoices, setInvoices] = useState<PurchaseInvoice[]>([]);
   const [loading, setLoading] = useState(false);
   const [postingId, setPostingId] = useState<number | null>(null);
+  const [coaSetup, setCoaSetup] = useState<{ invoiceId: number; supplierKey: number; supplierName: string; companyKey: string; coaCode: string; parentId: number } | null>(null);
 
   const [searchInvoice, setSearchInvoice] = useState('');
   const [searchSupplier, setSearchSupplier] = useState('');
   const [statusFilter, setStatusFilter] = useState<string | undefined>();
+  const [ledgerStatus, setLedgerStatus] = useState<'ALL' | 'MISSING' | 'CREATED'>('ALL');
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
     () => [dayjs(todayYmd()), dayjs(todayYmd())],
   );
@@ -49,6 +52,7 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
         search_invoice: searchInvoice || undefined,
         search_supplier: searchSupplier || undefined,
         status: statusFilter,
+        ledger_status: ledgerStatus,
         date_from: dateRange?.[0]?.format('YYYY-MM-DD'),
         date_to: dateRange?.[1]?.format('YYYY-MM-DD'),
       });
@@ -58,7 +62,7 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [searchInvoice, searchSupplier, statusFilter, dateRange]);
+  }, [searchInvoice, searchSupplier, statusFilter, dateRange, ledgerStatus]);
 
   useEffect(() => {
     fetchData();
@@ -97,6 +101,11 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
     setPostingId(invoiceId);
     try {
       const result = await syncPurchaseInvoice(invoiceId);
+      if (result.status === 'MISSING_SUPPLIER_LEDGER' && result.supplierLedgerSetup) {
+        setCoaSetup({ invoiceId, ...result.supplierLedgerSetup });
+        message.info('Supplier ledger is missing. Create the supplier COA to continue posting.');
+        return;
+      }
       const rate =
         result?.invoice_fx_rate != null
           ? ` @ FX ${Number(result.invoice_fx_rate).toLocaleString()}`
@@ -118,7 +127,14 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
         msg = data.error;
       else if (typeof err?.message === 'string' && !err.message.includes('status code'))
         msg = err.message;
-      message.error(msg || 'Posting failed');
+      const setup = data?.supplierLedgerSetup ?? data?.response?.supplierLedgerSetup;
+      const code = data?.code ?? data?.response?.code;
+      if (code === 'MISSING_SUPPLIER_LEDGER' && setup) {
+        setCoaSetup({ invoiceId, ...setup });
+        message.info('Supplier ledger is not linked. Create the supplier COA and enter opening balances to continue posting.');
+      } else {
+        message.error(msg || 'Posting failed');
+      }
     } finally {
       setPostingId(null);
     }
@@ -325,6 +341,19 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <Space wrap align="center">
+        <Text strong>Supplier Ledger:</Text>
+        <Select
+          value={ledgerStatus}
+          style={{ minWidth: 210 }}
+          onChange={(value: 'ALL' | 'MISSING' | 'CREATED') => setLedgerStatus(value)}
+          options={[
+            { label: 'All Suppliers', value: 'ALL' },
+            { label: 'New Suppliers – Ledger Not Created', value: 'MISSING' },
+            { label: 'Ledger Created', value: 'CREATED' },
+          ]}
+        />
+      </Space>
       <PostingToolbar
         searchInvoicePlaceholder="Search Invoice No"
         searchPartyPlaceholder="Search Supplier"
@@ -351,6 +380,47 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
           pagination={false}
         />
       </Card>
+
+      <CreateCoaAccountModal
+        open={!!coaSetup}
+        title="Create Supplier COA Ledger"
+        defaultParentId={coaSetup?.parentId ?? null}
+        defaultAccountType="LIABILITY"
+        forceLedger
+        initialValues={coaSetup ? {
+          code: coaSetup.coaCode,
+          name: coaSetup.supplierName,
+          parent_id: coaSetup.parentId,
+          account_type: 'LIABILITY',
+          party_type: 'SUPPLIER',
+          party_id: coaSetup.supplierKey,
+          opening_balance_enabled: true,
+          opening_debit: 0,
+          opening_credit: 0,
+        } : undefined}
+        onClose={() => setCoaSetup(null)}
+        onSuccess={async () => {
+          const invoiceId = coaSetup?.invoiceId;
+          setCoaSetup(null);
+          if (!invoiceId) return;
+          setPostingId(invoiceId);
+          try {
+            const result = await syncPurchaseInvoice(invoiceId);
+            if (result.status === 'SUCCESS' || result.status === 'ALREADY_POSTED') {
+              const rate = result.invoice_fx_rate != null ? ` @ FX ${Number(result.invoice_fx_rate).toLocaleString()}` : '';
+              message.success(`Purchase invoice posted successfully${rate}`);
+              onPosted?.();
+            } else {
+              message.error(result.error ?? result.message ?? 'Supplier COA created, but invoice posting did not complete. Please retry.');
+            }
+            await fetchData();
+          } catch (error: any) {
+            message.error(error?.response?.data?.message ?? error?.message ?? 'Supplier COA created, but invoice posting failed. Please retry.');
+          } finally {
+            setPostingId(null);
+          }
+        }}
+      />
     </div>
   );
 };

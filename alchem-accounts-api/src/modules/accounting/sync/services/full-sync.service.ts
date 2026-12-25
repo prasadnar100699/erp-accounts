@@ -63,8 +63,8 @@ export class FullSyncService {
     return this.purchaseSyncService.syncPendingInvoices();
   }
 
-  public async getPendingPurchaseInvoices() {
-    return this.purchaseSyncService.getPendingInvoices();
+  public async getPendingPurchaseInvoices(ledgerStatus: string = 'ALL') {
+    return this.purchaseSyncService.getPendingInvoices(ledgerStatus);
   }
 
   /**

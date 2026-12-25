@@ -41,6 +41,8 @@ export interface PurchaseInvoice {
   localCurrency?: string | null;
   invoiceFxRate?: number | null;
   fxRateMissing?: boolean;
+  ledgerCreated?: boolean;
+  ledgerName?: string | null;
 }
 
 // ─── Sales Invoice ──────────────────────────────────────────────────────────
@@ -230,8 +232,10 @@ export interface PaginatedResponse<T> {
 export interface SingleSyncResult {
   invoiceId: number | string;
   invoiceNo?: string | null;
-  status: 'SUCCESS' | 'FAILED' | 'SKIPPED' | 'ALREADY_POSTED' | 'DUPLICATE' | 'MISSING_CUSTOMER_LEDGER';
+  status: 'SUCCESS' | 'FAILED' | 'SKIPPED' | 'ALREADY_POSTED' | 'DUPLICATE' | 'MISSING_CUSTOMER_LEDGER' | 'MISSING_SUPPLIER_LEDGER' | 'MISSING_AGENT_LEDGER';
   customerLedgerSetup?: { clientId: number; customerName: string; companyKey: string; coaCode: string; parentId: number };
+  supplierLedgerSetup?: { supplierKey: number; supplierName: string; companyKey: string; coaCode: string; parentId: number };
+  agentLedgerSetup?: { agentKey: number; agentName: string; companyKey: string; coaCode: string; parentId: number };
   journalEntryId?: number;
   voucherNumber?: string;
   error?: string;
