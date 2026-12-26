@@ -30,6 +30,7 @@ import { PaymentWaitingRepository } from './repositories/payment-waiting.reposit
 import { PurchaseRepository } from './repositories/purchase.repository';
 import { ApPaymentWorkflowRepository } from './repositories/ap-payment-workflow.repository';
 import { ApSwiftDocumentRepository } from './repositories/ap-swift-document.repository';
+import { SupplierLedgerRepository } from './repositories/supplier-ledger.repository';
 
 // Services
 import { ApService } from './services/ap.service';
@@ -39,11 +40,13 @@ import { BankSlipService } from './services/bank-slip.service';
 import { PaymentDeletionGuardService } from './services/payment-deletion-guard.service';
 import { PaymentWorkflowService } from './services/payment-workflow.service';
 import { PurchaseInvoiceService } from './services/purchase-invoice.service';
+import { SupplierLedgerService } from './services/supplier-ledger.service';
 import { JwtAuthGuard } from '../../../common/guards/jwt.guard';
 
 // Controllers
 import { ApController } from './controllers/ap.controller';
 import { InvoiceDetailsController } from './controllers/invoice-details.controller';
+import { SupplierLedgerController } from './controllers/supplier-ledger.controller';
 
 @Module({
   imports: [
@@ -79,6 +82,7 @@ import { InvoiceDetailsController } from './controllers/invoice-details.controll
   controllers: [
     ApController,
     InvoiceDetailsController,
+    SupplierLedgerController,
   ],
 
   providers: [
@@ -94,6 +98,7 @@ import { InvoiceDetailsController } from './controllers/invoice-details.controll
     ApInvoiceStateRepository,
     PaymentWaitingRepository,
     PurchaseRepository,
+    SupplierLedgerRepository,
 
     // Supplier payment workflow repositories
     ApPaymentWorkflowRepository,
@@ -103,6 +108,7 @@ import { InvoiceDetailsController } from './controllers/invoice-details.controll
     PaymentDeletionGuardService,
     PaymentWorkflowService,
     PurchaseInvoiceService,
+    SupplierLedgerService,
     JwtAuthGuard,
   ],
 
@@ -118,6 +124,7 @@ import { InvoiceDetailsController } from './controllers/invoice-details.controll
     ApInvoiceStateRepository,
     PaymentWaitingRepository,
     PurchaseRepository,
+    SupplierLedgerRepository,
 
     // Workflow services
     PaymentDeletionGuardService,

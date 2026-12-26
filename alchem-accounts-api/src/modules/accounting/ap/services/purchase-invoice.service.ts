@@ -24,6 +24,22 @@ export interface PurchaseInvoiceQuery {
   fromDate?: string; // YYYY-MM-DD (invoice date)
   toDate?: string;
   search?: string; // invoice no or supplier name
+  approvalStatus?: string; // payment_waiting_list.status
+  queueStatus?: string; // alias for approvalStatus
+  sentToBank?: string; // YES | NO
+  canHold?: string; // 1 | 0
+  sendForApproval?: string; // 1 | 0
+  againstType?: string;
+  currency?: string; // currency code
+  departmentKey?: string;
+  waitingCategory?: string;
+  partyType?: string; // SUPPLIER | AGENT
+  forwardingAgentKey?: string;
+  pendingBy?: string;
+  paymentDateFrom?: string;
+  paymentDateTo?: string;
+  currencyKey?: string; // internal resolved currency key
+  includeAllStatuses?: string; // true for the complete waiting-list report
 }
 
 /** Treat NULL / '' / PENDING as "no voucher yet". */
@@ -38,7 +54,8 @@ const AMOUNT = `COALESCE(pw.amount_need_to_pay, 0)`;
 
 const FROM_SQL = `
   FROM payment_waiting_list pw
-  INNER JOIN supplier_master sm ON sm.supplier_key = pw.supplier_key
+  LEFT JOIN supplier_master sm ON sm.supplier_key = pw.supplier_key
+  LEFT JOIN supporting_accounts sa ON sa.supporting_accounts_key = pw.forwarding_agent_key
   LEFT JOIN (
     SELECT invoice_number, supplier_key, company_key,
            MAX(sup_prof_inv_key)                  AS sup_prof_inv_key,
@@ -83,11 +100,9 @@ export class PurchaseInvoiceService {
 
   private buildWhere(q: PurchaseInvoiceQuery) {
     const where: string[] = [
-      `pw.supplier_key IS NOT NULL`,
+      `(pw.supplier_key IS NOT NULL OR pw.forwarding_agent_key IS NOT NULL)`,
       `(pw.deleted = b'0' OR pw.deleted IS NULL)`,
-      `(sm.is_delete = 0 OR sm.is_delete IS NULL)`,
-      // Only approved payment requests (status values are APPROVED / PENDING_APPROVAL / ...)
-      `UPPER(TRIM(COALESCE(pw.status, ''))) = 'APPROVED'`,
+      `(sm.supplier_key IS NULL OR sm.is_delete = 0 OR sm.is_delete IS NULL)`,
     ];
     const params: any[] = [];
 
@@ -104,8 +119,12 @@ export class PurchaseInvoiceService {
     }
 
     const cat = (q.category ?? '').toLowerCase();
-    if (cat === 'international') where.push(INTERNATIONAL);
-    else if (cat === 'domestic') where.push(`NOT (${INTERNATIONAL})`);
+    if (cat === 'international') where.push(`pw.supplier_key IS NOT NULL AND ${INTERNATIONAL}`);
+    else if (cat === 'domestic') where.push(`pw.supplier_key IS NOT NULL AND NOT (${INTERNATIONAL})`);
+
+    const partyType = (q.partyType ?? '').trim().toUpperCase();
+    if (partyType === 'SUPPLIER') where.push(`pw.supplier_key IS NOT NULL`);
+    else if (partyType === 'AGENT') where.push(`pw.forwarding_agent_key IS NOT NULL`);
 
     const posting = (q.postingStatus ?? '').toUpperCase();
     if (posting === 'POSTED') where.push(`${POSTED} = 1`);
@@ -126,14 +145,87 @@ export class PurchaseInvoiceService {
       params.push(q.toDate);
     }
 
+    const approvalStatus = (q.approvalStatus ?? q.queueStatus ?? '').trim().toUpperCase();
+    if (approvalStatus) {
+      where.push(`UPPER(TRIM(COALESCE(pw.status, ''))) = ?`);
+      params.push(approvalStatus);
+    } else if (String(q.includeAllStatuses).toLowerCase() !== 'true') {
+      // Preserve the existing Purchase Invoices screen's approved-only default.
+      where.push(`UPPER(TRIM(COALESCE(pw.status, ''))) = 'APPROVED'`);
+    }
+
+    const sentToBank = (q.sentToBank ?? '').trim().toUpperCase();
+    if (sentToBank === 'YES') {
+      where.push(`UPPER(TRIM(COALESCE(pw.sent_to_bank, ''))) IN ('YES','Y','1','TRUE','SENT')`);
+    } else if (sentToBank === 'NO') {
+      where.push(`UPPER(TRIM(COALESCE(pw.sent_to_bank, ''))) IN ('','NO','N','0','FALSE')`);
+    }
+
+    if (q.canHold === '1' || q.canHold === '0') {
+      where.push(`COALESCE(pw.can_hold + 0, 0) = ?`);
+      params.push(Number(q.canHold));
+    }
+    if (q.sendForApproval === '1' || q.sendForApproval === '0') {
+      where.push(`COALESCE(pw.send_for_approval + 0, 0) = ?`);
+      params.push(Number(q.sendForApproval));
+    }
+
+    const againstType = (q.againstType ?? '').trim().toUpperCase();
+    if (againstType) {
+      where.push(`UPPER(TRIM(COALESCE(pw.against_type, ''))) = ?`);
+      params.push(againstType);
+    }
+
+    const currencyKey = Number(q.currencyKey);
+    if (Number.isFinite(currencyKey) && currencyKey > 0) {
+      where.push(`COALESCE(pw.currency_key, sa.currency_key, sm.supplier_currency) = ?`);
+      params.push(currencyKey);
+    }
+
+    const departmentKey = Number(q.departmentKey);
+    if (Number.isFinite(departmentKey) && departmentKey > 0) {
+      where.push(`pw.department_key = ?`);
+      params.push(departmentKey);
+    }
+
+    const waitingCategory = (q.waitingCategory ?? '').trim().toUpperCase();
+    if (waitingCategory) {
+      where.push(`UPPER(TRIM(COALESCE(pw.category, ''))) = ?`);
+      params.push(waitingCategory);
+    }
+
+    const forwardingAgentKey = Number(q.forwardingAgentKey);
+    if (Number.isFinite(forwardingAgentKey) && forwardingAgentKey > 0) {
+      where.push(`pw.forwarding_agent_key = ?`);
+      params.push(forwardingAgentKey);
+    }
+
+    const pendingBy = (q.pendingBy ?? '').trim();
+    if (pendingBy) {
+      where.push(`pw.pending_by LIKE ?`);
+      params.push(`%${pendingBy}%`);
+    }
+
+    if (q.paymentDateFrom) {
+      where.push(`DATE(pw.payment_date) >= DATE(?)`);
+      params.push(q.paymentDateFrom);
+    }
+    if (q.paymentDateTo) {
+      where.push(`DATE(pw.payment_date) <= DATE(?)`);
+      params.push(q.paymentDateTo);
+    }
+
     const search = (q.search ?? '').trim();
     if (search) {
       where.push(`(
         pw.invoice_number LIKE ?
         OR spi.sup_prof_inv_no LIKE ?
         OR sm.supplier_name LIKE ?
+        OR sa.name LIKE ?
+        OR pw.bank_reference_no LIKE ?
+        OR pw.swift_copy_id LIKE ?
       )`);
-      params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+      params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
     }
 
     return { whereSql: `WHERE ${where.join(' AND ')}`, params };
@@ -150,9 +242,14 @@ export class PurchaseInvoiceService {
     const page = Math.max(1, Number(q.page) || 1);
     const limit = Math.min(5000, Math.max(1, Number(q.limit) || 20));
     const offset = (page - 1) * limit;
-    const { whereSql, params } = this.buildWhere(q);
+    const ccyMap = await this.currencyMap();
+    const requestedCurrency = (q.currency ?? '').trim().toUpperCase();
+    const currencyKey = requestedCurrency
+      ? Object.entries(ccyMap).find(([, code]) => String(code).toUpperCase() === requestedCurrency)?.[0]
+      : undefined;
+    const { whereSql, params } = this.buildWhere({ ...q, currencyKey });
 
-    const [rows, summaryRows, ccyMap] = await Promise.all([
+    const [rows, summaryRows] = await Promise.all([
       this.inventoryDs.query(
         `
         SELECT
@@ -160,17 +257,47 @@ export class PurchaseInvoiceService {
           pw.invoice_number,
           pw.invoice_date,
           pw.supplier_key,
-          pw.status                  AS approval_status,
-          ${PAY_STATUS}              AS payment_status,
-          pw.total_amount,
-          pw.partial_paid_amount,
+          pw.against_type,
           pw.amount_need_to_pay,
           pw.bank_key,
+          pw.can_hold,
+          pw.category,
+          pw.company_key,
+          pw.created_at,
+          pw.credit_amount,
+          COALESCE(pw.currency_key, sa.currency_key, sm.supplier_currency) AS currency_key,
+          pw.department_key,
+          pw.forwarding_agent_key,
+          pw.license_number,
+          pw.merged,
+          pw.merged_parent_id,
+          pw.order_for,
+          pw.payment_terms,
+          pw.pending_by,
+          pw.reason,
+          pw.send_for_approval,
+          pw.status                  AS queue_status,
+          pw.sent_to_bank,
+          pw.email_heading,
+          pw.payment_date,
+          pw.sent_to_bank_date,
+          pw.bank_reference_no,
+          pw.swift_copy_id,
+          pw.swift_copy_updated_date,
+          pw.tax_amount,
+          pw.total_amount,
+          pw.partial_paid_amount,
+          pw.updated_at,
+          pw.user_id,
+          pw.field,
+          ${PAY_STATUS}              AS payment_status,
           pw.remark,
           spi.sup_prof_inv_no          AS proforma_invoice_number,
           ci.ci_total_amount           AS commercial_invoice_amount,
           sm.supplier_name,
           sm.supplier_category,
+          sa.name AS agent_name,
+          sa.supporting_account_type AS agent_type,
           sm.supplier_currency,
           ${POSTED}                  AS posted,
           ci.je                      AS journal_entry_id
@@ -184,22 +311,22 @@ export class PurchaseInvoiceService {
       this.inventoryDs.query(
         `
         SELECT
-          sm.supplier_currency                                              AS currency_key,
+          COALESCE(pw.currency_key, sa.currency_key, sm.supplier_currency)                     AS currency_key,
           COUNT(*)                                                          AS total_count,
-          COALESCE(SUM(${AMOUNT}), 0)                                       AS total_amount,
+          COALESCE(SUM(COALESCE(pw.total_amount, 0)), 0)                    AS total_amount,
+          COALESCE(SUM(${AMOUNT}), 0)                                       AS requested_amount,
+          COALESCE(SUM(COALESCE(pw.partial_paid_amount, 0)), 0)             AS paid_amount,
+          COALESCE(SUM(${AMOUNT}), 0)                                       AS unpaid_amount,
           COALESCE(SUM(CASE WHEN ${POSTED} = 0 THEN 1 ELSE 0 END), 0)       AS not_posted_count,
           COALESCE(SUM(CASE WHEN ${POSTED} = 0 THEN ${AMOUNT} ELSE 0 END), 0) AS not_posted_amount,
           COALESCE(SUM(CASE WHEN ${PAY_STATUS} = 'READY_FOR_PAYMENT' THEN 1 ELSE 0 END), 0) AS unpaid_count,
-          COALESCE(SUM(CASE WHEN ${PAY_STATUS} = 'READY_FOR_PAYMENT' THEN ${AMOUNT} ELSE 0 END), 0) AS unpaid_amount,
-          COALESCE(SUM(CASE WHEN ${PAY_STATUS} = 'PAID' THEN 1 ELSE 0 END), 0) AS paid_count,
-          COALESCE(SUM(CASE WHEN ${PAY_STATUS} = 'PAID' THEN ${AMOUNT} ELSE 0 END), 0) AS paid_amount
+          COALESCE(SUM(CASE WHEN ${PAY_STATUS} = 'PAID' THEN 1 ELSE 0 END), 0) AS paid_count
         ${FROM_SQL}
         ${whereSql}
-        GROUP BY sm.supplier_currency
+        GROUP BY COALESCE(pw.currency_key, sa.currency_key, sm.supplier_currency)
         `,
         params,
       ),
-      this.currencyMap(),
     ]);
 
     // payment_waiting_list.bank_key stores bank_details.bank_details_key.
@@ -252,24 +379,61 @@ export class PurchaseInvoiceService {
       const bankDetail = bankKey ? bankDetails.get(bankKey) : null;
       const bankMasterKey = bankDetail?.bank_key != null ? Number(bankDetail.bank_key) : null;
       const cfg = bankMasterKey ? bankCfg.get(bankMasterKey) : null;
-      const cat = String(r.supplier_category ?? 'domestic').toLowerCase();
+      const cat = String(r.supplier_category ?? '').toLowerCase();
+      const isAgent = String(r.against_type ?? '').trim().toUpperCase() === 'AGENT_INVOICE' || (r.forwarding_agent_key != null && r.supplier_key == null);
+      const partyName = isAgent ? (r.agent_name ?? `Agent #${r.forwarding_agent_key}`) : (r.supplier_name ?? '—');
       return {
         id: Number(r.payment_waiting_id),
+        partyType: isAgent ? 'AGENT' : 'SUPPLIER',
+        partyName,
+        paymentWaitingId: Number(r.payment_waiting_id),
         invoiceNumber: r.invoice_number,
         invoiceDate: r.invoice_date,
-        supplierId: Number(r.supplier_key),
-        supplierName: r.supplier_name ?? '—',
-        supplierCategory: ['international', 'foreign', 'import'].includes(cat)
-          ? 'INTERNATIONAL'
-          : 'DOMESTIC',
-        currency: ccyMap[String(r.supplier_currency)] || 'N/A',
+        againstType: r.against_type ?? null,
+        amountNeedToPay: Number(r.amount_need_to_pay ?? 0),
+        canHold: Number(r.can_hold ?? 0) === 1,
+        category: r.category ?? null,
+        companyKey: r.company_key != null ? Number(r.company_key) : null,
+        createdAt: r.created_at ?? null,
+        creditAmount: Number(r.credit_amount ?? 0),
+        currencyKey: r.currency_key != null ? Number(r.currency_key) : null,
+        departmentKey: r.department_key != null ? Number(r.department_key) : null,
+        forwardingAgentKey: r.forwarding_agent_key != null
+          ? Number(r.forwarding_agent_key)
+          : null,
+        licenseNumber: r.license_number ?? null,
+        merged: Number(r.merged ?? 0) === 1,
+        mergedParentId: r.merged_parent_id != null ? Number(r.merged_parent_id) : null,
+        orderFor: r.order_for ?? null,
+        paymentTerms: r.payment_terms ?? null,
+        pendingBy: r.pending_by ?? null,
+        reason: r.reason ?? null,
+        sendForApproval: Number(r.send_for_approval ?? 0) === 1,
+        status: r.queue_status ?? null,
+        sentToBank: r.sent_to_bank ?? null,
+        emailHeading: r.email_heading ?? null,
+        paymentDate: r.payment_date ?? null,
+        sentToBankDate: r.sent_to_bank_date ?? null,
+        bankReferenceNo: r.bank_reference_no ?? null,
+        swiftCopyId: r.swift_copy_id ?? null,
+        swiftCopyUpdatedDate: r.swift_copy_updated_date ?? null,
+        taxAmount: Number(r.tax_amount ?? 0),
+        updatedAt: r.updated_at ?? null,
+        userId: r.user_id != null ? Number(r.user_id) : null,
+        field: r.field ?? null,
+        supplierId: r.supplier_key != null ? Number(r.supplier_key) : null,
+        supplierName: partyName,
+        agentName: r.agent_name ?? null,
+        supplierCategory: isAgent ? 'AGENT' : (['international', 'foreign', 'import'].includes(cat) ? 'INTERNATIONAL' : 'DOMESTIC'),
+        currency: ccyMap[String(r.currency_key)] || 'N/A',
         totalAmount: Number(r.total_amount ?? 0),
         proformaInvoiceNumber: r.proforma_invoice_number ?? null,
         commercialInvoiceAmount: Number(r.commercial_invoice_amount ?? 0),
         currentRequestAmount: Number(r.amount_need_to_pay ?? 0),
         paidAmount: Number(r.partial_paid_amount ?? 0),
+        partialPaidAmount: Number(r.partial_paid_amount ?? 0),
         payableAmount: Number(r.amount_need_to_pay ?? 0),
-        approvalStatus: String(r.approval_status ?? '').toUpperCase(),
+        approvalStatus: String(r.queue_status ?? '').toUpperCase(),
         paymentStatus: r.payment_status,
         postingStatus: Number(r.posted) === 1 ? 'POSTED' : 'NOT_POSTED',
         journalEntryId: r.journal_entry_id != null ? Number(r.journal_entry_id) : null,
@@ -299,6 +463,7 @@ export class PurchaseInvoiceService {
       return {
         currency: ccyMap[String(s.currency_key)] || 'N/A',
         totalAmount: Number(s.total_amount ?? 0),
+        requestedAmount: Number(s.requested_amount ?? 0),
         notPostedAmount: Number(s.not_posted_amount ?? 0),
         unpaidAmount: Number(s.unpaid_amount ?? 0),
         paidAmount: Number(s.paid_amount ?? 0),
@@ -314,7 +479,7 @@ export class PurchaseInvoiceService {
   }
 
   /** Supplier dropdown options (suppliers that have at least one invoice). */
-  async filters(companyKey?: string) {
+  async filters(companyKey?: string, includeAllStatuses?: string) {
     const params: any[] = [];
     let companySql = '';
     const ck = Number(companyKey);
@@ -322,27 +487,55 @@ export class PurchaseInvoiceService {
       companySql = ` AND pw.company_key = ?`;
       params.push(ck);
     }
-    const rows = await this.inventoryDs.query(
-      `
-      SELECT sm.supplier_key AS id, sm.supplier_name AS name, COUNT(*) AS cnt
-        FROM payment_waiting_list pw
-        INNER JOIN supplier_master sm ON sm.supplier_key = pw.supplier_key
-       WHERE pw.supplier_key IS NOT NULL
-         AND (pw.deleted = b'0' OR pw.deleted IS NULL)
-         AND (sm.is_delete = 0 OR sm.is_delete IS NULL)
-         AND UPPER(TRIM(COALESCE(pw.status, ''))) = 'APPROVED'
-         ${companySql}
-       GROUP BY sm.supplier_key, sm.supplier_name
-       ORDER BY sm.supplier_name ASC
-      `,
-      params,
-    );
+    const statusSql = String(includeAllStatuses).toLowerCase() === 'true'
+      ? ''
+      : ` AND UPPER(TRIM(COALESCE(pw.status, ''))) = 'APPROVED'`;
+    const [rows, departments, categories, againstTypes, currencies] = await Promise.all([
+      this.inventoryDs.query(
+        `
+        SELECT sm.supplier_key AS id, sm.supplier_name AS name, COUNT(*) AS cnt
+          FROM payment_waiting_list pw
+          INNER JOIN supplier_master sm ON sm.supplier_key = pw.supplier_key
+         WHERE pw.supplier_key IS NOT NULL
+           AND (pw.deleted = b'0' OR pw.deleted IS NULL)
+           AND (sm.is_delete = 0 OR sm.is_delete IS NULL)
+           ${statusSql}
+           ${companySql}
+         GROUP BY sm.supplier_key, sm.supplier_name
+         ORDER BY sm.supplier_name ASC
+        `,
+        params,
+      ),
+      this.inventoryDs.query(
+        `SELECT DISTINCT department_key AS id FROM payment_waiting_list pw
+          WHERE (pw.deleted = b'0' OR pw.deleted IS NULL) AND department_key IS NOT NULL ${companySql}
+          ORDER BY department_key`,
+        params,
+      ),
+      this.inventoryDs.query(
+        `SELECT DISTINCT category AS value FROM payment_waiting_list pw
+          WHERE (pw.deleted = b'0' OR pw.deleted IS NULL) AND category IS NOT NULL AND TRIM(category) <> '' ${companySql}
+          ORDER BY category`,
+        params,
+      ),
+      this.inventoryDs.query(
+        `SELECT DISTINCT against_type AS value FROM payment_waiting_list pw
+          WHERE (pw.deleted = b'0' OR pw.deleted IS NULL) AND against_type IS NOT NULL AND TRIM(against_type) <> '' ${companySql}
+          ORDER BY against_type`,
+        params,
+      ),
+      this.currenciesService.getCurrencies(),
+    ]);
     return {
       suppliers: rows.map((r: any) => ({
         id: Number(r.id),
         name: r.name,
         count: Number(r.cnt),
       })),
+      departments: departments.map((r: any) => ({ id: Number(r.id), name: `Department #${r.id}` })),
+      categories: categories.map((r: any) => String(r.value)),
+      againstTypes: againstTypes.map((r: any) => String(r.value)),
+      currencies: currencies.map((c: any) => ({ code: c.currency_code, name: c.currency_name })),
     };
   }
 }

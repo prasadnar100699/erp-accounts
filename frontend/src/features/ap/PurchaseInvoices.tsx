@@ -33,7 +33,7 @@ import { useCompany } from '@/context/CompanyContext';
 import { formatCurrency } from '@/lib/currencyFormatting';
 import { todayYmd } from '@/lib/dateFormat';
 import { PaymentProgressBadge } from '@/components/ap/PaymentStatusBadges';
-import { DateRangeFilter } from '../../components/common/DateRangeFilter';
+import { DateRangeFilter, todayDateRange } from '../../components/common/DateRangeFilter';
 import {
   CASHIER_API_DATE_FORMAT,
   CASHIER_DISPLAY_DATE_FORMAT,
@@ -130,7 +130,7 @@ const PurchaseInvoices: React.FC = () => {
   const [category, setCategory] = useState<PurchaseInvoiceParams['category']>('all');
   const [postingStatus, setPostingStatus] = useState<PostingStatus | null>(null);
   const [paymentStatuses, setPaymentStatuses] = useState<string[]>([]);
-  const [dateRange, setDateRange] = useState<[string, string] | null>(null);
+  const [dateRange, setDateRange] = useState<[string, string] | null>(todayDateRange);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -219,16 +219,23 @@ const PurchaseInvoices: React.FC = () => {
       label: PAYMENT_STATUS_OPTIONS.find((o) => o.value === v)?.label ?? v,
       remove: () => applyFilter(setPaymentStatuses)(paymentStatuses.filter((x) => x !== v)),
     })),
+    ...(dateRange && dateRange.join() !== todayDateRange().join()
+      ? [{
+          key: 'date',
+          label: `Invoice date: ${fmtDate(dateRange[0])} – ${fmtDate(dateRange[1])}`,
+          remove: () => applyFilter(setDateRange)(todayDateRange()),
+        }]
+      : []),
   ];
 
-  const hasActiveFilters = chips.length > 0 || !!dateRange || !!search;
+  const hasActiveFilters = chips.length > 0 || !!search;
 
   const resetFilters = () => {
     setSupplierIds([]);
     setCategory('all');
     setPostingStatus(null);
     setPaymentStatuses([]);
-    setDateRange(null);
+    setDateRange(todayDateRange());
     setSearch('');
     setDebouncedSearch('');
     setPage(1);
@@ -450,9 +457,6 @@ const PurchaseInvoices: React.FC = () => {
     },
   ];
 
-  const today = dayjs(todayYmd());
-  const lastMonth = today.subtract(1, 'month');
-
   const filterPanel = (
     <Space direction="vertical" size={8} style={{ width: 'min(280px, 80vw)' }}>
       <FilterField label="Supplier">
@@ -531,15 +535,8 @@ const PurchaseInvoices: React.FC = () => {
             style={{ width: 240 }}
             format={CASHIER_DISPLAY_DATE_FORMAT}
             placeholder={['Invoice from', 'Invoice to']}
-            allowClear
+            allowClear={false}
             value={dateRange ? [dayjs(dateRange[0]), dayjs(dateRange[1])] : null}
-            presets={[
-              { label: 'Today', value: [today, today] },
-              { label: 'Last 30 days', value: [today.subtract(29, 'day'), today] },
-              { label: 'This month', value: [today.startOf('month'), today.endOf('month')] },
-              { label: 'Last month', value: [lastMonth.startOf('month'), lastMonth.endOf('month')] },
-              { label: 'This year', value: [today.startOf('year'), today.endOf('year')] },
-            ]}
             onChange={(dates) =>
               applyFilter(setDateRange)(
                 dates?.[0] && dates?.[1]

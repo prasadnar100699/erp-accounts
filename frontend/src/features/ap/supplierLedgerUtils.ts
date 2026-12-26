@@ -5,63 +5,34 @@ import { formatCurrency } from '@/lib/currencyFormatting';
 import { fetchPurchaseInvoices } from './api/purchaseInvoicesApi';
 
 export interface Entry {
-  key: string; date: string; type: 'Invoice' | 'Payment'; docNo: string; invoiceNo: string; proforma: string;
+  key: string; date: string; type: 'Invoice' | 'Payment' | 'FX'; docNo: string; invoiceNo: string; proforma: string;
   particulars: string; mode: string; bank: string; reference: string; ovpRef: string; ovpDate: string;
   status: string; currency: string; debit: number; credit: number; balance: number;
   rate: number | null; localCurrency: string; localAmount: number | null;
   posting: string; counted: boolean; // counted = affects the balance
+  fxOldRate?: number | null; fxNewRate?: number | null; fxForeignAmount?: number | null; fxVariance?: number | null;
+  [key: string]: any;
 }
 
 const ymd = (v: any) => (v && dayjs(v).isValid() ? dayjs(v).format('YYYY-MM-DD') : '');
 export const dmy = (v: string) => (v ? dayjs(v).format('DD/MM/YYYY') : '');
 const words = (v: any) => String(v ?? '').replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 
-export async function loadLedger(supplierId: number, supplierName: string, companyKey?: number): Promise<Entry[]> {
-  const [inv, pay] = await Promise.all([
-    fetchPurchaseInvoices({ companyKey, supplierIds: [supplierId], category: 'all', postingStatus: null,
-      paymentStatuses: [], search: '', dateRange: null, page: 1, pageSize: 5000 }),
-    api.get('/ap/supplier-payments'),
-  ]);
-  if (inv.total > inv.rows.length) throw new Error('Too many invoices to build a complete ledger.');
-
-  // One credit per invoice: several payment requests can share the same invoice.
-  const invoices = new Map<string, Entry>();
-  for (const r of inv.rows) {
-    const id = `${r.invoiceNumber}|${r.currency}`;
-    if (invoices.has(id)) continue;
-    invoices.set(id, {
-      key: `i-${r.id}`, date: ymd(r.invoiceDate), type: 'Invoice', docNo: r.invoiceNumber, invoiceNo: r.invoiceNumber,
-      proforma: r.proformaInvoiceNumber ?? '', particulars: r.remark || 'Purchase invoice', mode: '',
-      bank: r.bankName ?? '', reference: '', ovpRef: '', ovpDate: '', status: words(r.paymentStatus),
-      currency: r.currency, debit: 0, credit: r.commercialInvoiceAmount || r.totalAmount, balance: 0,
-      rate: null, localCurrency: '', localAmount: null, posting: words(r.postingStatus), counted: true,
-    });
-  }
-
-  // The payment list has no supplier id: match by name, then confirm with the detail call.
-  const mine = (pay.data || []).filter((p: any) => p.supplier_name === supplierName);
-  const payments: Entry[] = [];
-  for (let i = 0; i < mine.length; i += 6) {
-    const batch = mine.slice(i, i + 6);
-    const details = await Promise.all(batch.map((p: any) => api.get(`/ap/supplier-payments/${p.id}`)));
-    details.forEach(({ data: d }, n) => {
-      if (Number(d.supplierKey) !== supplierId) return;
-      const p = batch[n];
-      const status = String(d.paymentStatus ?? '').toUpperCase();
-      payments.push({
-        key: `p-${p.id}`, date: ymd(d.confirmedAt || d.paymentDate), type: 'Payment',
-        docNo: d.voucherNumber ?? `#${p.id}`, invoiceNo: d.invoiceNumber ?? '', proforma: '',
-        particulars: d.rejectionReason ? `Rejected: ${d.rejectionReason}` : d.remark || `Payment against ${d.invoiceNumber}`,
-        mode: words(d.paymentMode), bank: d.bank?.bankName ?? p.bank_name ?? '',
-        reference: d.paymentDetails?.bankReference || d.paymentDetails?.chequeNumber || d.paymentDetails?.upiTransactionId || '',
-        ovpRef: d.ovpReferenceNo ?? '', ovpDate: ymd(d.ovpSentDate), status: words(status),
-        currency: d.currency, debit: Number(d.amount || 0), credit: 0, balance: 0,
-        rate: d.exchangeRate ?? null, localCurrency: d.localCurrency ?? '', localAmount: d.localAmount ?? null,
-        posting: '', counted: status === 'PAID',
-      });
-    });
-  }
-  return [...invoices.values(), ...payments];
+export async function loadLedger(supplierId: number, _supplierName: string, companyKey?: number): Promise<Entry[]> {
+  const params = companyKey ? `?companyKey=${encodeURIComponent(String(companyKey))}` : '';
+  const response = await api.get(`/ap/suppliers/${supplierId}/ledger${params}`);
+  const rows = response?.data?.transactions ?? response?.transactions ?? [];
+  return rows.map((r: any) => ({
+    ...r,
+    date: ymd(r.date),
+    type: r.type === 'FX' ? 'FX' : r.type,
+    debit: Number(r.debit ?? 0),
+    credit: Number(r.credit ?? 0),
+    balance: Number(r.balance ?? 0),
+    rate: r.rate == null ? null : Number(r.rate),
+    localAmount: r.localAmount == null ? null : Number(r.localAmount),
+    counted: Boolean(r.counted),
+  }));
 }
 
 /** Running balance per currency; rows before `from` become the opening balance. Positive = payable. */
@@ -113,6 +84,10 @@ export const COLUMNS: Column[] = [
   { key: 'balance', title: 'Balance', width: 140, num: true },
   { key: 'rate', title: 'FX rate', width: 90, num: true, internal: true, extra: true },
   { key: 'localAmount', title: 'Local amount', width: 130, num: true, internal: true, extra: true },
+  { key: 'fxOldRate' as keyof Entry, title: 'FX old rate', width: 100, num: true, internal: true, extra: true },
+  { key: 'fxNewRate' as keyof Entry, title: 'FX new rate', width: 100, num: true, internal: true, extra: true },
+  { key: 'fxForeignAmount' as keyof Entry, title: 'FX foreign amount', width: 130, num: true, internal: true, extra: true },
+  { key: 'fxVariance' as keyof Entry, title: 'FX variance (local)', width: 130, num: true, internal: true, extra: true },
 ];
 
 export function cellText(e: Entry, c: Column): string {

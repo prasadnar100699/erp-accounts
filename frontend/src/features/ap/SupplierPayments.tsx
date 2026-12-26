@@ -33,6 +33,11 @@ import {
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { todayYmd } from '@/lib/dateFormat';
+import {
+  DATE_FILTER_API_FORMAT,
+  DateRangeFilter,
+  todayDateRange,
+} from '../../components/common/DateRangeFilter';
 import api from '../../lib/api';
 import { openPdfPrintPreview } from '../../lib/pdfPrintPreview';
 import { CompletePaymentModal } from '../../components/ap/CompletePaymentModal';
@@ -147,6 +152,7 @@ export const SupplierPayments: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
+  const [dateRange, setDateRange] = useState<[string, string]>(todayDateRange);
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
@@ -181,7 +187,11 @@ export const SupplierPayments: React.FC = () => {
       setError(null);
       const fiscalId = (currentFiscalPeriod as any)?.id;
       const response = await api.get('/ap/supplier-payments', {
-        params: fiscalId ? { fiscal_period_id: fiscalId } : undefined,
+        params: {
+          ...(fiscalId ? { fiscal_period_id: fiscalId } : {}),
+          fromDate: dateRange[0],
+          toDate: dateRange[1],
+        },
       });
       const data = response.data || [];
       const mapped: PaymentRecord[] = data.map((p: any) => {
@@ -248,7 +258,7 @@ export const SupplierPayments: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [currentFiscalPeriod]);
+  }, [currentFiscalPeriod, dateRange]);
 
   useEffect(() => {
     fetchPayments();
@@ -281,7 +291,7 @@ export const SupplierPayments: React.FC = () => {
 
   useEffect(() => {
     setPage(1);
-  }, [search, statusFilter]);
+  }, [search, statusFilter, dateRange]);
 
   const foreignCurrencies = useMemo(
     () => Array.from(new Set(filteredPayments.map((p) => p.currency))),
@@ -1029,6 +1039,19 @@ export const SupplierPayments: React.FC = () => {
           style={{ width: 270 }}
         />
 
+        <DateRangeFilter
+          value={[dayjs(dateRange[0]), dayjs(dateRange[1])]}
+          allowClear={false}
+          onChange={(dates) => {
+            if (dates?.[0] && dates?.[1]) {
+              setDateRange([
+                dates[0].format(DATE_FILTER_API_FORMAT),
+                dates[1].format(DATE_FILTER_API_FORMAT),
+              ]);
+            }
+          }}
+        />
+
         <Select
           value={statusFilter}
           onChange={(val) => setStatusFilter(val as StatusFilter)}
@@ -1048,7 +1071,7 @@ export const SupplierPayments: React.FC = () => {
           onClick={() => {
             setSearch('');
             setStatusFilter('All');
-            fetchPayments();
+            setDateRange(todayDateRange());
           }}
         >
           Refresh

@@ -36,6 +36,7 @@ import { CreateSupplierVoucherDto } from '../dto/create-supplier-voucher.dto';
 import { CompletePaymentDto } from '../dto/complete-payment.dto';
 import { JwtAuthGuard } from '../../../../common/guards/jwt.guard';
 import { RejectPaymentDto } from '../dto/reject-payment.dto';
+import { SupplierPaymentsQueryDto } from '../dto/supplier-payments-query.dto';
 
 type UserRequest = Request & { user?: any };
 
@@ -59,8 +60,11 @@ export class ApController {
   }
 
   @Get('purchase-invoices/filters')
-  getPurchaseInvoiceFilters(@Query('companyKey') companyKey?: string) {
-    return this.purchaseInvoiceService.filters(companyKey);
+  getPurchaseInvoiceFilters(
+    @Query('companyKey') companyKey?: string,
+    @Query('includeAllStatuses') includeAllStatuses?: string,
+  ) {
+    return this.purchaseInvoiceService.filters(companyKey, includeAllStatuses);
   }
 
   @Get('suppliers/:supplier_id')
@@ -79,10 +83,16 @@ export class ApController {
 
   @Get('supplier-payments')
   async getSupplierPayments(
-    @Query('fiscal_period_id') fiscalPeriodId?: string,
+    @Query() query: SupplierPaymentsQueryDto,
   ): Promise<SupplierPaymentResponse[]> {
-    const parsedFiscalPeriodId = fiscalPeriodId ? Number(fiscalPeriodId) : undefined;
-    return this.apService.getSupplierPayments(parsedFiscalPeriodId);
+    const parsedFiscalPeriodId = query.fiscal_period_id
+      ? Number(query.fiscal_period_id)
+      : undefined;
+    return this.apService.getSupplierPayments(
+      parsedFiscalPeriodId,
+      query.fromDate,
+      query.toDate,
+    );
   }
 
   @Post('supplier-payments/create-voucher')
