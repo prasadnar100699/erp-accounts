@@ -110,6 +110,7 @@ const SECTIONS: NavSectionConfig[] = [
       { to: '/reports/credit-sales', icon: <TrendingUp className={ic} />, label: 'Credit Sales Report' },
       { to: '/reports/expense-payments', icon: <Banknote className={ic} />, label: 'Expense & Payment Report' },
       { to: '/reports/foreign-currency-payments', icon: <Coins className={ic} />, label: 'Foreign Currency Payments' },
+      { to: '/reports/payables-receivables', icon: <FileText className={ic} />, label: 'Payables & Receivables' },
       { to: '/reports/daily-cash', icon: <Banknote className={ic} />, label: 'Daily Cash Reports' },
     ],
   },

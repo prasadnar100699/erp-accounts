@@ -86,6 +86,7 @@ const APAging                   = lazy(() => import('../features/ap/APAging'));
 const TrialBalance              = lazy(() => import('../features/reports/TrialBalance'));
 const ExpensePaymentReport      = lazy(() => import('../features/reports/ExpensePaymentReport'));
 const ForeignCurrencyPaymentsReport = lazy(() => import('../features/reports/ForeignCurrencyPaymentsReport'));
+const PayablesReceivablesReport = lazy(() => import('../features/reports/PayablesReceivablesReport'));
 const DailyCashReport           = lazy(() => import('../features/reports/DailyCashReport'));
 const AuditTrail                = lazy(() => import('../features/audit/AuditTrail'));
 const Settings                  = lazy(() => import('../features/settings/Settings'));
@@ -214,6 +215,7 @@ const App: React.FC = () => {
               <Route path="credit-sales"     element={<CreditSalesReport />} />
               <Route path="expense-payments" element={<ExpensePaymentReport />} />
               <Route path="foreign-currency-payments" element={<ForeignCurrencyPaymentsReport />} />
+              <Route path="payables-receivables" element={<PayablesReceivablesReport />} />
               <Route path="daily-cash"       element={<DailyCashReport />} />
             </Route>
 

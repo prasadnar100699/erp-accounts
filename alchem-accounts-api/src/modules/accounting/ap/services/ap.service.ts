@@ -211,8 +211,16 @@ export class ApService {
  *   3. ap_invoice_state.invoice_fx_rate / exchange_rate
  */
 
-  async getSupplierPayments(fiscalPeriodId?: number): Promise<SupplierPaymentResponse[]> {
+  async getSupplierPayments(
+    fiscalPeriodId?: number,
+    fromDate?: string,
+    toDate?: string,
+  ): Promise<SupplierPaymentResponse[]> {
     this.logger.log('Loading supplier payments...');
+
+    if (fromDate && toDate && fromDate > toDate) {
+      throw new BadRequestException('fromDate must not be after toDate.');
+    }
 
     try {
       const paymentRepository = this.defaultDataSource.getRepository(ApPayment);
@@ -220,6 +228,18 @@ export class ApService {
 
       if (typeof fiscalPeriodId === 'number') {
         paymentsQuery.where('payment.fiscal_period_id = :fiscalPeriodId', { fiscalPeriodId });
+      }
+      if (fromDate) {
+        paymentsQuery.andWhere(
+          'DATE(COALESCE(payment.created_at, payment.updated_at, payment.invoice_date)) >= DATE(:fromDate)',
+          { fromDate },
+        );
+      }
+      if (toDate) {
+        paymentsQuery.andWhere(
+          'DATE(COALESCE(payment.created_at, payment.updated_at, payment.invoice_date)) <= DATE(:toDate)',
+          { toDate },
+        );
       }
 
       const payments = await paymentsQuery.orderBy('payment.created_at', 'DESC').getMany();

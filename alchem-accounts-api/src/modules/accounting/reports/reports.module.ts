@@ -8,9 +8,11 @@ import { BalanceSheetController } from './controllers/balance-sheet.controller';
 import { ProfitLossController } from './controllers/profit-loss.controller';
 import { CashFlowController } from './controllers/cash-flow.controller';
 import { ExpensePaymentReportController } from './controllers/expense-payment-report.controller';
+import { PayablesReceivablesReportController } from './controllers/payables-receivables-report.controller';
 
 import { ReportsRepository } from './repositories/reports.repository';
 import { ExpensePaymentReportRepository } from './repositories/expense-payment-report.repository';
+import { PayablesReceivablesReportRepository } from './repositories/payables-receivables-report.repository';
 
 import { TrialBalanceService } from './services/trial-balance.service';
 import { ProfitLossService } from './services/profit-loss.service';
@@ -18,6 +20,7 @@ import { CashFlowService } from './services/cash-flow.service';
 import { BalanceSheetService } from './services/balance-sheet.service';
 import { ReportsService } from './services/reports.service';
 import { ExpensePaymentReportService } from './services/expense-payment-report.service';
+import { PayablesReceivablesReportService } from './services/payables-receivables-report.service';
 
 import { forwardRef } from '@nestjs/common';
 import { CashierModule } from '../cashier/cashier.module';
@@ -34,17 +37,20 @@ import { DailyCashReportPrintService } from './services/daily-cash-report-print.
     ProfitLossController,
     CashFlowController,
     ExpensePaymentReportController,
+    PayablesReceivablesReportController,
     DailyCashReportController,
   ],
   providers: [
     ReportsRepository,
     ExpensePaymentReportRepository,
+    PayablesReceivablesReportRepository,
     TrialBalanceService,
     ProfitLossService,
     CashFlowService,
     BalanceSheetService,
     ReportsService,
     ExpensePaymentReportService,
+    PayablesReceivablesReportService,
     DailyCashReportRepository, 
     DailyCashReportService,
     DailyCashReportPrintService,
@@ -56,6 +62,7 @@ import { DailyCashReportPrintService } from './services/daily-cash-report-print.
     BalanceSheetService,
     ReportsService,
     ExpensePaymentReportService,
+    PayablesReceivablesReportService,
   ],
 })
 export class ReportsModule {}

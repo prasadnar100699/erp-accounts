@@ -22,7 +22,7 @@ export default function SupplierLedger() {
   const companyKey = company?.company_key ?? undefined;
   const [supplierId, setSupplierId] = useState<number>();
   const [range, setRange] = useState<[string, string] | null>(null);
-  const [type, setType] = useState<'All' | 'Invoice' | 'Payment'>('All');
+  const [type, setType] = useState<'All' | 'Invoice' | 'Payment' | 'FX'>('All');
   const [search, setSearch] = useState('');
   const [showPending, setShowPending] = useState(false);
   const [keys, setKeys] = useState(savedColumns);
@@ -112,7 +112,7 @@ export default function SupplierLedger() {
           <DateRangeFilter size="small" style={{ width: 240 }} format="DD/MM/YYYY" allowClear
             value={range ? [dayjs(range[0]), dayjs(range[1])] : null}
             onChange={(d) => setRange(d?.[0] && d?.[1] ? [d[0].format('YYYY-MM-DD'), d[1].format('YYYY-MM-DD')] : null)} />
-          <Segmented size="small" value={type} onChange={(v) => setType(v as typeof type)} options={['All', 'Invoice', 'Payment']} />
+          <Segmented size="small" value={type} onChange={(v) => setType(v as typeof type)} options={['All', 'Invoice', 'Payment', 'FX']} />
           <Input.Search size="small" allowClear placeholder="Search any detail" style={{ width: 200 }} value={search} onChange={(e) => setSearch(e.target.value)} />
           <span className="text-xs text-slate-500"><Switch size="small" checked={showPending} onChange={setShowPending} /> Show unsettled payments</span>
         </>}
