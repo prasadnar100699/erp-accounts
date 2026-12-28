@@ -18,4 +18,16 @@ export class DocumentResponseDto {
 
   @ApiPropertyOptional({ nullable: true })
   download_url: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  mime_type?: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  file_size?: number | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  created_at?: Date | string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  transaction_key?: string | null;
 }
