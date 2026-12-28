@@ -84,10 +84,15 @@ export class PaymentDeletionGuardService {
       // 2. SWIFT: verify the file really exists
       const swift = await this.swiftRepo.findCurrent(payment.id, m);
       if (swift) {
-        const abs = path.isAbsolute(swift.storage_path) ? swift.storage_path : path.resolve(process.cwd(), swift.storage_path);
+        const remoteTomcatReference = /^java-document:\d+$/.test(swift.storage_path || '') || /^https?:\/\//i.test(swift.storage_path || '');
+        const abs = remoteTomcatReference
+          ? null
+          : path.isAbsolute(swift.storage_path)
+            ? swift.storage_path
+            : path.resolve(process.cwd(), swift.storage_path);
         add(
           'SWIFT_UPLOADED',
-          fs.existsSync(abs)
+          remoteTomcatReference || (abs ? fs.existsSync(abs) : false)
             ? 'SWIFT confirmation document has been uploaded.'
             : 'A SWIFT document record exists but the stored file is missing; contact an administrator.',
         );

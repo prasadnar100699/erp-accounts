@@ -22,4 +22,11 @@ export default registerAs('env', () => ({
   tomcatDocumentBaseUrl:
     process.env.TOMCAT_DOCUMENT_BASE_URL ||
     'http://alchem.tejgroup.in:8085/uploads/alchem',
+
+  // Java/Tomcat central document service used by AP SWIFT uploads.
+  javaDocumentApiBaseUrl: process.env.JAVA_DOCUMENT_API_BASE_URL,
+  javaDocumentUploadUrl: process.env.JAVA_DOCUMENT_UPLOAD_URL,
+  javaDocumentApiToken: process.env.JAVA_DOCUMENT_API_TOKEN,
+  javaDocumentApiAuthMode: process.env.JAVA_DOCUMENT_API_AUTH_MODE || 'public-upload',
+  javaDocumentApiTimeoutMs: Number(process.env.JAVA_DOCUMENT_API_TIMEOUT_MS || 30000),
 }));

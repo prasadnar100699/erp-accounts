@@ -39,6 +39,24 @@ import { NormalizeCashTransactionUserFields20261112175000 } from './database/mig
         PORT: Joi.number().required(),
         API_PREFIX: Joi.string().required(),
 
+        // Optional Java/Tomcat document service integration (required when SWIFT uploads are enabled).
+        JAVA_DOCUMENT_API_BASE_URL: Joi.string().uri().optional(),
+        JAVA_DOCUMENT_UPLOAD_URL: Joi.string().uri().optional(),
+        JAVA_DOCUMENT_API_TOKEN: Joi.string().allow('').optional(),
+        // Accept auth modes retained in existing deployments. AP SWIFT requests
+        // forward the incoming Accounts Authorization header directly.
+        JAVA_DOCUMENT_API_AUTH_MODE: Joi.string()
+          .valid(
+            'public-upload',
+            'forward-user',
+            'service-bearer',
+            'forward-user-with-service-fallback',
+            'api-key',
+            'none',
+          )
+          .default('public-upload'),
+        JAVA_DOCUMENT_API_TIMEOUT_MS: Joi.number().integer().min(1000).default(30000),
+
         // ---------------------------------------------------------------------
         // TypeORM
         // ---------------------------------------------------------------------

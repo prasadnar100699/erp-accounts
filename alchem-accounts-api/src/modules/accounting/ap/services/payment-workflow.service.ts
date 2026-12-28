@@ -1,6 +1,8 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
+import { randomUUID } from 'crypto';
+import { extname } from 'path';
 
 import { ApPayment } from '../../entities/ap-payment.entity';
 import { ApPaymentWorkflow } from '../../entities/ap-payment-workflow.entity';
@@ -270,32 +272,132 @@ export class PaymentWorkflowService {
     };
   }
 
-  /** Save a SWIFT confirmation document and project its real document ID to Inventory. */
+  /**
+   * Forward the SWIFT copy to the Java/Tomcat document service, then retain
+   * the AP version/audit record and project the Java documents.document_key
+   * into Inventory payment_waiting_list.swift_copy_id.
+   */
   async uploadSwiftCopy(
     paymentId: number,
     file: {
-      path: string;
+      buffer: Buffer;
       originalname?: string;
       mimetype?: string;
       size?: number;
     },
     user: any,
+    authorization?: string,
   ) {
-    if (!file?.path) throw new BadRequestException('SWIFT file is required.');
-    const uid = await this.uid(user);
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('SWIFT file is required.');
+    }
 
+    const uid = await this.uid(user);
+    const payment = await this.dataSource.getRepository(ApPayment).findOne({
+      where: { id: paymentId, is_deleted: 0 },
+    });
+    if (!payment) throw new NotFoundException('Supplier payment not found');
+
+    const waitingId = Number(payment.source_payment_waiting_id);
+    if (!Number.isSafeInteger(waitingId) || waitingId <= 0) {
+      throw new BadRequestException('Payment has no source waiting-list record.');
+    }
+
+    const category = 'PAYMENT_DOCUMENT';
+    const documentTypeKey = 143; // SWIFT Copy, company_key=4, category_key=19
+    const originalName = (file.originalname || 'swift-copy').replace(/[\\/\0]/g, '_');
+    const extension = extname(originalName).toLowerCase();
+    if (!['.pdf', '.jpg', '.jpeg', '.png'].includes(extension)) {
+      throw new BadRequestException('Only PDF, JPG and PNG files are allowed.');
+    }
+
+    // Java's existing /document/upload/public endpoint is permitAll, but it
+    // enforces a strict 2 MB limit. Keep this server-side only; never expose
+    // the Java endpoint directly to the browser.
+    if (file.buffer.length > 2 * 1024 * 1024) {
+      throw new BadRequestException('SWIFT file exceeds Java public endpoint limit (2 MB).');
+    }
+
+    const javaBaseUrl = (process.env.JAVA_DOCUMENT_API_BASE_URL || '').trim().replace(/\/+$/, '');
+    const uploadUrl = (process.env.JAVA_DOCUMENT_UPLOAD_URL || `${javaBaseUrl}/document/upload/public`).trim();
+    if (!javaBaseUrl || !uploadUrl) {
+      throw new BadRequestException('Java document service URL is not configured. Set JAVA_DOCUMENT_API_BASE_URL.');
+    }
+
+    const storedName = `AP_SWIFT_${paymentId}_${Date.now()}_${randomUUID().slice(0, 8)}${extension}`;
+    const form = new FormData();
+    // Java declares @RequestPart DocumentRequest, so send this part as JSON,
+    // not as a plain text form field.
+    form.append(
+      'documentRequest',
+      new Blob(
+        [JSON.stringify({
+          documentCategory: category,
+          docTypeKey: documentTypeKey,
+          transactionKey: waitingId,
+          beneficiaryKey: null,
+          rowId: null,
+        })],
+        { type: 'application/json' },
+      ),
+    );
+    form.append(
+      'document',
+      new Blob([new Uint8Array(file.buffer)], { type: file.mimetype || 'application/octet-stream' }),
+      storedName,
+    );
+
+    const uploadResponse = await fetch(uploadUrl, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body: form,
+      signal: AbortSignal.timeout(Number(process.env.JAVA_DOCUMENT_API_TIMEOUT_MS || 30000)),
+    });
+    const uploadText = await uploadResponse.text();
+    if (!uploadResponse.ok) {
+      this.logger.error(`Java public SWIFT upload failed (${uploadResponse.status}): ${uploadText.slice(0, 1000)}`);
+      throw new BadRequestException(
+        `Tomcat public document upload failed (${uploadResponse.status}). ${uploadText.slice(0, 300)}`,
+      );
+    }
+
+    // The public upload response contains no document_key, and the Java GET
+    // lookup endpoint is authenticated. Resolve the exact uploaded row using
+    // the existing read-only User Service DB connection instead.
+    const documentRows = await this.userDataSource.query(
+      `SELECT document_key AS documentKey
+         FROM alchem_user_service.documents
+        WHERE transaction_key = ?
+          AND doc_type_key = ?
+          AND doc_category_key = ?
+          AND document_name = ?
+        ORDER BY document_key DESC
+        LIMIT 1`,
+      [waitingId, documentTypeKey, 19, storedName],
+    );
+    const javaDocumentKey = Number(documentRows?.[0]?.documentKey);
+    if (!Number.isSafeInteger(javaDocumentKey) || javaDocumentKey <= 0) {
+      this.logger.error(
+        `Java public upload succeeded but document metadata lookup failed (waitingId=${waitingId}, name=${storedName}).`,
+      );
+      throw new BadRequestException(
+        'SWIFT file was uploaded to Tomcat, but its document_key could not be resolved. Check read access to alchem_user_service.documents.',
+      );
+    }
+
+    // Store the remote Java document reference in AP's existing version table.
+    // No local file path is stored and no database schema change is needed.
     const result = await this.inTx(async (m) => {
-      const { payment } = await this.lock(paymentId, m);
-      const waitingId = payment.source_payment_waiting_id;
-      if (waitingId == null) {
-        throw new BadRequestException('Payment has no source waiting-list record.');
+      const { payment: lockedPayment } = await this.lock(paymentId, m);
+      if (Number(lockedPayment.source_payment_waiting_id) !== waitingId) {
+        throw new ConflictException('Payment source changed while the SWIFT document was being uploaded.');
       }
       const document = await this.swiftRepo.createVersion(
         {
           payment_id: paymentId,
           source_payment_waiting_id: waitingId,
-          storage_path: file.path,
-          original_name: file.originalname ?? null,
+          storage_path: `java-document:${javaDocumentKey}`,
+          original_name: originalName,
           mime_type: file.mimetype ?? null,
           file_size: file.size != null ? String(file.size) : null,
           uploaded_by: uid,
@@ -307,7 +409,12 @@ export class PaymentWorkflowService {
           paymentId,
           sourceWaitingId: waitingId,
           action: 'SWIFT_COPY_UPLOADED',
-          newValue: JSON.stringify({ documentId: document.id, version: document.version_no }),
+          newValue: JSON.stringify({
+            apDocumentVersionId: document.id,
+            javaDocumentKey,
+            version: document.version_no,
+            storedName,
+          }),
           performedBy: uid,
         },
         m,
@@ -315,24 +422,25 @@ export class PaymentWorkflowService {
       return { document, waitingId };
     });
 
-    const uploadedAt = result.document.uploaded_at ?? new Date();
     await this.inventoryDs.query(
       `UPDATE payment_waiting_list
           SET swift_copy_id = ?,
               swift_copy_updated_date = NOW(),
               updated_at = NOW()
         WHERE payment_waiting_id = ?`,
-      [String(result.document.id), result.waitingId],
+      [String(javaDocumentKey), result.waitingId],
     );
 
     return {
       success: true,
       paymentId,
       paymentWaitingId: result.waitingId,
-      swift_copy_id: String(result.document.id),
-      swift_copy_updated_date: uploadedAt,
+      swift_copy_id: String(javaDocumentKey),
+      java_document_key: javaDocumentKey,
+      swift_copy_updated_date: result.document.uploaded_at ?? new Date(),
       version_no: result.document.version_no,
-      original_name: result.document.original_name,
+      original_name: originalName,
+      storage: 'TOMCAT',
     };
   }
 

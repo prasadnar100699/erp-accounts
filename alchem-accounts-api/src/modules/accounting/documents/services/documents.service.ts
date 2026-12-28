@@ -1,5 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import axios from 'axios';
+import type { Express } from 'express';
+import { UploadDocumentDto } from '../dto/upload-document.dto';
 import {
   DocumentsRepository,
   DocumentRow,
@@ -20,6 +23,93 @@ export class DocumentsService {
       this.configService.get<string>('TOMCAT_DOCUMENT_BASE_URL') ||
       'http://alchem.tejgroup.in:8085/uploads/alchem'
     ).replace(/\/+$/, '');
+  }
+
+  /**
+   * Forwards an authenticated upload from Accounts to the existing Java Document API.
+   * The Java service owns physical storage and writes metadata to alchem_user_service.documents.
+   */
+  async uploadDocumentToTomcat(
+    dto: UploadDocumentDto,
+    file: Express.Multer.File,
+    incomingAuthorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const uploadUrl = this.configService.get<string>('JAVA_DOCUMENT_UPLOAD_URL');
+    if (!uploadUrl) {
+      throw new ServiceUnavailableException(
+        'JAVA_DOCUMENT_UPLOAD_URL is not configured on the Accounts API server.',
+      );
+    }
+
+    if (!file?.buffer?.length) {
+      throw new ServiceUnavailableException('The uploaded file buffer is unavailable.');
+    }
+
+    // Strip any client-supplied directory components before forwarding the filename.
+    const safeFilename = (file.originalname || 'document').replace(/\\/g, '/').split('/').pop() || 'document';
+    const documentRequest = {
+      documentCategory: dto.documentCategory,
+      ...(dto.docTypeKey !== undefined ? { docTypeKey: dto.docTypeKey } : {}),
+      ...(dto.transactionKey !== undefined ? { transactionKey: dto.transactionKey } : {}),
+      ...(dto.beneficiaryKey !== undefined ? { beneficiaryKey: dto.beneficiaryKey } : {}),
+      ...(dto.rowId !== undefined ? { rowId: dto.rowId } : {}),
+    };
+
+    const form = new FormData();
+    // Existing Java /document/upload-doc endpoint expects this exact field as JSON text.
+    form.append('documentRequest', JSON.stringify(documentRequest));
+    form.append(
+      'document',
+      new Blob([new Uint8Array(file.buffer)], {
+        type: file.mimetype || 'application/octet-stream',
+      }),
+      safeFilename,
+    );
+
+    const serviceToken = this.configService.get<string>('JAVA_DOCUMENT_API_TOKEN');
+    const authorization = serviceToken
+      ? `Bearer ${serviceToken}`
+      : incomingAuthorization;
+    const headers: Record<string, string> = {};
+    if (authorization) headers.Authorization = authorization;
+
+    const timeoutMs = Number(
+      this.configService.get<string>('JAVA_DOCUMENT_API_TIMEOUT_MS') || 30000,
+    );
+
+    try {
+      const response = await axios.post(uploadUrl, form, {
+        headers,
+        timeout: timeoutMs,
+        maxBodyLength: Infinity,
+        maxContentLength: Infinity,
+      });
+
+      return {
+        success: true,
+        message: 'Document uploaded to Tomcat successfully.',
+        java_response: response.data,
+      };
+    } catch (error: unknown) {
+      if (axios.isAxiosError(error)) {
+        const status = error.response?.status;
+        const responseBody = error.response?.data;
+        this.logger.error(
+          `Java document upload failed. status=${status ?? 'no-response'} url=${uploadUrl}`,
+          error.stack,
+        );
+        if (status && status >= 400 && status < 500) {
+          throw new BadRequestException(
+            responseBody || 'Java Document API rejected the upload.',
+          );
+        }
+        throw new BadGatewayException(
+          responseBody || 'Could not upload the document to the Java/Tomcat server.',
+        );
+      }
+      this.logger.error('Unexpected Java document upload error', error instanceof Error ? error.stack : String(error));
+      throw new BadGatewayException('Could not upload the document to the Java/Tomcat server.');
+    }
   }
 
   /**
