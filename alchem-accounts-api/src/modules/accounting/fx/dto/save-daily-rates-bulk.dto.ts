@@ -13,7 +13,4 @@ export class SaveDailyRatesBulkDto {
   @Type(() => DailyRateItemDto)
   rates: DailyRateItemDto[];
 
-  @IsOptional()
-  @IsInt()
-  company_key?: number;
 }

@@ -23,6 +23,17 @@ function isFxApiEnabled(): boolean {
   return process.env.FX_API_ENABLED === 'true';
 }
 
+/** BRB average rate (local units per 1 foreign unit), served by Frankfurter. */
+async function fetchBrbRate(currency: string, local: string, date?: string) {
+  const { data } = await axios.get(
+    `${getFxApiUrl()}/rate/${currency.toLowerCase()}/${local.toLowerCase()}`,
+    { params: date ? { date } : {}, timeout: 10000 },
+  );
+  const rate = Number(data?.rate);
+  if (!(rate > 0)) throw new Error(`No BRB rate for ${currency}`);
+  return { rate, date: String(data.date) };
+}
+
 @Injectable()
 export class FxRateService {
   private readonly logger = new Logger(FxRateService.name);
@@ -34,9 +45,9 @@ export class FxRateService {
     private readonly fxValidator: FxValidator,
   ) {}
 
-  async getDailyRates(skip = 0, limit = 20) {
-    const total = await this.fxDailyRateRepository.count();
-    const rows = await this.fxDailyRateRepository.findPaginated(skip, limit);
+  async getDailyRates(companyKey: number, skip = 0, limit = 20) {
+    const total = await this.fxDailyRateRepository.count(companyKey);
+    const rows = await this.fxDailyRateRepository.findPaginated(skip, limit, companyKey);
 
     return {
       success: true,
@@ -46,6 +57,7 @@ export class FxRateService {
         currency: row.currency_code,
         /** AP / supplier rate */
         rate_byr: row.rate_byr != null ? Number(row.rate_byr) : null,
+        rate_avg: row.forex_rate_avg != null ? Number(row.forex_rate_avg) : null,
         /** AR / client rate */
         rate_slr: row.rate_slr != null ? Number(row.rate_slr) : null,
         /** Legacy single rate (prefer market/avg, else byr, else slr) */
@@ -77,7 +89,7 @@ export class FxRateService {
    * BYR (AP) / SLR (AR) rates on rateDate and the most recent rates before it —
    * used to prefill the "Maintain Daily Rates" bulk-entry modal.
    */
-  async getDailyRatesSetup(rateDate: string) {
+  async getDailyRatesSetup(rateDate: string, companyKey: number) {
     const localCurrency = getLocalCurrency();
     const currencies = await this.fxDailyRateRepository.findActiveCurrencies();
 
@@ -96,16 +108,20 @@ export class FxRateService {
             previous_rate_byr: 1,
             previous_rate_slr: 1,
             previous_rate: 1,
+            rate_avg: 1,
+            previous_rate_avg: 1,
           };
         }
 
         const existing = await this.fxDailyRateRepository.findByCurrencyAndDate(
           currencyCode,
           rateDate,
+          companyKey,
         );
         const previous = await this.fxDailyRateRepository.findLatestBeforeDate(
           currencyCode,
           rateDate,
+          companyKey,
         );
 
         return {
@@ -114,6 +130,8 @@ export class FxRateService {
           rate_byr: existing?.rate_byr != null ? Number(existing.rate_byr) : null,
           rate_slr: existing?.rate_slr != null ? Number(existing.rate_slr) : null,
           rate: existing?.exchange_rate != null ? Number(existing.exchange_rate) : null,
+          rate_avg: existing?.rate_avg != null ? Number(existing.rate_avg) : null,
+          previous_rate_avg: previous?.rate_avg != null ? Number(previous.rate_avg) : null,
           previous_rate_byr: previous?.rate_byr != null ? Number(previous.rate_byr) : null,
           previous_rate_slr: previous?.rate_slr != null ? Number(previous.rate_slr) : null,
           previous_rate: previous?.exchange_rate != null ? Number(previous.exchange_rate) : null,
@@ -129,7 +147,7 @@ export class FxRateService {
     };
   }
 
-  async saveDailyRatesBulk(rateDate: string, rates: DailyRateItemDto[], companyKey = 1) {
+  async saveDailyRatesBulk(rateDate: string, rates: DailyRateItemDto[], companyKey: number) {
     const localCurrency = getLocalCurrency();
 
     if (!rates || rates.length === 0) {
@@ -144,18 +162,34 @@ export class FxRateService {
       let rateByr = item.rate_byr != null ? Number(item.rate_byr) : null;
       let rateSlr = item.rate_slr != null ? Number(item.rate_slr) : null;
       let sharedRate = item.rate != null ? Number(item.rate) : null;
+      let rateAvg = item.rate_avg != null ? Number(item.rate_avg) : null;
 
       if (currencyCode === localCurrency) {
         rateByr = 1;
         rateSlr = 1;
         sharedRate = 1;
+        rateAvg = 1;
+      }
+
+      // Every foreign currency row must contain an average conversion rate.
+      // BYR and SLR remain separate operational rates, not conversion fallbacks.
+      if (currencyCode !== localCurrency && (rateAvg == null || rateAvg <= 0) &&
+          (sharedRate == null || sharedRate <= 0)) {
+        throw new BadRequestException(
+          `Average conversion rate (rate_avg) is required for ${currencyCode}`,
+        );
+      }
+
+      if (rateAvg != null && rateAvg > 0) {
+        this.fxValidator.assertPositiveRate(rateAvg, `${currencyCode} AVG`);
       }
 
       // At least one rate must be present
       if (
         (rateByr == null || rateByr <= 0) &&
         (rateSlr == null || rateSlr <= 0) &&
-        (sharedRate == null || sharedRate <= 0)
+        (sharedRate == null || sharedRate <= 0) &&
+        (rateAvg == null || rateAvg <= 0)
       ) {
         throw new BadRequestException(
           `Invalid exchange rate for ${currencyCode}: provide rate_byr (AP) and/or rate_slr (AR)`,
@@ -179,6 +213,7 @@ export class FxRateService {
           rate_byr: rateByr,
           rate_slr: rateSlr,
           rate: sharedRate,
+          rate_avg: rateAvg,
         },
         companyKey,
       );
@@ -193,75 +228,44 @@ export class FxRateService {
     };
   }
 
-  async getLiveDailyRates() {
+  async getLiveDailyRates(rateDate?: string) {
     const localCurrency = getLocalCurrency();
-
     if (!isFxApiEnabled()) {
       throw new BadRequestException('FX API disabled');
     }
 
-    let data: any;
-    try {
-      const response = await axios.get(`${getFxApiUrl()}/${localCurrency}`, { timeout: 30000 });
-      data = response.data;
-    } catch (err: any) {
-      throw new BadRequestException(`Unable to fetch live FX rates: ${err.message}`);
-    }
-
-    const rates = data?.rates ?? {};
     const currencies = await this.fxDailyRateRepository.findActiveCurrencies();
-
-    const result = currencies.map((row) => {
-      const currencyCode = (row.currency_code || '').trim().toUpperCase();
-      const currencyName = (row.currency_name || '').trim();
-
-      if (currencyCode === localCurrency) {
-        return {
-          currency: currencyCode,
-          currency_name: currencyName,
-          is_local_currency: true,
-          live_rate: 1.0,
-          live_rate_byr: 1.0,
-          live_rate_slr: 1.0,
-        };
-      }
-
-      const apiRate = rates[currencyCode];
-      let liveRate: number | null = null;
-
-      if (apiRate != null) {
-        try {
-          const parsed = Number(apiRate);
-          if (parsed > 0) {
-            liveRate = Math.round((1 / parsed) * 1e6) / 1e6;
-          }
-        } catch {
-          liveRate = null;
+    const result = await Promise.all(
+      currencies.map(async (row) => {
+        const code = (row.currency_code || '').trim().toUpperCase();
+        const base = { currency: code, currency_name: (row.currency_name || '').trim() };
+        if (code === localCurrency) {
+          return { ...base, live_rate: 1, live_rate_date: rateDate ?? null };
         }
-      }
+        try {
+          const brb = await fetchBrbRate(code, localCurrency, rateDate);
+          return { ...base, live_rate: brb.rate, live_rate_date: brb.date };
+        } catch (err: any) {
+          this.logger.warn(`[FX] BRB rate ${code}: ${err.message}`);
+          return { ...base, live_rate: null, live_rate_date: null };
+        }
+      }),
+    );
 
-      return {
-        currency: currencyCode,
-        currency_name: currencyName,
-        is_local_currency: false,
-        live_rate: liveRate,
-        // Live API has a single mid rate; expose it for both sides as a starting point
-        live_rate_byr: liveRate,
-        live_rate_slr: liveRate,
-      };
-    });
+    if (!result.some((r) => r.currency !== localCurrency && r.live_rate != null)) {
+      throw new BadRequestException('Unable to fetch BRB rates');
+    }
 
     return {
       success: true,
       local_currency: localCurrency,
       base_currency: localCurrency,
-      provider: 'open.er-api.com',
-      updated_at: data?.time_last_update_utc ?? null,
+      provider: 'BRB via Frankfurter',
       currencies: result,
     };
   }
 
-  async getSuggestedRate(currency: string, rateDate: string) {
+  async getSuggestedRate(currency: string, rateDate: string, companyKey: number) {
     const localCurrency = getLocalCurrency();
     const normalizedCurrency = currency.toUpperCase().trim();
 
@@ -269,10 +273,12 @@ export class FxRateService {
       (await this.fxDailyRateRepository.findByCurrencyAndDate(
         normalizedCurrency,
         rateDate,
+        companyKey,
       )) ??
       (await this.fxDailyRateRepository.findLatestBeforeDate(
         normalizedCurrency,
         rateDate,
+        companyKey,
       ));
     if (saved) {
       return {
@@ -286,41 +292,35 @@ export class FxRateService {
       };
     }
 
-    try {
-      const response = await axios.get(`${getFxApiUrl()}/${localCurrency}`, { timeout: 30000 });
-      const apiRate = response.data?.rates?.[normalizedCurrency];
-
-      let liveRate: number | null = null;
-      if (apiRate) {
-        const parsed = Number(apiRate);
-        if (parsed > 0) {
-          liveRate = Math.round((1 / parsed) * 1e6) / 1e6;
-        }
+    if (isFxApiEnabled()) {
+      try {
+        const brb = await fetchBrbRate(normalizedCurrency, localCurrency, rateDate);
+        return {
+          success: true,
+          currency: normalizedCurrency,
+          rate_date: brb.date,
+          source: 'BRB',
+          suggested_rate: brb.rate,
+          suggested_rate_byr: brb.rate,
+          suggested_rate_slr: brb.rate,
+        };
+      } catch (err: any) {
+        this.logger.warn(`[FX] BRB rate ${normalizedCurrency}: ${err.message}`);
       }
-
-      return {
-        success: true,
-        currency: normalizedCurrency,
-        rate_date: rateDate,
-        source: 'LIVE_API',
-        suggested_rate: liveRate,
-        suggested_rate_byr: liveRate,
-        suggested_rate_slr: liveRate,
-      };
-    } catch {
-      return {
-        success: true,
-        currency: normalizedCurrency,
-        rate_date: rateDate,
-        source: 'NONE',
-        suggested_rate: null,
-        suggested_rate_byr: null,
-        suggested_rate_slr: null,
-      };
     }
+
+    return {
+      success: true,
+      currency: normalizedCurrency,
+      rate_date: rateDate,
+      source: 'NONE',
+      suggested_rate: null,
+      suggested_rate_byr: null,
+      suggested_rate_slr: null,
+    };
   }
 
-  async addRate(dto: AddRateDto) {
+  async addRate(dto: AddRateDto, companyKey: number) {
     const rateType = (dto.rate_type || 'INVOICE').toUpperCase();
     this.fxValidator.assertValidRateType(rateType);
 
@@ -329,11 +329,11 @@ export class FxRateService {
     }
 
     if (rateType === 'INVOICE') {
-      await this.addInvoiceRate(dto);
+      await this.addInvoiceRate(dto, companyKey);
     } else if (rateType === 'PAYMENT') {
-      await this.addPaymentRate(dto);
+      await this.addPaymentRate(dto, companyKey);
     } else if (rateType === 'REVALUATION') {
-      await this.addRevaluationRate(dto);
+      await this.addRevaluationRate(dto, companyKey);
     }
 
     return {
@@ -345,12 +345,12 @@ export class FxRateService {
     };
   }
 
-  private async addInvoiceRate(dto: AddRateDto) {
+  private async addInvoiceRate(dto: AddRateDto, companyKey: number) {
     if (!dto.invoice_id) {
       throw new BadRequestException('invoice_id is required for INVOICE rate');
     }
 
-    const invoice = await this.fxInvoiceRepository.findApInvoiceStateById(dto.invoice_id);
+    const invoice = await this.fxInvoiceRepository.findApInvoiceStateById(dto.invoice_id, companyKey);
     if (!invoice) {
       throw new BadRequestException('Invoice not found');
     }
@@ -361,7 +361,7 @@ export class FxRateService {
     try {
       if (oldRate !== Number(dto.rate)) {
         await this.fxRateHistoryRepository.record({
-          company_key: dto.company_key ?? 1,
+          company_key: companyKey,
           source_type: 'AP',
           source_invoice_id: dto.invoice_id,
           currency_code: invoice.currency_code,
@@ -376,15 +376,15 @@ export class FxRateService {
       this.logger.warn(`[FX] rate history skip (table may be dropped): ${e.message}`);
     }
 
-    await this.fxInvoiceRepository.updateApInvoiceFxRate(dto.invoice_id, dto.rate);
+    await this.fxInvoiceRepository.updateApInvoiceFxRate(dto.invoice_id, dto.rate, companyKey);
   }
 
-  private async addPaymentRate(dto: AddRateDto) {
+  private async addPaymentRate(dto: AddRateDto, companyKey: number) {
     if (!dto.invoice_id) {
       throw new BadRequestException('invoice_id is required for PAYMENT rate');
     }
 
-    const invoice = await this.fxInvoiceRepository.findApInvoiceStateById(dto.invoice_id);
+    const invoice = await this.fxInvoiceRepository.findApInvoiceStateById(dto.invoice_id, companyKey);
     if (!invoice) {
       throw new BadRequestException('Invoice not found');
     }
@@ -394,7 +394,7 @@ export class FxRateService {
     try {
       if (oldRate !== Number(dto.rate)) {
         await this.fxRateHistoryRepository.record({
-          company_key: dto.company_key ?? 1,
+          company_key: companyKey,
           source_type: 'AP',
           source_invoice_id: dto.invoice_id,
           currency_code: invoice.currency_code,
@@ -413,20 +413,21 @@ export class FxRateService {
       dto.invoice_id,
       dto.rate,
       dto.payment_date ?? null,
+      companyKey,
     );
   }
 
-  private async addRevaluationRate(dto: AddRateDto) {
+  private async addRevaluationRate(dto: AddRateDto, companyKey: number) {
     if (!dto.currency || !dto.payment_date) {
       throw new BadRequestException('currency and payment_date are required');
     }
 
     const currencyCode = dto.currency.toUpperCase().trim();
-    const companyKey = dto.company_key ?? 1;
 
     const existing = await this.fxDailyRateRepository.findByCurrencyAndDate(
       currencyCode,
       dto.payment_date,
+      companyKey,
     );
 
     const oldRate = existing?.exchange_rate != null ? Number(existing.exchange_rate) : null;

@@ -12,6 +12,7 @@ import {
   Typography,
   Card,
   Tooltip,
+  Drawer,
 } from 'antd';
 import {
   SearchOutlined,
@@ -23,6 +24,7 @@ import {
   PlusOutlined,
   FileDoneOutlined,
   DollarOutlined,
+  SettingOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -40,6 +42,7 @@ import PeriodDetailsModal from './components/PeriodDetailsModal';
 import BookPayrollExpenseModal from './components/BookPayrollExpenseModal';
 import PayrollExpensePaymentModal from './components/PayrollExpensePaymentModal';
 import CashPaymentModal from './components/CashPaymentModal';
+import PayrollAccountingSettings from './PayrollAccountingSettings';
 
 const { Title, Text } = Typography;
 
@@ -251,6 +254,7 @@ const TotalsStrip: React.FC<{ items: { label: string; value: React.ReactNode }[]
 );
 
 const BankPayroll: React.FC = () => {
+  const [accountingSetupOpen, setAccountingSetupOpen] = useState(false);
   const queryClient = useQueryClient();
 
   const [selectedPeriod, setSelectedPeriod] = useState<{
@@ -1319,6 +1323,9 @@ const BankPayroll: React.FC = () => {
   // ——— Period list ———
   return (
     <div style={{ padding: 12, background: '#fff', minHeight: '100%' }}>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
+        <Button icon={<SettingOutlined />} onClick={() => setAccountingSetupOpen(true)}>Payroll Accounting Setup</Button>
+      </div>
       <TotalsStrip
         items={[
           { label: 'Gross (all)', value: moneyCell(grandTotals.gross_salary) },
@@ -1452,6 +1459,9 @@ const BankPayroll: React.FC = () => {
       )}
 
       {cashModal}
+      <Drawer title="Payroll Accounting Setup" open={accountingSetupOpen} onClose={() => setAccountingSetupOpen(false)} width={Math.min(1180, window.innerWidth - 40)} destroyOnClose>
+        <PayrollAccountingSettings />
+      </Drawer>
     </div>
   );
 };

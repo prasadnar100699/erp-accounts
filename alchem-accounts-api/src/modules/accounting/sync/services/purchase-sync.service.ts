@@ -85,11 +85,13 @@ export class PurchaseSyncService {
             invoiceFxRate = 1;
             fxRateMissing = false;
           } else {
-            invoiceFxRate = await this.apSyncRepository.getInvoiceFxRate(
-              currencyCode,
-              item.invoiceDate,
-              item.companyKey,
-            );
+            if (item.invoiceCreationDate) {
+              invoiceFxRate = await this.apSyncRepository.getPurchaseInvoiceFxRate(
+                currencyCode,
+                item.invoiceCreationDate,
+                item.companyKey,
+              );
+            }
             fxRateMissing = invoiceFxRate == null;
           }
         } else if (currencyCode && !localCurrency) {
@@ -188,8 +190,23 @@ export class PurchaseSyncService {
     );
 
     const invoice = await this.purchaseRepository.getInvoice(invoiceId);
+    const proformaReference =
+      await this.purchaseRepository.getProformaInvoiceReference(invoiceId);
+    if (!proformaReference.proformaInvoiceId) {
+      throw new BadRequestException(
+        `Commercial invoice ${invoiceId} is not linked to a supplier proforma invoice.`,
+      );
+    }
 
-    const grossAmount = Number(invoice.gross_amount ?? 0);
+    // One supplier liability per sup_prof_inv. Commercial invoices are only
+    // used as the GRN-DONE eligibility gate and as source detail rows.
+    const spi = await this.purchaseRepository.getProformaInvoicePostingData(
+      proformaReference.proformaInvoiceId,
+    );
+    (invoice as any).gross_amount = spi.grossAmount;
+    (invoice as any).tax_amount = spi.taxAmount;
+
+    const grossAmount = Number(spi.grossAmount ?? 0);
 
     if (grossAmount <= 0) {
       this.logger.warn(
@@ -208,20 +225,17 @@ export class PurchaseSyncService {
       invoice.company_key != null ? String(invoice.company_key) : '1';
     const companyId = Number(invoice.company_key) || 1;
     const invoiceDate = this.toDate(invoice.invoice_date);
-    const invoiceNo =
-      invoice.invoice_number ?? `INV-${invoice.commercial_invoice_key}`;
-    const proformaReference =
-      await this.purchaseRepository.getProformaInvoiceReference(invoiceId);
+    const invoiceCreationDate = await this.purchaseRepository.getInvoiceCreationDate(invoiceId);
+    const fxRateDate = invoiceCreationDate;
     const proformaInvoiceNo =
-      proformaReference.proformaInvoiceNumber ??
-      (proformaReference.proformaInvoiceId != null
-        ? `PFI-${proformaReference.proformaInvoiceId}`
-        : 'N/A');
+      spi.proformaInvoiceNumber ?? `PFI-${spi.proformaInvoiceId}`;
+    // Supplier-facing accounting reference is the SPI number, never an individual CI number.
+    const invoiceNo = proformaInvoiceNo;
     const supplierName =
       (invoice as any).supplier?.supplier_name ??
       `Supplier ${supplierKey}`;
     const purchaseNarration =
-      `Purchase Invoice for ${supplierName} with commercial invoice ${invoiceNo} against proforma invoice ${proformaInvoiceNo}`;
+      `Purchase Invoice for ${supplierName} against supplier proforma invoice ${proformaInvoiceNo}`;
 
     // Interactive Posting Center flow: do not silently provision a supplier
     // ledger. Return setup metadata so the user can create/link the COA and
@@ -283,15 +297,22 @@ export class PurchaseSyncService {
 
     const effectiveCurrency = currencyCode || localCurrency;
 
-    const invoiceFxRate = await this.apSyncRepository.getInvoiceFxRate(
-      effectiveCurrency,
-      invoiceDate,
-      companyId,
-    );
+    if (effectiveCurrency !== localCurrency && !fxRateDate) {
+      throw new BadRequestException(
+        `Invoice creation date was not found for purchase invoice ${invoiceId}; cannot resolve its invoice-date FX conversion rate.`,
+      );
+    }
+    const invoiceFxRate = effectiveCurrency === localCurrency
+      ? 1
+      : await this.apSyncRepository.getPurchaseInvoiceFxRate(
+          effectiveCurrency,
+          fxRateDate as Date | string,
+          companyId,
+        );
 
     if (invoiceFxRate == null) {
       throw new BadRequestException(
-        `Exchange rate not found for ${effectiveCurrency} on ${this.toDateStr(invoiceDate)}. ` +
+        `Exchange rate not found for ${effectiveCurrency} on ${this.toDateStr(this.toDate(fxRateDate))}. ` +
           `Please add the conversion rate in Daily FX Rates (forex_rate_master) for this date before posting.`,
       );
     }
@@ -310,8 +331,8 @@ export class PurchaseSyncService {
 
     // ── AccountingSyncLog: PROCESSING ──
     const syncLog = await this.apSyncRepository.createSyncLogProcessing({
-      sourceModule: 'COMMERCIAL_INVOICE',
-      sourceId: String(invoiceId),
+      sourceModule: 'SUP_PROF_INV',
+      sourceId: String(spi.proformaInvoiceId),
       eventCode: 'PURCHASE_INVOICE',
       referenceNo: invoiceNo,
       payloadJson: {
@@ -332,9 +353,9 @@ export class PurchaseSyncService {
     });
 
     const context: PostingContext = {
-      reference_id: invoice.commercial_invoice_key,
-      reference_no: invoiceNo,
-      invoice_number: invoiceNo,
+      reference_id: spi.proformaInvoiceId,
+      reference_no: proformaInvoiceNo,
+      invoice_number: proformaInvoiceNo,
       invoice_date: invoiceDate,
 
       supplier_key: supplierKey,
@@ -375,9 +396,13 @@ export class PurchaseSyncService {
 
     // Check duplicate FIRST — a duplicate may not carry a journal entry id.
     if (postingResult?.status === 'duplicate') {
+      // The posting engine confirms this SPI already has a journal. Close all
+      // GRN-DONE CI rows so the same supplier liability is not queued again.
+      await this.purchaseRepository.markProformaDuplicate(spi.proformaInvoiceId);
       await this.apSyncRepository.markSyncLogStatus(syncLog.id, 'DUPLICATE');
       return {
         invoiceId,
+        proformaInvoiceId: spi.proformaInvoiceId,
         invoiceNo,
         status: 'DUPLICATE',
       };
@@ -394,8 +419,8 @@ export class PurchaseSyncService {
     }
 
     // ── SUCCESS: mark posted + sync log ──
-    await this.purchaseRepository.markPosted(
-      invoiceId,
+    await this.purchaseRepository.markProformaPosted(
+      spi.proformaInvoiceId,
       postingResult.journalEntryId,
     );
 
@@ -406,7 +431,7 @@ export class PurchaseSyncService {
 
     // ── AP Invoice State (foreign amounts + base outstanding in local) ──
     await this.apSyncRepository.createInvoiceStateIfNotExists({
-      source_invoice_id: invoiceId,
+      source_invoice_id: spi.proformaInvoiceId,
       supplier_key: supplierKey,
       invoice_number: invoiceNo,
       invoice_date: invoiceDate,
@@ -430,7 +455,7 @@ export class PurchaseSyncService {
       invoiceDate,
       invoiceNumber: invoiceNo,
       invoiceAmount: totalAmountLocal,
-      sourceId: invoiceId,
+      sourceId: spi.proformaInvoiceId,
     });
 
     // ── Supplier Account outstanding (local currency) ──
@@ -442,8 +467,9 @@ export class PurchaseSyncService {
 
     return {
       invoiceId,
-      invoiceNo,
+      proformaInvoiceId: spi.proformaInvoiceId,
       proformaInvoiceNo,
+      invoiceNo: proformaInvoiceNo,
       narration: purchaseNarration,
       status: 'SUCCESS',
       journalEntryId: postingResult.journalEntryId,
@@ -459,6 +485,15 @@ export class PurchaseSyncService {
 
   public async getInvoiceDetails(invoiceId: number) {
     const invoice = await this.purchaseRepository.getInvoice(invoiceId);
+    const proformaReference =
+      await this.purchaseRepository.getProformaInvoiceReference(invoiceId);
+    const spi = proformaReference.proformaInvoiceId
+      ? await this.purchaseRepository.getProformaInvoicePostingData(proformaReference.proformaInvoiceId)
+      : null;
+    if (spi) {
+      (invoice as any).gross_amount = spi.grossAmount;
+      (invoice as any).tax_amount = spi.taxAmount;
+    }
 
     const supplier = invoice.supplier_key
       ? await this.purchaseRepository.getSupplier(Number(invoice.supplier_key))
@@ -483,18 +518,18 @@ export class PurchaseSyncService {
       : null;
     const supplierLedgerCode = supplierLedger?.code || predictedSupplierLedger?.code || null;
     const supplierLedgerName = supplierLedger?.name || predictedSupplierLedger?.name || null;
-    const proformaReference =
-      await this.purchaseRepository.getProformaInvoiceReference(invoiceId);
     const proformaInvoiceNo =
-      proformaReference.proformaInvoiceNumber ??
+      spi?.proformaInvoiceNumber ??
       (proformaReference.proformaInvoiceId != null
         ? `PFI-${proformaReference.proformaInvoiceId}`
         : 'N/A');
     const narration =
-      `Purchase Invoice for ${supplierName} with commercial invoice ${invoice.invoice_number} against proforma invoice ${proformaInvoiceNo}`;
+      `Purchase Invoice for ${supplierName} against supplier proforma invoice ${proformaInvoiceNo}`;
 
     const companyId = Number(invoice.company_key) || 1;
     const invoiceDate = this.toDate(invoice.invoice_date);
+    const invoiceCreationDate = await this.purchaseRepository.getInvoiceCreationDate(invoiceId);
+    const fxRateDate = invoiceCreationDate;
     const dateStr = this.toDateStr(invoiceDate);
 
     const rawCurrency =
@@ -515,7 +550,7 @@ export class PurchaseSyncService {
       return {
         invoice: {
           invoice_id: invoice.commercial_invoice_key,
-          invoice_no: invoice.invoice_number,
+          invoice_no: proformaInvoiceNo,
           proforma_invoice_id: proformaReference.proformaInvoiceId,
           proforma_invoice_no: proformaInvoiceNo,
           invoice_date: invoice.invoice_date,
@@ -547,11 +582,11 @@ export class PurchaseSyncService {
 
     const effectiveCurrency = currencyCode || localCurrency;
 
-    const invoiceFxRate = await this.apSyncRepository.getInvoiceFxRate(
-      effectiveCurrency,
-      invoiceDate,
-      companyId,
-    );
+    const invoiceFxRate = effectiveCurrency === localCurrency
+      ? 1
+      : fxRateDate
+        ? await this.apSyncRepository.getPurchaseInvoiceFxRate(effectiveCurrency, fxRateDate, companyId)
+        : null;
 
     const fx = invoiceFxRate != null ? Number(invoiceFxRate) : null;
     const fxRateMissing = fx == null && effectiveCurrency !== localCurrency;
@@ -600,7 +635,7 @@ export class PurchaseSyncService {
     return {
       invoice: {
         invoice_id: invoice.commercial_invoice_key,
-        invoice_no: invoice.invoice_number,
+        invoice_no: proformaInvoiceNo,
         proforma_invoice_id: proformaReference.proformaInvoiceId,
         proforma_invoice_no: proformaInvoiceNo,
         invoice_date: invoice.invoice_date,

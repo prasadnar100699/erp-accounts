@@ -9,22 +9,22 @@ const LOCAL_CURRENCY = (process.env.FX_API_BASE || 'BIF').toUpperCase();
 export class FxInvoiceService {
   constructor(private readonly fxInvoiceRepository: FxInvoiceRepository) {}
 
-  async getInvoices(module: string, skip = 0, limit = 20): Promise<FxInvoiceListResult> {
+  async getInvoices(module: string, companyKey: number, skip = 0, limit = 20): Promise<FxInvoiceListResult> {
     const normalizedModule = module.toUpperCase();
 
     if (normalizedModule === 'AP') {
-      return this.getApInvoices(skip, limit);
+      return this.getApInvoices(skip, limit, companyKey);
     }
     if (normalizedModule === 'AR') {
-      return this.getArInvoices(skip, limit);
+      return this.getArInvoices(skip, limit, companyKey);
     }
 
     throw new BadRequestException('Invalid module. Use AP or AR');
   }
 
-  private async getApInvoices(skip: number, limit: number): Promise<FxInvoiceListResult> {
-    const total = await this.fxInvoiceRepository.countApInvoiceState();
-    const rows = await this.fxInvoiceRepository.findApInvoiceStateRows(skip, limit);
+  private async getApInvoices(skip: number, limit: number, companyKey: number): Promise<FxInvoiceListResult> {
+    const total = await this.fxInvoiceRepository.countApInvoiceState(companyKey);
+    const rows = await this.fxInvoiceRepository.findApInvoiceStateRows(skip, limit, companyKey);
 
     const data: FxInvoiceRow[] = [];
 
@@ -83,15 +83,15 @@ export class FxInvoiceService {
     return { module: 'AP', local_currency: LOCAL_CURRENCY, total, data };
   }
 
-  private async getArInvoices(skip: number, limit: number): Promise<FxInvoiceListResult> {
-    const total = await this.fxInvoiceRepository.countArInvoiceState();
-    const rows = await this.fxInvoiceRepository.findArInvoiceStateRows(skip, limit);
+  private async getArInvoices(skip: number, limit: number, companyKey: number): Promise<FxInvoiceListResult> {
+    const total = await this.fxInvoiceRepository.countArInvoiceState(companyKey);
+    const rows = await this.fxInvoiceRepository.findArInvoiceStateRows(skip, limit, companyKey);
 
     const data: FxInvoiceRow[] = [];
 
     for (const row of rows) {
       const clientName = await this.fxInvoiceRepository.findClientName(row.client_id);
-      const payment = await this.fxInvoiceRepository.findLatestReceiptForInvoice(row.source_invoice_id);
+      const payment = await this.fxInvoiceRepository.findLatestReceiptForInvoice(row.source_invoice_id, companyKey);
 
       const invoiceAmount = Number(row.invoice_amount ?? 0);
       const receivedAmount = Number(row.received_amount ?? 0);

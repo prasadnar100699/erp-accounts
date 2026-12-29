@@ -28,6 +28,7 @@ import { FxValidator } from './validators/fx.validator';
 
 import { PostingModule } from '../posting/posting.module';
 import { FiscalPeriodModule } from '../fiscal-period/fiscal-period.module';
+import { CompanyModule } from '../company/company.module';
 
 @Module({
   imports: [
@@ -43,6 +44,7 @@ import { FiscalPeriodModule } from '../fiscal-period/fiscal-period.module';
     PostingModule,
     // Provides FiscalPeriodService, used to stamp fiscal_period_id on FX journals.
     FiscalPeriodModule,
+    CompanyModule,
   ],
   controllers: [FxController, FxMappingController],
   providers: [

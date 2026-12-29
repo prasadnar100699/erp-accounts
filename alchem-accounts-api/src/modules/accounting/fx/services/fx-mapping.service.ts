@@ -23,13 +23,13 @@ export class FxMappingService {
     return this.fxAccountMappingRepository.findPostingLedgers();
   }
 
-  async saveMapping(dto: SaveFxMappingDto): Promise<FxAccountMapping> {
+  async saveMapping(dto: SaveFxMappingDto, companyKey: number): Promise<FxAccountMapping> {
     if (dto.gain_account_id === dto.loss_account_id) {
       throw new BadRequestException('Gain and Loss accounts must be different');
     }
 
     const data = {
-      company_key: dto.company_key,
+      company_key: companyKey,
       module: dto.module,
       gain_account_id: dto.gain_account_id,
       loss_account_id: dto.loss_account_id,

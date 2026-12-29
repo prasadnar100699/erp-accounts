@@ -1,7 +1,7 @@
 import { DateRangeFilter } from '../../components/common/DateRangeFilter';
 // frontend/src/features/fx-revaluation/FXRevaluation.tsx
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import axios from 'axios';
+import api from '@/lib/api';
 import { todayYmd } from '@/lib/dateFormat';
 import {
   Alert,
@@ -91,6 +91,7 @@ interface DailyRate {
   rate: number | null;
   rate_byr: number | null; // AP / supplier
   rate_slr: number | null; // AR / client
+  rate_avg: number | null; // invoice FX conversion
   source: string;
   created_by: string;
   created_at: string;
@@ -246,7 +247,7 @@ const InvoiceFXTab: React.FC = () => {
     async (page = pagination.current, pageSize = pagination.pageSize) => {
       setLoading(true);
       try {
-        const { data } = await axios.get('/api/v1/fx/invoices', {
+        const { data } = await api.get('/fx/invoices', {
           params: { module: MODULE, skip: (page - 1) * pageSize, limit: pageSize },
         });
         setInvoices(data.data || []);
@@ -519,7 +520,7 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
     async (page = pagination.current, pageSize = pagination.pageSize) => {
       setLoading(true);
       try {
-        const { data } = await axios.get('/api/v1/fx/daily-rates', {
+        const { data } = await api.get('/fx/daily-rates', {
           params: { company_key: companyKey, skip: (page - 1) * pageSize, limit: pageSize },
         });
         setRates(data.data || []);
@@ -558,7 +559,7 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
       okButtonProps: { danger: true },
       onOk: async () => {
         try {
-          await axios.delete(`/api/v1/fx/daily-rates/${rateId}`, { params: { company_key: companyKey } });
+          await api.delete(`/fx/daily-rates/${rateId}`, { params: { company_key: companyKey } });
           message.success('Rate deleted');
           fetchRates(pagination.current, pagination.pageSize);
         } catch (err) {
@@ -581,6 +582,13 @@ const DailyRatesTab: React.FC<{ companyKey: number }> = ({ companyKey }) => {
       dataIndex: 'currency',
       key: 'currency',
       render: (v: string) => <Tag color="blue" style={{ fontFamily: 'monospace', fontWeight: 700, margin: 0 }}>{v}</Tag>,
+    },
+    {
+      title: 'Average',
+      dataIndex: 'rate_avg',
+      key: 'rate_avg',
+      align: 'right',
+      render: (v: number | null) => (v != null ? <Text strong>{fmtRate(v)}</Text> : <Text type="secondary">—</Text>),
     },
     {
       title: <Tooltip title="AP / Supplier rate (forex_rate_byr)">BYR (AP)</Tooltip>,
@@ -763,7 +771,7 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
   const handlePreview = useCallback(async () => {
     setPreviewLoading(true);
     try {
-      const { data } = await axios.get('/api/v1/fx/revaluation/preview', {
+      const { data } = await api.get('/fx/revaluation/preview', {
         params: { revaluation_date: revalDate.format('YYYY-MM-DD'), module: MODULE },
       });
       setPreview(data);
@@ -777,7 +785,7 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
   const loadAccountingPreview = async () => {
     try {
       setAccountingLoading(true);
-      const { data } = await axios.get('/api/v1/fx/revaluation/accounting-preview', {
+      const { data } = await api.get('/fx/revaluation/accounting-preview', {
         params: { revaluation_date: revalDate.format('YYYY-MM-DD') },
       });
       setAccountingPreview(data);
@@ -805,7 +813,7 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
   const handlePost = async () => {
     setPosting(true);
     try {
-      const { data } = await axios.post<PostResult>('/api/v1/fx/revaluation/post', null, {
+      const { data } = await api.post<PostResult>('/fx/revaluation/post', null, {
         params: { revaluation_date: revalDate.format('YYYY-MM-DD') },
       });
       setResult(data);
@@ -821,7 +829,7 @@ const FXRevaluationTab: React.FC<{ onOpenMapping: () => void }> = ({ onOpenMappi
     if (!result) return;
     setReversing(true);
     try {
-      await axios.post(`/api/v1/fx/revaluation/reverse/${result.run_id}`);
+      await api.post(`/fx/revaluation/reverse/${result.run_id}`);
       setReversed(true);
       message.success('Revaluation reversed successfully');
     } catch (err: any) {
@@ -1209,8 +1217,8 @@ const FxMappingModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open
       setLoading(true);
       try {
         const [ledgerRes, mappingRes] = await Promise.all([
-          axios.get('/api/v1/fx/mapping/ledgers'),
-          axios.get('/api/v1/fx/mapping', { params: { company_key: COMPANY_KEY, module: MODULE } }),
+          api.get('/fx/mapping/ledgers'),
+          api.get('/fx/mapping', { params: { company_key: COMPANY_KEY, module: MODULE } }),
         ]);
         setLedgers(ledgerRes.data || []);
         const m = mappingRes.data || null; // empty body when no mapping exists
@@ -1236,7 +1244,7 @@ const FxMappingModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open
     }
     setSaving(true);
     try {
-      await axios.post('/api/v1/fx/mapping', {
+      await api.post('/fx/mapping', {
         company_key: COMPANY_KEY,
         module: MODULE,
         gain_account_id: gainId,

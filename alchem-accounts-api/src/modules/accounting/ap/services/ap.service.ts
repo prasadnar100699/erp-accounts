@@ -1445,6 +1445,7 @@ export class ApService {
     await this.purchaseRepository.markBankSlipGeneratedOnCommercialInvoice(
       payment.invoice_number,
       payment.supplier_key,
+      payment.company_key,
     );
 
     this.logger.log(
