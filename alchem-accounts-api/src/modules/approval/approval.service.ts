@@ -300,7 +300,7 @@ export class ApprovalService {
     const rows = await this.accountsDb.query(
       `SELECT
          COALESCE(MAX(s.approval_enabled), 0) AS approval_enabled,
-         COUNT(DISTINCT ma.user_key) AS approver_count
+         COUNT(DISTINCT u.user_key) AS approver_count
        FROM (SELECT ? AS company_key, ? AS module_code, ? AS operation_code) scope
        LEFT JOIN approval_module_settings s
          ON s.company_key = scope.company_key AND s.module_code = scope.module_code
@@ -351,7 +351,15 @@ export class ApprovalService {
        ORDER BY r.created_at DESC LIMIT 1`,
       [companyKey, module, entityType, String(entityId)],
     );
-    if (!rows?.[0]) throw new BadRequestException('This receipt has no pending approval request, or it has already been processed. Refresh the receipt list.');
+    if (!rows?.[0]) {
+      // When approval is disabled (or no active approvers are configured), new
+      // receipts are intentionally created without an approval_requests row.
+      // Allow the receipt workflow to proceed directly instead of treating the
+      // missing row as an error. Keep the error when approval is still required.
+      const policy = await this.getReviewPolicy(companyKey, module, 'CREATE');
+      if (!policy.approvalEnabled || policy.approverCount === 0) return null;
+      throw new BadRequestException('No pending approval request exists for this receipt. Approval is currently required; ask the approval administrator to check the request and approver configuration.');
+    }
     return this.claimForReview(Number(rows[0].id), userKey);
   }
 

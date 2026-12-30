@@ -149,7 +149,7 @@ export class ARController {
     try {
       return await this.arService.getReceiptReviewPreview(receiptId);
     } finally {
-      await this.approvalService.releaseReviewClaim(Number(claim.id));
+      if (claim?.id) await this.approvalService.releaseReviewClaim(Number(claim.id));
     }
   }
 
@@ -167,7 +167,7 @@ export class ARController {
       const actor = user?.username || user?.email || 'Accounts';
       return await this.arService.updateReceiptReviewLines(receiptId, body?.lines, actor);
     } finally {
-      await this.approvalService.releaseReviewClaim(Number(claim.id));
+      if (claim?.id) await this.approvalService.releaseReviewClaim(Number(claim.id));
     }
   }
 
@@ -190,10 +190,15 @@ export class ARController {
       } else {
         await this.arService.rejectReceipt(receiptId, actorName, body.remarks || '');
       }
-      await this.approvalService.finishReview(Number(request.id), userKey, body.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', body.remarks);
+      // A null request means approval is disabled or no approvers are
+      // configured. The receipt was processed directly, so there is no
+      // approval_requests row to finalize or release.
+      if (request?.id) {
+        await this.approvalService.finishReview(Number(request.id), userKey, body.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', body.remarks);
+      }
       return { success: true, status: body.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', message: body.decision === 'APPROVE' ? 'Receipt approved and posted to GL.' : 'Receipt rejected.' };
     } catch (error) {
-      await this.approvalService.releaseReviewClaim(Number(request.id));
+      if (request?.id) await this.approvalService.releaseReviewClaim(Number(request.id));
       throw error;
     }
   }
