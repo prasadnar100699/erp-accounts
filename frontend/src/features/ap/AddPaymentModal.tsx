@@ -1,6 +1,6 @@
 // frontend/src/features/ap/AddPaymentModal.tsx
 import React from 'react';
-import { Modal, message, Spin, Alert, Tag, Typography } from 'antd';
+import { Modal, message, Spin, Alert, Tag, Typography, InputNumber, Button } from 'antd';
 import { ArrowRightOutlined } from '@ant-design/icons';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import dayjs from 'dayjs';
@@ -17,6 +17,7 @@ interface MappedBank {
   ledger_code: string;
   ledger_name: string;
   currency: string;
+  local_currency?: string | null;
   slip_template_exists?: boolean;
 }
 
@@ -29,6 +30,10 @@ interface SupplierPaymentData {
   supplier_name: string;
   supplier_category?: 'INTERNATIONAL' | 'DOMESTIC';
   invoice_number: string;
+  invoice_creation_date?: string | null;
+  invoice_fx_rate?: number | null;
+  fx_rate_missing?: boolean;
+  company_key?: number | null;
   against_type?: string | null;
   proforma_invoice_number?: string | null;
   commercial_invoice_amount?: number;
@@ -38,6 +43,7 @@ interface SupplierPaymentData {
   bank_key?: string | number;
   bank_name?: string;
   currency: string;
+  local_currency?: string | null;
   ledger_account_id?: number;
   ledger_name?: string;
   ledger_code?: string;
@@ -96,6 +102,12 @@ const AddPaymentModal: React.FC<Props> = ({ open, onClose, onSuccess, paymentDat
   const isInternational = paymentData?.supplier_category === 'INTERNATIONAL';
   const currency = String(paymentData?.currency || getDefaultCurrencyCode()).split(',')[0].trim().toUpperCase();
   const rateDate = todayYmd();
+  const [manualInvoiceFxRate, setManualInvoiceFxRate] = React.useState<number | null>(null);
+  const [invoiceFxRateSaved, setInvoiceFxRateSaved] = React.useState(false);
+  const invoiceFxDate = paymentData?.invoice_creation_date
+    ? dayjs(paymentData.invoice_creation_date).format('YYYY-MM-DD')
+    : null;
+  const invoiceFxMissing = paymentData?.fx_rate_missing === true && !invoiceFxRateSaved;
   const narration = `Being amount paid towards ${paymentData?.supplier_name} - Invoice ${paymentData?.invoice_number?.trim()}`;
 
   const banksQ = useQuery<MappedBank[]>({
@@ -146,6 +158,23 @@ const AddPaymentModal: React.FC<Props> = ({ open, onClose, onSuccess, paymentDat
         : slipMissing
           ? `${bankName} has no bank slip template. Add one, then try again.`
           : null;
+
+  const saveInvoiceFxRateMutation = useMutation({
+    mutationFn: async () => {
+      if (!invoiceFxDate) throw new Error('Invoice creation date is unavailable; cannot save the invoice FX rate.');
+      if (!manualInvoiceFxRate || manualInvoiceFxRate <= 0) throw new Error('Enter a valid positive FX conversion rate.');
+      await api.post('/fx/daily-rates/bulk', {
+        rate_date: invoiceFxDate,
+        company_key: Number(paymentData?.company_key || 1),
+        rates: [{ currency, rate_avg: manualInvoiceFxRate }],
+      });
+    },
+    onSuccess: () => {
+      setInvoiceFxRateSaved(true);
+      message.success(`Invoice FX rate saved for ${dayjs(invoiceFxDate).format('DD/MM/YYYY')} in forex_rate_avg.`);
+    },
+    onError: (err: any) => message.error(err?.response?.data?.message || err?.message || 'Unable to save invoice FX rate.'),
+  });
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -227,7 +256,7 @@ const AddPaymentModal: React.FC<Props> = ({ open, onClose, onSuccess, paymentDat
       okButtonProps={{
         icon: <ArrowRightOutlined />,
         loading: createMutation.isPending,
-        disabled: !ledger || !!bankProblem || banksQ.isFetching || fxMissing || fxQ.isLoading,
+        disabled: !ledger || !!bankProblem || banksQ.isFetching || fxMissing || fxQ.isLoading || invoiceFxMissing,
       }}
       width={640}
       styles={{ body: { maxHeight: '72vh', overflowY: 'auto' } }}
@@ -260,7 +289,37 @@ const AddPaymentModal: React.FC<Props> = ({ open, onClose, onSuccess, paymentDat
             message={`No ${currency} exchange rate for ${dayjs(rateDate).format('DD/MM/YYYY')}`}
             description="Add it in Daily FX Rates, then create the voucher." />
         )}
+        {paymentData.fx_rate_missing && !invoiceFxRateSaved && (
+          <Alert
+            type="warning"
+            showIcon
+            className="mb-4"
+            message={`Invoice FX rate missing for ${currency} on ${invoiceFxDate ? dayjs(invoiceFxDate).format('DD/MM/YYYY') : 'unknown invoice creation date'}`}
+            description={
+              <div className="mt-2 flex items-center gap-2">
+                <InputNumber
+                  min={0.0000000001}
+                  precision={10}
+                  value={manualInvoiceFxRate}
+                  onChange={(value) => setManualInvoiceFxRate(value == null ? null : Number(value))}
+                  placeholder="Enter forex_rate_avg"
+                  style={{ width: 220 }}
+                />
+                <Button
+                  size="small"
+                  type="primary"
+                  loading={saveInvoiceFxRateMutation.isPending}
+                  disabled={!invoiceFxDate || !manualInvoiceFxRate || manualInvoiceFxRate <= 0}
+                  onClick={() => saveInvoiceFxRateMutation.mutate()}
+                >
+                  Save Invoice FX Rate
+                </Button>
+              </div>
+            }
+          />
+        )}
         {bankProblem && <Alert type="error" showIcon className="mb-4" message={bankProblem} />}
+
 
         {/* Read-only details */}
         <dl className="grid grid-cols-3 gap-x-3 gap-y-2 text-sm m-0 mb-3">

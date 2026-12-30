@@ -24,6 +24,12 @@ export class DailyRateItemDto {
   @IsPositive()
   rate_slr?: number;
 
+  /** Invoice FX conversion rate (forex_rate_avg). */
+  @IsOptional()
+  @IsNumber()
+  @IsPositive()
+  rate_avg?: number;
+
   /**
    * Legacy single rate — applied to both BYR and SLR when specific rates are omitted.
    * Kept for backward compatibility with older clients.

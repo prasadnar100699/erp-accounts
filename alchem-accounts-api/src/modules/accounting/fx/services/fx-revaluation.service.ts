@@ -12,7 +12,6 @@ import {
 } from '../interfaces/fx-revaluation-preview.interface';
 
 const LOCAL_CURRENCY = 'BIF';
-const COMPANY_ID = 1;
 const MODULE = 'AP';
 
 @Injectable()
@@ -47,13 +46,20 @@ export class FxRevaluationService {
     return period.id;
   }
 
-  async getRevaluationPreview(revaluationDate: string, module = 'AP'): Promise<RevaluationPreviewResult> {
-    const existingRun = await this.fxRevaluationRepository.findPostedRun('AP', revaluationDate);
+  async getRevaluationPreview(revaluationDate: string, companyKey: number, module = 'AP'): Promise<RevaluationPreviewResult> {
+    const existingRun = await this.fxRevaluationRepository.findPostedRun(
+      companyKey,
+      'AP',
+      revaluationDate,
+    );
+
     if (existingRun) {
-      throw new BadRequestException(`Revaluation already posted for ${revaluationDate}`);
+      throw new BadRequestException(
+        `Revaluation already posted for ${revaluationDate}`,
+      );
     }
 
-    const invoices = await this.fxInvoiceRepository.findApInvoicesForRevaluationPreview(LOCAL_CURRENCY);
+    const invoices = await this.fxInvoiceRepository.findApInvoicesForRevaluationPreview(LOCAL_CURRENCY, companyKey);
 
     const validItems: RevaluableItem[] = [];
     let totalGain = 0;
@@ -115,10 +121,10 @@ export class FxRevaluationService {
     };
   }
 
-  async getRevaluationAccountingPreview(revaluationDate: string) {
-    const preview = await this.getRevaluationPreview(revaluationDate);
+  async getRevaluationAccountingPreview(revaluationDate: string, companyKey: number) {
+    const preview = await this.getRevaluationPreview(revaluationDate, companyKey, MODULE);
 
-    const mappingRows = await this.fxRevaluationRepository.findAccountMapping('AP');
+    const mappingRows = await this.fxRevaluationRepository.findAccountMapping(companyKey, 'AP');
     const mapping = mappingRows[0];
 
     if (!mapping) {
@@ -203,85 +209,184 @@ export class FxRevaluationService {
    * fixed mapping-line lookup), which doesn't map cleanly onto the existing
    * accounting_event_mapping_line engine without further design work.
    */
-  async postRevaluation(revaluationDate: string) {
-    const existingRun = await this.fxRevaluationRepository.findPostedRun(MODULE, revaluationDate);
-    if (existingRun) {
-      throw new BadRequestException(`FX already posted for ${revaluationDate}`);
+  async postRevaluation(revaluationDate: string, companyKey: number) {
+    const fiscalPeriodId =
+      await this.resolveFiscalPeriodId(revaluationDate);
+
+    const mappingRows =
+      await this.fxRevaluationRepository.findAccountMapping(companyKey, MODULE);
+
+    if (!mappingRows[0]) {
+      throw new BadRequestException(
+        'FX Account Mapping not configured for AP',
+      );
     }
 
-    // Resolve (and validate) the fiscal period before doing any work.
-    const fiscalPeriodId = await this.resolveFiscalPeriodId(revaluationDate);
+    const queryRunner: QueryRunner =
+      this.fxRevaluationRepository.createQueryRunner();
 
-    const preview = await this.getRevaluationPreview(revaluationDate);
-    const accounting = await this.getRevaluationAccountingPreview(revaluationDate);
-
-    const mappingRows = await this.fxRevaluationRepository.findAccountMapping(MODULE);
-    const mapping = mappingRows[0];
-
-    if (!mapping) {
-      throw new BadRequestException('FX Account Mapping not configured for AP');
-    }
-
-    const queryRunner: QueryRunner = this.fxRevaluationRepository.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
     try {
-      const runId = await this.fxRevaluationRepository.createRun(queryRunner, {
-        company_key: COMPANY_ID,
-        module: MODULE,
-        revaluation_date: revaluationDate,
-        total_gain: preview.summary.total_gain,
-        total_loss: preview.summary.total_loss,
-      });
+      const voucherNo =
+        `FX-AP-${revaluationDate.replace(/-/g, '')}`;
 
-      const voucherNo = `FX-AP-${revaluationDate.replace(/-/g, '')}`;
+      // Lock and check for an existing run for this company/date.
+      const existingRun =
+        await this.fxRevaluationRepository.findRunForUpdate(
+          queryRunner,
+          companyKey,
+          MODULE,
+          revaluationDate,
+        );
 
-      // === TODO: Inject AccountingEventService in constructor first ===
-      // For now, keeping manual posting but improved structure
-      const journalId = await this.fxRevaluationRepository.createJournalEntry(queryRunner, {
-        date: revaluationDate,
-        description: `FX Revaluation ${revaluationDate}`,
-        company_id: COMPANY_ID,
-        fiscal_period_id: fiscalPeriodId,
-        voucher_number: voucherNo,
-        reference_number: voucherNo,
-      });
-
-      for (const line of accounting.accounting_lines) {
-        await this.fxRevaluationRepository.insertJournalLine(queryRunner, {
-          journal_id: journalId,
-          fiscal_period_id: fiscalPeriodId,
-          account_id: line.account_id,
-          debit: line.debit,
-          credit: line.credit,
-          description: line.description,
-        });
-
-        await this.fxRevaluationRepository.insertGeneralLedgerEntry(queryRunner, {
-          account_id: line.account_id,
-          fiscal_period_id: fiscalPeriodId,
-          debit: line.debit,
-          credit: line.credit,
-          company_id: COMPANY_ID,
-          run_id: runId,
-          reference_number: voucherNo,
-          description: line.description,
-          journal_id: journalId,
-        });
+      if (
+        existingRun &&
+        (
+          Number(existingRun.reversed) === 1 ||
+          existingRun.status === 'REVERSED'
+        )
+      ) {
+        throw new BadRequestException(
+          `FX Revaluation for ${revaluationDate} was reversed. Create a separate approved correction instead.`,
+        );
       }
 
-      // Record revaluation lines for audit
+      // Calculate the latest amounts.
+      const preview = await this.getRevaluationPreview(revaluationDate, companyKey, MODULE);
+      const accounting =
+        await this.getRevaluationAccountingPreview(revaluationDate, companyKey);
+
+      let runId: number;
+      let journalId: number;
+
+      const existingJournal =
+        await this.fxRevaluationRepository.findJournalForUpdate(
+          queryRunner,
+          voucherNo,
+          companyKey,
+        );
+
+      if (existingRun) {
+        // Reuse the original run.
+        runId = Number(existingRun.id);
+
+        if (!existingJournal) {
+          throw new BadRequestException(
+            `Existing FX run ${runId} has no corresponding journal. Please reconcile it before reposting.`,
+          );
+        }
+
+        journalId = Number(existingJournal.id);
+
+        // Update existing run totals.
+        await this.fxRevaluationRepository.updateRun(
+          queryRunner,
+          runId,
+          companyKey,
+          preview.summary.total_gain,
+          preview.summary.total_loss,
+        );
+
+        // Update the original journal header.
+        await this.fxRevaluationRepository.updateJournalEntry(
+          queryRunner,
+          journalId,
+          {
+            date: revaluationDate,
+            description: `FX Revaluation ${revaluationDate}`,
+            company_id: companyKey,
+            fiscal_period_id: fiscalPeriodId,
+            voucher_number: voucherNo,
+            reference_number: voucherNo,
+          },
+        );
+
+        // Remove the previous posting details before rebuilding them.
+        await this.fxRevaluationRepository.clearExistingPosting(
+          queryRunner,
+          journalId,
+          runId,
+        );
+      } else {
+        // Do not create a new run if an orphan journal already exists.
+        if (existingJournal) {
+          throw new BadRequestException(
+            `FX journal ${voucherNo} exists without a matching revaluation run. Please reconcile it before posting.`,
+          );
+        }
+
+        // First posting for this date.
+        runId = await this.fxRevaluationRepository.createRun(
+          queryRunner,
+          {
+            company_key: companyKey,
+            module: MODULE,
+            revaluation_date: revaluationDate,
+            total_gain: preview.summary.total_gain,
+            total_loss: preview.summary.total_loss,
+          },
+        );
+
+        journalId =
+          await this.fxRevaluationRepository.createJournalEntry(
+            queryRunner,
+            {
+              date: revaluationDate,
+              description: `FX Revaluation ${revaluationDate}`,
+              company_id: companyKey,
+              fiscal_period_id: fiscalPeriodId,
+              voucher_number: voucherNo,
+              reference_number: voucherNo,
+            },
+          );
+      }
+
+      // Rebuild journal lines and GL entries on the SAME journal.
+      for (const line of accounting.accounting_lines) {
+        await this.fxRevaluationRepository.insertJournalLine(
+          queryRunner,
+          {
+            journal_id: journalId,
+            fiscal_period_id: fiscalPeriodId,
+            account_id: line.account_id,
+            debit: line.debit,
+            credit: line.credit,
+            description: line.description,
+          },
+        );
+
+        await this.fxRevaluationRepository.insertGeneralLedgerEntry(
+          queryRunner,
+          {
+            account_id: line.account_id,
+            fiscal_period_id: fiscalPeriodId,
+            debit: line.debit,
+            credit: line.credit,
+            company_id: companyKey,
+            run_id: runId,
+            reference_number: voucherNo,
+            description: line.description,
+            journal_id: journalId,
+          },
+        );
+      }
+
+      // Rebuild invoice-level audit details for the SAME run.
       for (const item of preview.revaluable_items) {
-        await this.fxRevaluationRepository.insertRevaluationLine(queryRunner, {
-          run_id: runId,
-          source_invoice_id: item.invoice_id,
-          party_key: item.supplier_key,
-          old_rate: item.invoice_fx_rate,
-          new_rate: item.payment_fx_rate,
-          foreign_amount: item.invoice_amount,
-          variance: Math.abs(item.realized_fx),
-        });
+        await this.fxRevaluationRepository.insertRevaluationLine(
+          queryRunner,
+          {
+            run_id: runId,
+            source_invoice_id: item.invoice_id,
+            party_key: item.supplier_key,
+            old_rate: item.invoice_fx_rate,
+            new_rate: item.payment_fx_rate,
+            foreign_amount: item.invoice_amount,
+            variance: Math.abs(item.realized_fx),
+          },
+        );
       }
 
       await queryRunner.commitTransaction();
@@ -292,9 +397,11 @@ export class FxRevaluationService {
         journal_id: journalId,
         voucher_number: voucherNo,
         fiscal_period_id: fiscalPeriodId,
-        message: 'FX Revaluation posted successfully',
+        updated_existing: !!existingRun,
+        message: existingRun
+          ? 'Existing FX Revaluation updated successfully'
+          : 'FX Revaluation posted successfully',
       };
-
     } catch (error) {
       await queryRunner.rollbackTransaction();
       throw error;
@@ -303,8 +410,8 @@ export class FxRevaluationService {
     }
   }
 
-  async reverseRevaluation(runId: number) {
-    const run = await this.fxRevaluationRepository.findRunById(runId);
+  async reverseRevaluation(runId: number, companyKey: number) {
+    const run = await this.fxRevaluationRepository.findRunById(runId, companyKey);
     if (!run) {
       throw new NotFoundException('Revaluation run not found');
     }
@@ -313,7 +420,7 @@ export class FxRevaluationService {
     }
 
     const voucherNoOfOriginal = `FX-AP-${String(run.revaluation_date).replace(/-/g, '')}`;
-    const journal = await this.fxRevaluationRepository.findJournalByVoucherNumber(voucherNoOfOriginal);
+    const journal = await this.fxRevaluationRepository.findJournalByVoucherNumber(voucherNoOfOriginal, companyKey);
     if (!journal) {
       throw new BadRequestException('Original journal not found');
     }
@@ -330,6 +437,7 @@ export class FxRevaluationService {
         {
           description: `FX Revaluation Reversal Run #${runId}`,
           reference_id: runId,
+          company_id: companyKey,
           voucher_number: reversalVoucher,
           // Same period as the original journal (its lines/GL rows are copied below).
           fiscal_period_id: journal.fiscal_period_id ?? null,
@@ -368,7 +476,7 @@ export class FxRevaluationService {
         });
       }
 
-      await this.fxRevaluationRepository.markRunReversed(runId, reversalJournalId);
+      await this.fxRevaluationRepository.markRunReversed(runId, companyKey, reversalJournalId);
       await queryRunner.commitTransaction();
 
       return {
@@ -386,9 +494,9 @@ export class FxRevaluationService {
     }
   }
 
-  async getFxHistory(skip = 0, limit = 20) {
-    const total = await this.fxRevaluationRepository.countHistory();
-    const rows = await this.fxRevaluationRepository.findHistoryPaginated(skip, limit);
+  async getFxHistory(companyKey: number, skip = 0, limit = 20) {
+    const total = await this.fxRevaluationRepository.countHistory(companyKey);
+    const rows = await this.fxRevaluationRepository.findHistoryPaginated(skip, limit, companyKey);
 
     const data = rows.map((row: any) => ({
       run_id: row.run_id,
@@ -405,8 +513,8 @@ export class FxRevaluationService {
     return { success: true, data, total, skip, limit };
   }
 
-  async getFxHistoryDetail(runId: number) {
-    const run = await this.fxRevaluationRepository.findRunById(runId);
+  async getFxHistoryDetail(runId: number, companyKey: number) {
+    const run = await this.fxRevaluationRepository.findRunById(runId, companyKey);
     if (!run) {
       throw new NotFoundException('Revaluation run not found');
     }
@@ -414,7 +522,7 @@ export class FxRevaluationService {
     const lines = await this.fxRevaluationRepository.findRevaluationLinesByRunId(runId);
 
     const voucherNo = `FX-AP-${String(run.revaluation_date).replace(/-/g, '')}`;
-    const journal = await this.fxRevaluationRepository.findJournalByVoucherNumber(voucherNo);
+    const journal = await this.fxRevaluationRepository.findJournalByVoucherNumber(voucherNo, companyKey);
 
     return {
       success: true,

@@ -103,21 +103,30 @@ export class PurchaseRepository {
    * Prefer an exact match on bank_details_key first (the PK),
    * fall back to bank_key only if nothing matched.
    */
-  async getCompanyBank(bankId: number): Promise<any | null> {
+  async getCompanyBank(
+    bankId: number,
+    companyKey?: number | string | null,
+  ): Promise<any | null> {
+    const companyFilter = companyKey != null ? ' AND company_key = ?' : '';
+    const byPkParams = companyKey != null ? [bankId, companyKey] : [bankId];
     const byPk = await this.inventoryDataSource.manager.query(
-      `SELECT * FROM ${this.inventoryDbName}.bank_details WHERE bank_details_key = ? LIMIT 1`,
-      [bankId],
+      `SELECT * FROM ${this.inventoryDbName}.bank_details
+       WHERE bank_details_key = ?${companyFilter}
+       LIMIT 1`,
+      byPkParams,
     );
     if (byPk.length) {
       return this.enrichWithBankName(byPk[0]);
     }
 
+    const byBankKeyParams = companyKey != null ? [bankId, companyKey] : [bankId];
     const byBankKey = await this.inventoryDataSource.manager.query(
       `SELECT * FROM ${this.inventoryDbName}.bank_details
-       WHERE bank_key = ?
+       WHERE bank_key = ?${companyFilter}
          AND (active_status = 1 OR active_status IS NULL)
+       ORDER BY is_primary DESC, bank_details_key ASC
        LIMIT 1`,
-      [bankId],
+      byBankKeyParams,
     );
     if (!byBankKey.length) return null;
 
@@ -216,6 +225,7 @@ export class PurchaseRepository {
   async markBankSlipGeneratedOnCommercialInvoice(
     invoiceNumber: string | null | undefined,
     supplierKey: number | null | undefined,
+    companyKey?: number | null,
   ): Promise<void> {
     if (!invoiceNumber || supplierKey == null) {
       return;
@@ -227,9 +237,10 @@ export class PurchaseRepository {
       SET payment_approval_status = ?
       WHERE invoice_number = ?
         AND supplier_key = ?
+        AND (? IS NULL OR company_key = ?)
       LIMIT 1
       `,
-      ['BANK_SLIP_CREATED', invoiceNumber, supplierKey],
+      ['BANK_SLIP_CREATED', invoiceNumber, supplierKey, companyKey ?? null, companyKey ?? null],
     );
   }
 }

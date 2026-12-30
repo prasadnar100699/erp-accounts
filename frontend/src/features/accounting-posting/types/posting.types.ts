@@ -20,6 +20,7 @@ export interface PurchaseInvoice {
   proformaInvoiceTotalAmount?: number | string | null;
   proformaInvoicePayableAmount?: number | string | null;
   invoiceDate: string;
+  invoiceCreationDate?: string | null;
 
   supplierKey: number;
   supplierName: string;

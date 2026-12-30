@@ -49,7 +49,14 @@ const PAY_STATUS = `(CASE
   WHEN UPPER(TRIM(pw.payment_status)) = 'BANK_SLIP_GENERATED' THEN 'BANK_SLIP_CREATED'
   ELSE UPPER(TRIM(pw.payment_status)) END)`;
 
-const POSTED = `(CASE WHEN COALESCE(ci.posted, 0) = 1 OR ci.je IS NOT NULL THEN 1 ELSE 0 END)`;
+const POSTED = `(CASE WHEN COALESCE(ci.posted, 0) = 1 OR ci.je IS NOT NULL OR EXISTS (
+  SELECT 1 FROM commercial_invoice ci_spi
+   WHERE ci_spi.sup_prof_inv_key = spi.sup_prof_inv_key
+     AND ci_spi.supplier_key = pw.supplier_key
+     AND ci_spi.company_key = pw.company_key
+     AND UPPER(REPLACE(TRIM(ci_spi.shipment_status), '_', '-')) = 'GRN-DONE'
+     AND (COALESCE(ci_spi.accounting_posted + 0, 0) = 1 OR ci_spi.journal_entry_id IS NOT NULL)
+) THEN 1 ELSE 0 END)`;
 const AMOUNT = `COALESCE(pw.amount_need_to_pay, 0)`;
 
 const FROM_SQL = `
@@ -69,8 +76,29 @@ const FROM_SQL = `
    AND ci.supplier_key = pw.supplier_key
    AND ci.company_key = pw.company_key
   LEFT JOIN sup_prof_inv spi
-    ON spi.sup_prof_inv_key = ci.sup_prof_inv_key
+    ON spi.sup_prof_inv_key = COALESCE(
+      ci.sup_prof_inv_key,
+      (SELECT spi_match.sup_prof_inv_key
+         FROM sup_prof_inv spi_match
+        WHERE spi_match.company_key = pw.company_key
+          AND spi_match.supplier_key = pw.supplier_key
+          AND (TRIM(spi_match.custom_spfi_number) = TRIM(pw.invoice_number)
+               OR TRIM(spi_match.sup_prof_inv_no) = TRIM(pw.invoice_number))
+        ORDER BY spi_match.sup_prof_inv_key DESC
+        LIMIT 1),
+      (SELECT spi_match.sup_prof_inv_key
+         FROM sup_prof_inv spi_match
+        WHERE spi_match.sup_prof_inv_key = CASE
+                WHEN TRIM(pw.invoice_number) REGEXP '^[0-9]+$'
+                THEN CAST(TRIM(pw.invoice_number) AS UNSIGNED)
+                ELSE NULL
+              END
+          AND spi_match.company_key = pw.company_key
+          AND spi_match.supplier_key = pw.supplier_key
+        LIMIT 1)
+    )
    AND spi.company_key = pw.company_key
+   AND spi.supplier_key = pw.supplier_key
 `;
 
 const INTERNATIONAL = `LOWER(COALESCE(sm.supplier_category, 'domestic')) IN ('international','foreign','import')`;
@@ -94,6 +122,8 @@ export class PurchaseInvoiceService {
   constructor(
     @InjectDataSource('inventory')
     private readonly inventoryDs: DataSource,
+    @InjectDataSource('users')
+    private readonly usersDs: DataSource,
     private readonly currenciesService: CurrenciesService,
     private readonly bankConfigurationService: BankConfigurationService,
   ) {}
@@ -238,6 +268,59 @@ export class PurchaseInvoiceService {
     return map;
   }
 
+  private async getCompanyLocalCurrency(companyKey: number): Promise<string | null> {
+    if (!companyKey) return null;
+    const rows = await this.usersDs.query(
+      `SELECT COALESCE(NULLIF(UPPER(TRIM(cm.currency_code)), ''), UPPER(TRIM(CAST(c.default_currency AS CHAR)))) AS local_currency
+         FROM company_master c
+         LEFT JOIN currency_master cm
+           ON cm.currency_key = CAST(c.default_currency AS UNSIGNED)
+          AND (cm.delete_flag IS NULL OR CAST(cm.delete_flag AS UNSIGNED) = 0)
+        WHERE c.company_key = ?
+        LIMIT 1`,
+      [companyKey],
+    );
+    const value = rows?.[0]?.local_currency;
+    return value ? String(value).trim().toUpperCase() : null;
+  }
+
+  private async getExactPurchaseFxRate(
+    companyKey: number,
+    currencyKey: number | null,
+    rateDate: Date | string | null,
+    currencyCode: string,
+    localCurrency: string | null,
+  ): Promise<number | null> {
+    const currency = String(currencyCode || '').trim().toUpperCase();
+    if (!currency || !localCurrency) return null;
+    if (currency === localCurrency) return 1;
+    if (!currencyKey || !rateDate) return null;
+    // Raw MySQL DATETIME values may arrive as JavaScript Date objects.
+    // String(date).slice(0, 10) produces values like "Tue Dec 29", which
+    // cannot match forex_rate_date. Preserve the database calendar date.
+    const date =
+      rateDate instanceof Date
+        ? `${rateDate.getFullYear()}-${String(rateDate.getMonth() + 1).padStart(2, '0')}-${String(rateDate.getDate()).padStart(2, '0')}`
+        : String(rateDate).trim().slice(0, 10);
+
+    const rows = await this.inventoryDs.query(
+      `SELECT f.forex_rate_avg AS exchange_rate
+         FROM forex_rate_master f
+        WHERE f.company_key = ?
+          AND f.currency_key = ?
+          AND DATE(f.forex_rate_date) = DATE(?)
+          AND IFNULL(f.active_status, 1) = 1
+          AND IFNULL(f.is_delete, 0) = 0
+          AND f.forex_rate_avg IS NOT NULL
+          AND f.forex_rate_avg > 0
+        ORDER BY f.forex_rate_key DESC
+        LIMIT 1`,
+      [companyKey, currencyKey, date],
+    );
+    const rate = rows?.[0]?.exchange_rate;
+    return rate == null || Number(rate) <= 0 ? null : Number(rate);
+  }
+
   async list(q: PurchaseInvoiceQuery) {
     const page = Math.max(1, Number(q.page) || 1);
     const limit = Math.min(5000, Math.max(1, Number(q.limit) || 20));
@@ -292,7 +375,8 @@ export class PurchaseInvoiceService {
           pw.field,
           ${PAY_STATUS}              AS payment_status,
           pw.remark,
-          spi.sup_prof_inv_no          AS proforma_invoice_number,
+          COALESCE(NULLIF(TRIM(spi.custom_spfi_number), ''),
+                   NULLIF(TRIM(spi.sup_prof_inv_no), '')) AS proforma_invoice_number,
           ci.ci_total_amount           AS commercial_invoice_amount,
           sm.supplier_name,
           sm.supplier_category,
@@ -300,7 +384,11 @@ export class PurchaseInvoiceService {
           sa.supporting_account_type AS agent_type,
           sm.supplier_currency,
           ${POSTED}                  AS posted,
-          ci.je                      AS journal_entry_id
+          COALESCE(ci.je, (SELECT MAX(ci_spi.journal_entry_id)
+             FROM commercial_invoice ci_spi
+            WHERE ci_spi.sup_prof_inv_key = spi.sup_prof_inv_key
+              AND ci_spi.company_key = pw.company_key
+              AND UPPER(REPLACE(TRIM(ci_spi.shipment_status), '_', '-')) = 'GRN-DONE')) AS journal_entry_id
         ${FROM_SQL}
         ${whereSql}
         ORDER BY pw.invoice_date DESC, pw.payment_waiting_id DESC
@@ -372,7 +460,7 @@ export class PurchaseInvoiceService {
       }),
     );
 
-    const data = rows.map((r: any) => {
+    const data = await Promise.all(rows.map(async (r: any) => {
       // Keep the original payment_waiting_list value as bankKey for existing
       // payment payload compatibility; use bankDetails.bank_key for config.
       const bankKey = r.bank_key != null ? Number(r.bank_key) : null;
@@ -382,6 +470,26 @@ export class PurchaseInvoiceService {
       const cat = String(r.supplier_category ?? '').toLowerCase();
       const isAgent = String(r.against_type ?? '').trim().toUpperCase() === 'AGENT_INVOICE' || (r.forwarding_agent_key != null && r.supplier_key == null);
       const partyName = isAgent ? (r.agent_name ?? `Agent #${r.forwarding_agent_key}`) : (r.supplier_name ?? '—');
+      const companyKey = r.company_key != null ? Number(r.company_key) : 0;
+      const invoiceCreationDate = r.created_at ?? null;
+      let localCurrency: string | null = null;
+      let invoiceFxRate: number | null = null;
+      if (!isAgent && companyKey > 0) {
+        try { localCurrency = await this.getCompanyLocalCurrency(companyKey); } catch (error: any) {
+          this.logger.warn(`Could not resolve local currency for company ${companyKey}: ${error?.message}`);
+        }
+        invoiceFxRate = await this.getExactPurchaseFxRate(
+          companyKey,
+          r.currency_key != null ? Number(r.currency_key) : null,
+          invoiceCreationDate,
+          ccyMap[String(r.currency_key)] || '',
+          localCurrency,
+        );
+      }
+      const invoiceCurrency = String(ccyMap[String(r.currency_key)] || '').toUpperCase();
+      const fxRateMissing = !isAgent && !!invoiceCurrency &&
+        invoiceCurrency !== localCurrency && invoiceFxRate == null;
+      const totalCiSpiAmount = Number(r.total_amount ?? 0);
       return {
         id: Number(r.payment_waiting_id),
         partyType: isAgent ? 'AGENT' : 'SUPPLIER',
@@ -395,6 +503,7 @@ export class PurchaseInvoiceService {
         category: r.category ?? null,
         companyKey: r.company_key != null ? Number(r.company_key) : null,
         createdAt: r.created_at ?? null,
+        invoiceCreationDate,
         creditAmount: Number(r.credit_amount ?? 0),
         currencyKey: r.currency_key != null ? Number(r.currency_key) : null,
         departmentKey: r.department_key != null ? Number(r.department_key) : null,
@@ -426,9 +535,13 @@ export class PurchaseInvoiceService {
         agentName: r.agent_name ?? null,
         supplierCategory: isAgent ? 'AGENT' : (['international', 'foreign', 'import'].includes(cat) ? 'INTERNATIONAL' : 'DOMESTIC'),
         currency: ccyMap[String(r.currency_key)] || 'N/A',
-        totalAmount: Number(r.total_amount ?? 0),
+        totalAmount: totalCiSpiAmount,
         proformaInvoiceNumber: r.proforma_invoice_number ?? null,
-        commercialInvoiceAmount: Number(r.commercial_invoice_amount ?? 0),
+        commercialInvoiceAmount: totalCiSpiAmount,
+        localCurrency,
+        invoiceFxRate,
+        fxRateMissing,
+        fxConvertedAmount: invoiceFxRate == null ? null : totalCiSpiAmount * invoiceFxRate,
         currentRequestAmount: Number(r.amount_need_to_pay ?? 0),
         paidAmount: Number(r.partial_paid_amount ?? 0),
         partialPaidAmount: Number(r.partial_paid_amount ?? 0),
@@ -449,7 +562,7 @@ export class PurchaseInvoiceService {
         bankMappingExists: cfg?.hasLedgerMapping ?? false,
         slipTemplateExists: cfg?.hasSlipTemplate ?? false,
       };
-    });
+    }));
 
     // Amounts are never added across currencies: one entry per currency.
     const sum = {

@@ -20,6 +20,7 @@ import FiscalPeriodsSettings from './FiscalPeriodsSettings';
 import AccountingEvents from './AccountingEvents';
 import DataImport from './DataImport';
 import ApprovalSettingsMatrix from './ApprovalSettingsMatrix';
+import PayrollAccountingSettings from '@/features/payroll/PayrollAccountingSettings';
 
 const { useBreakpoint } = Grid;
 
@@ -32,7 +33,8 @@ type SettingsTab =
   | 'company_banks'
   | 'accounting_events'
   | 'fx_mapping'
-  | 'approvals';
+  | 'approvals'
+  | 'payroll_accounting';
 
 const TABS: { key: SettingsTab; icon: React.ReactNode; label: string; node: React.ReactNode }[] = [
   { key: 'general', icon: <SettingOutlined />, label: 'General Info', node: <GeneralInfoSettings /> },
@@ -43,6 +45,7 @@ const TABS: { key: SettingsTab; icon: React.ReactNode; label: string; node: Reac
   { key: 'company_banks', icon: <BankOutlined />, label: 'Company Banks', node: <CompanyBanksSettings /> },
   { key: 'accounting_events', icon: <CheckSquareOutlined />, label: 'Accounting Events', node: <AccountingEvents /> },
   { key: 'approvals', icon: <SafetyCertificateOutlined />, label: 'Approvals', node: <ApprovalSettingsMatrix /> },
+  { key: 'payroll_accounting', icon: <SafetyCertificateOutlined />, label: 'Payroll Accounting', node: <PayrollAccountingSettings /> },
 ];
 
 export const Settings: React.FC = () => {
@@ -56,6 +59,7 @@ export const Settings: React.FC = () => {
     if (p.includes('fiscal-periods')) setActiveTab('fiscal');
     else if (p.includes('fx-mapping')) setActiveTab('fx_mapping');
     else if (p.includes('data-import') || p.includes('opening-balance')) setActiveTab('data_import');
+    else if (p.includes('payroll-accounting')) setActiveTab('payroll_accounting');
     else if (p.includes('approval')) setActiveTab('approvals');
   }, [location.pathname]);
 

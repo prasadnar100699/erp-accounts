@@ -15,7 +15,7 @@ export class FxValidationService {
     private readonly fxRevaluationRepository: FxRevaluationRepository,
   ) {}
 
-  async validateFx(module: string, revaluationDate: string): Promise<FxValidationResult> {
+  async validateFx(module: string, revaluationDate: string, companyKey: number): Promise<FxValidationResult> {
     const normalizedModule = module.toUpperCase();
     if (normalizedModule !== 'AP' && normalizedModule !== 'AR') {
       throw new BadRequestException('Invalid module');
@@ -30,6 +30,7 @@ export class FxValidationService {
 
     // Duplicate revaluation check
     const existingRun = await this.fxRevaluationRepository.findPostedRun(
+      companyKey,
       normalizedModule,
       revaluationDate,
     );
@@ -54,13 +55,13 @@ export class FxValidationService {
 
     // Load available daily-rate currencies for this date — note: Python's
     // original query has no company_key filter here either, preserved as-is.
-    const dailyRates = await this.fxDailyRateRepository.findDistinctCurrenciesForDate(revaluationDate);
+    const dailyRates = await this.fxDailyRateRepository.findDistinctCurrenciesForDate(revaluationDate, companyKey);
     const availableRates = new Set(dailyRates.map((r) => (r.currency_code || '').toUpperCase()));
 
     const invoices =
       normalizedModule === 'AP'
-        ? await this.fxInvoiceRepository.findAllApInvoiceStateForValidation()
-        : await this.fxInvoiceRepository.findAllArInvoiceStateForValidation();
+        ? await this.fxInvoiceRepository.findAllApInvoiceStateForValidation(companyKey)
+        : await this.fxInvoiceRepository.findAllArInvoiceStateForValidation(companyKey);
 
     const missingRevaluationCurrencies = new Set<string>();
 

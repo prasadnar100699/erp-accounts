@@ -10,6 +10,7 @@ import {
   Button,
   Input,
   message,
+  Modal,
   Popover,
   Select,
   Space,
@@ -20,6 +21,7 @@ import {
 } from 'antd';
 import {
   PlusOutlined,
+  DollarOutlined,
   DownloadOutlined,
   EyeOutlined,
   FilterOutlined,
@@ -41,6 +43,7 @@ import {
 import { ApPageLayout } from './components/ApPageLayout';
 import InvoiceDetailsPopup from './InvoiceDetailsPopup';
 import AddPaymentModal from './AddPaymentModal';
+import DailyRatesBulkModal from '../fx-revaluation/components/DailyRatesBulkModal';
 import {
   fetchPurchaseInvoices,
   usePurchaseInvoiceFilters,
@@ -143,6 +146,7 @@ const PurchaseInvoices: React.FC = () => {
   const [popupData, setPopupData] = useState<any>(null);
   const [voucherRow, setVoucherRow] = useState<PurchaseInvoiceRow | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [fxRow, setFxRow] = useState<PurchaseInvoiceRow | null>(null);
   const viewRequest = useRef(0);
 
   useEffect(() => {
@@ -189,6 +193,28 @@ const PurchaseInvoices: React.FC = () => {
   };
 
   // ─── Filter state for badge and chips ─────────────────────────────────────
+  // ─── Invoice FX rate ──────────────────────────────────────────────────────
+  const openDailyRates = (r: PurchaseInvoiceRow) => {
+    if (!r.invoiceCreationDate) {
+      message.error('This invoice has no creation date, so its FX rate date is unknown.');
+      return;
+    }
+    setFxRow(r);
+  };
+
+  const startVoucher = (r: PurchaseInvoiceRow) => {
+    if (!r.fxRateMissing) {
+      setVoucherRow(r);
+      return;
+    }
+    Modal.confirm({
+      title: 'Add the daily FX rate first',
+      content: `No ${r.currency} rate for ${fmtDate(r.invoiceCreationDate)}. Add it, then create the voucher.`,
+      okText: 'Add daily rate',
+      onOk: () => openDailyRates(r),
+    });
+  };
+
   const supplierOptions = (filtersQ.data?.suppliers ?? []).map((s) => ({
     value: s.id,
     label: `${s.name} (${s.count})`,
@@ -287,18 +313,21 @@ const PurchaseInvoices: React.FC = () => {
     try {
       const all = await fetchPurchaseInvoices({ ...params, search: search.trim(), page: 1, pageSize: 5000 });
       const head = [
-        'SPI No.', 'Commercial Invoice No.', 'Date', 'Supplier', 'Category',
-        'Currency', 'Total CI/SPI Amount', 'Current Request', 'Paid',
+        'SPI No.', 'Commercial Invoice No.', 'Invoice Date', 'Invoice Creation Date', 'Supplier', 'Category',
+        'Currency', 'Total CI/SPI Amount', 'FX Conversion Rate', 'FX Converted Amount (Local)', 'Current Request', 'Paid',
         'Posting', 'Payment', 'Bank',
       ];
       const body = all.rows.map((r) => [
-        (isSpi(r) ? r.invoiceNumber : r.proformaInvoiceNumber) ?? '',
+        r.proformaInvoiceNumber || (isSpi(r) ? r.invoiceNumber : ''),
         isSpi(r) ? '' : r.invoiceNumber ?? '',
         fmtDate(r.invoiceDate),
+        fmtDate(r.invoiceCreationDate),
         r.supplierName,
         r.supplierCategory,
         r.currency,
         r.commercialInvoiceAmount,
+        r.invoiceFxRate ?? '',
+        r.fxConvertedAmount ?? '',
         r.currentRequestAmount,
         r.paidAmount,
         r.postingStatus === 'POSTED' ? 'Posted' : 'Not Posted',
@@ -337,7 +366,7 @@ const PurchaseInvoices: React.FC = () => {
       width: 145,
       fixed: 'left',
       render: (v: string | null, r) => (
-        <Text strong style={MONO}>{(isSpi(r) ? r.invoiceNumber : v) || '—'}</Text>
+        <Text strong style={MONO}>{(r.proformaInvoiceNumber || (isSpi(r) ? r.invoiceNumber : v)) || '—'}</Text>
       ),
     },
     {
@@ -351,7 +380,8 @@ const PurchaseInvoices: React.FC = () => {
           </a>
         ),
     },
-    { title: 'Date', dataIndex: 'invoiceDate', width: 105, align: 'center', render: fmtDate },
+    { title: 'Invoice Date', dataIndex: 'invoiceDate', width: 105, align: 'center', render: fmtDate },
+    // { title: 'Invoice Creation Date', dataIndex: 'invoiceCreationDate', width: 145, align: 'center', render: fmtDate },
     {
       title: 'Supplier',
       dataIndex: 'supplierName',
@@ -383,6 +413,24 @@ const PurchaseInvoices: React.FC = () => {
       width: 155,
       align: 'right',
       render: (v: number, r) => <Text style={MONO}>{fmtAmount(v, r.currency)}</Text>,
+    },
+    {
+      title: 'FX Conversion Rate',
+      dataIndex: 'invoiceFxRate',
+      width: 135,
+      align: 'right',
+      render: (v: number | null, r) => r.fxRateMissing || v == null
+        ? <Tag color="red" style={TAG_STYLE}>Missing</Tag>
+        : <Text style={MONO}>{Number(v).toFixed(6)}</Text>,
+    },
+    {
+      title: 'FX Converted Amount (Local)',
+      dataIndex: 'fxConvertedAmount',
+      width: 175,
+      align: 'right',
+      render: (v: number | null, r) => v == null
+        ? <Text type="secondary">—</Text>
+        : <Text strong style={MONO}>{fmtAmount(v, r.localCurrency)}</Text>,
     },
     {
       title: 'Paid',
@@ -428,7 +476,7 @@ const PurchaseInvoices: React.FC = () => {
     {
       title: 'Actions',
       key: 'actions',
-      width: 90,
+      width: 120,
       align: 'center',
       fixed: 'right',
       render: (_, r) => {
@@ -446,10 +494,16 @@ const PurchaseInvoices: React.FC = () => {
               <Button type="text" shape="circle" size="small" aria-label="View invoice details"
                 icon={<EyeOutlined />} style={{ color: '#64748B' }} onClick={() => handleView(r)} />
             </Tooltip>
+            {r.fxRateMissing && (
+              <Tooltip title="Add daily FX rate">
+                <Button type="text" shape="circle" size="small" aria-label="Add daily FX rate"
+                  icon={<DollarOutlined />} style={{ color: '#d4380d' }} onClick={() => openDailyRates(r)} />
+              </Tooltip>
+            )}
             <Tooltip title={createLabel}>
               <Button type="text" shape="circle" size="small" aria-label={createLabel}
                 icon={<PlusOutlined />} disabled={!payable}
-                style={{ color: payable ? '#1677FF' : '#bfbfbf' }} onClick={() => setVoucherRow(r)} />
+                style={{ color: payable ? '#1677FF' : '#bfbfbf' }} onClick={() => startVoucher(r)} />
             </Tooltip>
           </Space>
         );
@@ -561,6 +615,7 @@ const PurchaseInvoices: React.FC = () => {
         legend={[
           { icon: <EyeOutlined />, label: 'View invoice details', color: '#64748B' },
           { icon: <PlusOutlined />, label: 'Create payment voucher', color: '#1677FF' },
+          { icon: <DollarOutlined />, label: 'Add missing FX rate', color: '#d4380d' },
         ]}
       >
           <Table<PurchaseInvoiceRow>
@@ -569,7 +624,7 @@ const PurchaseInvoices: React.FC = () => {
             rowKey="id"
             loading={q.isLoading}
             size="small"
-            scroll={{ x: 1775, y: 'calc(100vh - 290px)' }}
+            scroll={{ x: 2150, y: 'calc(100vh - 290px)' }}
             className="purchase-expense-table"
             pagination={{
               current: page,
@@ -599,6 +654,17 @@ const PurchaseInvoices: React.FC = () => {
         popupData={popupData}
       />
 
+      {fxRow && (
+        <DailyRatesBulkModal
+          open
+          companyKey={Number(fxRow.companyKey ?? companyKey ?? 1)}
+          initialRateDate={dayjs(fxRow.invoiceCreationDate).format('YYYY-MM-DD')}
+          requiredCurrency={fxRow.currency}
+          onClose={() => setFxRow(null)}
+          onSuccess={refreshAll}
+        />
+      )}
+
       {voucherRow && (
         <AddPaymentModal
           open
@@ -610,6 +676,11 @@ const PurchaseInvoices: React.FC = () => {
             supplier_name: voucherRow.supplierName,
             supplier_category: voucherRow.supplierCategory,
             invoice_number: voucherRow.invoiceNumber,
+            invoice_creation_date: voucherRow.invoiceCreationDate,
+            invoice_fx_rate: voucherRow.invoiceFxRate,
+            fx_rate_missing: voucherRow.fxRateMissing,
+            company_key: voucherRow.companyKey,
+            local_currency: voucherRow.localCurrency,
             against_type: voucherRow.againstType ?? undefined,
             total_amount: voucherRow.totalAmount,
             proforma_invoice_number: voucherRow.proformaInvoiceNumber ?? undefined,

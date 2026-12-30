@@ -71,7 +71,7 @@ export class BankSlipGeneratorService {
       throw new BadRequestException('Payment has no assigned bank.');
     }
 
-    const companyBank = await this.purchaseRepository.getCompanyBank(payment.bank_id);
+    const companyBank = await this.purchaseRepository.getCompanyBank(payment.bank_id, payment.company_key);
     if (!companyBank) {
       throw new NotFoundException('Company Bank not found');
     }

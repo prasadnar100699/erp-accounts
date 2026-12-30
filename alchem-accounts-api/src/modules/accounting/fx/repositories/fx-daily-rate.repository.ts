@@ -1,20 +1,16 @@
 // src/modules/accounting/fx/repositories/fx-daily-rate.repository.ts
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-
-const DEFAULT_COMPANY_KEY = 1;
 
 export interface ForexRateRow {
   rate_id: number;
   company_key: number;
   rate_date: string;
   currency_code: string;
-  /** AP / supplier rate (forex_rate_byr) */
   rate_byr: number | null;
-  /** AR / client rate (forex_rate_slr) */
   rate_slr: number | null;
-  /** Prefer market_rate, else avg — kept for live/suggested fallbacks */
+  rate_avg: number | null;
   exchange_rate: number | null;
   market_rate: number | null;
   forex_rate_avg: number | null;
@@ -27,369 +23,251 @@ export class FxDailyRateRepository {
   constructor(
     @InjectDataSource('inventory')
     private readonly inventoryDs: DataSource,
-
-    // accounts DS still used for cross-DB currency_master (user DB)
     @InjectDataSource()
     private readonly accountsDs: DataSource,
   ) {}
 
   private get userDb(): string {
-    return (
-      process.env.USER_DB_NAME?.trim() ||
-      process.env.USER_SERVICE_DB_NAME?.trim() ||
-      'alchem_user_service'
-    );
+    const name = process.env.USER_DB_NAME?.trim() ||
+      process.env.USER_SERVICE_DB_NAME?.trim() || 'alchem_user_service';
+    if (!/^[A-Za-z0-9_]+$/.test(name)) {
+      throw new BadRequestException('Invalid USER_DB_NAME configuration');
+    }
+    return name;
   }
 
-  private get inventoryDb(): string {
-    return process.env.INVENTORY_DB_NAME?.trim() || 'alchem_user_inventory';
+  private assertCompanyKey(companyKey: number): void {
+    if (!Number.isSafeInteger(Number(companyKey)) || Number(companyKey) <= 0) {
+      throw new BadRequestException('A valid authenticated company is required');
+    }
   }
 
-  /**
-   * Pick a single "display" rate for legacy callers.
-   * Prefer market_rate → avg → byr → slr.
-   */
-  private pickRate(row: any): number | null {
-    if (row?.market_rate != null && Number(row.market_rate) > 0) {
-      return Number(row.market_rate);
-    }
-    if (row?.forex_rate_avg != null && Number(row.forex_rate_avg) > 0) {
-      return Number(row.forex_rate_avg);
-    }
-    if (row?.forex_rate_byr != null && Number(row.forex_rate_byr) > 0) {
-      return Number(row.forex_rate_byr);
-    }
-    if (row?.forex_rate_slr != null && Number(row.forex_rate_slr) > 0) {
-      return Number(row.forex_rate_slr);
-    }
-    return null;
+  private normalizeCurrencyCode(code: string): string {
+    const normalized = String(code || '').trim().toUpperCase();
+    return normalized === 'EURO' ? 'EUR' : normalized;
   }
 
-  async count(): Promise<number> {
+  async count(companyKey: number): Promise<number> {
+    this.assertCompanyKey(companyKey);
     const rows = await this.inventoryDs.query(
-      `
-      SELECT COUNT(*) AS cnt
-      FROM forex_rate_master
-      WHERE IFNULL(is_delete, 0) = 0
-      `,
+      `SELECT COUNT(*) AS cnt
+       FROM forex_rate_master
+       WHERE company_key = ?
+         AND active_status = 1
+         AND IFNULL(is_delete, 0) = 0`,
+      [companyKey],
     );
     return Number(rows[0]?.cnt ?? 0);
   }
 
-  async findPaginated(skip: number, limit: number): Promise<ForexRateRow[]> {
-    const rows = await this.inventoryDs.query(
-      `
-      SELECT
-        f.forex_rate_key AS rate_id,
-        f.company_key,
-        DATE(f.forex_rate_date) AS rate_date,
-        cm.currency_code,
-        f.forex_rate_byr AS rate_byr,
-        f.forex_rate_slr AS rate_slr,
-        COALESCE(f.market_rate, f.forex_rate_avg, f.forex_rate_byr, f.forex_rate_slr) AS exchange_rate,
-        f.market_rate,
-        f.forex_rate_avg,
-        f.forex_rate_date AS created_at,
-        f.forex_rate_date AS updated_at
-      FROM forex_rate_master f
-      LEFT JOIN \`${this.userDb}\`.currency_master cm
-        ON cm.currency_key = f.currency_key
-      WHERE IFNULL(f.is_delete, 0) = 0
-      ORDER BY f.forex_rate_date DESC, cm.currency_code ASC
-      LIMIT ? OFFSET ?
-      `,
-      [limit, skip],
+  async findPaginated(skip: number, limit: number, companyKey: number): Promise<ForexRateRow[]> {
+    this.assertCompanyKey(companyKey);
+    return this.inventoryDs.query(
+      `SELECT
+         f.forex_rate_key AS rate_id,
+         f.company_key,
+         DATE(f.forex_rate_date) AS rate_date,
+         UPPER(TRIM(cm.currency_code)) AS currency_code,
+         f.forex_rate_byr AS rate_byr,
+         f.forex_rate_slr AS rate_slr,
+         f.forex_rate_avg AS rate_avg,
+         f.forex_rate_avg AS exchange_rate,
+         f.market_rate,
+         f.forex_rate_avg,
+         f.forex_rate_date AS created_at,
+         f.forex_rate_date AS updated_at
+       FROM forex_rate_master f
+       INNER JOIN \`${this.userDb}\`.currency_master cm
+         ON cm.currency_key = f.currency_key
+       WHERE f.company_key = ?
+         AND f.active_status = 1
+         AND IFNULL(f.is_delete, 0) = 0
+       ORDER BY f.forex_rate_date DESC, cm.currency_code ASC
+       LIMIT ? OFFSET ?`,
+      [companyKey, limit, skip],
     );
-    return rows;
   }
 
   async softDeleteById(rateId: number, companyKey: number): Promise<boolean> {
+    this.assertCompanyKey(companyKey);
     const result = await this.inventoryDs.query(
-      `
-      UPDATE forex_rate_master
-      SET is_delete = 1
-      WHERE forex_rate_key = ?
-        AND company_key = ?
-        AND IFNULL(is_delete, 0) = 0
-      `,
+      `UPDATE forex_rate_master
+       SET is_delete = 1
+       WHERE forex_rate_key = ?
+         AND company_key = ?
+         AND active_status = 1
+         AND IFNULL(is_delete, 0) = 0`,
       [rateId, companyKey],
     );
-
-    const affected =
-      result?.affectedRows ??
-      result?.affected ??
+    const affected = result?.affectedRows ?? result?.affected ??
       (Array.isArray(result) ? result[0]?.affectedRows : 0);
-
     return Number(affected ?? 0) > 0;
   }
 
-  /**
-   * Find rate for a currency on a specific date.
-   * Returns both BYR (AP) and SLR (AR) rates.
-   */
-  async findByCurrencyAndDate(
-    currencyCode: string,
-    rateDate: string,
-  ): Promise<{
-    exchange_rate: number | null;
-    rate_byr: number | null;
-    rate_slr: number | null;
-    rate_date: string;
-    currency_code: string;
-  } | null> {
+  async findByCurrencyAndDate(currencyCode: string, rateDate: string, companyKey: number) {
+    this.assertCompanyKey(companyKey);
     const normalized = this.normalizeCurrencyCode(currencyCode);
-    // Match EUR and legacy EURO rows
     const codes = normalized === 'EUR' ? ['EUR', 'EURO'] : [normalized];
-
     const rows = await this.inventoryDs.query(
-      `
-      SELECT
-        DATE(f.forex_rate_date) AS rate_date,
-        UPPER(TRIM(cm.currency_code)) AS currency_code,
-        f.forex_rate_byr AS rate_byr,
-        f.forex_rate_slr AS rate_slr,
-        COALESCE(f.market_rate, f.forex_rate_avg, f.forex_rate_byr, f.forex_rate_slr) AS exchange_rate
-      FROM forex_rate_master f
-      INNER JOIN \`${this.userDb}\`.currency_master cm
-        ON cm.currency_key = f.currency_key
-      WHERE UPPER(TRIM(cm.currency_code)) IN (${codes.map(() => '?').join(',')})
-        AND DATE(f.forex_rate_date) = ?
-        AND IFNULL(f.is_delete, 0) = 0
-      ORDER BY f.forex_rate_key DESC
-      LIMIT 1
-      `,
-      [...codes, rateDate],
+      `SELECT
+         DATE(f.forex_rate_date) AS rate_date,
+         UPPER(TRIM(cm.currency_code)) AS currency_code,
+         f.forex_rate_byr AS rate_byr,
+         f.forex_rate_slr AS rate_slr,
+         f.forex_rate_avg AS rate_avg,
+         f.forex_rate_avg AS exchange_rate
+       FROM forex_rate_master f
+       INNER JOIN \`${this.userDb}\`.currency_master cm
+         ON cm.currency_key = f.currency_key
+       WHERE f.company_key = ?
+         AND UPPER(TRIM(cm.currency_code)) IN (${codes.map(() => '?').join(',')})
+         AND DATE(f.forex_rate_date) = ?
+         AND f.active_status = 1
+         AND IFNULL(f.is_delete, 0) = 0
+         AND f.forex_rate_avg > 0
+       ORDER BY f.forex_rate_key DESC
+       LIMIT 1`,
+      [companyKey, ...codes, rateDate],
     );
     if (!rows[0]) return null;
-    return {
-      ...rows[0],
-      currency_code: normalized,
-    };
+    return { ...rows[0], currency_code: normalized };
   }
 
-  /**
-   * Latest rate before a date. Prefer BYR for AP contexts; caller can choose.
-   */
-  async findLatestBeforeDate(
-    currencyCode: string,
-    beforeDate: string,
-  ): Promise<{
-    rate_date: string;
-    currency_code: string;
-    exchange_rate: number | null;
-    rate_byr: number | null;
-    rate_slr: number | null;
-  } | null> {
+  async findLatestBeforeDate(currencyCode: string, beforeDate: string, companyKey: number) {
+    this.assertCompanyKey(companyKey);
     const normalized = this.normalizeCurrencyCode(currencyCode);
     const codes = normalized === 'EUR' ? ['EUR', 'EURO'] : [normalized];
-
     const rows = await this.inventoryDs.query(
-      `
-      SELECT
-        DATE(f.forex_rate_date) AS rate_date,
-        UPPER(TRIM(cm.currency_code)) AS currency_code,
-        f.forex_rate_byr AS rate_byr,
-        f.forex_rate_slr AS rate_slr,
-        COALESCE(f.market_rate, f.forex_rate_avg, f.forex_rate_byr, f.forex_rate_slr) AS exchange_rate
-      FROM forex_rate_master f
-      INNER JOIN \`${this.userDb}\`.currency_master cm
-        ON cm.currency_key = f.currency_key
-      WHERE UPPER(TRIM(cm.currency_code)) IN (${codes.map(() => '?').join(',')})
-        AND DATE(f.forex_rate_date) < ?
-        AND IFNULL(f.is_delete, 0) = 0
-        AND COALESCE(f.market_rate, f.forex_rate_avg, f.forex_rate_byr, f.forex_rate_slr) IS NOT NULL
-      ORDER BY f.forex_rate_date DESC
-      LIMIT 1
-      `,
-      [...codes, beforeDate],
+      `SELECT
+         DATE(f.forex_rate_date) AS rate_date,
+         UPPER(TRIM(cm.currency_code)) AS currency_code,
+         f.forex_rate_byr AS rate_byr,
+         f.forex_rate_slr AS rate_slr,
+         f.forex_rate_avg AS rate_avg,
+         f.forex_rate_avg AS exchange_rate
+       FROM forex_rate_master f
+       INNER JOIN \`${this.userDb}\`.currency_master cm
+         ON cm.currency_key = f.currency_key
+       WHERE f.company_key = ?
+         AND UPPER(TRIM(cm.currency_code)) IN (${codes.map(() => '?').join(',')})
+         AND DATE(f.forex_rate_date) < ?
+         AND f.active_status = 1
+         AND IFNULL(f.is_delete, 0) = 0
+         AND f.forex_rate_avg > 0
+       ORDER BY f.forex_rate_date DESC, f.forex_rate_key DESC
+       LIMIT 1`,
+      [companyKey, ...codes, beforeDate],
     );
     return rows[0] ?? null;
   }
 
-  /**
-   * Upsert by (company_key, currency_key, DATE(forex_rate_date)).
-   * Soft-deletes any prior row for that day, then inserts.
-   * Supports separate BYR (AP/supplier) and SLR (AR/client) rates.
-   */
   async upsert(
     rateDate: string,
     currencyCode: string,
     rates: {
       rate_byr?: number | null;
       rate_slr?: number | null;
-      /** Applied to both when specific rates omitted */
+      rate_avg?: number | null;
       rate?: number | null;
     },
-    companyKey: number = DEFAULT_COMPANY_KEY,
+    companyKey: number,
   ): Promise<void> {
-    const currencyKey = await this.resolveCurrencyKey(currencyCode);
+    this.assertCompanyKey(companyKey);
+    const normalized = this.normalizeCurrencyCode(currencyCode);
+    if (!normalized) throw new BadRequestException('Currency is required');
+
+    const currencyKey = await this.resolveCurrencyKey(normalized);
     if (currencyKey == null) {
-      throw new Error(`Currency not found in currency_master: ${currencyCode}`);
+      throw new BadRequestException(`Currency not found in currency_master: ${normalized}`);
     }
 
-    // Resolve effective values: explicit byr/slr take priority; fall back to shared `rate`
-    const byr =
-      rates.rate_byr != null && Number(rates.rate_byr) > 0
-        ? Number(rates.rate_byr)
-        : rates.rate != null && Number(rates.rate) > 0
-          ? Number(rates.rate)
-          : null;
-
-    const slr =
-      rates.rate_slr != null && Number(rates.rate_slr) > 0
-        ? Number(rates.rate_slr)
-        : rates.rate != null && Number(rates.rate) > 0
-          ? Number(rates.rate)
-          : null;
-
-    // market_rate / avg: use average of available sides, or the single side
-    let marketRate: number | null = null;
-    if (byr != null && slr != null) {
-      marketRate = (byr + slr) / 2;
-    } else if (byr != null) {
-      marketRate = byr;
-    } else if (slr != null) {
-      marketRate = slr;
-    }
-
-    // Soft-delete existing rows for same company + currency + date
-    await this.inventoryDs.query(
-      `
-      UPDATE forex_rate_master
-      SET is_delete = 1
-      WHERE company_key = ?
-        AND currency_key = ?
-        AND DATE(forex_rate_date) = ?
-        AND IFNULL(is_delete, 0) = 0
-      `,
+    const [prev] = await this.inventoryDs.query(
+      `SELECT forex_rate_avg, forex_rate_byr, forex_rate_slr
+       FROM forex_rate_master
+       WHERE company_key = ? AND currency_key = ? AND DATE(forex_rate_date) = ?
+         AND active_status = 1 AND IFNULL(is_delete, 0) = 0
+       ORDER BY forex_rate_key DESC LIMIT 1`,
       [companyKey, currencyKey, rateDate],
     );
 
-    await this.inventoryDs.query(
-      `
-      INSERT INTO forex_rate_master
-        (active_status, company_key, currency_key,
-         market_rate, forex_rate_avg, forex_rate_byr, forex_rate_slr,
-         forex_rate_date, is_delete)
-      VALUES (1, ?, ?, ?, ?, ?, ?, ?, 0)
-      `,
-      [companyKey, currencyKey, marketRate, marketRate, byr, slr, rateDate],
-    );
-  }
+    const positive = (value: unknown): number | null =>
+      value != null && Number.isFinite(Number(value)) && Number(value) > 0
+        ? Number(value) : null;
 
-  /**
-   * Normalize aliases so UI / live API / forex_rate_master all use the same codes.
-   * currency_master stores EUR — older data sometimes used EURO.
-   */
-  private normalizeCurrencyCode(code: string): string {
-    const c = (code || '').trim().toUpperCase();
-    if (c === 'EURO') return 'EUR';
-    return c;
+    const byr = positive(rates.rate_byr) ?? positive(rates.rate) ?? positive(prev?.forex_rate_byr);
+    const slr = positive(rates.rate_slr) ?? positive(rates.rate) ?? positive(prev?.forex_rate_slr);
+    const avg = positive(rates.rate_avg) ?? positive(rates.rate) ?? positive(prev?.forex_rate_avg);
+    if (avg == null) {
+      throw new BadRequestException(`Average conversion rate (rate_avg) is required for ${normalized}`);
+    }
+
+    await this.inventoryDs.transaction(async (manager) => {
+      await manager.query(
+        `UPDATE forex_rate_master
+         SET is_delete = 1
+         WHERE company_key = ? AND currency_key = ? AND DATE(forex_rate_date) = ?
+           AND IFNULL(is_delete, 0) = 0`,
+        [companyKey, currencyKey, rateDate],
+      );
+      await manager.query(
+        `INSERT INTO forex_rate_master
+          (active_status, company_key, currency_key,
+           market_rate, forex_rate_avg, forex_rate_byr, forex_rate_slr,
+           forex_rate_date, is_delete)
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        [companyKey, currencyKey, avg, avg, byr, slr, rateDate],
+      );
+    });
   }
 
   private async resolveCurrencyKey(currencyCode: string): Promise<number | null> {
-    const normalized = this.normalizeCurrencyCode(currencyCode);
-    // Try exact normalized code first, then common aliases
-    const candidates =
-      normalized === 'EUR' ? ['EUR', 'EURO'] : [normalized];
-
+    const candidates = currencyCode === 'EUR' ? ['EUR', 'EURO'] : [currencyCode];
     for (const code of candidates) {
       const rows = await this.accountsDs.query(
-        `
-        SELECT currency_key
-        FROM \`${this.userDb}\`.currency_master
-        WHERE UPPER(TRIM(currency_code)) = ?
-          AND (
-            delete_flag IS NULL
-            OR CAST(delete_flag AS UNSIGNED) = 0
-            OR delete_flag = 0
-          )
-        LIMIT 1
-        `,
+        `SELECT currency_key
+         FROM \`${this.userDb}\`.currency_master
+         WHERE UPPER(TRIM(currency_code)) = ?
+           AND (delete_flag IS NULL OR CAST(delete_flag AS UNSIGNED) = 0)
+           AND (active_status IS NULL OR active_status = 1)
+         LIMIT 1`,
         [code],
       );
-      if (rows[0]?.currency_key != null) {
-        return Number(rows[0].currency_key);
-      }
+      if (rows[0]?.currency_key != null) return Number(rows[0].currency_key);
     }
     return null;
   }
 
   async findActiveCurrencies(): Promise<{ currency_code: string; currency_name: string }[]> {
-    let result: any[] = [];
-
-    try {
-      // Primary source of truth: alchem_user_service.currency_master
-      // Codes must match master: BIF, CNY, EUR, INR, USD (not "EURO")
-      result = await this.accountsDs.query(
-        `
-        SELECT
-          UPPER(TRIM(currency_code)) AS currency_code,
-          TRIM(currency_name) AS currency_name
-        FROM \`${this.userDb}\`.currency_master
-        WHERE (
-            delete_flag IS NULL
-            OR CAST(delete_flag AS UNSIGNED) = 0
-            OR delete_flag = 0
-          )
-          AND (active_status IS NULL OR active_status = 1)
-        ORDER BY currency_code
-        `,
-      );
-    } catch (e: any) {
-      console.error('[FX] currency_master query failed:', e.message);
-    }
-
-    if (result.length === 0) {
-      // Fallback: distinct currencies that already have rates in forex_rate_master
-      try {
-        result = await this.inventoryDs.query(
-          `
-          SELECT DISTINCT
-            UPPER(TRIM(cm.currency_code)) AS currency_code,
-            COALESCE(TRIM(cm.currency_name), UPPER(TRIM(cm.currency_code))) AS currency_name
-          FROM forex_rate_master f
-          INNER JOIN \`${this.userDb}\`.currency_master cm
-            ON cm.currency_key = f.currency_key
-          WHERE IFNULL(f.is_delete, 0) = 0
-          ORDER BY currency_code
-          `,
-        );
-      } catch (e: any) {
-        console.error('[FX] forex_rate_master currency fallback failed:', e.message);
-      }
-    }
-
-    // Normalize aliases + de-dupe (EURO → EUR)
+    const result = await this.accountsDs.query(
+      `SELECT UPPER(TRIM(currency_code)) AS currency_code,
+              TRIM(currency_name) AS currency_name
+       FROM \`${this.userDb}\`.currency_master
+       WHERE (delete_flag IS NULL OR CAST(delete_flag AS UNSIGNED) = 0)
+         AND (active_status IS NULL OR active_status = 1)
+       ORDER BY currency_code`,
+    );
     const seen = new Set<string>();
-    const normalized: { currency_code: string; currency_name: string }[] = [];
-    for (const row of result) {
+    return result.flatMap((row: any) => {
       const code = this.normalizeCurrencyCode(row.currency_code);
-      if (!code || seen.has(code)) continue;
+      if (!code || seen.has(code)) return [];
       seen.add(code);
-      normalized.push({
-        currency_code: code,
-        currency_name: (row.currency_name || code).trim(),
-      });
-    }
-
-    return normalized;
+      return [{ currency_code: code, currency_name: String(row.currency_name || code).trim() }];
+    });
   }
 
-  async findDistinctCurrenciesForDate(
-    rateDate: string,
-  ): Promise<{ currency_code: string }[]> {
+  async findDistinctCurrenciesForDate(rateDate: string, companyKey: number) {
+    this.assertCompanyKey(companyKey);
     return this.inventoryDs.query(
-      `
-      SELECT DISTINCT cm.currency_code
-      FROM forex_rate_master f
-      INNER JOIN \`${this.userDb}\`.currency_master cm
-        ON cm.currency_key = f.currency_key
-      WHERE DATE(f.forex_rate_date) = ?
-        AND IFNULL(f.is_delete, 0) = 0
-        AND COALESCE(f.market_rate, f.forex_rate_avg, f.forex_rate_byr, f.forex_rate_slr) IS NOT NULL
-      `,
-      [rateDate],
+      `SELECT DISTINCT UPPER(TRIM(cm.currency_code)) AS currency_code
+       FROM forex_rate_master f
+       INNER JOIN \`${this.userDb}\`.currency_master cm
+         ON cm.currency_key = f.currency_key
+       WHERE f.company_key = ?
+         AND DATE(f.forex_rate_date) = ?
+         AND f.active_status = 1
+         AND IFNULL(f.is_delete, 0) = 0
+         AND f.forex_rate_avg > 0`,
+      [companyKey, rateDate],
     );
   }
 }

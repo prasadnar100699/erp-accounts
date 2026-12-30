@@ -11,6 +11,7 @@ import { exportToCsv, postingStatusTag, roundPostingAmount } from '../utils/post
 import type { PurchaseInvoice, PostingStatus } from '../types/posting.types';
 import { formatCurrency } from '@/lib/currencyFormatting';
 import CreateCoaAccountModal from '@/components/coa/CreateCoaAccountModal';
+import DailyRatesBulkModal from '@/features/fx-revaluation/components/DailyRatesBulkModal';
 
 const { Text } = Typography;
 
@@ -36,6 +37,7 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
   const [loading, setLoading] = useState(false);
   const [postingId, setPostingId] = useState<number | null>(null);
   const [coaSetup, setCoaSetup] = useState<{ invoiceId: number; supplierKey: number; supplierName: string; companyKey: string; coaCode: string; parentId: number } | null>(null);
+  const [fxInvoice, setFxInvoice] = useState<PurchaseInvoice | null>(null);
 
   const [searchInvoice, setSearchInvoice] = useState('');
   const [searchSupplier, setSearchSupplier] = useState('');
@@ -98,6 +100,11 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
   }, [invoices, searchInvoice, searchSupplier, statusFilter, dateRange]);
 
   const handlePost = async (invoiceId: number) => {
+    const invoice = invoices.find((item) => item.invoiceId === invoiceId);
+    if (invoice?.fxRateMissing) {
+      setFxInvoice(invoice);
+      return;
+    }
     setPostingId(invoiceId);
     try {
       const result = await syncPurchaseInvoice(invoiceId);
@@ -140,6 +147,35 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
     }
   };
 
+  const handleFxRatesSaved = async () => {
+    const invoice = fxInvoice;
+    if (!invoice) return;
+
+    setPostingId(invoice.invoiceId);
+    try {
+      const result = await syncPurchaseInvoice(invoice.invoiceId);
+      if (result.status === 'MISSING_SUPPLIER_LEDGER' && result.supplierLedgerSetup) {
+        setCoaSetup({ invoiceId: invoice.invoiceId, ...result.supplierLedgerSetup });
+        message.info('Supplier ledger is missing. Create the supplier COA to continue posting.');
+      } else if (result.status === 'SUCCESS' || result.status === 'ALREADY_POSTED') {
+        const rate = result.invoice_fx_rate != null
+          ? ` @ FX ${Number(result.invoice_fx_rate).toLocaleString()}`
+          : '';
+        message.success(`Purchase invoice posted successfully${rate}`);
+        onPosted?.();
+      } else {
+        message.error(result.error ?? result.message ?? 'Rates saved, but invoice posting did not complete.');
+      }
+      await fetchData();
+    } catch (error: any) {
+      const data = error?.response?.data;
+      const msg = Array.isArray(data?.message) ? data.message.join('; ') : data?.message;
+      message.error(msg || error?.message || 'Rates saved, but purchase invoice posting failed.');
+    } finally {
+      setPostingId(null);
+    }
+  };
+
   const handleExport = () => {
     if (filteredInvoices.length === 0) {
       message.info('No records to export');
@@ -147,14 +183,16 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
     }
     exportToCsv('purchase-postings', filteredInvoices, [
       { header: 'Commercial Invoice No', accessor: (r) => r.invoiceNumber },
-      { header: 'Proforma Invoice No', accessor: (r) => r.proformaInvoiceNumber ?? '' },
+      { header: 'SPI No', accessor: (r) => r.proformaInvoiceNumber ?? '' },
       { header: 'Proforma Invoice Total', accessor: (r) => Number(r.proformaInvoiceTotalAmount ?? 0) },
       { header: 'Proforma Invoice Payable', accessor: (r) => r.proformaInvoicePayableAmount == null ? '' : Number(r.proformaInvoicePayableAmount) },
-      { header: 'Date', accessor: (r) => dayjs(r.invoiceDate).format('DD/MM/YYYY') },
+      { header: 'Invoice Date', accessor: (r) => dayjs(r.invoiceDate).format('DD/MM/YYYY') },
+      { header: 'Invoice Creation Date', accessor: (r) => r.invoiceCreationDate ? dayjs(r.invoiceCreationDate).format('DD/MM/YYYY') : '' },
       { header: 'Supplier', accessor: (r) => r.supplierName },
       { header: 'Currency', accessor: (r) => r.currencyCode ?? '' },
       { header: 'Local Currency', accessor: (r) => r.localCurrency ?? '' },
-      { header: 'Invoice FX Rate', accessor: (r) => r.invoiceFxRate ?? '' },
+      { header: 'FX Conversion Rate', accessor: (r) => r.invoiceFxRate ?? '' },
+      { header: 'FX Converted Amount (Local)', accessor: (r) => { const rate = r.invoiceFxRate; const gross = Number(r.grossAmount || r.totalAmount || 0); return rate == null || r.fxRateMissing ? '' : gross * Number(rate); } },
       { header: 'Gross (Invoice)', accessor: (r) => Number(r.grossAmount || 0) },
       {
         header: 'Gross (Local)',
@@ -171,15 +209,15 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
 
   const columns: ColumnsType<PurchaseInvoice> = useMemo(
     () => [
+      // {
+      //   title: 'Invoice No',
+      //   dataIndex: 'invoiceNumber',
+      //   key: 'invoiceNumber',
+      //   width: 140,
+      //   render: (v: string) => <Text code style={{ fontSize: 12 }}>{v}</Text>,
+      // },
       {
-        title: 'Invoice No',
-        dataIndex: 'invoiceNumber',
-        key: 'invoiceNumber',
-        width: 140,
-        render: (v: string) => <Text code style={{ fontSize: 12 }}>{v}</Text>,
-      },
-      {
-        title: 'Supplier Proforma Invoice',
+        title: 'SPI No',
         dataIndex: 'proformaInvoiceNumber',
         key: 'proformaInvoiceNumber',
         width: 150,
@@ -187,7 +225,7 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
           v ? <Text code>{v}</Text> : <Tooltip title={row.proformaInvoiceId ? `PFI ID: ${row.proformaInvoiceId}` : 'No proforma invoice reference'}><Text type="secondary">—</Text></Tooltip>,
       },
       {
-        title: 'Supplier Proforma Invoice Total',
+        title: 'Proforma Invoice Total',
         dataIndex: 'proformaInvoiceTotalAmount',
         key: 'proformaInvoiceTotalAmount',
         align: 'right',
@@ -201,12 +239,19 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
             </Tooltip>
           ),
       },
+      // {
+      //   title: 'Invoice Date',
+      //   dataIndex: 'invoiceDate',
+      //   key: 'invoiceDate',
+      //   width: 115,
+      //   render: (v: string) => dayjs(v).format('DD/MM/YYYY'),
+      // },
       {
-        title: 'Date',
-        dataIndex: 'invoiceDate',
-        key: 'invoiceDate',
-        width: 110,
-        render: (v: string) => dayjs(v).format('DD/MM/YYYY'),
+        title: 'Invoice Creation Date',
+        dataIndex: 'invoiceCreationDate',
+        key: 'invoiceCreationDate',
+        width: 165,
+        render: (v: string | null | undefined) => v ? dayjs(v).format('DD/MM/YYYY') : <Text type="secondary">—</Text>,
       },
       {
         title: 'Supplier',
@@ -223,7 +268,7 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
           v ? <Text code>{v}</Text> : <Text type="secondary">—</Text>,
       },
       {
-        title: 'Invoice FX Rate',
+        title: 'FX Conversion Rate',
         dataIndex: 'invoiceFxRate',
         key: 'invoiceFxRate',
         align: 'right',
@@ -268,8 +313,8 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
         ),
       },
       {
-        title: 'Total (Local)',
-        key: 'totalLocal',
+        title: 'FX Converted Amount (Local)',
+        key: 'fxConvertedAmount',
         align: 'right',
         width: 150,
         render: (_: unknown, row: PurchaseInvoice) => {
@@ -327,7 +372,7 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
               type="primary"
               icon={<SyncOutlined />}
               loading={postingId === row.invoiceId}
-              disabled={!!row.accountingPosted || !!row.fxRateMissing}
+              disabled={!!row.accountingPosted}
               onClick={() => handlePost(row.invoiceId)}
             >
               Post
@@ -380,6 +425,19 @@ const PurchasePostingTable: React.FC<PurchasePostingTableProps> = ({
           pagination={false}
         />
       </Card>
+
+      <DailyRatesBulkModal
+        open={!!fxInvoice}
+        companyKey={fxInvoice?.companyKey ?? 0}
+        initialRateDate={
+          fxInvoice?.invoiceCreationDate
+            ? dayjs(fxInvoice.invoiceCreationDate).format('YYYY-MM-DD')
+            : undefined
+        }
+        requiredCurrency={fxInvoice?.currencyCode ?? undefined}
+        onClose={() => setFxInvoice(null)}
+        onSuccess={handleFxRatesSaved}
+      />
 
       <CreateCoaAccountModal
         open={!!coaSetup}

@@ -171,6 +171,46 @@ export class ApSyncRepository {
     return Number(rows[0].exchange_rate);
   }
 
+  /** Purchase posting uses the exact invoice date and forex_rate_avg only. */
+  public async getPurchaseInvoiceFxRate(
+    currencyCode: string,
+    invoiceDate: Date | string,
+    companyKey?: number,
+  ): Promise<number | null> {
+    if (!currencyCode) return null;
+    const localCurrency = await this.getCompanyLocalCurrency(companyKey);
+    const code = currencyCode.trim().toUpperCase();
+    if (code === localCurrency) return 1;
+
+    const currencyRows = await this.usersDs.query(
+      `SELECT currency_key FROM currency_master
+       WHERE UPPER(TRIM(currency_code)) = ?
+         AND CAST(IFNULL(delete_flag, 0) AS UNSIGNED) = 0
+       LIMIT 1`,
+      [code],
+    );
+    const currencyKey = currencyRows?.[0]?.currency_key;
+    if (currencyKey == null) return null;
+
+    const rateDate = this.toRateDate(invoiceDate);
+    const rows = await this.inventoryDs.query(
+      `SELECT f.forex_rate_avg AS exchange_rate
+         FROM forex_rate_master f
+        WHERE f.currency_key = ?
+          AND f.company_key = ?
+          AND DATE(f.forex_rate_date) = ?
+          AND IFNULL(f.active_status, 1) = 1
+          AND IFNULL(f.is_delete, 0) = 0
+          AND f.forex_rate_avg IS NOT NULL
+          AND f.forex_rate_avg > 0
+        ORDER BY f.forex_rate_key DESC
+        LIMIT 1`,
+      [currencyKey, companyKey ?? 1, rateDate],
+    );
+    const rate = rows?.[0]?.exchange_rate;
+    return rate == null || Number(rate) <= 0 ? null : Number(rate);
+  }
+
   private toRateDate(invoiceDate: Date | string): string {
     if (typeof invoiceDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(invoiceDate)) {
       return invoiceDate.substring(0, 10);

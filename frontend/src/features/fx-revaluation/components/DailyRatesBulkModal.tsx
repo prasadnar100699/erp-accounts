@@ -1,6 +1,6 @@
 // frontend/src/features/fx-revaluation/components/DailyRatesBulkModal.tsx
 import React, { useEffect, useState } from 'react';
-import axios from 'axios';
+import api from '@/lib/api';
 import dayjs, { Dayjs } from 'dayjs';
 import { getDefaultCurrencyCode } from '@/lib/currencyFormatting';
 import { todayYmd } from '@/lib/dateFormat';
@@ -34,27 +34,36 @@ interface CurrencyRateRow {
   rate_byr: number | null;
   /** AR / client (forex_rate_slr) */
   rate_slr: number | null;
+  /** Invoice FX conversion (forex_rate_avg) */
+  rate_avg: number | null;
+  previous_rate_avg?: number | null;
   previous_rate_byr?: number | null;
   previous_rate_slr?: number | null;
   previous_rate?: number | null;
   live_rate?: number | null;
   live_rate_byr?: number | null;
   live_rate_slr?: number | null;
+  live_rate_date?: string | null;
   rate?: number | null;
 }
 
 interface DailyRatesBulkModalProps {
   open: boolean;
   companyKey: number;
+  initialRateDate?: string;
   onClose: () => void;
   onSuccess: () => void;
+  /** Show, require and save only this currency. */
+  requiredCurrency?: string;
 }
 
 const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
   open,
   companyKey,
+  initialRateDate,
   onClose,
   onSuccess,
+  requiredCurrency,
 }) => {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -85,7 +94,7 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
     try {
       const dateToUse = selectedDate || rateDate;
 
-      const { data } = await axios.get('/api/v1/fx/daily-rates/setup', {
+      const { data } = await api.get('/fx/daily-rates/setup', {
         params: {
           company_key: companyKey,
           rate_date: dateToUse.format('YYYY-MM-DD'),
@@ -104,6 +113,8 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
             currency_name: c.currency_name,
             rate_byr: c.rate_byr ?? c.rate ?? null,
             rate_slr: c.rate_slr ?? c.rate ?? null,
+            rate_avg: c.rate_avg ?? null,
+            previous_rate_avg: c.previous_rate_avg ?? null,
             previous_rate_byr: c.previous_rate_byr ?? c.previous_rate ?? null,
             previous_rate_slr: c.previous_rate_slr ?? c.previous_rate ?? null,
             previous_rate: c.previous_rate ?? null,
@@ -119,42 +130,35 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
     }
   };
 
-  const loadLiveRates = async () => {
+  // Ignores a slow response for a date that is no longer selected.
+  const latestLiveDate = React.useRef('');
+
+  const loadLiveRates = async (date: Dayjs = rateDate) => {
+    const asked = date.format('YYYY-MM-DD');
+    latestLiveDate.current = asked;
     setLiveLoading(true);
     try {
-      const { data } = await axios.get('/api/v1/fx/daily-rates/live', {
-        params: {
-          company_key: companyKey,
-        },
+      const { data } = await api.get('/fx/daily-rates/live', {
+        params: { company_key: companyKey, rate_date: asked },
       });
-
-      setLiveInfo({
-        provider: data.provider,
-        updated_at: data.updated_at,
-        base_currency: data.base_currency,
-      });
-
+      if (latestLiveDate.current !== asked) return;
+      setLiveInfo({ provider: data.provider, base_currency: data.base_currency });
       setRows((prev) =>
         prev.map((row) => {
           const live = data.currencies?.find(
-            (c: any) => normalizeCode(c.currency) === normalizeCode(row.currency),
+            (c: any) => normalizeCode(c.currency) === row.currency,
           );
-          const liveByr = live?.live_rate_byr ?? live?.live_rate ?? null;
-          const liveSlr = live?.live_rate_slr ?? live?.live_rate ?? null;
-
           return {
             ...row,
             live_rate: live?.live_rate ?? null,
-            live_rate_byr: liveByr,
-            live_rate_slr: liveSlr,
-            // Prefill empty cells with live rates
-            rate_byr: row.rate_byr ?? liveByr ?? null,
-            rate_slr: row.rate_slr ?? liveSlr ?? null,
+            live_rate_date: live?.live_rate_date ?? null,
+            // Fill the average only when BRB published a rate for this exact date.
+            rate_avg: row.rate_avg ?? (live?.live_rate_date === asked ? live.live_rate : null),
           };
         }),
       );
-    } catch (error) {
-      console.error(error);
+    } catch (error: any) {
+      message.warning(error?.response?.data?.message || 'Could not load BRB rates');
     } finally {
       setLiveLoading(false);
     }
@@ -166,6 +170,7 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
         ...row,
         rate_byr: row.previous_rate_byr ?? row.rate_byr,
         rate_slr: row.previous_rate_slr ?? row.rate_slr,
+        rate_avg: row.previous_rate_avg ?? row.rate_avg,
       })),
     );
 
@@ -174,17 +179,19 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    const selectedDate = initialRateDate ? dayjs(initialRateDate) : rateDate;
+    setRateDate(selectedDate);
     const load = async () => {
-      await loadCurrencies();
-      await loadLiveRates();
+      await loadCurrencies(selectedDate);
+      await loadLiveRates(selectedDate);
     };
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, initialRateDate]);
 
   const updateRate = (
     currency: string,
-    field: 'rate_byr' | 'rate_slr',
+    field: 'rate_avg' | 'rate_byr' | 'rate_slr',
     value: number | null,
   ) => {
     setRows((prev) =>
@@ -192,17 +199,27 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
     );
   };
 
+  const requiredCode = requiredCurrency ? normalizeCode(requiredCurrency) : null;
+  const shownRows = requiredCode ? rows.filter((r) => r.currency === requiredCode) : rows;
+
   const validate = () => {
+    if (requiredCode) {
+      // Invoice FX conversion uses the average rate.
+      if (Number(shownRows[0]?.rate_avg) > 0) return true;
+      message.error(`Enter the average rate for ${requiredCode}`);
+      return false;
+    }
+
     const missing = rows.filter((x) => {
       if (x.currency === localCurrency) return false;
       const byrOk = x.rate_byr != null && x.rate_byr > 0;
       const slrOk = x.rate_slr != null && x.rate_slr > 0;
-      return !byrOk && !slrOk;
+      return !byrOk && !slrOk && !(Number(x.rate_avg) > 0);
     });
 
     if (missing.length > 0) {
       message.error(
-        `${missing.length} currencies need at least one of BYR (AP) or SLR (AR) rate`,
+        `${missing.length} currencies need a rate (Average, BYR or SLR)`,
       );
       return false;
     }
@@ -216,13 +233,13 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
     setSaving(true);
 
     try {
-      await axios.post('/api/v1/fx/daily-rates/bulk', {
+      await api.post('/fx/daily-rates/bulk', {
         company_key: companyKey,
         rate_date: rateDate.format('YYYY-MM-DD'),
-        rates: rows.map((row) => ({
+        rates: shownRows.map((row) => ({
           currency: row.currency,
-          rate_byr: row.rate_byr,
-          rate_slr: row.rate_slr,
+          rate_avg: row.rate_avg ?? undefined,
+          ...(requiredCode ? {} : { rate_byr: row.rate_byr, rate_slr: row.rate_slr }),
         })),
       });
 
@@ -313,8 +330,8 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
     },
     {
       title: (
-        <Tooltip title={`Live mid market rate (1 CCY = ${liveInfo?.base_currency || getDefaultCurrencyCode()})`}>
-          Live Market
+        <Tooltip title={`BRB average rate (1 CCY = ${liveInfo?.base_currency || getDefaultCurrencyCode()})`}>
+          BRB rate
         </Tooltip>
       ),
       dataIndex: 'live_rate',
@@ -330,9 +347,24 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
         return (
           <Tag color="green" style={{ fontFamily: 'monospace' }}>
             {fmtRate(value)}
+            {row.live_rate_date !== rateDate.format('YYYY-MM-DD') &&
+              ` (${dayjs(row.live_rate_date).format('DD/MM')})`}
           </Tag>
         );
       },
+    },
+    {
+      title: <Tooltip title="Used for invoice FX conversion (forex_rate_avg)">Average</Tooltip>,
+      dataIndex: 'rate_avg',
+      align: 'right' as const,
+      width: 160,
+      render: (value: number, row: CurrencyRateRow) =>
+        row.currency === localCurrency ? (
+          <Tag color="blue">1.000000</Tag>
+        ) : (
+          <InputNumber value={value} min={0} precision={6} style={{ width: 140 }} placeholder="Average rate"
+            onChange={(v) => updateRate(row.currency, 'rate_avg', v as number | null)} />
+        ),
     },
     {
       title: (
@@ -419,7 +451,7 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
               onChange={(d) => {
                 if (!d) return;
                 setRateDate(d);
-                loadCurrencies(d);
+                loadCurrencies(d).then(() => loadLiveRates(d));
               }}
             />
           </div>
@@ -431,9 +463,9 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
           <Button
             icon={<CloudDownloadOutlined />}
             loading={liveLoading}
-            onClick={loadLiveRates}
+            onClick={() => loadLiveRates()}
           >
-            Load Live Rates
+            Load BRB rates
           </Button>
 
           {liveInfo?.provider && (
@@ -447,8 +479,8 @@ const DailyRatesBulkModal: React.FC<DailyRatesBulkModalProps> = ({
         <Spin spinning={loading}>
           <Table
             rowKey="currency"
-            columns={columns}
-            dataSource={rows}
+            columns={requiredCode ? columns.filter((c) => !/byr|slr/.test(c.dataIndex)) : columns}
+            dataSource={shownRows}
             pagination={false}
             size="small"
             scroll={{ y: 420, x: 1000 }}

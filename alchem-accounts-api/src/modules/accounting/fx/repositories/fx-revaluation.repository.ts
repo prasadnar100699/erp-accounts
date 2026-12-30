@@ -18,16 +18,16 @@ export class FxRevaluationRepository {
     private readonly dataSource: DataSource,
   ) {}
 
-  async findPostedRun(module: string, revaluationDate: string): Promise<FxRevaluationRun | null> {
+  async findPostedRun(companyKey: number, module: string, revaluationDate: string): Promise<FxRevaluationRun | null> {
     return this.runRepo.findOne({
-      where: { module, revaluation_date: revaluationDate, status: 'POSTED' },
+      where: { company_key: companyKey, module, revaluation_date: revaluationDate, status: 'POSTED' },
     });
   }
 
-  async findAccountMapping(module: string) {
+  async findAccountMapping(companyKey: number, module: string) {
     return this.dataSource.query(
-      `SELECT gain_account_id, loss_account_id FROM fx_account_mapping WHERE module = ? LIMIT 1`,
-      [module],
+      `SELECT gain_account_id, loss_account_id FROM fx_account_mapping WHERE company_key = ? AND module = ? LIMIT 1`,
+      [companyKey, module],
     );
   }
 
@@ -182,18 +182,18 @@ export class FxRevaluationRepository {
     );
   }
 
-  async findRunById(runId: number): Promise<FxRevaluationRun | null> {
-    return this.runRepo.findOne({ where: { id: runId } });
+  async findRunById(runId: number, companyKey: number): Promise<FxRevaluationRun | null> {
+    return this.runRepo.findOne({ where: { id: runId, company_key: companyKey } });
   }
 
-  async findJournalByVoucherNumber(voucherNumber: string) {
+  async findJournalByVoucherNumber(voucherNumber: string, companyKey: number) {
     const rows = await this.dataSource.query(
       `
       SELECT * FROM journal_entries
-      WHERE reference_type = 'FX_REVALUATION' AND voucher_number = ?
+      WHERE reference_type = 'FX_REVALUATION' AND voucher_number = ? AND company_id = ?
       LIMIT 1
       `,
-      [voucherNumber],
+      [voucherNumber, companyKey],
     );
     return rows[0] ?? null;
   }
@@ -214,6 +214,7 @@ export class FxRevaluationRepository {
     data: {
       description: string;
       reference_id: number;
+      company_id: number;
       voucher_number: string;
       fiscal_period_id: number | null;
     },
@@ -221,11 +222,11 @@ export class FxRevaluationRepository {
     const result = await queryRunner.manager.query(
       `
       INSERT INTO journal_entries
-      (date, description, currency, exchange_rate, fiscal_period_id, reference_type, reference_id,
+      (date, description, company_id, currency, exchange_rate, fiscal_period_id, reference_type, reference_id,
        voucher_type, voucher_number, is_posted, is_system_generated, posted_at)
-      VALUES (CURDATE(), ?, 'BIF', 1, ?, 'FX_REVALUATION_REVERSAL', ?, 'JV', ?, 1, 1, NOW())
+      VALUES (CURDATE(), ?, ?, 'BIF', 1, ?, 'FX_REVALUATION_REVERSAL', ?, 'JV', ?, 1, 1, NOW())
       `,
-      [data.description, data.fiscal_period_id, data.reference_id, data.voucher_number],
+      [data.description, data.company_id, data.fiscal_period_id, data.reference_id, data.voucher_number],
     );
     return result.insertId;
   }
@@ -300,18 +301,18 @@ export class FxRevaluationRepository {
     );
   }
 
-  async markRunReversed(runId: number, reversalJournalId: number): Promise<void> {
+  async markRunReversed(runId: number, companyKey: number, reversalJournalId: number): Promise<void> {
     await this.dataSource.query(
       `
       UPDATE fx_revaluation_run
       SET reversed = 1, status = 'REVERSED', reversed_at = NOW(), reversal_journal_id = ?
-      WHERE id = ?
+      WHERE id = ? AND company_key = ?
       `,
-      [reversalJournalId, runId],
+      [reversalJournalId, runId, companyKey],
     );
   }
 
-  async findHistoryPaginated(skip: number, limit: number) {
+  async findHistoryPaginated(skip: number, limit: number, companyKey: number) {
     return this.dataSource.query(
       `
       SELECT
@@ -319,16 +320,17 @@ export class FxRevaluationRepository {
           r.status, r.created_by, r.created_at, j.id AS journal_id, j.voucher_number
       FROM fx_revaluation_run r
       LEFT JOIN journal_entries j
-          ON j.reference_type = 'FX_REVALUATION' AND j.reference_id = r.id
+          ON j.reference_type = 'FX_REVALUATION' AND j.reference_id = r.id AND j.company_id = r.company_key
+      WHERE r.company_key = ?
       ORDER BY r.id DESC
       LIMIT ? OFFSET ?
       `,
-      [limit, skip],
+      [companyKey, limit, skip],
     );
   }
 
-  async countHistory(): Promise<number> {
-    const result = await this.dataSource.query(`SELECT COUNT(*) AS cnt FROM fx_revaluation_run`);
+  async countHistory(companyKey: number): Promise<number> {
+    const result = await this.dataSource.query(`SELECT COUNT(*) AS cnt FROM fx_revaluation_run WHERE company_key = ?`, [companyKey]);
     return Number(result[0]?.cnt ?? 0);
   }
 
@@ -342,5 +344,136 @@ export class FxRevaluationRepository {
 
   createQueryRunner(): QueryRunner {
     return this.dataSource.createQueryRunner();
+  }
+
+  async findRunForUpdate(
+    queryRunner: QueryRunner,
+    companyKey: number,
+    module: string,
+    revaluationDate: string,
+  ) {
+    const rows = await queryRunner.manager.query(
+      `
+      SELECT id, status, reversed
+      FROM fx_revaluation_run
+      WHERE company_key = ?
+        AND module = ?
+        AND revaluation_date = ?
+      ORDER BY id DESC
+      LIMIT 1
+      FOR UPDATE
+      `,
+      [companyKey, module, revaluationDate],
+    );
+
+    return rows[0] ?? null;
+  }
+
+  async updateRun(
+    queryRunner: QueryRunner,
+    runId: number,
+    companyKey: number,
+    totalGain: number,
+    totalLoss: number,
+  ) {
+    await queryRunner.manager.query(
+      `
+      UPDATE fx_revaluation_run
+      SET total_gain = ?,
+          total_loss = ?,
+          status = 'POSTED'
+      WHERE id = ? AND company_key = ?
+      `,
+      [totalGain, totalLoss, runId, companyKey],
+    );
+  }
+
+  async updateJournalEntry(
+    queryRunner: QueryRunner,
+    journalId: number,
+    data: {
+      date: string;
+      description: string;
+      company_id: number;
+      fiscal_period_id: number;
+      voucher_number: string;
+      reference_number: string;
+    },
+  ) {
+    await queryRunner.manager.query(
+      `
+      UPDATE journal_entries
+      SET date = ?,
+          description = ?,
+          company_id = ?,
+          fiscal_period_id = ?,
+          voucher_number = ?,
+          reference_number = ?,
+          is_posted = 1,
+          is_system_generated = 1
+      WHERE id = ?
+        AND company_id = ?
+        AND reference_type = 'FX_REVALUATION'
+      `,
+      [
+        data.date,
+        data.description,
+        data.company_id,
+        data.fiscal_period_id,
+        data.voucher_number,
+        data.reference_number,
+        journalId,
+        data.company_id,
+      ],
+    );
+  }
+
+  async findJournalForUpdate(
+    queryRunner: QueryRunner,
+    voucherNumber: string,
+    companyKey: number,
+  ) {
+    const rows = await queryRunner.manager.query(
+      `
+      SELECT id, fiscal_period_id
+      FROM journal_entries
+      WHERE reference_type = 'FX_REVALUATION'
+        AND voucher_number = ?
+        AND company_id = ?
+      LIMIT 1
+      FOR UPDATE
+      `,
+      [voucherNumber, companyKey],
+    );
+
+    return rows[0] ?? null;
+  }
+
+  async clearExistingPosting(
+    queryRunner: QueryRunner,
+    journalId: number,
+    runId: number,
+  ) {
+    // Remove old ledger rows linked to this journal.
+    await queryRunner.manager.query(
+      `
+      DELETE FROM general_ledger_entries
+      WHERE journal_entry_id = ?
+        AND reference_type = 'FX_REVALUATION'
+      `,
+      [journalId],
+    );
+
+    // Remove old journal lines.
+    await queryRunner.manager.query(
+      `DELETE FROM journal_lines WHERE journal_id = ?`,
+      [journalId],
+    );
+
+    // Remove old invoice-level FX audit details for this run.
+    await queryRunner.manager.query(
+      `DELETE FROM fx_revaluation_lines WHERE run_id = ?`,
+      [runId],
+    );
   }
 }

@@ -638,14 +638,12 @@ export class SupplierPaymentService {
         payment.receipt_no?.trim() || `AP-${payment.id}`;
       const supplierKeyForPosting =
         payment.supplier_key != null ? payment.supplier_key : undefined;
-      const companyKeyForPosting =
-        payment.company_key != null
-          ? String(payment.company_key)
-          : undefined;
-      const companyIdForPosting =
-        payment.company_key != null
-          ? Number(payment.company_key)
-          : undefined;
+      const companyKey = payment.company_key;
+      if (companyKey == null) {
+        throw new BadRequestException('Company is required to settle an accounts-payable invoice.');
+      }
+      const companyKeyForPosting = String(companyKey);
+      const companyIdForPosting = Number(companyKey);
       const fiscalPeriodIdForPosting =
         payment.fiscal_period_id != null
           ? payment.fiscal_period_id
@@ -670,7 +668,7 @@ export class SupplierPaymentService {
             proofPath: proofFilePath,
             bankName: payment.bank_name,
             rateSource: overrideRate != null ? 'USER_OVERRIDE' : 'PAYMENT_DATE_OR_STORED_RATE',
-            companyKey: payment.company_key,
+            companyKey,
             currency: paymentCurrency,
             localCurrency,
             foreignAmount,

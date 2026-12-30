@@ -7,10 +7,18 @@ export type PostingStatus = 'POSTED' | 'NOT_POSTED';
 export interface PurchaseInvoiceRow {
   id: number; // payment_waiting_id
   invoiceNumber: string;
+  againstType?: string | null;
   proformaInvoiceNumber: string | null;
   commercialInvoiceAmount: number;
   currentRequestAmount: number;
   invoiceDate: string | null;
+  invoiceCreationDate: string | null;
+  createdAt?: string | null;
+  localCurrency?: string | null;
+  invoiceFxRate: number | null;
+  fxRateMissing: boolean;
+  fxConvertedAmount: number | null;
+  companyKey?: number | null;
   supplierId: number;
   supplierName: string;
   supplierCategory: 'DOMESTIC' | 'INTERNATIONAL';
