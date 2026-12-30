@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Checkbox, DatePicker, Modal, Table, Tag, Typography, message } from 'antd';
-import { DownloadOutlined, ReloadOutlined, PrinterOutlined, SettingOutlined } from '@ant-design/icons';
+import {
+  DownloadOutlined,
+  ReloadOutlined,
+  PrinterOutlined,
+  SettingOutlined,
+  DownOutlined,
+  RightOutlined,
+} from '@ant-design/icons';
 import dayjs from 'dayjs';
 import * as XLSX from 'xlsx';
 import { useCompany } from '@/context/CompanyContext';
@@ -46,35 +53,61 @@ const txnColumns = [
   { title: 'Paid', align: 'right' as const, width: 110, render: (_: unknown, t: Txn) => (t.direction === 'OUT' ? <b style={{ color: '#d46b08' }}>{fmt(t.amount)}</b> : '—') },
 ];
 
-/** A section card with a table. `totals` maps a column's dataIndex (or title) to its total. */
+/** A collapsible section card with a table. `totals` maps a column's dataIndex (or title) to its total. */
 const Section: React.FC<{
   title: string; rows: any[]; columns: any[]; rowKey: string;
-  loading: boolean; totals?: Record<string, unknown>;
-}> = ({ title, rows, columns, rowKey, loading, totals }) => (
-  <div className="bg-white border rounded min-w-0">
-    <div className="flex justify-between gap-2 border-b" style={{ padding: '6px 10px', background: '#fafafa' }}>
-      <Text strong style={{ fontSize: 12, textTransform: 'uppercase' }}>{title}</Text>
-      <Text type="secondary" style={{ fontSize: 11 }}>{rows.length} records</Text>
+  loading: boolean; totals?: Record<string, unknown>; defaultCollapsed?: boolean;
+}> = ({ title, rows, columns, rowKey, loading, totals, defaultCollapsed = false }) => {
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
+
+  return (
+    <div className="bg-white border rounded min-w-0">
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={!collapsed}
+        onClick={() => setCollapsed((c) => !c)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setCollapsed((c) => !c);
+          }
+        }}
+        className={`flex justify-between items-center gap-2 cursor-pointer select-none ${collapsed ? '' : 'border-b'}`}
+        style={{ padding: '6px 10px', background: '#fafafa' }}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {collapsed ? (
+            <RightOutlined style={{ fontSize: 10, color: '#595959' }} />
+          ) : (
+            <DownOutlined style={{ fontSize: 10, color: '#595959' }} />
+          )}
+          <Text strong style={{ fontSize: 12, textTransform: 'uppercase' }}>{title}</Text>
+        </div>
+        <Text type="secondary" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>{rows.length} records</Text>
+      </div>
+      {!collapsed && (
+        <div className="p-2">
+          <Table size="small" bordered pagination={false} loading={loading} rowKey={rowKey}
+            columns={columns} dataSource={rows} scroll={{ x: 'max-content' }} tableLayout="auto"
+            locale={{ emptyText: 'No records for the selected dates' }}
+            summary={totals && rows.length ? () => (
+              <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 600 }}>
+                {columns.map((c, i) => {
+                  const v = totals[c.dataIndex ?? c.title];
+                  return (
+                    <Table.Summary.Cell key={i} index={i} align={c.align}>
+                      {i === 0 ? 'Total' : v == null ? '' : fmt(v)}
+                    </Table.Summary.Cell>
+                  );
+                })}
+              </Table.Summary.Row>
+            ) : undefined} />
+        </div>
+      )}
     </div>
-    <div className="p-2">
-      <Table size="small" bordered pagination={false} loading={loading} rowKey={rowKey}
-        columns={columns} dataSource={rows} scroll={{ x: 'max-content' }} tableLayout="auto"
-        locale={{ emptyText: 'No records for the selected dates' }}
-        summary={totals && rows.length ? () => (
-          <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 600 }}>
-            {columns.map((c, i) => {
-              const v = totals[c.dataIndex ?? c.title];
-              return (
-                <Table.Summary.Cell key={i} index={i} align={c.align}>
-                  {i === 0 ? 'Total' : v == null ? '' : fmt(v)}
-                </Table.Summary.Cell>
-              );
-            })}
-          </Table.Summary.Row>
-        ) : undefined} />
-    </div>
-  </div>
-);
+  );
+};
 
 const SECTION_OPTIONS = [
   ['salesKpis', 'Sales KPI cards'], ['cashSales', 'Cash Sales — Department Wise'],
@@ -194,7 +227,19 @@ const DailyCashReport: React.FC = () => {
     ...txnColumns.slice(0, 3).map((column, index) => ({ key: ['date','voucher','party'][index], ...column })),
     { key: 'stiRef', title: 'STI / Sales Invoice', width: 170, render: (_: unknown, t: Txn) => stack(t.expenseNo || t.reference, `Sales Invoice: ${t.salesInvoiceNo || '—'}`) },
     { key: 'stiAmounts', title: 'Original / Posted / Remaining', width: 155, render: (_: unknown, t: Txn) => stack(`Original: ${fmt(t.originalAmount ?? t.sourceOriginalAmount ?? t.amount)}`, `Posted: ${fmt(t.postedAmount ?? 0)}`, `Remaining: ${fmt(t.remainingAmount ?? 0)}`, `Paid: ${fmt(t.amount)}`) },
-    { key: 'stiRemarks', title: 'R1 / R2 / Remarks', width: 180, render: (_: unknown, t: Txn) => stack(`R1: ${t.r1 || '—'} | R2: ${t.r2 || '—'}`, t.remarks || t.accountingNarration || '') },
+    {
+      key: 'stiRemarks',
+      title: 'R1 / R2 / Remarks',
+      width: 180,
+      render: (_: unknown, t: Txn) =>
+        stack(
+          <>
+            <div>{`R1: ${t.r1 || '—'}`}</div>
+            <div>{`R2: ${t.r2 || '—'}`}</div>
+          </>,
+          t.remarks || t.accountingNarration || '',
+        ),
+    },
     { key: 'approval', ...txnColumns[3] }, { key: 'mode', ...txnColumns[4] }, { key: 'paid', ...txnColumns[6] },
   ].filter((column) => visibleTxnColumns.includes(column.key));
 
