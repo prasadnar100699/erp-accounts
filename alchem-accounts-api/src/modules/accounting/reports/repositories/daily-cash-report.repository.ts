@@ -611,44 +611,113 @@ export class DailyCashReportRepository {
     return out;
   }
 
-  /** Complete STI source and Accounts snapshot for paid STI transactions. */
-  async stiExpenseDetails(expenseIds: number[]) {
-    if (!expenseIds.length) return [];
-    const [salesRows, accountRows] = await Promise.all([
-      this.salesDs.query(
-        `SELECT si.sti_invoice AS id, si.sti_inv_no AS expense_no,
-                si.sales_inv_id AS sales_invoice_id, sh.sales_inv_no AS sales_invoice_no,
-                si.commission_amt AS source_original_amount, si.r1, si.r2
-           FROM sti_invoice si
-           LEFT JOIN sales_head sh ON sh.sales_inv_id = si.sales_inv_id
-          WHERE si.sti_invoice IN (${ph(expenseIds)})`, expenseIds,
-      ),
-      this.accountsDs.query(
-        `SELECT expense_id, expense_amount, posted_amount, remaining_amount,
-                remarks, receipt_no, voucher_number, accounting_status,
-                accounting_narration, journal_entry_id, paid_by_name
-           FROM sti_expense_details WHERE expense_id IN (${ph(expenseIds)})`, expenseIds,
-      ).catch(() => []),
-    ]);
-    const accounts = new Map<number, any>(accountRows.map((r: any) => [Number(r.expense_id), r]));
-    return salesRows.map((r: any) => {
-      const a = accounts.get(Number(r.id)) ?? {};
-      return {
-        id: Number(r.id), expenseNo: r.expense_no ?? null,
-        salesInvoiceId: r.sales_invoice_id == null ? null : Number(r.sales_invoice_id),
-        salesInvoiceNo: r.sales_invoice_no ?? null,
-        originalAmount: Number(a.expense_amount ?? r.source_original_amount ?? 0),
-        sourceOriginalAmount: Number(r.source_original_amount ?? 0),
+  /**
+   * Resolve STI payment transactions into one report row per cash transaction.
+   * Grouped payments resolve source_id -> group_id -> STI invoice IDs.
+   * Legacy payments without an STIC group reference resolve source_id directly
+   * to sti_invoice.sti_invoice.
+   */
+  async stiExpenseDetailsForTransactions(
+    transactions: Array<{ source_id: number; source_ref: string | null }>,
+  ): Promise<Map<number, { groupNo: string | null; invoices: any[] }>> {
+    const result = new Map<number, { groupNo: string | null; invoices: any[] }>();
+    if (!transactions.length) return result;
+
+    const grouped = transactions.filter((t) => String(t.source_ref ?? '').trim().startsWith('STIC-'));
+    const legacy = transactions.filter((t) => !String(t.source_ref ?? '').trim().startsWith('STIC-'));
+    const groupIds = [...new Set(grouped.map((t) => Number(t.source_id)).filter((n) => n > 0))];
+    const legacyIds = [...new Set(legacy.map((t) => Number(t.source_id)).filter((n) => n > 0))];
+
+    const [groups, groupItems] = groupIds.length
+      ? await Promise.all([
+          this.accountsDs.query(
+            `SELECT id, group_no FROM sti_cashier_payment_groups WHERE id IN (${ph(groupIds)})`,
+            groupIds,
+          ),
+          this.accountsDs.query(
+            `SELECT group_id, sales_sti_invoice_id, sti_invoice_no
+               FROM sti_cashier_payment_group_items
+              WHERE group_id IN (${ph(groupIds)}) ORDER BY group_id, id`,
+            groupIds,
+          ),
+        ])
+      : [[], []];
+
+    const groupNoById = new Map<number, string>(
+      groups.map((g: any) => [Number(g.id), String(g.group_no ?? '')]),
+    );
+    const invoiceIdsByGroup = new Map<number, number[]>();
+    for (const item of groupItems) {
+      const groupId = Number(item.group_id);
+      const invoiceId = Number(item.sales_sti_invoice_id);
+      if (!invoiceId) continue;
+      invoiceIdsByGroup.set(groupId, [...(invoiceIdsByGroup.get(groupId) ?? []), invoiceId]);
+    }
+
+    const allInvoiceIds = [...new Set([
+      ...groupItems.map((item: any) => Number(item.sales_sti_invoice_id)).filter((n: number) => n > 0),
+      ...legacyIds,
+    ])];
+
+    const [salesRows, accountRows] = allInvoiceIds.length
+      ? await Promise.all([
+          this.salesDs.query(
+            `SELECT si.sti_invoice AS id, si.sti_inv_no AS expense_no,
+                    si.sales_inv_id AS sales_invoice_id, sh.sales_inv_no AS sales_invoice_no,
+                    si.commission_amt AS source_original_amount, si.r1, si.r2
+               FROM sti_invoice si
+               LEFT JOIN sales_head sh ON sh.sales_inv_id = si.sales_inv_id
+              WHERE si.sti_invoice IN (${ph(allInvoiceIds)})`,
+            allInvoiceIds,
+          ),
+          this.accountsDs.query(
+            `SELECT expense_id, expense_amount, posted_amount, remaining_amount,
+                    remarks, receipt_no, voucher_number, accounting_status,
+                    accounting_narration, journal_entry_id, paid_by_name
+               FROM sti_expense_details WHERE expense_id IN (${ph(allInvoiceIds)})`,
+            allInvoiceIds,
+          ).catch(() => []),
+        ])
+      : [[], []];
+
+    const accounts = new Map<number, any>(accountRows.map((a: any) => [Number(a.expense_id), a]));
+    const detailsByInvoice = new Map<number, any>();
+    for (const row of salesRows) {
+      const a = accounts.get(Number(row.id)) ?? {};
+      detailsByInvoice.set(Number(row.id), {
+        id: Number(row.id),
+        expenseNo: row.expense_no ?? null,
+        salesInvoiceId: row.sales_invoice_id == null ? null : Number(row.sales_invoice_id),
+        salesInvoiceNo: row.sales_invoice_no ?? null,
+        originalAmount: Number(a.expense_amount ?? row.source_original_amount ?? 0),
+        sourceOriginalAmount: Number(row.source_original_amount ?? 0),
         postedAmount: Number(a.posted_amount ?? 0),
         remainingAmount: Number(a.remaining_amount ?? 0),
-        r1: r.r1 ?? null, r2: r.r2 ?? null, remarks: a.remarks ?? null,
-        receiptNo: a.receipt_no ?? null, voucherNumber: a.voucher_number ?? null,
+        r1: row.r1 ?? null,
+        r2: row.r2 ?? null,
+        remarks: a.remarks ?? null,
+        receiptNo: a.receipt_no ?? null,
+        voucherNumber: a.voucher_number ?? null,
         accountingStatus: a.accounting_status ?? null,
         accountingNarration: a.accounting_narration ?? null,
         journalEntryId: a.journal_entry_id == null ? null : Number(a.journal_entry_id),
         paidByName: a.paid_by_name ?? null,
-      };
-    });
+      });
+    }
+
+    for (const transaction of grouped) {
+      const groupId = Number(transaction.source_id);
+      const invoiceIds = invoiceIdsByGroup.get(groupId) ?? [];
+      result.set(groupId, {
+        groupNo: groupNoById.get(groupId) || String(transaction.source_ref ?? ''),
+        invoices: invoiceIds.map((id) => detailsByInvoice.get(id)).filter(Boolean),
+      });
+    }
+    for (const id of legacyIds) {
+      const detail = detailsByInvoice.get(id);
+      if (detail) result.set(id, { groupNo: null, invoices: [detail] });
+    }
+    return result;
   }
 
   /** STI approver (sti_invoice.pending_by, same rule as the voucher print). */
