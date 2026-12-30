@@ -38,6 +38,13 @@ export class ExonerationPaymentController {
     return this.service.createPayment(dto, req.user?.id ?? 1);
   }
 
+  @Get('details/:exonerationId')
+  async getExonerationDetails(
+    @Param('exonerationId', ParseIntPipe) exonerationId: number,
+  ) {
+    return this.service.getExonerationDetails(exonerationId);
+  }
+
   @Get('check/:exonerationId')
   async checkPaymentExists(
     @Param('exonerationId', ParseIntPipe) exonerationId: number,

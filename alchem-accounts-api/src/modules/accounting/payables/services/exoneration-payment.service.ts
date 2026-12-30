@@ -367,6 +367,31 @@ export class ExonerationPaymentService {
     };
   }
 
+
+  /**
+   * Fetch the complete exoneration master record and derive cheque status
+   * from the presence of cheque numbers.
+   */
+  async getExonerationDetails(exonerationId: number) {
+    const exo = await this.repo.findExonerationById(exonerationId);
+    if (!exo) {
+      throw new NotFoundException(`Exoneration ${exonerationId} not found`);
+    }
+    const hasChequeNumber = (value: unknown) =>
+      value != null && String(value).trim().length > 0;
+
+    return {
+      ...exo,
+      cheque_created: hasChequeNumber(exo.check_no),
+      penalty_cheque_created: hasChequeNumber(exo.penalty_check_no),
+      expiry_notification_sent: exo.expiry_notification_sent == null
+        ? null
+        : (Buffer.isBuffer(exo.expiry_notification_sent)
+            ? exo.expiry_notification_sent[0] === 1
+            : Boolean(Number(exo.expiry_notification_sent))),
+    };
+  }
+
   async checkPaymentExists(exonerationId: number) {
     const payment = await this.repo.findExistingPayment(exonerationId);
     return { exists: !!payment, payment_id: payment?.id ?? null };

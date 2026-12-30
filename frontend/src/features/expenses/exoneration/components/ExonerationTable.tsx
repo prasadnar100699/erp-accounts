@@ -11,13 +11,20 @@ import type { PurchaseExpense } from '@/features/payables/purchase-expense/types
 import { PurchaseExpenseStatusBadge } from '@/features/payables/purchase-expense/components/PurchaseExpenseStatusBadge';
 import { PurchaseExpenseProgress } from '@/features/payables/purchase-expense/components/PurchaseExpenseProgress';
 import { formatAmount, formatDate } from '@/features/payables/purchase-expense/utils/formatters';
+import { ROW_STATES, ROW_STATE_KEYS, rowStateOf } from '../hooks/rowState';
 
 const { Text } = Typography;
 const actionBtnStyle = (color: string): CSSProperties => ({ color });
 
+// Styles the cells, so fixed columns and hovered rows keep the row colour.
+const ROW_CSS = ROW_STATE_KEYS.map(
+  (s) => `.exo-row-${s} > td { background: ${ROW_STATES[s].color} !important; }`,
+).join('\n');
+
 interface Props {
   data: PurchaseExpense[];
   loading: boolean;
+  scrollY?: number | string;
   onView: (record: PurchaseExpense) => void;
   onBookExpense: (record: PurchaseExpense) => void;
   onCreatePayment: (record: PurchaseExpense) => void;
@@ -27,6 +34,7 @@ interface Props {
 export function ExonerationTable({
   data,
   loading,
+  scrollY,
   onView,
   onBookExpense,
   onCreatePayment,
@@ -209,17 +217,6 @@ export function ExonerationTable({
                 onClick={() => onCreatePayment(record)}
               />
             </Tooltip>
-
-            <Tooltip title="Voucher Print Preview">
-              <Button
-                type="text"
-                shape="circle"
-                size="small"
-                icon={<FileDoneOutlined />}
-                style={actionBtnStyle('#13C2C2')}
-                onClick={() => onDownloadVoucher(record)}
-              />
-            </Tooltip>
           </Space>
         );
       },
@@ -227,25 +224,28 @@ export function ExonerationTable({
   ];
 
   return (
-    <Table<PurchaseExpense>
-      columns={columns}
-      dataSource={data}
-      rowKey={(r) => `EXO-${r.exonerationId ?? Math.abs(r.expenseId)}`}
-      loading={loading}
-      locale={{ emptyText: 'No exonerations for the selected dates and filters' }}
-      size="small"
-      tableLayout="fixed"
-      scroll={{ y: 'calc(100vh - 290px)', x: 1300 }}
-      pagination={{
-        pageSize: 50,
-        showSizeChanger: true,
-        pageSizeOptions: ['20', '50', '100'],
-        showTotal: (total, range) => `${range[0]}-${range[1]} of ${total}`,
-        size: 'small',
-        style: { margin: '4px 12px' },
-      }}
-      rowClassName={() => 'hover:bg-slate-50 transition'}
-      className="purchase-expense-table"
-    />
+    <>
+      <style>{ROW_CSS}</style>
+      <Table<PurchaseExpense>
+        columns={columns}
+        dataSource={data}
+        rowKey={(r) => `EXO-${r.exonerationId ?? Math.abs(r.expenseId)}`}
+        loading={loading}
+        locale={{ emptyText: 'No exonerations for the selected dates and filters' }}
+        size="small"
+        tableLayout="fixed"
+        scroll={{ y: scrollY, x: 1300 }}
+        pagination={{
+          pageSize: 50,
+          showSizeChanger: true,
+          pageSizeOptions: ['20', '50', '100'],
+          showTotal: (total, range) => `${range[0]}-${range[1]} of ${total}`,
+          size: 'small',
+          style: { margin: '4px 12px' },
+        }}
+        rowClassName={(r) => `exo-row-${rowStateOf(r)}`}
+        className="purchase-expense-table"
+      />
+    </>
   );
 }

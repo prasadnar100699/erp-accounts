@@ -91,10 +91,17 @@ const SECTIONS: NavSectionConfig[] = [
     label: 'Expenses',
     icon: <Banknote className={sic} />,
     items: [
-      { to: '/expenses/sti-expenses', icon: <Receipt className={ic} />, label: 'Expenses' },
+      { to: '/expenses/sti-expenses', icon: <Receipt className={ic} />, label: 'Other Expenses' },
       { to: '/expenses/exoneration', icon: <FileText className={ic} />, label: 'Exoneration' },
+      { to: '/accounting/employee-expenses', icon: <DollarSign className={ic} />, label: 'HRMS Expenses' },
+    ],
+  },
+  {
+    id: 'payroll',
+    label: 'Payroll',
+    icon: <Users className={sic} />,
+    items: [
       { to: '/accounting/payroll', icon: <Users className={ic} />, label: 'Payroll' },
-      { to: '/accounting/employee-expenses', icon: <DollarSign className={ic} />, label: 'All Expenses' },
     ],
   },
   {
@@ -257,7 +264,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed = false }) => {
       <div className="w-56 h-full flex flex-col">
         {/* Logo */}
         <div className="h-[58px] px-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-center shrink-0">
-          <img src="/alchem_logo.png" alt="Alchem Industries Logo" className="h-7 w-auto" />
+          <img
+            src="/alchem_logo.png"
+            alt="Alchem Industries Logo"
+            className="h-7 w-auto"
+          />
         </div>
 
         {/* Navigation (scrolls independently; System block stays pinned below) */}

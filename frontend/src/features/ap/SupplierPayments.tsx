@@ -3,24 +3,21 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Button,
   Input,
-  Select,
+  Segmented,
   Table,
   Tag,
   Typography,
   Tooltip,
   Empty,
-  Skeleton,
   Modal,
   Form,
   DatePicker,
   Upload,
   message,
-  Divider,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   DownloadOutlined,
-  ReloadOutlined,
   SearchOutlined,
   EyeOutlined,
   CheckSquareOutlined,
@@ -43,6 +40,7 @@ import { openPdfPrintPreview } from '../../lib/pdfPrintPreview';
 import { CompletePaymentModal } from '../../components/ap/CompletePaymentModal';
 import { PaymentProgressBadge } from '../../components/ap/PaymentStatusBadges';
 import InvoiceDetailsPopup from './InvoiceDetailsPopup';
+import { ApPageLayout, ROW_COLORS, swatch } from './components/ApPageLayout';
 import { useFiscalPeriod } from '../../context/FiscalPeriodContext';
 import { useAuth } from '../../context/AuthContext';
 import { formatDate, formatDateTimeUtc } from '../../lib/dateFormat';
@@ -50,10 +48,16 @@ import { formatCurrency, getDefaultCurrencyCode } from '@/lib/currencyFormatting
 
 const { Text } = Typography;
 
+const isSpi = (r: any) => String(r.purchase?.againstType ?? '').toUpperCase() === 'SPI';
+const spiNo = (r: any): string =>
+  r.purchase?.proformaInvoiceNumber || (isSpi(r) ? r.purchase.invoiceNumber : '') || '';
+const ciNo = (r: any): string => (isSpi(r) ? '' : r.purchase?.invoiceNumber || r.ref || '');
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface PaymentRecord {
   id: number;
+  purchase?: any;
   ref: string;
   supplier_name: string;
   bank_name: string;
@@ -154,8 +158,6 @@ export const SupplierPayments: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
   const [dateRange, setDateRange] = useState<[string, string]>(todayDateRange);
 
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(15);
 
   const [slipLoadingId, setSlipLoadingId] = useState<number | null>(null);
   const [slipError, setSlipError] = useState<string | null>(null);
@@ -211,6 +213,7 @@ export const SupplierPayments: React.FC = () => {
 
         return {
           id: p.id,
+          purchase: p.purchase,
           ref: p.ref || p.invoice_number || `PFI-${String(p.id).padStart(6, '0')}`,
           supplier_name: p.supplier_name || 'Unknown',
           bank_name: p.bank_name || 'N/A',
@@ -220,7 +223,7 @@ export const SupplierPayments: React.FC = () => {
           total_invoice_amount: foreignAmount,
           remaining_amount: Number(p.remaining_amount || 0),
           status: normalizeStatus(p.status ?? p.payment_status),
-          requested_at: p.created_at || p.date || '',
+          requested_at: p.updated_at || '',
           approved_at: p.approved_at,
           items:
             p.invoices_count === 1
@@ -272,7 +275,8 @@ export const SupplierPayments: React.FC = () => {
       if (statusFilter !== 'All') {
         const s = p.status.toUpperCase();
         if (statusFilter === 'payment_created' && s !== 'PAYMENT_CREATED') return false;
-        if (statusFilter === 'bank_slip_created' && s !== 'BANK_SLIP_CREATED') return false;
+        if (statusFilter === 'bank_slip_created' &&
+          ['PAID', 'PAYMENT_CREATED', 'REJECTED', 'REJECTED_FROM_BANK'].includes(s)) return false;
         if (statusFilter === 'paid' && s !== 'PAID') return false;
         if (
           statusFilter === 'rejected' &&
@@ -283,32 +287,35 @@ export const SupplierPayments: React.FC = () => {
       if (!q) return true;
       return (
         p.ref.toLowerCase().includes(q) ||
+        spiNo(p).toLowerCase().includes(q) ||
         p.supplier_name.toLowerCase().includes(q) ||
         p.bank_name.toLowerCase().includes(q)
       );
     });
   }, [payments, search, statusFilter]);
 
-  useEffect(() => {
-    setPage(1);
-  }, [search, statusFilter, dateRange]);
 
-  const foreignCurrencies = useMemo(
-    () => Array.from(new Set(filteredPayments.map((p) => p.currency))),
-    [filteredPayments],
-  );
-  const singleForeignCurrency =
-    foreignCurrencies.length === 1 ? foreignCurrencies[0] : null;
-  const totalForeign = filteredPayments.reduce((s, p) => s + p.foreign_amount, 0);
-  const totalLocal = filteredPayments.reduce((s, p) => s + (p.local_amount ?? 0), 0);
-  const footerLocalCurrency = filteredPayments[0]?.local_currency ?? getDefaultCurrencyCode();
+  // Amounts are never added across currencies.
+  const totalsBy = (ccy: (r: PaymentRecord) => string, amount: (r: PaymentRecord) => number) =>
+    Array.from(new Set(filteredPayments.map(ccy))).map((c) => (
+      <div key={c}>
+        {formatCurrency(filteredPayments.filter((r) => ccy(r) === c).reduce((s, r) => s + amount(r), 0), { currencyCode: c })}
+      </div>
+    ));
 
   // ─── CSV Export ───────────────────────────────────────────────────────────
 
   const exportCSV = () => {
     const headers = [
-      'Invoice',
-      'Date',
+      'SPI No.',
+      'CI No.',
+      'Invoice Date',
+      'Total CI/SPI Amount',
+      'Invoice FX Rate',
+      'FX Converted (Local)',
+      'Paid',
+      'Posting',
+      'Payment Request Date',
       'Supplier',
       'Category',
       'Bank',
@@ -321,7 +328,14 @@ export const SupplierPayments: React.FC = () => {
       'Status',
     ];
     const rows = filteredPayments.map((p) => [
-      p.ref,
+      spiNo(p),
+      ciNo(p),
+      p.purchase?.invoiceDate ? fmtDate(p.purchase.invoiceDate) : '',
+      p.purchase?.commercialInvoiceAmount ?? '',
+      p.purchase?.invoiceFxRate ?? '',
+      p.purchase?.fxConvertedAmount ?? '',
+      p.purchase?.paidAmount ?? '',
+      p.purchase?.postingStatus ?? '',
       p.requested_at ? fmtDate(p.requested_at) : '—',
       p.supplier_name,
       p.supplier_category || 'DOMESTIC',
@@ -589,39 +603,41 @@ export const SupplierPayments: React.FC = () => {
 
   const columns: ColumnsType<PaymentRecord> = [
     {
-      title: 'INVOICE',
-      dataIndex: 'ref',
-      key: 'ref',
+      title: 'SPI NO.',
+      key: 'spi',
       fixed: 'left',
-      width: 150,
-      sorter: (a, b) => a.ref.localeCompare(b.ref),
-      render: (v: string, row: PaymentRecord) => (
+      width: 145,
+      sorter: (a, b) => spiNo(a).localeCompare(spiNo(b)),
+      render: (_: unknown, r) => spiNo(r)
+        ? <a className="font-mono font-semibold" style={{ fontSize: 12 }} onClick={() => handleViewDetails(r)}>{spiNo(r)}</a>
+        : '—',
+    },
+    {
+      title: 'CI NO.',
+      key: 'ci',
+      fixed: 'left',
+      width: 140,
+      sorter: (a, b) => ciNo(a).localeCompare(ciNo(b)),
+      render: (_: unknown, r) => (
         <div>
-          <div
-            onClick={() => handleViewDetails(row)}
-            style={{
-              fontFamily: 'monospace',
-              fontWeight: 600,
-              color: '#1d4ed8',
-              fontSize: 12,
-              cursor: 'pointer',
-            }}
-          >
-            {v}
-          </div>
-          {row.ovp_reference_no && (
-            <div style={{ fontSize: 11, color: '#64748b' }}>
-              OVP: {row.ovp_reference_no}
-            </div>
-          )}
+          {ciNo(r)
+            ? <a className="font-mono font-semibold" style={{ fontSize: 12 }} onClick={() => handleViewDetails(r)}>{ciNo(r)}</a>
+            : '—'}
+          {r.ovp_reference_no && <div style={{ fontSize: 11, color: '#64748b' }}>OVP: {r.ovp_reference_no}</div>}
         </div>
       ),
     },
     {
-      title: 'DATE',
+      title: 'INVOICE DATE',
+      key: 'invoice_date',
+      width: 115,
+      render: (_: unknown, r) => (r.purchase?.invoiceDate ? fmtDate(r.purchase.invoiceDate) : '—'),
+    },
+    {
+      title: 'PAYMENT REQUEST DATE',
       dataIndex: 'requested_at',
       key: 'requested_at',
-      width: 115,
+      width: 155,
       sorter: (a, b) =>
         new Date(a.requested_at).getTime() - new Date(b.requested_at).getTime(),
       render: (v: string) => (
@@ -682,7 +698,7 @@ export const SupplierPayments: React.FC = () => {
       ),
     },
     {
-      title: 'FOREIGN AMT',
+      title: 'PAYMENT AMT',
       dataIndex: 'foreign_amount',
       key: 'foreign_amount',
       width: 145,
@@ -702,9 +718,56 @@ export const SupplierPayments: React.FC = () => {
       ),
     },
     {
+      title: 'TOTAL CI/SPI',
+      key: 'ci_total',
+      width: 145,
+      align: 'right',
+      render: (_: unknown, r) => r.purchase
+        ? formatCurrency(r.purchase.commercialInvoiceAmount, { currencyCode: r.purchase.currency })
+        : '—',
+    },
+    {
+      title: 'INVOICE FX RATE',
+      key: 'invoice_fx',
+      width: 135,
+      align: 'right',
+      render: (_: unknown, r) => r.purchase?.fxRateMissing
+        ? <Tag color="red" style={{ margin: 0 }}>Missing</Tag>
+        : r.purchase?.invoiceFxRate != null ? Number(r.purchase.invoiceFxRate).toFixed(6) : '—',
+    },
+    {
+      title: 'FX CONVERTED (INVOICE)',
+      key: 'invoice_local',
+      width: 185,
+      align: 'right',
+      render: (_: unknown, r) => r.purchase?.fxConvertedAmount != null
+        ? formatCurrency(r.purchase.fxConvertedAmount, { currencyCode: r.purchase.localCurrency })
+        : '—',
+    },
+    {
+      title: 'PAID',
+      key: 'paid',
+      width: 130,
+      align: 'right',
+      render: (_: unknown, r) => r.purchase
+        ? formatCurrency(r.purchase.paidAmount, { currencyCode: r.purchase.currency })
+        : '—',
+    },
+    {
+      title: 'POSTING',
+      key: 'posting',
+      width: 110,
+      align: 'center',
+      render: (_: unknown, r) => r.purchase ? (
+        <Tag color={r.purchase.postingStatus === 'POSTED' ? 'green' : 'orange'} style={{ margin: 0 }}>
+          {r.purchase.postingStatus === 'POSTED' ? 'Posted' : 'Not Posted'}
+        </Tag>
+      ) : '—',
+    },
+    {
       title: (
         <Tooltip title="Payment FX rate (foreign → local)">
-          <span>FX RATE</span>
+          <span>PAYMENT FX RATE</span>
         </Tooltip>
       ),
       dataIndex: 'exchange_rate',
@@ -729,7 +792,7 @@ export const SupplierPayments: React.FC = () => {
       },
     },
     {
-      title: 'CONVERTED AMT',
+      title: 'PAYMENT (LOCAL)',
       dataIndex: 'local_amount',
       key: 'local_amount',
       width: 155,
@@ -921,405 +984,83 @@ export const SupplierPayments: React.FC = () => {
     },
   ];
 
-  const handlePageChange = (newPage: number, newSize?: number) => {
-    setPage(newPage);
-    if (newSize && newSize !== pageSize) {
-      setPageSize(newSize);
-      setPage(1);
-    }
-  };
-
-  const startIndex = (page - 1) * pageSize + 1;
-  const endIndex = Math.min(page * pageSize, filteredPayments.length);
-
-  if (loading && payments.length === 0) {
-    return (
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          height: '100%',
-          background: '#fff',
-        }}
-      >
-        <div
-          style={{
-            borderBottom: '1px solid #e2e8f0',
-            background: '#f8fafc',
-            padding: '10px 16px',
-          }}
-        >
-          <Skeleton.Input active style={{ width: 480 }} />
-        </div>
-        <div style={{ padding: '16px' }}>
-          <Skeleton active paragraph={{ rows: 10 }} />
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        background: '#fff',
-        overflow: 'hidden',
-      }}
-    >
-      {/* Inline styling for crisp sticky column shadows & headers matching ERP theme */}
+    <>
       <style>{`
-        .supplier-payments-table .ant-table-thead > tr > th {
-          background: #f8fafc !important;
-          color: #475569 !important;
-          font-size: 11px !important;
-          font-weight: 700 !important;
-          letter-spacing: 0.03em;
-          border-bottom: 1px solid #e2e8f0 !important;
-          padding: 9px 12px !important;
-          white-space: nowrap;
-        }
-        .supplier-payments-table .ant-table-tbody > tr > td {
-          padding: 10px 12px !important;
-          border-bottom: 1px solid #f1f5f9 !important;
-        }
-        /* Collapse AntD's hidden column-measurement row so it doesn't create a gap */
-        .supplier-payments-table .ant-table-measure-row > td {
-          padding: 0 !important;
-          height: 0 !important;
-          border: none !important;
-          line-height: 0 !important;
-          display: none !important;
-        }
-        .supplier-payments-table .ant-table-cell-fix-left,
-        .supplier-payments-table .ant-table-cell-fix-right {
-          background: #ffffff;
-        }
-        .supplier-payments-table .ant-table-thead .ant-table-cell-fix-left,
-        .supplier-payments-table .ant-table-thead .ant-table-cell-fix-right {
-          background: #f8fafc !important;
-        }
+        .sp-paid > td { background: #dcfce7 !important; }
+        .sp-rejected > td { background: #fee2e2 !important; }
+        .sp-bank > td { background: #dbeafe !important; }
+        .sp-created > td { background: #fef9c3 !important; }
       `}</style>
-
-      {(error || slipError) && (
-        <div
-          style={{
-            padding: '6px 16px',
-            background: '#fef2f2',
-            borderBottom: '1px solid #fecaca',
-            color: '#b91c1c',
-            fontSize: 12,
-            flexShrink: 0,
-          }}
-        >
-          {error || slipError}
-        </div>
-      )}
-
-      {/* ─── Filter & Action Bar ─────────────────────────────────────────── */}
-      <div
-        style={{
-          flexShrink: 0,
-          borderBottom: '1px solid #e2e8f0',
-          background: '#f8fafc',
-          padding: '10px 16px',
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          gap: 10,
-        }}
+      <ApPageLayout
+        title="Supplier Payments"
+        count={filteredPayments.length}
+        loading={loading}
+        onRefresh={fetchPayments}
+        search={
+          <Input size="small" prefix={<SearchOutlined />} placeholder="SPI, CI, supplier or bank"
+            value={search} onChange={(e) => setSearch(e.target.value)} allowClear style={{ width: 230 }} />
+        }
+        filters={
+          <>
+            <DateRangeFilter size="small" style={{ width: 230 }} allowClear={false}
+              value={[dayjs(dateRange[0]), dayjs(dateRange[1])]}
+              onChange={(d) => d?.[0] && d?.[1] &&
+                setDateRange([d[0].format(DATE_FILTER_API_FORMAT), d[1].format(DATE_FILTER_API_FORMAT)])} />
+            <Segmented size="small" value={statusFilter} onChange={(v) => setStatusFilter(v as StatusFilter)}
+              options={([
+                ['All', 'All', ''],
+                ['payment_created', 'Created', ROW_COLORS.unpaid],
+                ['bank_slip_created', 'Slip / At bank', ROW_COLORS.progress],
+                ['paid', 'Paid', ROW_COLORS.paid],
+                ['rejected', 'Rejected', ROW_COLORS.rejected],
+              ] as const).map(([value, label, color]) => {
+                const count = payments.filter((x) =>
+                  value === 'All' ? true
+                    : value === 'payment_created' ? x.status === 'PAYMENT_CREATED'
+                    : value === 'paid' ? x.status === 'PAID'
+                    : value === 'rejected' ? x.status.startsWith('REJECTED')
+                    : !['PAID', 'PAYMENT_CREATED'].includes(x.status) && !x.status.startsWith('REJECTED')).length;
+                const text = `${label} (${count})`;
+                return { value, label: color ? swatch(color, text) : text };
+              })} />
+            <Button size="small" type="link"
+              onClick={() => { setSearch(''); setStatusFilter('All'); setDateRange(todayDateRange()); }}>
+              Clear
+            </Button>
+          </>
+        }
+        actions={<Button size="small" icon={<DownloadOutlined />} onClick={exportCSV}>Export CSV</Button>}
+        legend={[
+          { icon: <EyeOutlined />, label: 'View details', color: '#64748B' },
+          { icon: <FilePdfOutlined />, label: 'Slip print preview', color: '#2563eb' },
+          { icon: <SendOutlined />, label: 'Send to bank (OVP)', color: '#7c3aed' },
+          { icon: <CheckSquareOutlined />, label: 'Mark as completed', color: '#059669' },
+          { icon: <CloseCircleOutlined />, label: 'Reject from bank', color: '#dc2626' },
+        ]}
+        totals={[
+          { label: 'Payment amount', value: totalsBy((r) => r.currency, (r) => r.foreign_amount) },
+          { label: 'Local', value: totalsBy((r) => r.local_currency, (r) => r.local_amount ?? 0) },
+        ]}
       >
-        <Input
-          prefix={<SearchOutlined style={{ color: '#94a3b8' }} />}
-          placeholder="Search invoice, supplier, or bank..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          allowClear
-          style={{ width: 270 }}
-        />
-
-        <DateRangeFilter
-          value={[dayjs(dateRange[0]), dayjs(dateRange[1])]}
-          allowClear={false}
-          onChange={(dates) => {
-            if (dates?.[0] && dates?.[1]) {
-              setDateRange([
-                dates[0].format(DATE_FILTER_API_FORMAT),
-                dates[1].format(DATE_FILTER_API_FORMAT),
-              ]);
-            }
-          }}
-        />
-
-        <Select
-          value={statusFilter}
-          onChange={(val) => setStatusFilter(val as StatusFilter)}
-          style={{ width: 170 }}
-          options={[
-            { value: 'All', label: 'All Statuses' },
-            { value: 'payment_created', label: 'Created' },
-            { value: 'bank_slip_created', label: 'Slip Ready' },
-            { value: 'paid', label: 'Paid' },
-            { value: 'rejected', label: 'Rejected' },
-          ]}
-        />
-
-        <Button
-          icon={<ReloadOutlined />}
-          loading={loading}
-          onClick={() => {
-            setSearch('');
-            setStatusFilter('All');
-            setDateRange(todayDateRange());
-          }}
-        >
-          Refresh
-        </Button>
-
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-          <Button
-            icon={<DownloadOutlined />}
-            onClick={exportCSV}
-            style={{
-              color: '#15803d',
-              borderColor: '#86efac',
-              background: '#f0fdf4',
-              fontWeight: 500,
-            }}
-          >
-            Export CSV
-          </Button>
-        </div>
-      </div>
-
-      {/* ─── Icon & Status Legend Bar (ahead of count bar) ───────────────── */}
-      <div
-        style={{
-          flexShrink: 0,
-          padding: '7px 16px',
-          borderBottom: '1px solid #f1f5f9',
-          background: '#ffffff',
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          gap: 16,
-          fontSize: 12,
-          color: '#475569',
-        }}
-      >
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <EyeOutlined style={{ color: '#475569', fontSize: 13 }} />
-          <span>View Details</span>
-        </span>
-
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <FilePdfOutlined style={{ color: '#2563eb', fontSize: 13 }} />
-          <span>Slip Print Preview</span>
-        </span>
-
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <SendOutlined style={{ color: '#7c3aed', fontSize: 13 }} />
-          <span>Send to Bank (OVP)</span>
-        </span>
-
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <CheckSquareOutlined style={{ color: '#059669', fontSize: 13 }} />
-          <span>Mark as Completed</span>
-        </span>
-
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <CloseCircleOutlined style={{ color: '#dc2626', fontSize: 13 }} />
-          <span>Reject from Bank</span>
-        </span>
-
-        <Divider type="vertical" style={{ height: 14, borderColor: '#cbd5e1' }} />
-
-        <span style={{ color: '#64748b', fontWeight: 500 }}>Status:</span>
-
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <span
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: '50%',
-              background: '#16a34a',
-              display: 'inline-block',
-            }}
-          />
-          <span>Paid</span>
-        </span>
-
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <span
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: '50%',
-              background: '#2563eb',
-              display: 'inline-block',
-            }}
-          />
-          <span>Slip Ready</span>
-        </span>
-
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <span
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: '50%',
-              background: '#94a3b8',
-              display: 'inline-block',
-            }}
-          />
-          <span>Created</span>
-        </span>
-
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <span
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: '50%',
-              background: '#dc2626',
-              display: 'inline-block',
-            }}
-          />
-          <span>Rejected</span>
-        </span>
-      </div>
-
-      {/* ─── Showing X of Y Bar ──────────────────────────────────────────── */}
-      <div
-        style={{
-          flexShrink: 0,
-          padding: '5px 16px',
-          borderBottom: '1px solid #e2e8f0',
-          background: '#fafafa',
-          fontSize: 12,
-          minHeight: 30,
-          display: 'flex',
-          alignItems: 'center',
-        }}
-      >
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          {loading
-            ? 'Refreshing…'
-            : `Showing ${filteredPayments.length} of ${payments.length} payments`}
-        </Text>
-      </div>
-
-      {/* ─── Table ───────────────────────────────────────────────────────── */}
-      <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+        {(error || slipError) && <div className="px-3 py-1 text-xs text-red-700 bg-red-50">{error || slipError}</div>}
         <Table<PaymentRecord>
-          className="supplier-payments-table"
+          className="purchase-expense-table"
           columns={columns}
-          dataSource={filteredPayments.slice(
-            (page - 1) * pageSize,
-            page * pageSize,
-          )}
+          dataSource={filteredPayments}
           rowKey="id"
-          loading={loading}
           size="small"
-          pagination={false}
-          scroll={{ x: 1750, y: 'calc(100vh - 285px)' }}
-          onRow={(record) => ({
-            style: {
-              background:
-                record.status === 'PAID'
-                  ? 'rgba(240,253,244,0.45)'
-                  : record.status === 'BANK_SLIP_CREATED'
-                    ? 'rgba(239,246,255,0.45)'
-                    : undefined,
-            },
-          })}
-          locale={{
-            emptyText: (
-              <Empty
-                image={
-                  <InboxOutlined style={{ fontSize: 40, color: '#cbd5e1' }} />
-                }
-                description={
-                  <Text type="secondary">
-                    No payments match the current filters
-                  </Text>
-                }
-              />
-            ),
-          }}
+          tableLayout="fixed"
+          loading={loading}
+          scroll={{ x: 2600, y: 'calc(100vh - 290px)' }}
+          pagination={{ defaultPageSize: 50, showSizeChanger: true, size: 'small' }}
+          rowClassName={(r) =>
+            r.status === 'PAID' ? 'ap-row-paid'
+              : r.status.startsWith('REJECTED') ? 'ap-row-rejected'
+                : r.status === 'PAYMENT_CREATED' ? 'ap-row-unpaid' : 'ap-row-progress'}
+          locale={{ emptyText: 'No payments match the current filters' }}
         />
-      </div>
-
-      {/* ─── Footer Summary & Pagination ─────────────────────────────────── */}
-      <div
-        style={{
-          flexShrink: 0,
-          borderTop: '1px solid #e2e8f0',
-          background: '#f8fafc',
-          padding: '8px 16px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 16,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
-          <Text style={{ fontSize: 12 }}>
-            Foreign:{' '}
-            <Text strong style={{ fontFamily: 'monospace', color: '#0f172a' }}>
-              {singleForeignCurrency
-                ? formatCurrency(totalForeign, { currencyCode: singleForeignCurrency })
-                : foreignCurrencies.length > 1
-                  ? 'Mixed currencies'
-                  : '—'}
-            </Text>
-          </Text>
-          <Text style={{ fontSize: 12 }}>
-            Local:{' '}
-            <Text strong style={{ fontFamily: 'monospace', color: '#059669' }}>
-              {formatCurrency(totalLocal, { currencyCode: footerLocalCurrency })}
-            </Text>
-          </Text>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Text style={{ fontSize: 12, color: '#64748b' }}>
-            {filteredPayments.length > 0
-              ? `${startIndex}–${endIndex} of ${filteredPayments.length} payments`
-              : '0 payments'}
-          </Text>
-
-          <Select
-            value={pageSize}
-            onChange={(value) => handlePageChange(1, value)}
-            size="small"
-            style={{ width: 100 }}
-            options={['10', '15', '25', '50'].map((size) => ({
-              value: Number(size),
-              label: `${size} / page`,
-            }))}
-          />
-
-          <Button
-            size="small"
-            disabled={page <= 1}
-            onClick={() => handlePageChange(page - 1)}
-          >
-            ‹
-          </Button>
-          <Text style={{ fontSize: 12, minWidth: 20, textAlign: 'center' }}>
-            {page}
-          </Text>
-          <Button
-            size="small"
-            disabled={page >= Math.ceil(filteredPayments.length / pageSize)}
-            onClick={() => handlePageChange(page + 1)}
-          >
-            ›
-          </Button>
-        </div>
-      </div>
+      </ApPageLayout>
 
       {/* ─── Modals ──────────────────────────────────────────────────────── */}
       <InvoiceDetailsPopup
@@ -1492,7 +1233,7 @@ export const SupplierPayments: React.FC = () => {
           </Form.Item>
         </Form>
       </Modal>
-    </div>
+    </>
   );
 };
 

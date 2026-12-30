@@ -1,51 +1,141 @@
 import { useMemo, useState } from 'react';
-import { Button, Input, Progress, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import {
+  Button, Card, Input, Popover, Progress, Segmented, Select, Space, Table, Tabs, Tag, Tooltip, Typography,
+} from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { EyeOutlined, FileTextOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import { DateRangeFilter } from '@/features/payables/purchase-expense/components/DateRangeFilter';
-import { FilterSelect } from '@/features/payables/purchase-expense/components/FilterSelect';
+import {
+  ClearOutlined, EyeOutlined, FileTextOutlined, InfoCircleOutlined, ReloadOutlined, SearchOutlined,
+} from '@ant-design/icons';
+import dayjs from 'dayjs';
+import { DateRangeFilter } from '../../../../components/common/DateRangeFilter';
 import { useDebouncedValue } from '@/features/payables/purchase-expense/hooks/useDebouncedValue';
-import { todayForApi } from '@/features/payables/purchase-expense/utils/filters.utils';
 import { formatDate } from '@/features/payables/purchase-expense/utils/formatters';
 import '@/features/payables/purchase-expense/styles/purchase-expense.css';
+import { todayYmd } from '@/lib/dateFormat';
 import { formatCurrency } from '@/lib/currencyFormatting';
+import { useFillHeight } from '../../employee-expense/hooks/useFillHeight';
 import { useMergedStiGroups, type MergedStiGroup } from '../api/expenseApi';
 import MergedStiDetailsDrawer from './MergedStiDetailsDrawer';
 import CashierStiVoucherModal from './CashierStiVoucherModal';
-import { getAccountingState, STATE_META } from '../utils/accountingState';
+import { getAccountingState, STATE_META, type AccountingState } from '../utils/accountingState';
 
 const { Text } = Typography;
 
-const createDefaultFilters = () => {
-  const today = todayForApi();
-  return { search: '', dateFrom: today, dateTo: today, status: 'ALL' };
+type StatusFilter = 'ALL' | AccountingState;
+
+interface Filters {
+  search: string;
+  from: string | null;
+  to: string | null;
+  client: string | null;
+  contact: string | null;
+  cashier: string | null;
+  status: StatusFilter;
+}
+
+const createDefaultFilters = (): Filters => {
+  const today = todayYmd();
+  return { search: '', from: today, to: today, client: null, contact: null, cashier: null, status: 'ALL' };
 };
 
+const STATES: AccountingState[] = ['PENDING', 'PARTIAL', 'POSTED'];
+const ROW_COLOR: Record<AccountingState, string> = {
+  PENDING: '#fef9c3',
+  PARTIAL: '#dbeafe',
+  POSTED: '#dcfce7',
+};
+
+// Styles the cells, so fixed columns and hovered rows keep the row colour.
+const ROW_CSS = STATES.map(
+  (s) => `.sti-row-${s} > td { background: ${ROW_COLOR[s]} !important; }`,
+).join('\n');
+
+const filterOptions = (values: Array<string | null | undefined>) =>
+  [...new Set(values.map((v) => String(v ?? '').trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b))
+    .map((value) => ({ value, label: value }));
+
+const swatch = (color: string) => (
+  <span
+    style={{
+      display: 'inline-block', width: 12, height: 12, flexShrink: 0,
+      borderRadius: 3, border: '1px solid #94a3b8', background: color,
+    }}
+  />
+);
+
+const legendRow = { display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 } as const;
+
+function Legend() {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <Text strong style={{ fontSize: 12 }}>Actions</Text>
+      <span style={legendRow}><EyeOutlined style={{ color: '#64748B' }} /> View details</span>
+      <span style={legendRow}>
+        <FileTextOutlined style={{ color: '#722ED1' }} /> Create or continue payment voucher
+      </span>
+      <Text strong style={{ fontSize: 12, marginTop: 6 }}>Row colours</Text>
+      <span style={legendRow}>{swatch(ROW_COLOR.PENDING)} Cash paid, payment voucher pending</span>
+      <span style={legendRow}>{swatch(ROW_COLOR.PARTIAL)} Part of the amount posted</span>
+      <span style={legendRow}>{swatch(ROW_COLOR.POSTED)} Full amount posted</span>
+    </div>
+  );
+}
+
 export default function MergedStiTab() {
-  const [filters, setFilters] = useState(createDefaultFilters);
+  const [filters, setFilters] = useState<Filters>(createDefaultFilters);
+  const set = (patch: Partial<Filters>) => setFilters((f) => ({ ...f, ...patch }));
   const [viewId, setViewId] = useState<number | null>(null);
   const [voucherGroup, setVoucherGroup] = useState<MergedStiGroup | null>(null);
   const search = useDebouncedValue(filters.search);
+  const { ref: tableWrapRef, y: tableY } = useFillHeight();
 
   const query = useMergedStiGroups({
     search: search.trim(),
-    fromDate: filters.dateFrom || undefined,
-    toDate: filters.dateTo || undefined,
+    fromDate: filters.from || undefined,
+    toDate: filters.to || undefined,
   });
 
-  const items = useMemo(
+  const data = useMemo(
+    () => ((query.data ?? []) as MergedStiGroup[]).filter((r) => r.sourceType === 'CASHIER'),
+    [query.data],
+  );
+
+  const clientOptions = useMemo(() => filterOptions(data.map((r) => r.clientName)), [data]);
+  const contactOptions = useMemo(() => filterOptions(data.map((r) => r.receiverName)), [data]);
+  const cashierOptions = useMemo(() => filterOptions(data.map((r) => r.paidByName)), [data]);
+
+  /** Every filter except status, so each status button can show its own count. */
+  const baseRows = useMemo(
     () =>
-      (query.data ?? []).filter(
+      data.filter(
         (r) =>
-          r.sourceType === 'CASHIER' &&
-          (filters.status === 'ALL' || getAccountingState(r) === filters.status),
+          (!filters.client || r.clientName?.trim() === filters.client) &&
+          (!filters.contact || r.receiverName?.trim() === filters.contact) &&
+          (!filters.cashier || r.paidByName?.trim() === filters.cashier),
       ),
-    [query.data, filters.status],
+    [data, filters.client, filters.contact, filters.cashier],
+  );
+
+  const counts = useMemo(() => {
+    const c: Record<AccountingState, number> = { PENDING: 0, PARTIAL: 0, POSTED: 0 };
+    baseRows.forEach((r) => {
+      c[getAccountingState(r)] += 1;
+    });
+    return c;
+  }, [baseRows]);
+
+  const rows = useMemo(
+    () =>
+      filters.status === 'ALL'
+        ? baseRows
+        : baseRows.filter((r) => getAccountingState(r) === filters.status),
+    [baseRows, filters.status],
   );
 
   const totals = useMemo(
     () =>
-      items.reduce(
+      rows.reduce(
         (t, r) => ({
           total: t.total + r.totalAmount,
           posted: t.posted + r.postedAmount,
@@ -53,59 +143,66 @@ export default function MergedStiTab() {
         }),
         { total: 0, posted: 0, remaining: 0 },
       ),
-    [items],
+    [rows],
   );
 
+  const defaults = createDefaultFilters();
+  const dirty = (Object.keys(defaults) as (keyof Filters)[]).some((k) => filters[k] !== defaults[k]);
+
   const money = (v: number) => (
-    <span className="font-mono text-slate-800" style={{ fontSize: 12 }}>
-      {formatCurrency(v)}
-    </span>
+    <span className="font-mono text-slate-800" style={{ fontSize: 12 }}>{formatCurrency(v)}</span>
   );
+  const cell = (v?: string | null) =>
+    v ? (
+      <Tooltip title={v}><span style={{ fontSize: 12 }}>{v}</span></Tooltip>
+    ) : (
+      <span className="text-slate-400">—</span>
+    );
 
   const columns: ColumnsType<MergedStiGroup> = [
     {
-      title: 'Expense No.',
+      title: 'Entry No.',
       key: 'groupNo',
-      width: 180,
+      width: 170,
       fixed: 'left',
       sorter: (a, b) => a.groupNo.localeCompare(b.groupNo),
       render: (_, r) => (
         <div>
-          <Text className="font-mono text-blue-600 font-medium" style={{ fontSize: 12 }}>
-            {r.groupNo}
-          </Text>
-          <div className="text-[11px] text-slate-500">
+          <Text className="font-mono text-blue-600 font-medium" style={{ fontSize: 12 }}>{r.groupNo}</Text>
+          <div className="text-slate-500" style={{ fontSize: 11 }}>
             {r.count} invoice{r.count === 1 ? '' : 's'}
           </div>
         </div>
       ),
     },
     {
-      title: 'Client',
-      dataIndex: 'clientName',
-      ellipsis: true,
-      render: (v: string) => <span style={{ fontSize: 12 }}>{v || '—'}</span>,
-    },
-    {
       title: 'Paid Date',
       dataIndex: 'paymentDate',
-      width: 110,
+      width: 115,
       sorter: (a, b) => new Date(a.paymentDate ?? 0).getTime() - new Date(b.paymentDate ?? 0).getTime(),
-      render: (v: string) => (
-        <span style={{ fontSize: 12 }} className="text-slate-600">{v ? formatDate(v) : '—'}</span>
-      ),
+      render: (v: string) => <span style={{ fontSize: 12 }}>{v ? formatDate(v) : '—'}</span>,
     },
+    {
+      title: 'Client',
+      dataIndex: 'clientName',
+      width: 190,
+      ellipsis: true,
+      sorter: (a, b) => (a.clientName || '').localeCompare(b.clientName || ''),
+      render: cell,
+    },
+    { title: 'Contact Person', dataIndex: 'receiverName', width: 150, ellipsis: true, render: cell },
+    { title: 'STI Invoices', dataIndex: 'expenseNos', width: 200, ellipsis: true, render: cell },
     {
       title: 'Status',
       key: 'status',
-      width: 200,
+      width: 170,
       render: (_, r) => {
         const meta = STATE_META[getAccountingState(r)];
         const percent = r.totalAmount > 0 ? Math.round((r.postedAmount / r.totalAmount) * 100) : 0;
         return (
           <div>
             <Tag color={meta.color} style={{ margin: 0, fontSize: 11 }}>{meta.label}</Tag>
-            <Progress percent={percent} size="small" style={{ margin: 0, maxWidth: 170 }} />
+            <Progress percent={percent} size="small" style={{ margin: 0, maxWidth: 145 }} />
           </div>
         );
       },
@@ -120,23 +217,12 @@ export default function MergedStiTab() {
     },
     { title: 'Posted', dataIndex: 'postedAmount', align: 'right', width: 130, render: money },
     { title: 'Remaining', dataIndex: 'remainingAmount', align: 'right', width: 130, render: money },
-    {
-      title: 'Voucher No.',
-      dataIndex: 'paymentVoucherNumber',
-      width: 140,
-      render: (v: string) => <span style={{ fontSize: 12 }}>{v || '—'}</span>,
-    },
-    {
-      title: 'Cashier',
-      dataIndex: 'paidByName',
-      width: 120,
-      ellipsis: true,
-      render: (v: string) => <span style={{ fontSize: 12 }}>{v || '—'}</span>,
-    },
+    { title: 'Voucher No.', dataIndex: 'paymentVoucherNumber', width: 140, render: cell },
+    { title: 'Cashier', dataIndex: 'paidByName', width: 130, ellipsis: true, render: cell },
     {
       title: 'Actions',
       key: 'actions',
-      width: 90,
+      width: 100,
       align: 'center',
       fixed: 'right',
       render: (_, r) => {
@@ -160,63 +246,122 @@ export default function MergedStiTab() {
   ];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', background: '#fff' }}>
-      <div className="flex flex-wrap items-center gap-2 px-5 py-2 border-b border-slate-200 bg-slate-50/70">
+    <>
+      <style>{ROW_CSS}</style>
+
+      <Card size="small" style={{ marginBottom: 4, borderRadius: 8 }} styles={{ body: { padding: 0 } }}>
+        <Tabs
+          size="small"
+          tabBarStyle={{ margin: 0 }}
+          style={{ padding: '0 10px' }}
+          activeKey="entries"
+          items={[{ key: 'entries', label: `Other Expense Entries (${data.length})` }]}
+        />
+      </Card>
+
+      {/* Filters */}
+      <div className="border-b border-slate-200 bg-slate-50/70 px-3 py-1.5 flex items-center flex-wrap gap-x-2 gap-y-1.5">
         <Input
           size="small"
-          placeholder="Expense no, client, STI invoice…"
+          placeholder="Entry no, client, STI invoice…"
           prefix={<SearchOutlined className="text-slate-400" />}
           value={filters.search}
-          onChange={(e) => setFilters({ ...filters, search: e.target.value })}
+          onChange={(e) => set({ search: e.target.value })}
           allowClear
-          style={{ width: 260 }}
+          style={{ width: 230 }}
+        />
+        <Select
+          size="small" showSearch allowClear optionFilterProp="label" placeholder="Client"
+          style={{ width: 180 }}
+          value={filters.client ?? undefined}
+          options={clientOptions}
+          onChange={(v) => set({ client: v ?? null })}
+        />
+        <Select
+          size="small" showSearch allowClear optionFilterProp="label" placeholder="Contact person"
+          style={{ width: 160 }}
+          value={filters.contact ?? undefined}
+          options={contactOptions}
+          onChange={(v) => set({ contact: v ?? null })}
+        />
+        <Select
+          size="small" showSearch allowClear optionFilterProp="label" placeholder="Cashier"
+          style={{ width: 140 }}
+          value={filters.cashier ?? undefined}
+          options={cashierOptions}
+          onChange={(v) => set({ cashier: v ?? null })}
         />
         <DateRangeFilter
-          from={filters.dateFrom}
-          to={filters.dateTo}
-          onChange={(dateFrom, dateTo) => setFilters({ ...filters, dateFrom, dateTo })}
+          size="small"
+          style={{ width: 230 }}
+          placeholder={['Paid from', 'to']}
+          value={filters.from && filters.to ? [dayjs(filters.from), dayjs(filters.to)] : null}
+          onChange={(d) =>
+            set({
+              from: d?.[0]?.format('YYYY-MM-DD') ?? null,
+              to: d?.[1]?.format('YYYY-MM-DD') ?? null,
+            })
+          }
         />
-        <FilterSelect
+        <Segmented<StatusFilter>
+          size="small"
           value={filters.status}
-          allLabel="All Status"
-          onChange={(status) => setFilters({ ...filters, status })}
-          options={Object.entries(STATE_META).map(([value, m]) => ({ value, label: m.label }))}
+          onChange={(status) => set({ status })}
+          options={[
+            { value: 'ALL', label: `All (${baseRows.length})` },
+            ...STATES.map((s) => ({
+              value: s,
+              label: (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  {swatch(ROW_COLOR[s])}
+                  {STATE_META[s].label} ({counts[s]})
+                </span>
+              ),
+            })),
+          ]}
         />
-        <Button size="small" onClick={() => setFilters(createDefaultFilters())}>
-          Reset
-        </Button>
-        <Button size="small" icon={<ReloadOutlined />} onClick={() => query.refetch()} loading={query.isFetching}>
-          Refresh
-        </Button>
-        <Text type="secondary" style={{ marginLeft: 'auto', fontSize: 12 }}>
-          Showing {items.length}
-        </Text>
+        {dirty && (
+          <Button size="small" type="link" icon={<ClearOutlined />}
+            onClick={() => setFilters(createDefaultFilters())}>
+            Clear
+          </Button>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          <Text type="secondary" style={{ fontSize: 12 }}>{rows.length} of {data.length}</Text>
+          <Popover placement="bottomRight" title="Legend" content={<Legend />}>
+            <Button size="small" type="text" aria-label="Legend" icon={<InfoCircleOutlined />} />
+          </Popover>
+          <Button size="small" icon={<ReloadOutlined />} onClick={() => query.refetch()} loading={query.isFetching}>
+            Refresh
+          </Button>
+        </div>
       </div>
 
-      <div className="bg-slate-50 border-b border-slate-200 px-5 py-2 flex flex-wrap items-center gap-8 text-sm">
-        <span><Text type="secondary">Total Expense: </Text><Text strong>{formatCurrency(totals.total)}</Text></span>
-        <span><Text type="secondary">Posted: </Text><Text strong>{formatCurrency(totals.posted)}</Text></span>
-        <span><Text type="secondary">Remaining: </Text><Text strong>{formatCurrency(totals.remaining)}</Text></span>
+      {/* Totals */}
+      <div className="bg-white border-b border-slate-200 px-3 py-1 flex items-center gap-6" style={{ fontSize: 12 }}>
+        {([['Total Expense', totals.total], ['Posted', totals.posted], ['Remaining', totals.remaining]] as const).map(
+          ([label, value]) => (
+            <span key={label}>
+              <Text type="secondary" style={{ fontSize: 12 }}>{label}: </Text>
+              <Text strong style={{ fontSize: 12 }}>{formatCurrency(value)}</Text>
+            </span>
+          ),
+        )}
       </div>
 
-      <div className="px-5 py-1.5 flex gap-5 text-xs text-slate-500">
-        <span><EyeOutlined style={{ color: '#64748B' }} /> View details</span>
-        <span><FileTextOutlined style={{ color: '#722ED1' }} /> Create voucher</span>
-      </div>
-
-      <div style={{ padding: '0 12px' }}>
+      <div ref={tableWrapRef} style={{ background: '#fff' }}>
         <Table<MergedStiGroup>
           rowKey="id"
           size="small"
           tableLayout="fixed"
           loading={query.isLoading}
           columns={columns}
-          dataSource={items}
-          scroll={{ x: 1420, y: 'calc(100vh - 320px)' }}
+          dataSource={rows}
+          scroll={{ x: 1765, y: tableY }}
           locale={{
             emptyText: query.isError
-              ? 'Could not load STI expenses. Press Refresh to try again.'
-              : 'No STI expenses for the selected dates and filters',
+              ? 'Could not load SI expenses. Press Refresh to try again.'
+              : 'No SI expenses for the selected dates and filters',
           }}
           pagination={{
             pageSize: 50,
@@ -226,7 +371,7 @@ export default function MergedStiTab() {
             size: 'small',
             style: { margin: '4px 12px' },
           }}
-          rowClassName={() => 'hover:bg-slate-50 transition'}
+          rowClassName={(r) => `sti-row-${getAccountingState(r)}`}
           className="purchase-expense-table"
         />
       </div>
@@ -238,6 +383,6 @@ export default function MergedStiTab() {
         onClose={() => setVoucherGroup(null)}
         onSuccess={() => { setVoucherGroup(null); query.refetch(); }}
       />
-    </div>
+    </>
   );
 }

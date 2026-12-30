@@ -300,6 +300,16 @@ export class DmcService {
     const mode = dto.mode === 'reimbursement' ? 'reimbursement' : 'expense';
     const existing = await this.repo.findAccountingByDmcId(dto.dmc_id);
 
+    // Cash-mode DMCs are booked by Accounts only after Cashier confirmation.
+    if (String(header.mode_of_payment || '').trim().toUpperCase() === 'CASH') {
+      const cashTransaction = await this.repo.findCashTransactionByDmcId(dto.dmc_id);
+      if (!cashTransaction) {
+        throw new BadRequestException(
+          'Cashier confirmation is required before booking this cash DMC',
+        );
+      }
+    }
+
     // ─── Reimbursement JV path ───────────────────────────────────────────
     if (mode === 'reimbursement') {
       if (existing?.reimbursement_journal_entry_id) {
@@ -411,7 +421,7 @@ export class DmcService {
       };
     }
 
-    // ─── Expense JV path (existing behaviour) ────────────────────────────
+    // ─── Expense JV path ─────────────────────────────────────────────────
     if (existing?.expense_journal_entry_id) {
       return {
         success: false,
@@ -919,4 +929,4 @@ export class DmcService {
       lines,
     };
   }
-}
+}

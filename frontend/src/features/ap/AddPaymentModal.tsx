@@ -108,7 +108,10 @@ const AddPaymentModal: React.FC<Props> = ({ open, onClose, onSuccess, paymentDat
     ? dayjs(paymentData.invoice_creation_date).format('YYYY-MM-DD')
     : null;
   const invoiceFxMissing = paymentData?.fx_rate_missing === true && !invoiceFxRateSaved;
-  const narration = `Being amount paid towards ${paymentData?.supplier_name} - Invoice ${paymentData?.invoice_number?.trim()}`;
+  const docLabel = paymentData?.against_type?.toUpperCase() === 'SPI'
+    ? `SPI ${paymentData.proforma_invoice_number || paymentData.invoice_number}`
+    : `Invoice ${paymentData?.invoice_number?.trim()}`;
+  const narration = `Being amount paid towards ${paymentData?.supplier_name} - ${docLabel}`;
 
   const banksQ = useQuery<MappedBank[]>({
     queryKey: ['ap-banks-mapped'],

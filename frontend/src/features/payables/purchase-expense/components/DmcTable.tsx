@@ -368,7 +368,7 @@ export function DmcTable({
         const paymentDone = isDmcAllocated(record);
         const paymentLabel =
           mode === 'cash'
-            ? 'Create Cash Payment Voucher'
+            ? 'Add Cash Allocation Entries'
             : 'Create Bank Payment Voucher';
 
         return (
@@ -384,14 +384,26 @@ export function DmcTable({
               />
             </Tooltip>
 
-            <Tooltip title={booked ? 'Expense already booked' : 'Book Expense'}>
+            <Tooltip
+              title={
+                booked
+                  ? 'Expense already booked'
+                  : mode === 'cash' && !record.cashPaid
+                    ? 'Waiting for Cashier confirmation'
+                    : 'Book Expense'
+              }
+            >
               <Button
                 type="text"
                 shape="circle"
                 size="small"
                 icon={<FileTextOutlined />}
-                disabled={booked}
-                style={actionBtnStyle(booked ? '#bfbfbf' : '#722ED1')}
+                disabled={booked || (mode === 'cash' && !record.cashPaid)}
+                style={actionBtnStyle(
+                  booked || (mode === 'cash' && !record.cashPaid)
+                    ? '#bfbfbf'
+                    : '#722ED1',
+                )}
                 onClick={() => onBookExpense(record)}
               />
             </Tooltip>
@@ -400,9 +412,11 @@ export function DmcTable({
               title={
                 paymentDone
                   ? mode === 'cash'
-                    ? 'Cash payment voucher already created'
+                    ? 'Cash allocation already posted'
                     : 'Bank payment voucher already created'
-                  : paymentLabel
+                  : mode === 'cash' && !booked
+                    ? 'Book the expense before adding cash allocation entries'
+                    : paymentLabel
               }
             >
               <Button
@@ -410,8 +424,12 @@ export function DmcTable({
                 shape="circle"
                 size="small"
                 icon={<PlusOutlined />}
-                disabled={paymentDone}
-                style={actionBtnStyle(paymentDone ? '#bfbfbf' : '#1677FF')}
+                disabled={paymentDone || (mode === 'cash' && (!record.cashPaid || !booked))}
+                style={actionBtnStyle(
+                  paymentDone || (mode === 'cash' && (!record.cashPaid || !booked))
+                    ? '#bfbfbf'
+                    : '#1677FF',
+                )}
                 onClick={() => onAddEntries(record)}
               />
             </Tooltip>
@@ -457,4 +475,4 @@ export function DmcTable({
       className="purchase-expense-table"
     />
   );
-}
+}

@@ -137,6 +137,7 @@ export const APAging: React.FC = () => {
   return (
     <>
       <ApPageLayout
+        title="AP Aging"
         count={rows.length}
         loading={loading}
         onRefresh={() => setReload((n) => n + 1)}

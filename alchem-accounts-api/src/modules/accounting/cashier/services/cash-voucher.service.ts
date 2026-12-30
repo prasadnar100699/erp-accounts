@@ -273,7 +273,12 @@ export class CashVoucherService {
         (a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime(),
       );
 
-      const rows = query.status ? base.filter((r) => r.status === query.status) : base;
+      // Cashier owns only the first stage of the workflow. By default, show
+      // entries awaiting cash confirmation; once paid, they move to Accounts.
+      // An explicit PAID filter remains available for cashier-side history.
+      const rows = query.status
+        ? base.filter((r) => r.status === query.status)
+        : base.filter((r) => r.status === 'UNPAID');
 
       const sum = (rs: CashVoucherItemDto[]) => rs.reduce((s, r) => s + r.amount, 0);
       const paid = base.filter((r) => r.status === 'PAID');
@@ -336,7 +341,12 @@ export class CashVoucherService {
         (a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime(),
       );
 
-      const rows = query.status ? base.filter((r) => r.status === query.status) : base;
+      // Cashier owns only the first stage of the workflow. By default, show
+      // entries awaiting cash confirmation; once paid, they move to Accounts.
+      // An explicit PAID filter remains available for cashier-side history.
+      const rows = query.status
+        ? base.filter((r) => r.status === query.status)
+        : base.filter((r) => r.status === 'UNPAID');
 
       const sum = (rs: CashVoucherItemDto[]) => rs.reduce((s, r) => s + r.amount, 0);
       const paid = base.filter((r) => r.status === 'PAID');
