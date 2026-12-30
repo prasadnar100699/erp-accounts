@@ -110,11 +110,10 @@ const Section: React.FC<{
 };
 
 const SECTION_OPTIONS = [
-  ['salesKpis', 'Sales KPI cards'], ['cashSales', 'Cash Sales — Department Wise'],
-  ['creditSales', 'Credit Sales — Department Wise'], ['otherReceived', 'Other Cash Received'],
-  ['salesDepartment', 'Total Sales — Department Wise'],
-  ['hrms', 'HRMS Expenses'], ['sti', 'STI Expenses'], ['otherPaid', 'Other Cash Paid'],
-  ['allTransactions', 'All Cash Transactions'],
+  ['salesKpis', 'Department KPI cards'], ['cashSales', 'Cash Sales — Department Wise'],
+  ['creditSales', 'Credit Sales — Department Wise'], ['salesDepartment', 'Sales KPI Details — Department Wise'],
+  ['otherReceived', 'Section 2 — Other Cash Received'], ['cashPaidExpenses', 'Cash Paid Expenses'],
+  ['hrms', 'HRMS Expenses'], ['sti', 'STI Expenses'], ['otherPaid', 'Section 4 — Other Cash Paid'],
 ] as const;
 const TXN_COLUMN_OPTIONS = [
   ['date', 'Date / Time'], ['voucher', 'Voucher / Module'], ['party', 'Client / Payee / Narration'],
@@ -186,7 +185,6 @@ const DailyCashReport: React.FC = () => {
       ...t,
       accountingLines: (t.accountingLines ?? []).map((line) => `${line.accountCode} ${line.accountName} | Dr ${fmt(line.debit)} | Cr ${fmt(line.credit)} | ${line.description || ''}`).join(' ; '),
     }));
-    add('All Transactions', fullTransactions);
     add('Other Cash Received Detail', fullTransactions.filter((t) => t.direction === 'IN' && !['CASH_SALES_INVOICE', 'AR_RECEIPT'].includes(t.sourceType)));
     add('HRMS Expenses', fullTransactions.filter((t) => ['EMPLOYEE_CLAIM', 'EMPLOYEE_ADVANCE'].includes(t.sourceType)));
     add('STI Expenses', fullTransactions.filter((t) => t.sourceType === 'STI_EXPENSE'));
@@ -222,6 +220,7 @@ const DailyCashReport: React.FC = () => {
   const show = (key: string) => visibleSections.includes(key);
   const hrmsRows = txns.filter((t) => ['EMPLOYEE_CLAIM', 'EMPLOYEE_ADVANCE'].includes(t.sourceType));
   const stiRows = txns.filter((t) => t.sourceType === 'STI_EXPENSE');
+  const cashPaidExpenseRows = txns.filter((t) => t.direction === 'OUT' && ['SI_EXPENSE', 'PURCHASE_EXPENSE'].includes(t.sourceType));
   const otherPaidRows = txns.filter((t) => t.direction === 'OUT' && !['EMPLOYEE_CLAIM', 'EMPLOYEE_ADVANCE', 'STI_EXPENSE'].includes(t.sourceType));
   const stiColumns = [
     ...txnColumns.slice(0, 3).map((column, index) => ({ key: ['date','voucher','party'][index], ...column })),
@@ -273,7 +272,7 @@ const DailyCashReport: React.FC = () => {
           <div className="bg-white border rounded" style={{ padding: '8px 10px' }}><Text type="secondary">Sales Outstanding</Text><div className="text-lg font-semibold">{fmt(report?.salesInvoiceRegister?.totals?.outstandingAmount)} BIF</div></div>
         </div>}
         {show('salesKpis') && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 6 }}>
-          {(report?.salesDepartmentSummary ?? []).map((d) => <div key={d.department} className="bg-white border rounded" style={{ padding: '8px 10px' }}>
+          {(report?.salesDepartmentSummary ?? []).map((d) => <div key={d.department} className="bg-white border rounded min-w-0" style={{ padding: '8px 10px' }}>
             <Text strong>{d.department}</Text>
             <div className="text-xs text-gray-500">Cash {fmt(d.cashSales)} · Credit {fmt(d.creditSales)}</div>
             <div className="font-semibold tabular-nums">Net Sales {fmt(d.totalSales)} BIF</div>
@@ -288,16 +287,17 @@ const DailyCashReport: React.FC = () => {
         <div style={pair}>
           {show('cashSales') && receipts('Section 1 — Cash Sales (Cash Clients), Department Wise', report?.cashSales)}
           {show('creditSales') && receipts('Section 1 — Credit Sales (Credit Clients), Department Wise', report?.creditSales)}
-          {show('otherReceived') && transactions('Section 2 — Other Cash Received (Every Receipt Except Sales Collections)', ['__OTHER_RECEIVED__'])}
         </div>
 
-        {show('salesDepartment') && <Section title="Sales KPI Detail — Department Wise (Cash and Credit)" rows={report?.salesDepartmentSummary ?? []} rowKey="department" loading={loading}
+        {show('salesDepartment') && <Section title="Sales KPI Details — Department Wise" rows={report?.salesDepartmentSummary ?? []} rowKey="department" loading={loading}
           columns={[text('Department', 'department'), amount('Cash Sales', 'cashSales'), amount('Credit Sales', 'creditSales'), amount('Credit Note', 'creditNoteAmount'), amount('Total Net Sales', 'totalSales'), amount('Received', 'received'), amount('Outstanding', 'outstanding'), text('Invoices', 'invoiceCount')]} />}
 
-        {show('hrms') && <Section title="Section 3 — HRMS Expenses Paid (Employee-wise)" rows={hrmsRows} columns={txnColumns.filter((_, i) => visibleTxnColumns.includes(['date','voucher','party','approval','mode','received','paid'][i]))} rowKey="id" loading={loading} />}
-        {show('sti') && <Section title="Section 4 — STI Expenses Paid (R1 / R2 / Sales Invoice / Accounting)" rows={stiRows} columns={stiColumns} rowKey="id" loading={loading} />}
-        {show('otherPaid') && <Section title="Section 5 — Other Cash Paid (Excluding HRMS and STI)" rows={otherPaidRows} columns={txnColumns.filter((_, i) => visibleTxnColumns.includes(['date','voucher','party','approval','mode','received','paid'][i]))} rowKey="id" loading={loading} />}
-        {show('allTransactions') && transactions('Complete Cash Transaction Register — Every Received and Paid Transaction')}
+        {show('otherReceived') && transactions('Section 2 — Other Cash Received (Every Receipt Except Sales Collections)', ['__OTHER_RECEIVED__'])}
+
+        {show('cashPaidExpenses') && <Section title="Section 3a — Cash Paid Expenses" rows={cashPaidExpenseRows} columns={txnColumns.filter((_, i) => visibleTxnColumns.includes(['date','voucher','party','approval','mode','received','paid'][i]))} rowKey="id" loading={loading} />}
+        {show('hrms') && <Section title="Section 3b — HRMS Expense" rows={hrmsRows} columns={txnColumns.filter((_, i) => visibleTxnColumns.includes(['date','voucher','party','approval','mode','received','paid'][i]))} rowKey="id" loading={loading} />}
+        {show('sti') && <Section title="Section 3c — STI Expenses" rows={stiRows} columns={stiColumns} rowKey="id" loading={loading} />}
+        {show('otherPaid') && <Section title="Section 4 — Other Cash Paid" rows={otherPaidRows.filter((t) => !['SI_EXPENSE', 'PURCHASE_EXPENSE'].includes(t.sourceType))} columns={txnColumns.filter((_, i) => visibleTxnColumns.includes(['date','voucher','party','approval','mode','received','paid'][i]))} rowKey="id" loading={loading} />}
 
         <div className="bg-white border rounded flex flex-wrap justify-between gap-4" style={{ padding: '24px 10px 8px', fontSize: 11 }}>
           <span>Prepared by: ______________________</span>
