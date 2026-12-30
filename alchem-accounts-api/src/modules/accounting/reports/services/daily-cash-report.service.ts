@@ -379,7 +379,7 @@ export class DailyCashReportService {
     }));
 
     // Employee claims and advances are summarized by Expense Master name,
-    // rather than appearing as one generic "Expense Claim/Advance" row.
+    // rather than appearing as one generic "Employee Claim/Advance" row.
     const employeeClaimRows = employeePaymentRows.filter((r) => r.source_type === 'EMPLOYEE_CLAIM');
     const employeeAdvanceRows = employeePaymentRows.filter((r) => r.source_type === 'EMPLOYEE_ADVANCE');
     const [claimLines, advanceLines] = await Promise.all([
@@ -547,14 +547,15 @@ export class DailyCashReportService {
     const hrmsDetailMap = new Map<string, any>();
     for (const row of claimDetails) hrmsDetailMap.set(`EMPLOYEE_CLAIM:${Number(row.id)}`, row);
     for (const row of advanceDetails) hrmsDetailMap.set(`EMPLOYEE_ADVANCE:${Number(row.id)}`, row);
-    const stiIds = allTransactionRows.filter((r) => r.source_type === 'STI_EXPENSE').map((r) => Number(r.source_id));
+    const stiTransactions = allTransactionRows
+      .filter((r) => r.source_type === 'STI_EXPENSE')
+      .map((r) => ({ source_id: Number(r.source_id), source_ref: r.source_ref }));
     const purchaseIds = allTransactionRows.filter((r) => r.source_type === 'PURCHASE_EXPENSE').map((r) => Number(r.source_id));
-    const [stiApproverMap, stiDetails, purchaseBillIds] = await Promise.all([
-      this.repo.stiApprovers([...new Set(stiIds)]).catch(() => new Map<number, string>()),
-      this.repo.stiExpenseDetails([...new Set(stiIds)]).catch(() => []),
+    const [stiDetailMap, purchaseBillIds] = await Promise.all([
+      this.repo.stiExpenseDetailsForTransactions(stiTransactions)
+        .catch(() => new Map<number, { groupNo: string | null; invoices: any[] }>()),
       this.repo.expensesWithBills([...new Set(purchaseIds)]).catch(() => new Set<number>()),
     ]);
-    const stiDetailMap = new Map<number, any>(stiDetails.map((item: any) => [Number(item.id), item]));
 
     const linkedJournalMap = await this.repo.linkedTransactionJournalIds(
       allTransactionRows.map((r) => ({ id: Number(r.id), source_type: r.source_type, source_id: Number(r.source_id) })),
@@ -597,9 +598,19 @@ export class DailyCashReportService {
         journalBalanced: r.journal_balanced == null ? null : r.journal_balanced === true || Number(r.journal_balanced) === 1,
         expenseDescription: hrmsDetailMap.get(`${source}:${Number(r.source_id)}`)?.expense_description || null,
         expenseNames: hrmsDetailMap.get(`${source}:${Number(r.source_id)}`)?.expense_name || null,
-        approvedBy: hrmsDetailMap.get(`${source}:${Number(r.source_id)}`)?.approved_by || stiApproverMap.get(Number(r.source_id)) || null,
+        approvedBy: hrmsDetailMap.get(`${source}:${Number(r.source_id)}`)?.approved_by || null,
         hasBill: source === 'PURCHASE_EXPENSE' ? purchaseBillIds.has(Number(r.source_id)) : null,
-        ...(source === 'STI_EXPENSE' ? (stiDetailMap.get(Number(r.source_id)) ?? {}) : {}),
+        ...(source === 'STI_EXPENSE' ? (() => {
+          const sti = stiDetailMap.get(Number(r.source_id));
+          const firstInvoice = sti?.invoices?.[0] ?? {};
+          return {
+            stiGroupNo: sti?.groupNo ?? null,
+            stiInvoices: sti?.invoices ?? [],
+            // Retain first-invoice aliases for older consumers while the PDF
+            // and updated clients render the complete stiInvoices collection.
+            ...firstInvoice,
+          };
+        })() : {}),
       };
     });
 

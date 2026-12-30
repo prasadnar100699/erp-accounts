@@ -353,37 +353,41 @@ export class DailyCashReportPrintService {
       drawTable(expenseDetailRows(hrmsRows), { headers: expenseHeaders, widths: expenseWidths });
 
       const stiRows = transactions.filter((row: any) => row.sourceType === 'STI_EXPENSE');
-      drawSectionTitle('SECTION 4 - STI EXPENSES PAID - R1 / R2 / SALES INVOICE / ACCOUNTING');
-      drawTable(stiRows.map((row: any) => [
-        dateLabel(row.transactionDate),
-        row.expenseNo || row.reference,
-        row.salesInvoiceNo || '-',
-        `${money(row.originalAmount ?? row.sourceOriginalAmount ?? 0)} / ${money(row.amount)}`,
-        `R1: ${row.r1 || '-'}\nR2: ${row.r2 || '-'}`,
-        [
-          row.remarks || row.accountingNarration || row.narration || '-',
-          `Posted: ${money(row.postedAmount)}`,
-          `Remaining: ${money(row.remainingAmount)}`,
-        ].join('\n'),
-        [
-          `Voucher: ${row.voucherNumber || '-'}`,
-          `Journal: ${row.journalEntryId || '-'}`,
-          ...(row.accountingLines || []).map(
-            (line: any) =>
-              `${line.accountCode} ${line.accountName} Dr ${money(line.debit)} Cr ${money(line.credit)}`,
-          ),
-        ].join('\n'),
-      ]), {
+      drawSectionTitle('SECTION 4 - STI EXPENSES PAID - GROUP / INVOICES / R1 / R2 / ACCOUNTING');
+      drawTable(stiRows.map((row: any) => {
+        const invoices = Array.isArray(row.stiInvoices) && row.stiInvoices.length
+          ? row.stiInvoices
+          : (row.expenseNo ? [row] : []);
+        const invoiceLines = (field: string, fallback = '-') => invoices
+          .map((invoice: any) => `${invoice.expenseNo || '-'}: ${invoice[field] || fallback}`)
+          .join('\n') || '-';
+        const salesInvoices = invoices
+          .map((invoice: any) => `${invoice.expenseNo || '-'}: ${invoice.salesInvoiceNo || '-'}`)
+          .join('\n') || '-';
+        const originalAmounts = invoices
+          .map((invoice: any) => `${invoice.expenseNo || '-'}: ${money(invoice.originalAmount ?? invoice.sourceOriginalAmount ?? 0)}`)
+          .join('\n') || '-';
+        const invoiceAccounting = invoices.map((invoice: any) => [
+          `${invoice.expenseNo || '-'} — Posted: ${money(invoice.postedAmount)}; Remaining: ${money(invoice.remainingAmount)}`,
+          invoice.remarks || invoice.accountingNarration || '',
+          `Voucher: ${invoice.voucherNumber || '-'}; Journal: ${invoice.journalEntryId || '-'}`,
+        ].filter(Boolean).join('\n')).join('\n\n') || '-';
+        return [
+          row.stiGroupNo || row.reference || '-',
+          invoices.map((invoice: any) => invoice.expenseNo || '-').join('\n') || '-',
+          dateLabel(row.transactionDate),
+          salesInvoices,
+          originalAmounts,
+          `R1:\n${invoiceLines('r1')}\n\nR2:\n${invoiceLines('r2')}`,
+          `${money(row.amount)} ${row.currencyCode || 'BIF'}\n${row.paymentMode || '-'}`,
+          invoiceAccounting,
+        ];
+      }), {
         headers: [
-          'Date',
-          'STI No.',
-          'Sales Invoice',
-          'Original / Paid',
-          'R1 / R2',
-          'Remarks / Updated',
-          'Accounting',
+          'STI Group', 'STI Invoices', 'Date', 'Sales Invoices',
+          'Original Amounts', 'R1 / R2', 'Group Payment', 'Invoice Accounting / Remarks',
         ],
-        widths: [42, 58, 60, 70, 70, 105, contentWidth - 405],
+        widths: [38, 62, 62, 67, 65, 80, 65, contentWidth - 439],
       });
 
       const otherPaidRows = transactions.filter((row: any) => row.direction === 'OUT' && !['EMPLOYEE_CLAIM', 'EMPLOYEE_ADVANCE', 'STI_EXPENSE'].includes(row.sourceType));
@@ -401,15 +405,20 @@ export class DailyCashReportPrintService {
         ].filter((value) => value && String(value).trim());
 
         if (isSti) {
-          details.push(
-            `STI: ${row.expenseNo || '-'}`,
-            `Sales Invoice: ${row.salesInvoiceNo || '-'}`,
-            `R1: ${row.r1 || '-'}`,
-            `R2: ${row.r2 || '-'}`,
-            `Original: ${money(row.originalAmount ?? row.sourceOriginalAmount ?? 0)}`,
-            `Posted: ${money(row.postedAmount)}`,
-            `Remaining: ${money(row.remainingAmount)}`,
-          );
+          const stiInvoices = Array.isArray(row.stiInvoices) && row.stiInvoices.length
+            ? row.stiInvoices : (row.expenseNo ? [row] : []);
+          details.push(`STI Group: ${row.stiGroupNo || row.reference || '-'}`);
+          for (const invoice of stiInvoices) {
+            details.push(
+              `STI: ${invoice.expenseNo || '-'}`,
+              `Sales Invoice: ${invoice.salesInvoiceNo || '-'}`,
+              `R1: ${invoice.r1 || '-'}`,
+              `R2: ${invoice.r2 || '-'}`,
+              `Original: ${money(invoice.originalAmount ?? invoice.sourceOriginalAmount ?? 0)}`,
+              `Posted: ${money(invoice.postedAmount)}`,
+              `Remaining: ${money(invoice.remainingAmount)}`,
+            );
+          }
         } else if (row.salesInvoiceNo) {
           details.push(`Sales Invoice: ${row.salesInvoiceNo}`);
         }
