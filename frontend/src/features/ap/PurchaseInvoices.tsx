@@ -12,6 +12,7 @@ import {
   message,
   Modal,
   Popover,
+  Segmented,
   Select,
   Space,
   Table,
@@ -40,7 +41,7 @@ import {
   CASHIER_API_DATE_FORMAT,
   CASHIER_DISPLAY_DATE_FORMAT,
 } from '../cashier/components/CashierDateRangeFilter';
-import { ApPageLayout } from './components/ApPageLayout';
+import { ApPageLayout, ROW_COLORS, swatch } from './components/ApPageLayout';
 import InvoiceDetailsPopup from './InvoiceDetailsPopup';
 import AddPaymentModal from './AddPaymentModal';
 import DailyRatesBulkModal from '../fx-revaluation/components/DailyRatesBulkModal';
@@ -106,8 +107,51 @@ const NON_PAYABLE = [
   'REJECTED_FROM_BANK',
 ];
 
-const canCreateVoucher = (r: PurchaseInvoiceRow) =>
-  r.approvalStatus === 'APPROVED' && !NON_PAYABLE.includes(r.paymentStatus);
+/**
+ * A payment-waiting row can remain PARTIALLY_PAID at invoice level even when
+ * this particular request has already been fully settled. In that case the
+ * paid amount for this request must be compared with its current request
+ * amount; payment_status alone is not sufficient.
+ */
+const isCurrentRequestPaid = (r: PurchaseInvoiceRow) => {
+  const status = String(r.paymentStatus ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+  if (status === 'PAID') return true;
+
+  const requestAmount = Number(r.currentRequestAmount ?? 0);
+  const paidAmount = Number(r.paidAmount ?? 0);
+  return (
+    Number.isFinite(requestAmount) &&
+    Number.isFinite(paidAmount) &&
+    requestAmount > 0 &&
+    paidAmount + 0.009 >= requestAmount
+  );
+};
+
+const canCreateVoucher = (r: PurchaseInvoiceRow) => {
+  const status = String(r.paymentStatus ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+  return (
+    r.approvalStatus === 'APPROVED' &&
+    !NON_PAYABLE.includes(status) &&
+    !isCurrentRequestPaid(r)
+  );
+};
+
+const STATUS_GROUPS = [
+  { value: 'unpaid', label: 'Unpaid', statuses: ['READY_FOR_PAYMENT'] },
+  { value: 'progress', label: 'In progress',
+    statuses: ['PAYMENT_CREATED', 'BANK_SLIP_CREATED', 'OVP_SENT', 'IN_PROCESS', 'PARTIALLY_PAID'] },
+  { value: 'paid', label: 'Paid', statuses: ['PAID'] },
+  { value: 'rejected', label: 'Rejected', statuses: ['REJECTED_FROM_BANK', 'REJECTED'] },
+] as const;
+
+const groupOf = (status?: string) =>
+  STATUS_GROUPS.find((g) => (g.statuses as readonly string[]).includes(status || 'READY_FOR_PAYMENT'))?.value;
 
 const FilterField: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
   <div>
@@ -220,6 +264,8 @@ const PurchaseInvoices: React.FC = () => {
     label: `${s.name} (${s.count})`,
   }));
 
+  const activeGroup = STATUS_GROUPS.find((g) => g.statuses.join() === paymentStatuses.join());
+
   const chips = [
     ...supplierIds.map((id) => ({
       key: `s-${id}`,
@@ -240,7 +286,7 @@ const PurchaseInvoices: React.FC = () => {
           remove: () => applyFilter(setPostingStatus)(null),
         }]
       : []),
-    ...paymentStatuses.map((v) => ({
+    ...(activeGroup ? [] : paymentStatuses).map((v) => ({
       key: `p-${v}`,
       label: PAYMENT_STATUS_OPTIONS.find((o) => o.value === v)?.label ?? v,
       remove: () => applyFilter(setPaymentStatuses)(paymentStatuses.filter((x) => x !== v)),
@@ -254,7 +300,7 @@ const PurchaseInvoices: React.FC = () => {
       : []),
   ];
 
-  const hasActiveFilters = chips.length > 0 || !!search;
+  const hasActiveFilters = chips.length > 0 || paymentStatuses.length > 0 || !!search;
 
   const resetFilters = () => {
     setSupplierIds([]);
@@ -313,7 +359,7 @@ const PurchaseInvoices: React.FC = () => {
     try {
       const all = await fetchPurchaseInvoices({ ...params, search: search.trim(), page: 1, pageSize: 5000 });
       const head = [
-        'SPI No.', 'Commercial Invoice No.', 'Invoice Date', 'Invoice Creation Date', 'Supplier', 'Category',
+        'SPI No.', 'Commercial Invoice No.', 'Invoice Date', 'Payment Request Date', 'Invoice Creation Date', 'Supplier', 'Category',
         'Currency', 'Total CI/SPI Amount', 'FX Conversion Rate', 'FX Converted Amount (Local)', 'Current Request', 'Paid',
         'Posting', 'Payment', 'Bank',
       ];
@@ -321,6 +367,7 @@ const PurchaseInvoices: React.FC = () => {
         r.proformaInvoiceNumber || (isSpi(r) ? r.invoiceNumber : ''),
         isSpi(r) ? '' : r.invoiceNumber ?? '',
         fmtDate(r.invoiceDate),
+        fmtDate(r.updatedAt),
         fmtDate(r.invoiceCreationDate),
         r.supplierName,
         r.supplierCategory,
@@ -381,6 +428,13 @@ const PurchaseInvoices: React.FC = () => {
         ),
     },
     { title: 'Invoice Date', dataIndex: 'invoiceDate', width: 105, align: 'center', render: fmtDate },
+    {
+      title: 'Payment Request Date',
+      dataIndex: 'updatedAt',
+      width: 155,
+      align: 'center',
+      render: (v?: string | null) => v ? fmtDate(v) : '—',
+    },
     // { title: 'Invoice Creation Date', dataIndex: 'invoiceCreationDate', width: 145, align: 'center', render: fmtDate },
     {
       title: 'Supplier',
@@ -485,9 +539,11 @@ const PurchaseInvoices: React.FC = () => {
           ? 'Create payment voucher'
           : r.approvalStatus !== 'APPROVED'
             ? 'Invoice not approved'
-            : r.paymentStatus === 'REJECTED_FROM_BANK'
-              ? 'Rejected from bank'
-              : 'Voucher already created';
+            : isCurrentRequestPaid(r)
+              ? 'Current payment request already paid'
+              : r.paymentStatus === 'REJECTED_FROM_BANK'
+                ? 'Rejected from bank'
+                : 'Voucher already created';
         return (
           <Space size={2}>
             <Tooltip title="View invoice details">
@@ -569,24 +625,31 @@ const PurchaseInvoices: React.FC = () => {
         onRefresh={refreshAll}
         search={
           <Input
-                        placeholder="Search invoice no or supplier"
+            size="small"
+            placeholder="Search invoice no or supplier"
             prefix={<SearchOutlined />}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             allowClear
-            style={{ width: 320 }}
+            style={{ width: 190 }}
           />
         }
         actions={
-          <Button icon={<DownloadOutlined />} onClick={exportCsv} loading={exporting} disabled={!rows.length}>
-            Export CSV
-          </Button>
+          <Button
+            size="small"
+            title="Export CSV"
+            aria-label="Export CSV"
+            icon={<DownloadOutlined />}
+            onClick={exportCsv}
+            loading={exporting}
+            disabled={!rows.length}
+          />
         }
         filters={
           <>
           <DateRangeFilter
             size="small"
-            style={{ width: 240 }}
+            style={{ width: 210 }}
             format={CASHIER_DISPLAY_DATE_FORMAT}
             placeholder={['Invoice from', 'Invoice to']}
             allowClear={false}
@@ -604,11 +667,17 @@ const PurchaseInvoices: React.FC = () => {
               <Button size="small" icon={<FilterOutlined />}>Filters</Button>
             </Badge>
           </Popover>
-          {chips.map((c) => (
-            <Tag key={c.key} closable onClose={(e) => { e.preventDefault(); c.remove(); }} style={TAG_STYLE}>
-              {c.label}
-            </Tag>
-          ))}
+          <Segmented
+            size="small"
+            value={paymentStatuses.length ? activeGroup?.value ?? '' : 'all'}
+            onChange={(v) =>
+              applyFilter(setPaymentStatuses)([...(STATUS_GROUPS.find((g) => g.value === v)?.statuses ?? [])])
+            }
+            options={[
+              { value: 'all', label: 'All' },
+              ...STATUS_GROUPS.map((g) => ({ value: g.value, label: swatch(ROW_COLORS[g.value], g.label) })),
+            ]}
+          />
           <Button size="small" onClick={resetFilters} disabled={!hasActiveFilters}>Reset</Button>
           </>
         }
@@ -622,6 +691,7 @@ const PurchaseInvoices: React.FC = () => {
             columns={columns}
             dataSource={rows}
             rowKey="id"
+            rowClassName={(r) => `ap-row-${groupOf(r.paymentStatus)}`}
             loading={q.isLoading}
             size="small"
             scroll={{ x: 2150, y: 'calc(100vh - 290px)' }}

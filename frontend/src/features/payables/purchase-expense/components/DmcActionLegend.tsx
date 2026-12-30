@@ -18,7 +18,7 @@ export function DmcActionLegend({ mode }: Props) {
     { icon: <FileTextOutlined />, label: 'Book Expense', color: '#722ED1' },
     {
       icon: <PlusOutlined />,
-      label: mode === 'cash' ? 'Create Cash Payment Voucher' : 'Create Bank Payment Voucher',
+      label: mode === 'cash' ? 'Add Cash Allocation Entries (after booking)' : 'Create Bank Payment Voucher',
       color: '#1677FF',
     },
     {

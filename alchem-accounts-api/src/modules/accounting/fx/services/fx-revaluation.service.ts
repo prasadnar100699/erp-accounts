@@ -70,9 +70,12 @@ export class FxRevaluationService {
       const paymentRate = Number(row.payment_fx_rate);
       const invoiceAmount = Number(row.total_amount ?? 0);
 
-      const supplierAccountId = await this.supplierLedgerService.ensureSupplierLedger(
-        Number(row.supplier_key),
-      );
+      const supplierAccountId =
+        await this.supplierLedgerService.ensureSupplierLedger(
+          Number(row.supplier_key),
+          undefined,
+          companyKey,
+        );
 
       const realizedFx = invoiceAmount * (paymentRate - invoiceRate);
 

@@ -29,6 +29,14 @@ export function DmcFilters({
 
   return (
     <div className="flex flex-wrap items-center gap-2 px-5 py-2 border-b border-slate-100 bg-white">
+      {/* Date range is deliberately the first filter in the row. */}
+      <DateRangeFilter
+        from={filters.dateFrom}
+        to={filters.dateTo}
+        onChange={(dateFrom, dateTo) =>
+          setFilters({ ...filters, dateFrom, dateTo })
+        }
+      />
       <Select
         size="small"
         style={{ width: 130 }}
@@ -39,13 +47,6 @@ export function DmcFilters({
           { value: 'entry_date', label: 'Entry Date' },
           { value: 'cheque_date', label: 'Payment Date' },
         ]}
-      />
-      <DateRangeFilter
-        from={filters.dateFrom}
-        to={filters.dateTo}
-        onChange={(dateFrom, dateTo) =>
-          setFilters({ ...filters, dateFrom, dateTo })
-        }
       />
       <FilterSelect
         value={filters.paymentPurpose}

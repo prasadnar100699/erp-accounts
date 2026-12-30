@@ -36,6 +36,8 @@ const NON_PAYABLE_STATUSES = [
 
 export interface SupplierPaymentResponse {
   id: number;
+  source_payment_waiting_id: number | null;
+  purchase?: unknown;
   ref: string;
   date: string | null;
   supplier_name: string;
@@ -62,6 +64,7 @@ export interface SupplierPaymentResponse {
   invoices_count: number;
   status: string;
   payment_status: string | null;
+  updated_at: string | null;
   created_at: string | null;
   created_by: number | null;
   created_by_name: string | null;
@@ -231,18 +234,18 @@ export class ApService {
       }
       if (fromDate) {
         paymentsQuery.andWhere(
-          'DATE(COALESCE(payment.created_at, payment.updated_at, payment.invoice_date)) >= DATE(:fromDate)',
+          'DATE(payment.updated_at) >= DATE(:fromDate)',
           { fromDate },
         );
       }
       if (toDate) {
         paymentsQuery.andWhere(
-          'DATE(COALESCE(payment.created_at, payment.updated_at, payment.invoice_date)) <= DATE(:toDate)',
+          'DATE(payment.updated_at) <= DATE(:toDate)',
           { toDate },
         );
       }
 
-      const payments = await paymentsQuery.orderBy('payment.created_at', 'DESC').getMany();
+      const payments = await paymentsQuery.orderBy('payment.updated_at', 'DESC').getMany();
 
       this.logger.log('Payments loaded');
 
@@ -527,6 +530,7 @@ export class ApService {
 
         return {
           id: payment.id,
+          source_payment_waiting_id: payment.source_payment_waiting_id ?? null,
           ref: invoiceNumber,
           date: dateValue ? new Date(dateValue).toISOString() : null,
           supplier_name: supplierName,
@@ -545,6 +549,9 @@ export class ApService {
             ? payment.payment_status.toLowerCase()
             : 'unknown',
           payment_status: payment.payment_status,
+          updated_at: payment.updated_at
+            ? new Date(payment.updated_at).toISOString()
+            : null,
           created_at: dateValue ? new Date(dateValue).toISOString() : null,
           created_by: payment.created_by ?? null,
           created_by_name: createdByName,

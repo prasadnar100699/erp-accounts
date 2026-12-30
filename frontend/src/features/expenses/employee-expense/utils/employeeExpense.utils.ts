@@ -1,5 +1,6 @@
 import dayjs from 'dayjs';
 import { todayYmd as businessTodayYmd } from '@/lib/dateFormat';
+import type { RowStateFilter } from '../components/RowColorFilter';
 import type {
   AdvanceExpense,
   ExpenseClaim,
@@ -128,6 +129,7 @@ export const sum = (rows: any[], pick: (r: any) => number | null | undefined) =>
 
 export type ExpenseFilters = {
   nature: 'ALL' | NatureTab;
+  rowState: RowStateFilter;
   accounting: 'ALL' | 'BOOKED' | 'NOT_BOOKED';
   payment: 'ALL' | 'PAID' | 'UNPAID';
   status: 'ALL' | 'OPEN' | 'OVERDUE' | 'CLOSED'; // advances only
@@ -145,6 +147,7 @@ export function createDefaultFilters(): ExpenseFilters {
   const today = todayYmd();
   return {
     nature: 'ALL',
+    rowState: 'ALL',
     accounting: 'ALL',
     payment: 'ALL',
     status: 'ALL',

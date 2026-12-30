@@ -143,7 +143,12 @@ export class FxController {
     @Query('module') module = 'AP',
   ) {
     const companyKey = await this.authenticatedCompanyKey(user);
-    return this.fxRevaluationService.getRevaluationPreview(revaluationDate, companyKey, module);
+
+    return this.fxRevaluationService.getRevaluationPreview(
+      revaluationDate,
+      companyKey,
+      module,
+    );
   }
 
   @Get('revaluation/accounting-preview')

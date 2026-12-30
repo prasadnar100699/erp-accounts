@@ -619,6 +619,21 @@ export default function PurchaseExpenseBookExpenseModal({
     },
 
     {
+      title: 'Line Narration',
+      width: 220,
+      render: (_value: any, record: JournalLine) => (
+        <Input
+          value={record.narration}
+          placeholder="Optional line narration"
+          maxLength={500}
+          onChange={(event) =>
+            updateLine(record.key, { narration: event.target.value })
+          }
+        />
+      ),
+    },
+
+    {
       title: '',
       width: 48,
 

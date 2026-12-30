@@ -11,7 +11,7 @@ import { usePurchaseInvoiceFilters } from './api/purchaseInvoicesApi';
 import { COLUMNS, Column, Entry, balanceText, buildSections, cellText, dmy, exportCsv, loadLedger, money,
   printHtml, printLedger } from './supplierLedgerUtils';
 
-const STORE = 'ap.supplierLedger.columns';
+const STORE = 'ap.supplierLedger.columns.v2';
 const SUPPLIER_COPY = COLUMNS.filter((c) => !c.internal && !c.extra).map((c) => c.key);
 const savedColumns = (): (keyof Entry)[] => {
   try { return JSON.parse(localStorage.getItem(STORE) || 'null') || SUPPLIER_COPY; } catch { return SUPPLIER_COPY; }
@@ -96,25 +96,31 @@ export default function SupplierLedger() {
   return (
     <>
       <ApPageLayout
+        title="Supplier Ledger"
         count={count}
         loading={q.isFetching}
         onRefresh={() => q.refetch()}
-        search={<Select showSearch optionFilterProp="label" placeholder="Select a supplier" style={{ width: 320 }}
+        search={<Select size="small" showSearch optionFilterProp="label" placeholder="Select a supplier" style={{ width: 210 }}
+          popupMatchSelectWidth={320}
           value={supplierId} onChange={setSupplierId} options={suppliers.map((s) => ({ value: s.id, label: s.name }))} />}
         actions={<>
           <Popover trigger="click" content={columnPicker} title="Columns and order">
-            <Button icon={<SettingOutlined />}>Columns ({cols.length})</Button>
+            <Button size="small" title="Columns" aria-label="Columns" icon={<SettingOutlined />} />
           </Popover>
-          <Button icon={<DownloadOutlined />} disabled={!count || q.isError} onClick={() => exportCsv(visible, cols, supplier)}>Export CSV</Button>
-          <Button type="primary" icon={<PrinterOutlined />} disabled={!sections.length || q.isError || q.isFetching} onClick={() => setPreview(true)}>Print for supplier</Button>
+          <Button size="small" title="Export CSV" aria-label="Export CSV" icon={<DownloadOutlined />}
+            disabled={!count || q.isError} onClick={() => exportCsv(visible, cols, supplier)} />
+          <Button size="small" type="primary" title="Print for supplier" icon={<PrinterOutlined />}
+            disabled={!sections.length || q.isError || q.isFetching} onClick={() => setPreview(true)}>Print</Button>
         </>}
         filters={<>
-          <DateRangeFilter size="small" style={{ width: 240 }} format="DD/MM/YYYY" allowClear
+          <DateRangeFilter size="small" style={{ width: 200 }} format="DD/MM/YYYY" allowClear
             value={range ? [dayjs(range[0]), dayjs(range[1])] : null}
             onChange={(d) => setRange(d?.[0] && d?.[1] ? [d[0].format('YYYY-MM-DD'), d[1].format('YYYY-MM-DD')] : null)} />
           <Segmented size="small" value={type} onChange={(v) => setType(v as typeof type)} options={['All', 'Invoice', 'Payment', 'FX']} />
-          <Input.Search size="small" allowClear placeholder="Search any detail" style={{ width: 200 }} value={search} onChange={(e) => setSearch(e.target.value)} />
-          <span className="text-xs text-slate-500"><Switch size="small" checked={showPending} onChange={setShowPending} /> Show unsettled payments</span>
+          <Input size="small" allowClear placeholder="Search" style={{ width: 130 }} value={search} onChange={(e) => setSearch(e.target.value)} />
+          <span className="text-xs text-slate-500 whitespace-nowrap" title="Show unsettled payments">
+            <Switch size="small" checked={showPending} onChange={setShowPending} /> Unsettled
+          </span>
         </>}
       >
         <div style={{ height: '100%', overflow: 'auto', paddingBottom: 12 }}>

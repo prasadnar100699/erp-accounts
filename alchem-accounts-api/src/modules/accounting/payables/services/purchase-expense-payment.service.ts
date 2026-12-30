@@ -93,6 +93,16 @@ export class PurchaseExpensePaymentService {
       throw new NotFoundException(`Purchase Expense ${dto.expense_id} not found`);
     }
 
+    // Cash expenses must pass through the Cashier before Accounts can book them.
+    if (String(expense.payment_method || '').trim().toUpperCase() === 'CASH') {
+      const cashPayment = await this.paymentRepo.findByExpenseId(dto.expense_id);
+      if (!cashPayment || String(cashPayment.payment_mode || '').toUpperCase() !== 'CASH') {
+        throw new BadRequestException(
+          'Cashier confirmation is required before booking this cash purchase expense',
+        );
+      }
+    }
+
     const existing = await this.paymentRepo.findAccountingByExpenseId(dto.expense_id);
     if (existing?.expense_journal_entry_id) {
       return {
@@ -965,6 +975,8 @@ export class PurchaseExpensePaymentService {
 
     return rows.filter(
       (row) =>
+        // Only cashier-confirmed cash expenses are visible in Accounts.
+        row.cashPaid &&
         (!filters.status || row.status === filters.status) &&
         (!filters.expense_booked ||
           row.expenseBooked === (filters.expense_booked === 'YES')) &&
@@ -1244,4 +1256,4 @@ export class PurchaseExpensePaymentService {
     `);
     return rows?.[0]?.id != null ? Number(rows[0].id) : null;
   }
-}
+}

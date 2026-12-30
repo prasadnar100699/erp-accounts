@@ -88,11 +88,22 @@ export class ApController {
     const parsedFiscalPeriodId = query.fiscal_period_id
       ? Number(query.fiscal_period_id)
       : undefined;
-    return this.apService.getSupplierPayments(
+    const payments = await this.apService.getSupplierPayments(
       parsedFiscalPeriodId,
       query.fromDate,
       query.toDate,
     );
+    const ids = [...new Set(payments.map((x) => Number(x.source_payment_waiting_id)).filter(Boolean))];
+    if (!ids.length) return payments;
+
+    // Same query as the Purchase Invoices page, so both screens show the same values.
+    const { data } = await this.purchaseInvoiceService.list({
+      waitingIds: ids.join(','),
+      includeAllStatuses: 'true',
+      limit: '5000',
+    });
+    const byId = new Map(data.map((row) => [row.id, row]));
+    return payments.map((x) => ({ ...x, purchase: byId.get(Number(x.source_payment_waiting_id)) }));
   }
 
   @Post('supplier-payments/create-voucher')

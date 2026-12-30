@@ -18,10 +18,11 @@ export interface PurchaseInvoiceQuery {
   limit?: string;
   companyKey?: string;
   supplierIds?: string; // csv of supplier_key
+  waitingIds?: string; // csv of payment_waiting_id
   category?: string; // domestic | international
   postingStatus?: string; // POSTED | NOT_POSTED
   paymentStatus?: string; // csv, e.g. READY_FOR_PAYMENT,PAID
-  fromDate?: string; // YYYY-MM-DD (invoice date)
+  fromDate?: string; // YYYY-MM-DD (payment request date)
   toDate?: string;
   search?: string; // invoice no or supplier name
   approvalStatus?: string; // payment_waiting_list.status
@@ -142,6 +143,12 @@ export class PurchaseInvoiceService {
       params.push(companyKey);
     }
 
+    const waitingIds = toNumList(q.waitingIds);
+    if (waitingIds.length) {
+      where.push(`pw.payment_waiting_id IN (${waitingIds.map(() => '?').join(',')})`);
+      params.push(...waitingIds);
+    }
+
     const supplierIds = toNumList(q.supplierIds);
     if (supplierIds.length) {
       where.push(`pw.supplier_key IN (${supplierIds.map(() => '?').join(',')})`);
@@ -167,11 +174,12 @@ export class PurchaseInvoiceService {
     }
 
     if (q.fromDate) {
-      where.push(`DATE(pw.invoice_date) >= DATE(?)`);
+      where.push(`DATE(pw.updated_at) >= DATE(?)`);
       params.push(q.fromDate);
     }
+
     if (q.toDate) {
-      where.push(`DATE(pw.invoice_date) <= DATE(?)`);
+      where.push(`DATE(pw.updated_at) <= DATE(?)`);
       params.push(q.toDate);
     }
 
@@ -391,7 +399,7 @@ export class PurchaseInvoiceService {
               AND UPPER(REPLACE(TRIM(ci_spi.shipment_status), '_', '-')) = 'GRN-DONE')) AS journal_entry_id
         ${FROM_SQL}
         ${whereSql}
-        ORDER BY pw.invoice_date DESC, pw.payment_waiting_id DESC
+        ORDER BY pw.updated_at DESC, pw.payment_waiting_id DESC
         LIMIT ${limit} OFFSET ${offset}
         `,
         params,

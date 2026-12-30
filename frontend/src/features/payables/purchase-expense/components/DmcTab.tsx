@@ -66,8 +66,9 @@ export function DmcTab({
     [data],
   );
 
+  // Cash-mode DMCs enter Accounts only after Cashier records the payment.
   const cashRows = useMemo(
-    () => data.filter((d) => isDmcCash(d)),
+    () => data.filter((d) => isDmcCash(d) && !!d.cashPaid),
     [data],
   );
 
@@ -212,4 +213,4 @@ export function DmcTab({
       />
     </div>
   );
-}
+}

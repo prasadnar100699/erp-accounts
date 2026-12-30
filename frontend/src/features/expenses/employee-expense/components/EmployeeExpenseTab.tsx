@@ -16,6 +16,7 @@ import type {
 } from '../types/employeeExpense.types';
 import { AdvanceExpenseTable } from './AdvanceExpenseTable';
 import { ExpenseClaimTable } from './ExpenseClaimTable';
+import { RowColorFilter, rowStateOf } from './RowColorFilter';
 import {
   applyBaseFilters,
   belongsToTab,
@@ -100,12 +101,19 @@ export function EmployeeExpenseTab({
   );
   const variableCount = baseRows.length - fixedCount;
 
-  const rows = useMemo(
+  const natureRows = useMemo(
     () =>
       filters.nature === 'ALL'
         ? baseRows
         : baseRows.filter((d) => belongsToTab(d.expenseNature, filters.nature as any, d as any)),
     [baseRows, filters.nature],
+  );
+  const rows = useMemo(
+    () =>
+      filters.rowState === 'ALL'
+        ? natureRows
+        : natureRows.filter((r) => rowStateOf(r) === filters.rowState),
+    [natureRows, filters.rowState],
   );
 
   const employeeOptions = useMemo(() => {
@@ -275,6 +283,11 @@ export function EmployeeExpenseTab({
               to: d?.[1]?.format('YYYY-MM-DD') ?? null,
             })
           }
+        />
+        <RowColorFilter
+          rows={natureRows}
+          value={filters.rowState}
+          onChange={(v) => set({ rowState: v })}
         />
         {dirty && (
           <Button

@@ -41,6 +41,7 @@ export interface PurchaseInvoiceRow {
   ledgerCode: string | null;
   bankMappingExists: boolean;
   slipTemplateExists: boolean;
+  updatedAt?: string | null;
 }
 
 export interface CurrencyTotals {

@@ -72,3 +72,29 @@ export async function createExonerationPayment(
   const res = await api.post('/exoneration-payments', payload);
   return res.data;
 }
+
+
+export interface ExonerationDetails {
+  exonaration_id: number;
+  amount: number | string | null;
+  check_no: string | null;
+  company_key: number | null;
+  container_number: string | null;
+  date: string | null;
+  exoneration_expiry_date: string | null;
+  is_active: number | null;
+  penalty_amount: number | string | null;
+  penalty_check_no: string | null;
+  penalty_date: string | null;
+  expiry_notification_sent: boolean | number | string | null;
+  user_id: number | null;
+  cheque_created: boolean;
+  penalty_cheque_created: boolean;
+}
+
+export async function getExonerationDetails(
+  exonerationId: number,
+): Promise<ExonerationDetails> {
+  const res = await api.get(`/exoneration-payments/details/${exonerationId}`);
+  return res.data;
+}

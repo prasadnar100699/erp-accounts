@@ -34,7 +34,7 @@ export default defineConfig(({ mode }) => {
       proxy: {
         // Single clean proxy point - everything under /api goes to backend
         '/api': {
-          target: 'http://10.10.50.130:8282',
+          target: 'http://10.10.50.230:8282',
           changeOrigin: true,
         },
       },
