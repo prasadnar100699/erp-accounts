@@ -24,6 +24,7 @@ import { PostVoucherDto } from '../dto/post-voucher.dto';
 import { JournalEntry } from '../../entities/journal-entry.entity';
 import { JournalLine } from '../../entities/journal-line.entity';
 import { ChartOfAccount } from '../../entities/coa.entity';
+import { OtherCashReceived } from '../../entities/other-cash-received.entity';
 import * as crypto from 'crypto';
 import { getBusinessToday } from '../../../../common/date/business-date.util';
 import { ApprovalService } from '../../../approval/approval.service';
@@ -681,6 +682,42 @@ export class VoucherService {
         savedJournal.id, queryRunner.manager, 0, 'manual_user',
       );
 
+      // If this voucher was created from Other Cash Received, link both records
+      // in the same DB transaction so the cashier never sees a stale Pending state.
+      if (dto.other_cash_received_id) {
+        const receiptRepo = queryRunner.manager.getRepository(OtherCashReceived);
+        const receipt = await receiptRepo.findOne({
+          where: { id: String(dto.other_cash_received_id) },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!receipt) {
+          throw new NotFoundException('Linked Other Cash Received record was not found');
+        }
+        if (!receipt.isSubmittedToAccounts || !['PENDING_ACCOUNTS', 'UNDER_REVIEW', 'APPROVED'].includes(receipt.status)) {
+          throw new BadRequestException('Only a receipt submitted to Accounts can be linked to a voucher');
+        }
+        if (receipt.voucherCreated || receipt.voucherId) {
+          throw new BadRequestException(`A voucher is already linked to receipt ${receipt.receiptNo}`);
+        }
+        if (Math.abs(Number(receipt.amount) - totalDebit) > 0.01) {
+          throw new BadRequestException('Voucher total does not match the Other Cash Received amount');
+        }
+        await receiptRepo.update(
+          { id: receipt.id },
+          {
+            status: 'POSTED',
+            voucherType: 'RECEIPT',
+            voucherId: String(savedJournal.id),
+            voucherCreated: true,
+            voucherNo: voucherNumber,
+            voucherDate: dto.date,
+            voucherCreatedAt: new Date(),
+            voucherPosted: true,
+            voucherPostedAt: new Date(),
+          },
+        );
+      }
+
       await queryRunner.commitTransaction();
 
       return {
@@ -1029,6 +1066,42 @@ export class VoucherService {
       await this.postingService.postJournalWithManager(
         savedJournal.id, queryRunner.manager, 0, 'manual_user',
       );
+
+      // If this voucher was created from Other Cash Received, link both records
+      // in the same DB transaction so the cashier never sees a stale Pending state.
+      if (dto.other_cash_received_id) {
+        const receiptRepo = queryRunner.manager.getRepository(OtherCashReceived);
+        const receipt = await receiptRepo.findOne({
+          where: { id: String(dto.other_cash_received_id) },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!receipt) {
+          throw new NotFoundException('Linked Other Cash Received record was not found');
+        }
+        if (!receipt.isSubmittedToAccounts || !['PENDING_ACCOUNTS', 'UNDER_REVIEW', 'APPROVED'].includes(receipt.status)) {
+          throw new BadRequestException('Only a receipt submitted to Accounts can be linked to a voucher');
+        }
+        if (receipt.voucherCreated || receipt.voucherId) {
+          throw new BadRequestException(`A voucher is already linked to receipt ${receipt.receiptNo}`);
+        }
+        if (Math.abs(Number(receipt.amount) - totalDebit) > 0.01) {
+          throw new BadRequestException('Voucher total does not match the Other Cash Received amount');
+        }
+        await receiptRepo.update(
+          { id: receipt.id },
+          {
+            status: 'POSTED',
+            voucherType: 'RECEIPT',
+            voucherId: String(savedJournal.id),
+            voucherCreated: true,
+            voucherNo: voucherNumber,
+            voucherDate: dto.date,
+            voucherCreatedAt: new Date(),
+            voucherPosted: true,
+            voucherPostedAt: new Date(),
+          },
+        );
+      }
 
       await queryRunner.commitTransaction();
 

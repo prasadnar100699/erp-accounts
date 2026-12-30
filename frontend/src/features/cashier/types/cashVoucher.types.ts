@@ -73,8 +73,8 @@ export const SOURCE_LABEL: Record<CashSourceType, string> = {
   DMC: 'DMC',
   PAYROLL: 'Payroll',
   CASH_SALES_INVOICE: 'Cash Sales Invoice',
-  EMPLOYEE_ADVANCE: 'Employee Advance',
-  EMPLOYEE_CLAIM: 'Employee Claim',
+  EMPLOYEE_ADVANCE: 'Expense Advance',
+  EMPLOYEE_CLAIM: 'Expense Claim',
 };
 
 export interface CashAttachment {

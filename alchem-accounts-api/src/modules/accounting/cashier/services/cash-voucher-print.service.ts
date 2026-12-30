@@ -289,7 +289,7 @@ export class CashVoucherPrintService {
         );
         const x = r?.[0];
         return {
-          ledgerName: `${isAdv ? 'Employee Advance' : 'Expense Claim'}${x?.ref_no ? ` – ${x.ref_no}` : ''}`,
+          ledgerName: `${isAdv ? 'Expense Advance' : 'Expense Claim'}${x?.ref_no ? ` – ${x.ref_no}` : ''}`,
           description: this.pickDescription(x, ['description', 'expense_description', 'expense_desc', 'expense_details', 'details', 'description_text', 'expense_narration', 'purpose', 'remarks']),
           beneficiary: x?.employee_name || '',
           createdByKey: null,

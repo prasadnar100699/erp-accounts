@@ -92,7 +92,7 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
   const isCash = cashPaid || mode === 'CASH';
   const voucherSeries = isCash ? 'CP' : 'BP';
   const voucherTypeLabel = isCash ? 'Cash Payment' : 'Bank Payment';
-  const title = `${kind === 'advance' ? 'Advance' : 'Expense Claim'} ${voucherTypeLabel} Voucher`;
+  const title = `${kind === 'advance' ? 'Expense Advance' : 'Expense Claim'} ${voucherTypeLabel} Voucher`;
 
   const totalDebit = lines.reduce((s, l) => s + (l.drCr === 'Dr' ? Number(l.amount) : 0), 0);
   const totalCredit = lines.reduce((s, l) => s + (l.drCr === 'Cr' ? Number(l.amount) : 0), 0);
@@ -125,7 +125,7 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
     setMode(cashPaid ? 'CASH' : normalizePaymentMode(record.paymentMode) ?? 'CASH');
     setReference('');
     setNarration(
-      `${kind === 'advance' ? 'Employee advance' : 'Employee expense claim'} payment - ${refNo}${
+      `${kind === 'advance' ? 'Expense advance' : 'Expense claim'} payment - ${refNo}${
         employee ? ` / ${employee}` : ''
       }`,
     );
@@ -358,7 +358,7 @@ export function EmployeeExpensePaymentModal({ open, kind, record, onClose, onSuc
               ? record?.expenseBooked || record?.expenseJournalEntryId
                 ? 'Expense already booked: Dr Employee Payable / Cr Bank or Cash ledger.'
                 : 'Direct payment: Dr the appropriate Expense Ledger / Cr Bank or Cash ledger. No prior Expense JV is required.'
-              : 'Dr Employee Advance / Cr Bank or Cash ledger.'}
+              : 'Dr Expense Advance / Cr Bank or Cash ledger.'}
           </Text>
 
           {accountsLoading ? (

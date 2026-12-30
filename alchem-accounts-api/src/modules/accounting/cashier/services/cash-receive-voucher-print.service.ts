@@ -73,7 +73,7 @@ interface ReceiveVoucherData {
   narration: string;
   receivedBy: string;
   createdBy: string;
-  approvedBy: string;
+  title: string;
   paymentMode: string;
   paymentReference: string;
   instrumentDate: string;
@@ -86,8 +86,7 @@ interface ReceiveVoucherContext {
   invoiceNo: string;
   payerName: string;
   createdByKey: number | null;
-  approvedByKey: number | null;
-  approvedByName: string | null;
+  createdByName: string | null;
 }
 
 @Injectable()
@@ -111,7 +110,7 @@ export class CashReceiveVoucherPrintService {
     const ctx = await this.loadContext(row.source_type, Number(row.source_id), row.source_ref);
 
     // Resolve all user names in one lookup
-    const keys = [row.paid_by, ctx.createdByKey, ctx.approvedByKey].filter(
+    const keys = [row.paid_by, ctx.createdByKey].filter(
       (k): k is number => k != null,
     );
     const names = await fetchUserNames(this.usersDs, keys);
@@ -128,6 +127,7 @@ export class CashReceiveVoucherPrintService {
 
     const data: ReceiveVoucherData = {
       voucherNo: row.voucher_number || (isCustomerReceipt && row.source_ref) || `CR-${row.id}`,
+      title: isCustomerReceipt ? 'CASH RECEIVED' : 'CASH PAYMENT',
       dateText: this.fmtDateTime(row.payment_date),
       ledgerName: isCustomerReceipt && !isCashMode ? '—' : ctx.ledgerName,
       invoiceNo: ctx.invoiceNo || (isCustomerReceipt ? '' : row.source_ref || ''),
@@ -140,10 +140,9 @@ export class CashReceiveVoucherPrintService {
       receivedFrom: payerOverride?.trim() || row.receiver_name?.trim() || ctx.payerName || '—',
       narration: narration || `Being cash received towards ${ctx.ledgerName}`,
       receivedBy: nameOf(row.paid_by),
-      createdBy: nameOf(ctx.createdByKey),
-      approvedBy:
-        ctx.approvedByName ??
-        (ctx.approvedByKey != null ? names.get(Number(ctx.approvedByKey)) ?? '' : ''),
+      // The cashier who processed/created the cash transaction is the preparer.
+      // paid_by resolves to the cashier user for cashier receipt entries.
+      createdBy: nameOf(row.paid_by) || ctx.createdByName || nameOf(ctx.createdByKey),
       paymentMode: String(row.payment_mode_name || '—'),
       paymentReference: String(
         row.cheque_no || row.cheque_number || row.reference_no || row.transaction_id || '—',
@@ -191,8 +190,7 @@ export class CashReceiveVoucherPrintService {
       invoiceNo: '',
       payerName: '',
       createdByKey: null,
-      approvedByKey: null,
-      approvedByName: null,
+      createdByName: null,
     };
 
     const toKey = (v: any) =>
@@ -200,6 +198,40 @@ export class CashReceiveVoucherPrintService {
 
     try {
       const normalized = String(sourceType || '').toUpperCase().trim();
+      if (normalized === 'AR_RECEIPT') {
+        const rows = await this.accountsDs.query(
+          `SELECT
+             r.created_by,
+             r.created_by_id,
+             r.remarks,
+             COALESCE(
+               GROUP_CONCAT(DISTINCT s.invoice_no ORDER BY s.invoice_no SEPARATOR ', '),
+               ''
+             ) AS invoice_nos
+           FROM ar_receipts r
+           LEFT JOIN ar_receipt_allocation a
+             ON a.receipt_id = r.receipt_id
+           LEFT JOIN ar_invoice_state s
+             ON s.invoice_state_id = a.invoice_state_id
+           WHERE r.receipt_id = ?
+           GROUP BY r.receipt_id, r.created_by, r.created_by_id, r.remarks
+           LIMIT 1`,
+          [sourceId],
+        );
+        const receipt = rows?.[0];
+        if (receipt) {
+          return {
+            ledgerName: 'Cash In Hand',
+            // Credit-client receipts can be allocated to one or multiple invoices.
+            // Resolve invoice numbers through ar_receipt_allocation -> ar_invoice_state.
+            invoiceNo: String(receipt.invoice_nos ?? '').trim(),
+            payerName: '',
+            createdByKey: toKey(receipt.created_by_id),
+            createdByName: String(receipt.created_by ?? '').trim() || null,
+          };
+        }
+      }
+
       if (['CASH_SALES_INVOICE', 'SALES_INVOICE', 'SI', 'CASH_SALES_RECEIVE'].includes(normalized)) {
         const rows = await this.salesDs.query(
           `
@@ -214,17 +246,12 @@ export class CashReceiveVoucherPrintService {
 
         const x = rows?.[0];
         if (x) {
-          const pendingBy = String(x.pending_by ?? '').trim();
-          const isApproved = String(x.approval_status ?? '').trim().toUpperCase() === 'APPROVED';
-          const pendingByKey = isApproved ? toKey(pendingBy) : null;
-
           return {
             ledgerName: 'Cash In Hand',
             invoiceNo: x.sales_inv_no || sourceRef || '',
             payerName: x.client_name || '',
             createdByKey: toKey(x.user_id),
-            approvedByKey: pendingByKey,
-            approvedByName: isApproved && pendingBy && pendingByKey == null ? pendingBy : null,
+            createdByName: null,
           };
         }
       }
@@ -279,7 +306,7 @@ export class CashReceiveVoucherPrintService {
         text(COMPANY.name, left, 42, { size: 16, bold: true, color: navy });
       }
       const headX = right - 260;
-      text('PAYMENT RECEIPT', headX, 30, { size: 15, bold: true, color: navy, width: 260, align: 'right' });
+      text(d.title, headX, 30, { size: 15, bold: true, color: navy, width: 260, align: 'right' });
       text(`No. ${d.voucherNo}`, headX, 50, { size: 10, bold: true, width: 260, align: 'right' });
       text(`Date: ${d.dateText}`, headX, 64, { size: 8, color: muted, width: 260, align: 'right' });
       text(COMPANY.activities.join('  •  '), left, 76, { size: 5.7, color: muted, width, height: 16, align: 'center' });
@@ -332,10 +359,8 @@ export class CashReceiveVoucherPrintService {
 
       // Signatures
       const signers: Array<[string, string]> = [
-        ['Customer / payer', d.receivedFrom],
-        ['Received by (cashier)', d.receivedBy],
-        ['Prepared by', d.createdBy],
-        ['Approved by', d.approvedBy],
+        ['Prepared by', d.createdBy || d.receivedBy],
+        ['Received by', d.receivedFrom],
       ];
       const signW = width / signers.length;
       signers.forEach(([role, name], i) => {

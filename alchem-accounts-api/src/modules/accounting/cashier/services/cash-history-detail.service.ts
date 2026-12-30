@@ -205,7 +205,7 @@ export class CashHistoryDetailService {
     };
   }
 
-  /** Employee advance or expense claim (HRMS). No status filter: it is already paid. */
+  /** Expense advance or expense claim (HRMS). No status filter: it is already paid. */
   private async loadEmployee(
     kind: 'ADVANCE' | 'CLAIM',
     id: number,

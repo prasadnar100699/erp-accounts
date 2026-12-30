@@ -1,4 +1,4 @@
-// Printable A4 Employee Expense Payment Voucher (Cash / Bank), same layout as the ALCHEM paper form.
+// Printable A4 Expense Payment Voucher (Cash / Bank), same layout as the ALCHEM paper form.
 import React, { useRef } from 'react';
 import { Modal, Button, message } from 'antd';
 import { PrinterOutlined } from '@ant-design/icons';
@@ -48,7 +48,7 @@ const EmployeePaymentVoucherPrint: React.FC<Props> = ({ open, voucher, onClose }
   const isCash = (voucher.paymentMode || '').toUpperCase() === 'CASH';
   const isCheque = (voucher.paymentMode || '').toUpperCase() === 'CHEQUE';
   const title = isCash ? 'CASH PAYMENT VOUCHER' : 'BANK PAYMENT VOUCHER';
-  const kindLabel = voucher.kind === 'advance' ? 'Employee Advance' : 'Expense Claim';
+  const kindLabel = voucher.kind === 'advance' ? 'Expense Advance' : 'Expense Claim';
   const date = voucher.paymentDate ? dayjs(voucher.paymentDate).format('DD/MM/YYYY') : dayjs(todayYmd()).format('DD/MM/YYYY');
   const cur = voucher.currency;
   const voucherNo = voucher.voucherNumber || `EMP-PAY-${voucher.paymentId}`;

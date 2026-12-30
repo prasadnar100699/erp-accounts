@@ -721,6 +721,16 @@ const VouchersList: React.FC = () => {
           // padding: '8px 12px',
         }}
       >
+        {location.state?.otherCashReceived && (
+          <Alert
+            type="info"
+            showIcon
+            message={`Receipt Voucher for Other Cash Received · ${location.state.otherCashReceived.receiptNo || ''}`}
+            description={`Received from: ${location.state.otherCashReceived.receivedFrom || '—'} | Amount: ${location.state.otherCashReceived.amount || '—'} ${location.state.otherCashReceived.currencyCode || ''}. Use the cashier submission as the source document and enter the appropriate debit Cash/Bank ledger and credit income/clearing ledger. Reference: ${location.state.otherCashReceived.receiptNo || '—'}.`}
+            closable
+            style={{ marginBottom: 8 }}
+          />
+        )}
         {/* Filters and actions */}
         <Card size="small" style={{ flexShrink: 0 }} bodyStyle={{ padding: '6px 10px' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>

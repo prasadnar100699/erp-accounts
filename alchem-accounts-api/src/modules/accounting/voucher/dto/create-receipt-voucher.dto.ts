@@ -42,6 +42,11 @@ export class CreateReceiptVoucherDto {
   @IsString()
   narration?: string;
 
+  /** Source cashier receipt; used to atomically link the posted voucher. */
+  @IsOptional()
+  @IsNumber()
+  other_cash_received_id?: number;
+
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => ReceiptLineDto)

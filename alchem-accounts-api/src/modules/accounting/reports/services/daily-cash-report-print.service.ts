@@ -33,7 +33,6 @@ export class DailyCashReportPrintService {
 
       const logo = process.env.COMPANY_LOGO_PATH
         || path.resolve(process.cwd(), 'storage', 'app-logo', 'alchem_logo_final.png');
-      const company = process.env.COMPANY_NAME || 'ALCHEM';
       const address = process.env.COMPANY_ADDRESS || '';
       const contacts = [
         process.env.COMPANY_PHONE,
@@ -44,9 +43,20 @@ export class DailyCashReportPrintService {
         minimumFractionDigits: 0,
         maximumFractionDigits: 2,
       });
-      const dateLabel = (value: string) => {
-        const parts = String(value ?? '').slice(0, 10).split('-');
-        return parts.length === 3 ? `${parts[2]}.${parts[1]}.${parts[0]}` : String(value ?? '');
+      const dateLabel = (value: any) => {
+        if (!value) return '';
+
+        const date = value instanceof Date ? value : new Date(value);
+
+        if (!Number.isNaN(date.getTime())) {
+          const day = String(date.getDate()).padStart(2, '0');
+          const month = String(date.getMonth() + 1).padStart(2, '0');
+          const year = date.getFullYear();
+
+          return `${day}.${month}.${year}`;
+        }
+
+        return String(value);
       };
       const reportDate = dateLabel(r.range?.fromDate);
       const tableWidths = [120, 76, 190, 95, 58];
@@ -58,10 +68,7 @@ export class DailyCashReportPrintService {
           try { doc.image(logo, margin, 22, { fit: [105, 38] }); } catch { /* optional logo */ }
         }
         if (firstPage) {
-          doc.font('Helvetica-Bold').fontSize(11).text(company, margin + 112, 25, {
-            width: contentWidth - 112,
-            align: 'right',
-          });
+          // Keep the logo, but do not print the company name separately.
           if (address) {
             doc.font('Helvetica').fontSize(7).text(address, margin + 112, 40, {
               width: contentWidth - 112,
@@ -76,14 +83,6 @@ export class DailyCashReportPrintService {
               align: 'center',
             });
           doc.y = 106;
-          doc.font('Helvetica-Bold').fontSize(8).fillColor('#111')
-            .text(
-              `SALES INVOICES CREATED TODAY (ALL STATUSES): ${Number(r.salesInvoiceCreationSummary?.totalCreatedToday ?? 0).toLocaleString('en-US')}`,
-              margin,
-              doc.y,
-              { width: contentWidth, align: 'left' },
-            );
-          doc.y += 16;
           drawSectionTitle('EXECUTIVE KPI SUMMARY');
           const kpiRows = [
             ['Opening Cash Balance', money(r.cashSummary?.openingCashBalance)],
@@ -182,11 +181,11 @@ export class DailyCashReportPrintService {
         direction: 'received' | 'paid',
       ): Array<Array<any>> => groups.map((group) => {
         const cash = Number(group.cash ?? 0);
-        const mplus = Number(group.ibbMPlus ?? 0);
+
         return [
           group.type ?? group.label ?? 'Other',
-          money(Number(group.total ?? cash + mplus)),
-          `Cash: ${money(cash)} | IBB M Plus: ${money(mplus)}`,
+          money(Number(group.total ?? cash)),
+          `Cash: ${money(cash)}`,
           '-',
           direction === 'received' ? 'RECEIVED' : 'PAID',
         ];
@@ -303,7 +302,7 @@ export class DailyCashReportPrintService {
       otherRows.push([
         'TOTAL OTHER CASH RECEIVED',
         money(r.otherCashReceived?.total),
-        `Cash: ${money(r.otherCashReceived?.cashTotal)} | IBB M Plus: ${money(r.otherCashReceived?.ibbMPlusTotal)}`,
+        `Cash: ${money(r.otherCashReceived?.cashTotal)}`,
         '-',
         '',
       ]);
@@ -314,7 +313,7 @@ export class DailyCashReportPrintService {
       expenseRows.push([
         'TOTAL CASH PAID',
         money(r.expenses?.total),
-        `Cash: ${money(r.expenses?.cashTotal)} | IBB M Plus: ${money(r.expenses?.ibbMPlusTotal)}`,
+        `Cash: ${money(r.expenses?.cashTotal)}`,
         '-',
         '',
       ]);
@@ -326,30 +325,25 @@ export class DailyCashReportPrintService {
         money(row.totalSales), money(row.received), money(row.outstanding), String(row.invoiceCount ?? 0),
       ]), { headers: ['Department', 'Cash Sales', 'Credit Sales', 'Credit Note', 'Net Sales', 'Received', 'Outstanding', 'Invoices'], widths: [90, 65, 65, 60, 65, 65, 65, contentWidth - 475] });
 
-      drawSectionTitle('TOTAL SALES REPORT - DEPARTMENT WISE / INVOICE CREATION TO ACCOUNTS');
-      const salesRegisterRows = (r.salesInvoiceRegister?.rows ?? []).map((row: any) => [
-        dateLabel(String(row.invoiceDate ?? '')),
-        row.invoiceNo,
-        row.department,
-        row.clientType,
-        money(row.netAmount),
-        money(row.receivedAmount),
-        money(row.outstandingAmount),
-      ]);
-      drawTable(salesRegisterRows, {
-        headers: ['Invoice Date', 'Invoice No.', 'Department', 'Client', 'Net Sales', 'Received', 'Outstanding'],
-        widths: [62, 92, 92, 48, 78, 78, 89],
-      });
-
       const transactions = r.detailedTransactions ?? [];
-      const expenseDetailRows = (rows: any[]) => rows.map((row: any) => [
-        dateLabel(String(row.transactionDate ?? '')), row.reference, row.payeeOrParty,
-        `${money(row.amount)} ${row.currencyCode || 'BIF'}`, row.paymentMode,
-        `${row.narration || '-'} | ${row.expenseNames || ''} ${row.expenseDescription || ''}`,
-        `Approved: ${row.approvedBy || '-'} | Journal: ${row.journalEntryId || '-'} | ${(row.accountingLines || []).map((line: any) => `${line.accountCode} ${line.accountName} Dr ${money(line.debit)} Cr ${money(line.credit)}`).join('; ')}`,
-      ]);
-      const expenseHeaders = ['Date', 'Voucher', 'Employee / Payee', 'Amount', 'Mode', 'Expense Details', 'Accounting / Approval'];
-      const expenseWidths = [42, 58, 75, 58, 48, 100, contentWidth - 381];
+      const expenseDetailRows = (rows: any[]) => rows.map((row: any) => {
+        const expenseDetails = [
+          row.narration,
+          row.expenseNames,
+          row.expenseDescription,
+        ].filter((value) => value && String(value).trim());
+
+        return [
+          dateLabel(row.transactionDate),
+          row.reference,
+          row.payeeOrParty,
+          `${money(row.amount)} ${row.currencyCode || 'BIF'}`,
+          row.paymentMode || '-',
+          expenseDetails.join('\n'),
+        ];
+      });
+      const expenseHeaders = ['Date', 'Voucher', 'Employee / Payee', 'Amount', 'Mode', 'Expense Details'];
+      const expenseWidths = [45, 65, 95, 65, 55, contentWidth - 325];
       const otherReceivedRows = transactions.filter((row: any) => row.direction === 'IN' && !['CASH_SALES_INVOICE', 'AR_RECEIPT'].includes(row.sourceType));
       drawSectionTitle('SECTION 2 - OTHER CASH RECEIVED - COMPLETE TRANSACTION DETAILS');
       drawTable(expenseDetailRows(otherReceivedRows), { headers: expenseHeaders, widths: expenseWidths });
@@ -361,46 +355,104 @@ export class DailyCashReportPrintService {
       const stiRows = transactions.filter((row: any) => row.sourceType === 'STI_EXPENSE');
       drawSectionTitle('SECTION 4 - STI EXPENSES PAID - R1 / R2 / SALES INVOICE / ACCOUNTING');
       drawTable(stiRows.map((row: any) => [
-        dateLabel(String(row.transactionDate ?? '')), row.expenseNo || row.reference,
-        row.salesInvoiceNo || '-', `${money(row.originalAmount ?? row.sourceOriginalAmount ?? 0)} / ${money(row.amount)}`,
-        `R1: ${row.r1 || '-'} | R2: ${row.r2 || '-'}`,
-        `${row.remarks || row.accountingNarration || row.narration || '-'} | Posted: ${money(row.postedAmount)} | Remaining: ${money(row.remainingAmount)}`,
-        `Voucher: ${row.voucherNumber || '-'} | Journal: ${row.journalEntryId || '-'} | ${(row.accountingLines || []).map((line: any) => `${line.accountCode} ${line.accountName} Dr ${money(line.debit)} Cr ${money(line.credit)}`).join('; ')}`,
-      ]), { headers: ['Date', 'STI No.', 'Sales Invoice', 'Original / Paid', 'R1 / R2', 'Remarks / Updated', 'Accounting'], widths: [42, 58, 60, 70, 70, 105, contentWidth - 405] });
+        dateLabel(row.transactionDate),
+        row.expenseNo || row.reference,
+        row.salesInvoiceNo || '-',
+        `${money(row.originalAmount ?? row.sourceOriginalAmount ?? 0)} / ${money(row.amount)}`,
+        `R1: ${row.r1 || '-'}\nR2: ${row.r2 || '-'}`,
+        [
+          row.remarks || row.accountingNarration || row.narration || '-',
+          `Posted: ${money(row.postedAmount)}`,
+          `Remaining: ${money(row.remainingAmount)}`,
+        ].join('\n'),
+        [
+          `Voucher: ${row.voucherNumber || '-'}`,
+          `Journal: ${row.journalEntryId || '-'}`,
+          ...(row.accountingLines || []).map(
+            (line: any) =>
+              `${line.accountCode} ${line.accountName} Dr ${money(line.debit)} Cr ${money(line.credit)}`,
+          ),
+        ].join('\n'),
+      ]), {
+        headers: [
+          'Date',
+          'STI No.',
+          'Sales Invoice',
+          'Original / Paid',
+          'R1 / R2',
+          'Remarks / Updated',
+          'Accounting',
+        ],
+        widths: [42, 58, 60, 70, 70, 105, contentWidth - 405],
+      });
 
       const otherPaidRows = transactions.filter((row: any) => row.direction === 'OUT' && !['EMPLOYEE_CLAIM', 'EMPLOYEE_ADVANCE', 'STI_EXPENSE'].includes(row.sourceType));
       drawSectionTitle('SECTION 5 - OTHER CASH PAID - EXCLUDING HRMS AND STI');
       drawTable(expenseDetailRows(otherPaidRows), { headers: expenseHeaders, widths: expenseWidths });
 
       drawSectionTitle('ALL CASH TRANSACTIONS - COMPLETE DETAILS');
-      const detailRows = (r.detailedTransactions ?? []).map((row: any) => [
-        dateLabel(String(row.transactionDate ?? '')),
-        row.direction === 'IN' ? 'RECEIVED' : 'PAID',
-        row.reference,
-        row.module,
-        row.payeeOrParty,
-        `${money(row.amount)} ${row.currencyCode || 'BIF'}`,
-        `${row.paymentMode || '-'} | ${row.narration || '-'} | ${row.expenseNames || ''} ${row.expenseDescription || ''} | STI: ${row.expenseNo || '-'} / Sales Invoice: ${row.salesInvoiceNo || '-'} | R1: ${row.r1 || '-'} | R2: ${row.r2 || '-'} | Original: ${money(row.originalAmount ?? row.sourceOriginalAmount ?? 0)} | Posted: ${money(row.postedAmount)} | Remaining: ${money(row.remainingAmount)} | Approved: ${row.approvedBy || '-'} | ${(row.accountingLines || []).map((line: any) => `${line.accountCode} ${line.accountName} Dr ${money(line.debit)} Cr ${money(line.credit)}`).join('; ')}`,
-      ]);
+      const detailRows = (r.detailedTransactions ?? []).map((row: any) => {
+        const isSti = row.sourceType === 'STI_EXPENSE';
+        const details: string[] = [
+          row.paymentMode,
+          row.narration,
+          row.expenseNames,
+          row.expenseDescription,
+        ].filter((value) => value && String(value).trim());
+
+        if (isSti) {
+          details.push(
+            `STI: ${row.expenseNo || '-'}`,
+            `Sales Invoice: ${row.salesInvoiceNo || '-'}`,
+            `R1: ${row.r1 || '-'}`,
+            `R2: ${row.r2 || '-'}`,
+            `Original: ${money(row.originalAmount ?? row.sourceOriginalAmount ?? 0)}`,
+            `Posted: ${money(row.postedAmount)}`,
+            `Remaining: ${money(row.remainingAmount)}`,
+          );
+        } else if (row.salesInvoiceNo) {
+          details.push(`Sales Invoice: ${row.salesInvoiceNo}`);
+        }
+
+        if (row.approvedBy) {
+          details.push(`Approved by: ${row.approvedBy}`);
+        }
+
+        const accountingDetails = (row.accountingLines || []).map(
+          (line: any) =>
+            `${line.accountCode} ${line.accountName} Dr ${money(line.debit)} Cr ${money(line.credit)}`,
+        );
+
+        if (accountingDetails.length) {
+          details.push(`Accounting: ${accountingDetails.join(', ')}`);
+        }
+
+        return [
+          dateLabel(row.transactionDate),
+          row.direction === 'IN' ? 'RECEIVED' : 'PAID',
+          row.reference,
+          row.module,
+          row.payeeOrParty,
+          `${money(row.amount)} ${row.currencyCode || 'BIF'}`,
+          details.join('\n'),
+        ];
+      });
       drawTable(detailRows, {
         headers: ['Date', 'Direction', 'Voucher / Ref.', 'Module', 'Party / Payee', 'Amount', 'Mode / Narration'],
         widths: [48, 55, 83, 72, 82, 70, 129],
       });
 
       drawSectionTitle('CASH BALANCE SUMMARY');
-      const cashPaid = Number(r.expenses?.cashTotal ?? 0);
-      const mplusPaid = Number(r.expenses?.ibbMPlusTotal ?? 0);
       const cashSummaryRows = [
         ['OPENING CASH BALANCE', money(r.cashSummary?.openingCashBalance), '', '', ''],
         ['NET TOTAL SALES CASH', money(r.cashSummary?.netTotalSalesCash), '', '', ''],
         ['OTHER CASH RECEIVED - CASH', money(r.otherCashReceived?.cashTotal), '', '', ''],
         ['TOTAL CASH COLLECTED', money(r.cashSummary?.totalCashCollected), '', '', ''],
         ['IBB M PLUS RECEIVED (NON-PHYSICAL CASH)', money(r.cashSummary?.totalIbbMPlusReceived), '', '', ''],
-        ['CASH PAID', money(cashPaid), '', '', ''],
-        ['IBB M PLUS PAID', money(mplusPaid), '', '', ''],
+        ['CASH PAID', money(r.expenses?.cashTotal), '', '', ''],
         ['CASH AFTER EXPENSES', money(r.cashSummary?.cashAfterExpenses), '', '', ''],
       ];
-      drawTable(cashSummaryRows, { boldRows: new Set([3, 7]) });
+      drawTable(cashSummaryRows, { boldRows: new Set([3, 6]) });
 
       // The reference report ends with a compact checked-by sign-off.
       ensureSpace(54);
@@ -410,20 +462,42 @@ export class DailyCashReportPrintService {
         align: 'center',
       });
 
+      // Add footers to the existing pages only.
+      // PDFKit otherwise may create a new page when text is positioned
+      // close to the bottom margin, which caused blank pages in the PDF.
       const range = doc.bufferedPageRange();
       for (let page = range.start; page < range.start + range.count; page++) {
         doc.switchToPage(page);
+
+        // Allow footer text in the reserved bottom area without triggering
+        // PDFKit's automatic page-break behaviour.
+        doc.page.margins.bottom = 0;
+
         const footerY = doc.page.height - 27;
-        doc.moveTo(margin, footerY - 7).lineTo(pageWidth - margin, footerY - 7)
-          .lineWidth(0.4).stroke();
-        doc.font('Helvetica').fontSize(6).fillColor('#555')
-          .text(contacts, margin, footerY, { width: contentWidth - 70, lineBreak: false });
+        doc.save();
+        doc.moveTo(margin, footerY - 7)
+          .lineTo(pageWidth - margin, footerY - 7)
+          .lineWidth(0.4)
+          .stroke();
+
+        doc.font('Helvetica')
+          .fontSize(6)
+          .fillColor('#555')
+          .text(contacts, margin, footerY, {
+            width: contentWidth - 70,
+            lineBreak: false,
+            height: 8,
+          });
+
         doc.text(`Page ${page + 1} of ${range.count}`, pageWidth - margin - 66, footerY, {
           width: 66,
           align: 'right',
           lineBreak: false,
+          height: 8,
         });
+        doc.restore();
       }
+
       doc.end();
     });
   }

@@ -176,7 +176,7 @@ export function EmployeeExpenseTab({
       <div className="border-b border-slate-200 bg-slate-50/70 px-3 py-1.5 flex items-center flex-wrap gap-x-2 gap-y-1.5">
         <Input
           size="small"
-          placeholder={kind === 'advance' ? 'Advance ID, employee, expense…' : 'Claim no, employee, expense…'}
+          placeholder={kind === 'advance' ? 'Expense Advance ID, employee, expense…' : 'Expense Claim no, employee, expense…'}
           prefix={<SearchOutlined className="text-slate-400" />}
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}
@@ -210,7 +210,7 @@ export function EmployeeExpenseTab({
           showSearch
           allowClear
           optionFilterProp="label"
-          placeholder={kind === 'advance' ? 'Approval status' : 'Claim status'}
+          placeholder={kind === 'advance' ? 'Approval status' : 'Expense Claim status'}
           style={{ width: 145 }}
           value={filters.approvalStatus ?? undefined}
           options={approvalStatusOptions}
@@ -275,7 +275,7 @@ export function EmployeeExpenseTab({
         <DateRangeFilter
           size="small"
           style={{ width: 230 }}
-          placeholder={[kind === 'advance' ? 'Created from' : 'Claim from', 'to']}
+          placeholder={[kind === 'advance' ? 'Created from' : 'Expense Claim from', 'to']}
           value={filters.from && filters.to ? [dayjs(filters.from), dayjs(filters.to)] : null}
           onChange={(d) =>
             set({

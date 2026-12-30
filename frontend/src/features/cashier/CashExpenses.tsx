@@ -185,7 +185,7 @@ const CashExpenses: React.FC<{ paidOnly?: boolean }> = ({ paidOnly = false }) =>
           items={[
             { key: 'ALL', label: 'All Cash Expense' },
             { key: 'EMPLOYEE_CLAIM', label: 'Expense Claims' },
-            { key: 'EMPLOYEE_ADVANCE', label: 'Advances' },
+            { key: 'EMPLOYEE_ADVANCE', label: 'Expense Advances' },
           ]}
         />
       </Card>
@@ -235,7 +235,7 @@ const CashExpenses: React.FC<{ paidOnly?: boolean }> = ({ paidOnly = false }) =>
       </Card>
 
       <Modal
-        title="Mark Employee Expense as Paid"
+        title="Mark Expense as Paid"
         open={!!payRow}
         centered
         okText="Mark Paid"

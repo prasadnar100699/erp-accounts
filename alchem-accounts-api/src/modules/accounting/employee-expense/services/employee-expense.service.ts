@@ -975,7 +975,7 @@ export class EmployeeExpenseService {
       doc.on('end', () => resolve(Buffer.concat(chunks)));
       doc.on('error', reject);
 
-      doc.fontSize(16).text('Employee Expense Payment Voucher', { align: 'center' });
+      doc.fontSize(16).text('Expense Payment Voucher', { align: 'center' });
       doc.moveDown();
       doc.fontSize(10);
       doc.text(`Voucher No: ${payment.voucher_number ?? '-'}`);

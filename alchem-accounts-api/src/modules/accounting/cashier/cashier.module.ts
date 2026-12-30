@@ -44,6 +44,10 @@ import { CashHandoverPrintService } from './services/cash-handover-print.service
 import { VoucherModule } from '../voucher/voucher.module';
 import { FiscalPeriodModule } from '../fiscal-period/fiscal-period.module';
 import { DailyCashReportLine } from '../entities/daily-cash-report-line.entity';
+import { OtherCashReceived } from '../entities/other-cash-received.entity';
+import { OtherCashReceivedController } from './controllers/other-cash-received.controller';
+import { OtherCashReceivedAccountsController } from './controllers/other-cash-received-accounts.controller';
+import { OtherCashReceivedService } from './services/other-cash-received.service';
 import { DailyCashReport } from '../entities/daily-cash-report.entity';
 
 
@@ -62,6 +66,7 @@ import { DailyCashReport } from '../entities/daily-cash-report.entity';
       CashHandover,
       DailyCashReport,
       DailyCashReportLine,
+      OtherCashReceived,
     ]),
     VoucherModule,
     FiscalPeriodModule,
@@ -71,7 +76,7 @@ import { DailyCashReport } from '../entities/daily-cash-report.entity';
     forwardRef(() => ARModule),
     CompanyModule,
   ],
-  controllers: [CashierController, CashHandoverController],
+  controllers: [CashierController, CashHandoverController, OtherCashReceivedController, OtherCashReceivedAccountsController],
   providers: [
     CashierService,
     CashHistoryDetailService,
@@ -92,6 +97,7 @@ import { DailyCashReport } from '../entities/daily-cash-report.entity';
     CashierCashTransactionService,
     CashHandoverService,
     CashHandoverPrintService,
+    OtherCashReceivedService,
   ],
   exports: [
     CashierService,

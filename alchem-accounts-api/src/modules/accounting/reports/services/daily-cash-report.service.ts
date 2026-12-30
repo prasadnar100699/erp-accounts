@@ -326,8 +326,51 @@ export class DailyCashReportService {
       (r) => r.source_type !== 'CASH_SALES_INVOICE' && r.source_type !== 'AR_RECEIPT',
     );
     const otherGroups = groupByType(otherRows);
-    const otherCashTotal = r2(otherGroups.reduce((sum, g) => sum + g.cash, 0));
-    const otherMPlusTotal = r2(otherGroups.reduce((sum, g) => sum + g.ibbMPlus, 0));
+
+    // The dedicated Other Cash Received cashier workflow is authoritative for
+    // miscellaneous receipts. It is intentionally read independently of
+    // cash_transactions so a later voucher posting cannot double-count it.
+    const dedicatedOtherReceipts: any[] = await this.accountsDs.query(
+      `SELECT id, receipt_no, receipt_date, received_from, category, purpose,
+              amount, currency_code, payment_mode, bank_name, instrument_no,
+              description, narration, status, voucher_type, voucher_id
+       FROM other_cash_received
+       WHERE company_key = ? AND receipt_date BETWEEN ? AND ?
+         AND is_submitted_to_accounts = 1
+          AND UPPER(COALESCE(status, '')) <> 'CANCELLED'
+       ORDER BY receipt_date, id`,
+      [q.companyKey, from, to],
+    ).catch(() => []);
+
+    const dedicatedOtherGroup = {
+      key: 'OTHER_CASH_RECEIVED', type: 'Other Cash Received',
+      cash: 0, ibbMPlus: 0, total: 0, count: 0,
+    };
+    const dedicatedOtherModes = dedicatedOtherReceipts.map((r) => {
+      const paymentText = `${r.payment_mode ?? ''} ${r.bank_name ?? ''}`.toUpperCase();
+      const mode: Mode | 'OTHER' = paymentText.includes('CASH')
+        ? 'CASH'
+        : /IBB|M\+|MPLUS|M-PLUS/.test(paymentText) ? 'WALLET' : 'OTHER';
+      const amount = Number(r.amount ?? 0);
+      if (mode === 'CASH') dedicatedOtherGroup.cash += amount;
+      if (mode === 'WALLET') dedicatedOtherGroup.ibbMPlus += amount;
+      if (mode !== 'OTHER') {
+        dedicatedOtherGroup.total += amount;
+        dedicatedOtherGroup.count += 1;
+      }
+      return { row: r, mode, amount };
+    });
+    dedicatedOtherGroup.cash = r2(dedicatedOtherGroup.cash);
+    dedicatedOtherGroup.ibbMPlus = r2(dedicatedOtherGroup.ibbMPlus);
+    dedicatedOtherGroup.total = r2(dedicatedOtherGroup.total);
+    if (dedicatedOtherGroup.count) otherGroups.push(dedicatedOtherGroup);
+
+    const otherCashTotal = r2(
+      otherGroups.reduce((sum, g) => sum + g.cash, 0),
+    );
+    const otherMPlusTotal = r2(
+      otherGroups.reduce((sum, g) => sum + g.ibbMPlus, 0),
+    );
     const otherReceivedTotal = r2(otherCashTotal + otherMPlusTotal);
 
     const expenseGroups = groupByType(cashBookPaid).map((g) => ({
@@ -336,7 +379,7 @@ export class DailyCashReportService {
     }));
 
     // Employee claims and advances are summarized by Expense Master name,
-    // rather than appearing as one generic "Employee Claim/Advance" row.
+    // rather than appearing as one generic "Expense Claim/Advance" row.
     const employeeClaimRows = employeePaymentRows.filter((r) => r.source_type === 'EMPLOYEE_CLAIM');
     const employeeAdvanceRows = employeePaymentRows.filter((r) => r.source_type === 'EMPLOYEE_ADVANCE');
     const [claimLines, advanceLines] = await Promise.all([
@@ -559,6 +602,34 @@ export class DailyCashReportService {
         ...(source === 'STI_EXPENSE' ? (stiDetailMap.get(Number(r.source_id)) ?? {}) : {}),
       };
     });
+
+    // Include individual cashier-entered miscellaneous receipts in the
+    // report's detail register (the PDF's OTHER CASH RECEIVED rows).
+    for (const { row, mode, amount } of dedicatedOtherModes) {
+      detailedTransactions.push({
+        id: `OTHER_CASH_RECEIVED:${row.id}`,
+        transactionId: row.id,
+        transactionDate: row.receipt_date,
+        direction: 'IN',
+        module: 'Other Cash Received',
+        sourceType: 'OTHER_CASH_RECEIVED',
+        reference: row.receipt_no,
+        sourceId: row.id,
+        payeeOrParty: row.received_from || '—',
+        paymentMode: mode === 'CASH' ? 'Cash' : mode === 'WALLET' ? 'IBB M Plus' : (row.payment_mode || 'Other'),
+        amount: r2(amount),
+        currencyCode: row.currency_code || 'BIF',
+        narration: row.narration || row.purpose || row.description || '—',
+        ledgerCode: null,
+        ledgerName: null,
+        journalEntryId: row.voucher_id || null,
+        accountingLines: [],
+        journalBalanced: null,
+        accountingStatus: row.status,
+        voucherNumber: row.voucher_id ? `${row.voucher_type || 'VOUCHER'} #${row.voucher_id}` : null,
+        remarks: row.description || null,
+      } as any);
+    }
 
     const totalCashReceived = r2(
       cashSalesReceiptTotals.cash + creditSalesResult.totals.cashInHand + otherCashTotal,

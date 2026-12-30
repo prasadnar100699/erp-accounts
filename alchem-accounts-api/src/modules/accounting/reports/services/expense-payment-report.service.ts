@@ -24,7 +24,7 @@ const SOURCE_LABEL: Record<string, string> = {
   PURCHASE_EXPENSE: 'Purchase Expense',
   AGENT_PAYMENT: 'Agent Payment',
   EXONERATION: 'Exoneration',
-  EMPLOYEE_EXPENSE: 'Employee Expense',
+  EMPLOYEE_EXPENSE: 'Expense Payment',
   PAYROLL: 'Payroll',
   SUPPLIER_PAYMENT: 'Supplier Payment',
 };
