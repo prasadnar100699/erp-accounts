@@ -94,25 +94,20 @@ export class ApprovalService {
         );
       }
       if (input.approver_ids !== undefined) {
-        // Synchronize the selected approvers without deleting/recreating the
-        // existing assignments. This makes adding a second approver safe and
-        // preserves assignment timestamps for users who remain assigned.
+        // Synchronize module-level approvers and also reconcile every still-open
+        // request. A request must not retain a removed approver or miss a newly
+        // assigned approver merely because it was submitted before settings changed.
         const currentRows = await manager.query(
           `SELECT user_key FROM approval_module_approvers
            WHERE company_key = ? AND module_code = ?`,
           [companyKey, module],
         );
         const currentIds = new Set<number>(
-          (currentRows as Array<{ user_key: number | string }>).map(
-            (row) => Number(row.user_key),
-          ),
+          (currentRows as Array<{ user_key: number | string }>).map((row) => Number(row.user_key)),
         );
+        const desiredIds = new Set<number>(approverIds);
+        const removedIds = Array.from(currentIds).filter((id) => !desiredIds.has(id));
 
-        const desiredIds = new Set<number>(approverIds.map(Number));
-
-        const removedIds: number[] = Array.from(currentIds).filter(
-          (id: number) => !desiredIds.has(id),
-        );
         if (removedIds.length) {
           const placeholders = removedIds.map(() => '?').join(',');
           await manager.query(
@@ -121,14 +116,38 @@ export class ApprovalService {
             [companyKey, module, ...removedIds],
           );
         }
-
         for (const approverId of approverIds) {
           if (currentIds.has(approverId)) continue;
           await manager.query(
             `INSERT IGNORE INTO approval_module_approvers
-             (company_key, module_code, user_key, assigned_by)
-             VALUES (?, ?, ?, ?)`,
+             (company_key, module_code, user_key, assigned_by) VALUES (?, ?, ?, ?)`,
             [companyKey, module, approverId, userKey],
+          );
+        }
+
+        // Keep the assignment snapshot on pending requests aligned with the
+        // current module configuration. Historical approved/rejected requests
+        // are deliberately left untouched.
+        await manager.query(
+          `DELETE ra FROM approval_request_approvers ra
+           INNER JOIN approval_requests r ON r.id = ra.request_id
+           WHERE r.company_key = ? AND r.module_code = ? AND r.status = 'PENDING'
+             AND NOT EXISTS (
+               SELECT 1 FROM approval_module_approvers ma
+               WHERE ma.company_key = r.company_key AND ma.module_code = r.module_code
+                 AND ma.user_key = ra.user_key
+             )`,
+          [companyKey, module],
+        );
+        if (approverIds.length) {
+          await manager.query(
+            `INSERT IGNORE INTO approval_request_approvers (request_id, user_key)
+             SELECT r.id, ma.user_key
+             FROM approval_requests r
+             INNER JOIN approval_module_approvers ma
+               ON ma.company_key = r.company_key AND ma.module_code = r.module_code
+             WHERE r.company_key = ? AND r.module_code = ? AND r.status = 'PENDING'`,
+            [companyKey, module],
           );
         }
       }
@@ -271,30 +290,68 @@ export class ApprovalService {
     return { success: true, updated: Number(result?.affectedRows || 0) > 0 };
   }
 
+  /**
+   * Returns the current review policy. The current module configuration is the
+   * source of truth; request_approvers is only a snapshot for notifications/history.
+   * If approval is disabled or no approvers remain, any active company user may
+   * complete an already-pending request so old requests do not become stranded.
+   */
+  private async getReviewPolicy(companyKey: number, moduleCode: string, operationCode: string) {
+    const rows = await this.accountsDb.query(
+      `SELECT
+         COALESCE(MAX(s.approval_enabled), 0) AS approval_enabled,
+         COUNT(DISTINCT ma.user_key) AS approver_count
+       FROM (SELECT ? AS company_key, ? AS module_code, ? AS operation_code) scope
+       LEFT JOIN approval_module_settings s
+         ON s.company_key = scope.company_key AND s.module_code = scope.module_code
+        AND s.operation_code = scope.operation_code
+       LEFT JOIN approval_module_approvers ma
+         ON ma.company_key = scope.company_key AND ma.module_code = scope.module_code
+       LEFT JOIN ${this.usersTable()} u
+         ON u.user_key = ma.user_key AND u.company_key = scope.company_key AND u.active = b'1'`,
+      [companyKey, moduleCode, operationCode],
+    );
+    return {
+      approvalEnabled: !!Number(rows?.[0]?.approval_enabled),
+      approverCount: Number(rows?.[0]?.approver_count || 0),
+    };
+  }
+
   async assertCanReview(requestId: number, userKey: number) {
     const companyKey = await this.getCompanyKey(userKey);
     const rows = await this.accountsDb.query(
       `SELECT r.* FROM approval_requests r
-       INNER JOIN approval_request_approvers ra ON ra.request_id = r.id AND ra.user_key = ?
        WHERE r.id = ? AND r.company_key = ? AND r.status = 'PENDING' LIMIT 1`,
-      [userKey, requestId, companyKey],
+      [requestId, companyKey],
     );
-    if (!rows?.[0]) throw new BadRequestException('Pending approval request not found or you are not assigned to approve it.');
-    return rows[0];
-  }
+    if (!rows?.[0]) throw new BadRequestException('This receipt has no pending approval request, or it has already been processed. Refresh the receipt list.');
 
+    const request = rows[0];
+    const policy = await this.getReviewPolicy(companyKey, String(request.module_code), String(request.operation_code));
+    if (policy.approvalEnabled && policy.approverCount > 0) {
+      const assigned = await this.accountsDb.query(
+        `SELECT 1 FROM approval_module_approvers
+         WHERE company_key = ? AND module_code = ? AND user_key = ? LIMIT 1`,
+        [companyKey, request.module_code, userKey],
+      );
+      if (!assigned?.length) {
+        throw new BadRequestException('You are not currently assigned to approve this receipt. Contact the approval administrator or ask them to update the approver list.');
+      }
+    }
+    return request;
+  }
 
   async claimPendingEntityForReview(moduleCode: string, entityType: string, entityId: string | number, userKey: number) {
     const companyKey = await this.getCompanyKey(userKey);
     const module = this.normalizeModuleCode(moduleCode);
     const rows = await this.accountsDb.query(
       `SELECT r.* FROM approval_requests r
-       INNER JOIN approval_request_approvers ra ON ra.request_id = r.id AND ra.user_key = ?
-       WHERE r.company_key = ? AND r.module_code = ? AND r.entity_type = ? AND r.entity_id = ? AND r.status = 'PENDING'
+       WHERE r.company_key = ? AND r.module_code = ? AND r.entity_type = ?
+         AND r.entity_id = ? AND r.status = 'PENDING'
        ORDER BY r.created_at DESC LIMIT 1`,
-      [userKey, companyKey, module, entityType, String(entityId)],
+      [companyKey, module, entityType, String(entityId)],
     );
-    if (!rows?.[0]) throw new BadRequestException('Pending receipt approval not found or you are not assigned to approve it.');
+    if (!rows?.[0]) throw new BadRequestException('This receipt has no pending approval request, or it has already been processed. Refresh the receipt list.');
     return this.claimForReview(Number(rows[0].id), userKey);
   }
 
@@ -320,9 +377,24 @@ export class ApprovalService {
   async finishReview(requestId: number, userKey: number, decision: 'APPROVED' | 'REJECTED', remarks?: string) {
     const companyKey = await this.getCompanyKey(userKey);
     const result = await this.accountsDb.query(
-      `UPDATE approval_requests SET status = ?, reviewed_by = ?, reviewed_at = NOW(), remarks = ?
-       WHERE id = ? AND company_key = ? AND status IN ('PENDING','PROCESSING')
-         AND EXISTS (SELECT 1 FROM approval_request_approvers ra WHERE ra.request_id = approval_requests.id AND ra.user_key = ?)`,
+      `UPDATE approval_requests r SET r.status = ?, r.reviewed_by = ?, r.reviewed_at = NOW(), r.remarks = ?
+       WHERE r.id = ? AND r.company_key = ? AND r.status IN ('PENDING','PROCESSING')
+         AND (
+           NOT EXISTS (
+             SELECT 1 FROM approval_module_settings s
+             WHERE s.company_key = r.company_key AND s.module_code = r.module_code
+               AND s.operation_code = r.operation_code AND s.approval_enabled = 1
+           )
+           OR NOT EXISTS (
+             SELECT 1 FROM approval_module_approvers ma
+             WHERE ma.company_key = r.company_key AND ma.module_code = r.module_code
+           )
+           OR EXISTS (
+             SELECT 1 FROM approval_module_approvers ma
+             WHERE ma.company_key = r.company_key AND ma.module_code = r.module_code
+               AND ma.user_key = ?
+           )
+         )`,
       [decision, userKey, remarks || null, requestId, companyKey, userKey],
     );
     if (!result?.affectedRows) throw new BadRequestException('This approval request has already been reviewed.');
