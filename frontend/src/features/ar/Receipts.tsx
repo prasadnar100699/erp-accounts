@@ -107,6 +107,16 @@ const getStatusBadge = (status: string | undefined) => {
 const formatDateShort = (iso: string) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
 const formatNum = (n: number) => formatCurrency(n);
 
+/** Prefer the API's actionable business message over Axios' generic HTTP text. */
+const getApiErrorMessage = (error: any, fallback: string): string => {
+  const data = error?.response?.data;
+  const message = data?.message ?? data?.detail ?? data?.error_description;
+  if (Array.isArray(message)) return message.filter(Boolean).join(', ') || fallback;
+  if (typeof message === 'string' && message.trim()) return message.trim();
+  if (!error?.response && typeof error?.message === 'string') return error.message;
+  return fallback;
+};
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function Receipts() {
@@ -250,7 +260,7 @@ export default function Receipts() {
           await queryClient.refetchQueries({ queryKey: ['general-ledger'], exact: false });
           await queryClient.refetchQueries({ queryKey: ['ar/customers'], exact: false });
         } catch (err: any) {
-          const errMsg = err?.response?.data?.detail || err?.message || 'Approval failed';
+          const errMsg = getApiErrorMessage(err, 'Unable to approve this receipt. Refresh the list and try again.');
           toast.error(errMsg);
           console.error('Approval error:', err);
         } finally {
@@ -269,7 +279,7 @@ export default function Receipts() {
       setReviewLines(Array.isArray(res.data?.lines) ? res.data.lines : []);
       setReviewAccounts(Array.isArray(res.data?.accounts) ? res.data.accounts : []);
     } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Unable to load receipt accounting lines');
+      toast.error(getApiErrorMessage(err, 'Unable to load receipt accounting lines. Refresh the list and try again.'));
       setEditingReceipt(null);
     } finally {
       setLoadingReview(false);
@@ -291,7 +301,7 @@ export default function Receipts() {
       setEditingReceipt(null);
       await queryClient.refetchQueries({ queryKey: ['receipts'], exact: false });
     } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Unable to save accounting lines');
+      toast.error(getApiErrorMessage(err, 'Unable to save accounting lines. Refresh the list and try again.'));
     } finally {
       setSavingLines(false);
     }
@@ -310,7 +320,7 @@ export default function Receipts() {
       setRejectReason('');
       await queryClient.refetchQueries({ queryKey: ['receipts'], exact: false });
     } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Receipt rejection failed');
+      toast.error(getApiErrorMessage(err, 'Receipt rejection failed. Refresh the list and try again.'));
     } finally {
       setRejecting(false);
     }
