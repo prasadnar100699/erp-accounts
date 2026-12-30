@@ -29,6 +29,18 @@ const modeOf = (r: CashBookRow): Mode => {
 };
 
 interface DeptAgg { departmentId: number; department: string; cashInHand: number; mplus: number; creditNote: number; creditSaleAmount?: number }
+const DEPARTMENT_DISPLAY_ORDER = [
+  'Human Pharmaceuticals',
+  'Biomedical',
+  'Unassigned / On Account',
+  'Veterinary & Agro Chemicals',
+];
+const departmentSort = (a: { department: string }, b: { department: string }) => {
+  const ai = DEPARTMENT_DISPLAY_ORDER.indexOf(a.department);
+  const bi = DEPARTMENT_DISPLAY_ORDER.indexOf(b.department);
+  if (ai >= 0 || bi >= 0) return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi);
+  return a.department.localeCompare(b.department);
+};
 @Injectable()
 export class DailyCashReportService {
   constructor(
@@ -273,15 +285,26 @@ export class DailyCashReportService {
       warnings.push('Credit Note amounts could not be loaded for department-wise sales totals.');
     }
 
-    const deptIds = [...new Set([...cashSales.keys(), ...creditSales.keys()])].filter((i) => i > 0);
-    const names = await this.repo.departmentNames(deptIds);
+    // Seed every configured department so zero-activity departments remain visible.
+    let names = new Map<number, string>();
+    try {
+      names = await this.repo.allDepartmentNames();
+    } catch {
+      const deptIds = [...new Set([...cashSales.keys(), ...creditSales.keys()])].filter((i) => i > 0);
+      names = await this.repo.departmentNames(deptIds);
+      warnings.push('The complete department list could not be loaded; only departments found in transactions are shown.');
+    }
+    for (const id of names.keys()) {
+      bucket(cashSales, id);
+      bucket(creditSales, id);
+    }
     const finishDepartments = (m: Map<number, DeptAgg>) => {
       const rows = [...m.values()].map((b) => ({
         ...b,
         department: b.departmentId ? names.get(b.departmentId) || `Department #${b.departmentId}` : 'Unassigned / On Account',
         cashInHand: r2(b.cashInHand), mplus: r2(b.mplus), creditNote: r2(b.creditNote),
         creditSaleAmount: r2(b.creditSaleAmount ?? 0),
-      })).sort((a, b) => a.department.localeCompare(b.department));
+      })).sort(departmentSort);
       const totals = rows.reduce((sum, row) => ({
         cashInHand: sum.cashInHand + row.cashInHand,
         mplus: sum.mplus + row.mplus,
@@ -471,7 +494,7 @@ export class DailyCashReportService {
       const netAmount = r2(Number(r.netAmount ?? 0));
       return {
         ...r,
-        department: salesDepartmentNames.get(Number(r.departmentId)) || (r.departmentId ? `Department #${r.departmentId}` : 'Unassigned'),
+        department: names.get(Number(r.departmentId)) || (r.departmentId ? `Department #${r.departmentId}` : 'Unassigned / On Account'),
         clientType: String(r.clientType || '').toUpperCase() === 'CASH' ? 'Cash' : 'Credit',
         grossAmount: r2(Number(r.grossAmount ?? 0)),
         discountAmount: r2(Number(r.discountAmount ?? 0)),
@@ -510,6 +533,24 @@ export class DailyCashReportService {
     creditSalesResult.rows.sort((a: any, b: any) => String(a.department).localeCompare(String(b.department)));
 
     const salesDepartmentMap = new Map<string, any>();
+    for (const [departmentId, departmentName] of names.entries()) {
+      const department = departmentName || `Department #${departmentId}`;
+      salesDepartmentMap.set(department, {
+        department, cashSales: 0, creditSales: 0, creditNoteAmount: 0, totalSales: 0,
+        received: 0, outstanding: 0, invoiceCount: 0,
+      });
+    }
+    // Unassigned / On Account is a valid reporting bucket for receipts that
+    // have no department mapping. It is not returned by the department master,
+    // so seed it explicitly to keep all four report departments visible even
+    // when there are no sales invoices assigned to this bucket in the period.
+    if (!salesDepartmentMap.has('Unassigned / On Account')) {
+      salesDepartmentMap.set('Unassigned / On Account', {
+        department: 'Unassigned / On Account', cashSales: 0, creditSales: 0,
+        creditNoteAmount: 0, totalSales: 0, received: 0, outstanding: 0,
+        invoiceCount: 0,
+      });
+    }
     for (const row of salesInvoiceRegister) {
       const key = row.department;
       const group = salesDepartmentMap.get(key) ?? {
@@ -525,18 +566,20 @@ export class DailyCashReportService {
       salesDepartmentMap.set(key, group);
     }
     for (const note of creditNoteRows) {
-      const deptName = note.departmentId ? salesDepartmentNames.get(Number(note.departmentId)) || `Department #${note.departmentId}` : 'Unassigned';
-      const group = salesDepartmentMap.get(deptName);
-      if (group) {
-        group.creditNoteAmount += Number(note.amount ?? 0);
-        group.totalSales = Math.max(0, group.totalSales - Number(note.amount ?? 0));
-      }
+      const deptName = note.departmentId ? names.get(Number(note.departmentId)) || `Department #${note.departmentId}` : 'Unassigned / On Account';
+      const group = salesDepartmentMap.get(deptName) ?? {
+        department: deptName, cashSales: 0, creditSales: 0, creditNoteAmount: 0, totalSales: 0,
+        received: 0, outstanding: 0, invoiceCount: 0,
+      };
+      group.creditNoteAmount += Number(note.amount ?? 0);
+      group.totalSales = Math.max(0, group.totalSales - Number(note.amount ?? 0));
+      salesDepartmentMap.set(deptName, group);
     }
     const salesDepartmentSummary = [...salesDepartmentMap.values()].map((g) => ({
       ...g,
       cashSales: r2(g.cashSales), creditSales: r2(g.creditSales), creditNoteAmount: r2(g.creditNoteAmount), totalSales: r2(g.totalSales),
       received: r2(g.received), outstanding: r2(g.outstanding),
-    })).sort((a, b) => a.department.localeCompare(b.department));
+    })).sort(departmentSort);
 
     const claimIds = employeePaymentRows.filter((r) => r.source_type === 'EMPLOYEE_CLAIM').map((r) => Number(r.source_id));
     const advanceIds = employeePaymentRows.filter((r) => r.source_type === 'EMPLOYEE_ADVANCE').map((r) => Number(r.source_id));

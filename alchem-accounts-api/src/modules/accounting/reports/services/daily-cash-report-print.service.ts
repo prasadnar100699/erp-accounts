@@ -308,17 +308,6 @@ export class DailyCashReportPrintService {
       ]);
       drawTable(otherRows, { boldRows: new Set([otherRows.length - 1]) });
 
-      drawSectionTitle('CASH PAID / EXPENSES');
-      const expenseRows = summaryRows(r.expenses?.groups ?? [], 'paid');
-      expenseRows.push([
-        'TOTAL CASH PAID',
-        money(r.expenses?.total),
-        `Cash: ${money(r.expenses?.cashTotal)}`,
-        '-',
-        '',
-      ]);
-      drawTable(expenseRows, { boldRows: new Set([expenseRows.length - 1]) });
-
       drawSectionTitle('TOTAL SALES REPORT - DEPARTMENT WISE KPI');
       drawTable((r.salesDepartmentSummary ?? []).map((row: any) => [
         row.department, money(row.cashSales), money(row.creditSales), money(row.creditNoteAmount),
@@ -348,12 +337,18 @@ export class DailyCashReportPrintService {
       drawSectionTitle('SECTION 2 - OTHER CASH RECEIVED - COMPLETE TRANSACTION DETAILS');
       drawTable(expenseDetailRows(otherReceivedRows), { headers: expenseHeaders, widths: expenseWidths });
 
+      const cashPaidExpenseRows = transactions.filter((row: any) =>
+        row.direction === 'OUT' && ['SI_EXPENSE', 'PURCHASE_EXPENSE'].includes(row.sourceType));
+      drawSectionTitle('SECTION 3A - CASH PAID EXPENSES');
+      drawTable(expenseDetailRows(cashPaidExpenseRows), { headers: expenseHeaders, widths: expenseWidths });
+
       const hrmsRows = transactions.filter((row: any) => ['EMPLOYEE_CLAIM', 'EMPLOYEE_ADVANCE'].includes(row.sourceType));
-      drawSectionTitle('SECTION 3 - HRMS EXPENSES PAID');
+      drawSectionTitle('SECTION 3B - HRMS EXPENSE');
+
       drawTable(expenseDetailRows(hrmsRows), { headers: expenseHeaders, widths: expenseWidths });
 
       const stiRows = transactions.filter((row: any) => row.sourceType === 'STI_EXPENSE');
-      drawSectionTitle('SECTION 4 - STI EXPENSES PAID - GROUP / INVOICES / R1 / R2 / ACCOUNTING');
+      drawSectionTitle('SECTION 3C - STI EXPENSES - GROUP / INVOICES / R1 / R2 / ACCOUNTING');
       drawTable(stiRows.map((row: any) => {
         const invoices = Array.isArray(row.stiInvoices) && row.stiInvoices.length
           ? row.stiInvoices
@@ -390,66 +385,11 @@ export class DailyCashReportPrintService {
         widths: [38, 62, 62, 67, 65, 80, 65, contentWidth - 439],
       });
 
-      const otherPaidRows = transactions.filter((row: any) => row.direction === 'OUT' && !['EMPLOYEE_CLAIM', 'EMPLOYEE_ADVANCE', 'STI_EXPENSE'].includes(row.sourceType));
-      drawSectionTitle('SECTION 5 - OTHER CASH PAID - EXCLUDING HRMS AND STI');
+      const otherPaidRows = transactions.filter((row: any) =>
+        row.direction === 'OUT' &&
+        !['EMPLOYEE_CLAIM', 'EMPLOYEE_ADVANCE', 'STI_EXPENSE', 'SI_EXPENSE', 'PURCHASE_EXPENSE'].includes(row.sourceType));
+      drawSectionTitle('SECTION 4 - OTHER CASH PAID');
       drawTable(expenseDetailRows(otherPaidRows), { headers: expenseHeaders, widths: expenseWidths });
-
-      drawSectionTitle('ALL CASH TRANSACTIONS - COMPLETE DETAILS');
-      const detailRows = (r.detailedTransactions ?? []).map((row: any) => {
-        const isSti = row.sourceType === 'STI_EXPENSE';
-        const details: string[] = [
-          row.paymentMode,
-          row.narration,
-          row.expenseNames,
-          row.expenseDescription,
-        ].filter((value) => value && String(value).trim());
-
-        if (isSti) {
-          const stiInvoices = Array.isArray(row.stiInvoices) && row.stiInvoices.length
-            ? row.stiInvoices : (row.expenseNo ? [row] : []);
-          details.push(`STI Group: ${row.stiGroupNo || row.reference || '-'}`);
-          for (const invoice of stiInvoices) {
-            details.push(
-              `STI: ${invoice.expenseNo || '-'}`,
-              `Sales Invoice: ${invoice.salesInvoiceNo || '-'}`,
-              `R1: ${invoice.r1 || '-'}`,
-              `R2: ${invoice.r2 || '-'}`,
-              `Original: ${money(invoice.originalAmount ?? invoice.sourceOriginalAmount ?? 0)}`,
-              `Posted: ${money(invoice.postedAmount)}`,
-              `Remaining: ${money(invoice.remainingAmount)}`,
-            );
-          }
-        } else if (row.salesInvoiceNo) {
-          details.push(`Sales Invoice: ${row.salesInvoiceNo}`);
-        }
-
-        if (row.approvedBy) {
-          details.push(`Approved by: ${row.approvedBy}`);
-        }
-
-        const accountingDetails = (row.accountingLines || []).map(
-          (line: any) =>
-            `${line.accountCode} ${line.accountName} Dr ${money(line.debit)} Cr ${money(line.credit)}`,
-        );
-
-        if (accountingDetails.length) {
-          details.push(`Accounting: ${accountingDetails.join(', ')}`);
-        }
-
-        return [
-          dateLabel(row.transactionDate),
-          row.direction === 'IN' ? 'RECEIVED' : 'PAID',
-          row.reference,
-          row.module,
-          row.payeeOrParty,
-          `${money(row.amount)} ${row.currencyCode || 'BIF'}`,
-          details.join('\n'),
-        ];
-      });
-      drawTable(detailRows, {
-        headers: ['Date', 'Direction', 'Voucher / Ref.', 'Module', 'Party / Payee', 'Amount', 'Mode / Narration'],
-        widths: [48, 55, 83, 72, 82, 70, 129],
-      });
 
       drawSectionTitle('CASH BALANCE SUMMARY');
       const cashSummaryRows = [

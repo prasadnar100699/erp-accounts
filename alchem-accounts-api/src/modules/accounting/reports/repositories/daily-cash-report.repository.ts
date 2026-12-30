@@ -364,6 +364,22 @@ export class DailyCashReportRepository {
     return out;
   }
 
+  /** All configured departments, including departments with no activity in the period. */
+  async allDepartmentNames(): Promise<Map<number, string>> {
+    const rows = await this.usersDs.query(
+      `SELECT department_key, department_name
+         FROM \`${this.userDb}\`.department_master
+        WHERE department_key IS NOT NULL
+        ORDER BY department_name`,
+    );
+    const out = new Map<number, string>();
+    for (const row of rows) {
+      const id = Number(row.department_key);
+      if (id > 0) out.set(id, String(row.department_name ?? '').trim());
+    }
+    return out;
+  }
+
 
 
   /** Complete sales invoice register for the report period, including every approval status. */
