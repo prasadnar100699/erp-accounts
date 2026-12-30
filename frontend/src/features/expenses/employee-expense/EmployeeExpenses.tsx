@@ -76,8 +76,8 @@ export default function EmployeeExpenses() {
           activeKey={mainTab}
           onChange={(k) => setMainTab(k as EmployeeExpenseKind)}
           items={[
-            { key: 'claim', label: `Expense Entries (${claims.items.length})` },
-            { key: 'advance', label: `Advance Expense Entries (${advances.items.length})` },
+            { key: 'claim', label: `Expense Claim Entries (${claims.items.length})` },
+            { key: 'advance', label: `Expense Advance Entries (${advances.items.length})` },
           ]}
         />
       </Card>

@@ -23,6 +23,7 @@ import {
   CalendarOutlined,
   PlusOutlined,
   DeleteOutlined,
+  SearchOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { useAuth } from '@/context/AuthContext';
@@ -30,6 +31,7 @@ import api from '@/lib/api';
 import { useCompanyCurrency } from '@/hooks/useCompanyCurrency';
 import { formatCurrency } from '@/lib/currencyFormatting';
 import { todayYmd } from '@/lib/dateFormat';
+import CreateCoaAccountModal, { type CreatedCoaAccount } from '@/components/coa/CreateCoaAccountModal';
 
 const { Title, Text } = Typography;
 
@@ -63,6 +65,8 @@ interface NewReceiptVoucherProps {
   open: boolean;
   onClose: () => void;
   onSuccess?: () => void;
+  /** Links this voucher to the cashier's submitted Other Cash Received record. */
+  otherCashReceivedId?: string | number;
 }
 
 const isCashOrBank = (a: AccountOption) => {
@@ -73,7 +77,7 @@ const isCashOrBank = (a: AccountOption) => {
   );
 };
 
-const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, onSuccess }) => {
+const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, onSuccess, otherCashReceivedId }) => {
   const [form] = Form.useForm();
   const { currency: companyCurrency } = useCompanyCurrency();
   const { user } = useAuth();
@@ -82,6 +86,8 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
   const [accountsLoading, setAccountsLoading] = useState(true);
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
   const [accountsError, setAccountsError] = useState<string | null>(null);
+  const [coaModalOpen, setCoaModalOpen] = useState(false);
+  const [coaTargetLineKey, setCoaTargetLineKey] = useState<string | null>(null);
 
   const [lines, setLines] = useState<ReceiptLine[]>([
     { key: '1', drCr: 'Dr', accountId: '', accountName: '', accountCode: '', amount: 0, narration: '' },
@@ -204,6 +210,27 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
 
   const needsInstrument = mode && mode !== 'Cash';
 
+  // Keep the voucher narration populated from the selected credit ledger.
+  // This also handles preselected/default ledger lines, where the account
+  // selection callback may not run when the modal first opens.
+  useEffect(() => {
+    const creditAccounts = lines
+      .filter((line) => line.drCr === 'Cr' && line.accountId)
+      .map((line) => accounts.find((account) => account.id === line.accountId)?.name)
+      .filter((name): name is string => !!name);
+
+    if (!creditAccounts.length) return;
+
+    const current = String(form.getFieldValue('narration') || '').trim();
+    const isGenerated = !current || current.startsWith('Being cash received towards ');
+    if (!isGenerated) return; // Preserve narration manually entered by the user.
+
+    const description = creditAccounts.length === 1
+      ? creditAccounts[0]
+      : creditAccounts.join(', ');
+    form.setFieldsValue({ narration: `Being cash received towards ${description}.` });
+  }, [lines, accounts, form]);
+
   const addLine = () => {
     const newKey = (Math.max(...lines.map((l) => parseInt(l.key || '0', 10))) + 1).toString();
     setLines((prev) => [
@@ -242,7 +269,7 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
       if (line?.drCr === 'Cr' && acc.name) {
         const current = form.getFieldValue('narration');
         if (!current) {
-          form.setFieldsValue({ narration: `Being amount received towards ${acc.name}` });
+          form.setFieldsValue({ narration: `Being cash received towards ${acc.name}.` });
         }
       }
 
@@ -253,6 +280,35 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
         }
       }, 80);
     }
+  };
+
+  const openCreateCoa = (lineKey: string) => {
+    setCoaTargetLineKey(lineKey);
+    setCoaModalOpen(true);
+  };
+
+  const handleCoaCreated = async (account: CreatedCoaAccount) => {
+    const option: AccountOption = {
+      id: String(account.id),
+      code: account.code,
+      name: account.name,
+      type: account.account_type,
+      currency: account.currency || COA_CURRENCY,
+      allow_posting: !account.is_group,
+      is_group: account.is_group,
+      balance: 0,
+    };
+    setAccounts((prev) => [...prev.filter((a) => String(a.id) !== String(account.id)), option]);
+    if (coaTargetLineKey) {
+      updateLine(coaTargetLineKey, 'accountId', option.id);
+      updateLine(coaTargetLineKey, 'accountCode', option.code);
+      updateLine(coaTargetLineKey, 'accountName', option.name);
+    }
+    setCoaModalOpen(false);
+    setCoaTargetLineKey(null);
+    // Refresh balances and ensure the newly created ledger is available in the picker.
+    await fetchAccountsAndBalances();
+    setAccounts((prev) => [...prev.filter((a) => String(a.id) !== String(account.id)), option]);
   };
 
   const focusNextField = (currentIndex: number, field: 'account' | 'amount') => {
@@ -335,6 +391,7 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
         instrument_no: values.instrumentNo || null,
         instrument_date: values.instrumentDate ? values.instrumentDate.format('YYYY-MM-DD') : null,
         narration: values.narration?.trim() || '',
+        ...(otherCashReceivedId ? { other_cash_received_id: Number(otherCashReceivedId) } : {}),
         lines: lines.map((l) => ({
           account_id: Number(l.accountId),
           debit: l.drCr === 'Dr' ? Number(l.amount) : 0,
@@ -376,8 +433,17 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
       title: 'Particulars',
       width: 400,
       render: (_: any, record: ReceiptLine, idx: number) => (
+        <Space.Compact style={{ width: '100%' }}>
+        <Tooltip title="Create new COA ledger">
+          <Button
+            icon={<PlusOutlined />}
+            aria-label="Create COA ledger"
+            onClick={() => openCreateCoa(record.key)}
+          />
+        </Tooltip>
         <Select
           showSearch
+          suffixIcon={<SearchOutlined />}
           value={record.accountId || undefined}
           onChange={(v) => handleAccountSelect(record.key, v, idx)}
           placeholder="Select account"
@@ -430,6 +496,7 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
               );
             })}
         </Select>
+        </Space.Compact>
       ),
     },
     {
@@ -710,6 +777,20 @@ const NewReceiptVoucher: React.FC<NewReceiptVoucherProps> = ({ open, onClose, on
           </div>
         </Form>
       </Spin>
+      <CreateCoaAccountModal
+        open={coaModalOpen}
+        onClose={() => {
+          setCoaModalOpen(false);
+          setCoaTargetLineKey(null);
+        }}
+        onSuccess={handleCoaCreated}
+        defaultAccountType={(() => {
+          const target = lines.find((line) => line.key === coaTargetLineKey);
+          return target?.drCr === 'Dr' ? 'ASSET' : 'INCOME';
+        })()}
+        forceLedger
+        title="Create ledger for receipt voucher"
+      />
     </Modal>
   );
 };

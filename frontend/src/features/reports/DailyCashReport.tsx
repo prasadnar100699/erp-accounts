@@ -79,7 +79,7 @@ const Section: React.FC<{
 const SECTION_OPTIONS = [
   ['salesKpis', 'Sales KPI cards'], ['cashSales', 'Cash Sales — Department Wise'],
   ['creditSales', 'Credit Sales — Department Wise'], ['otherReceived', 'Other Cash Received'],
-  ['salesDepartment', 'Total Sales — Department Wise'], ['invoiceRegister', 'Sales Invoice Register'],
+  ['salesDepartment', 'Total Sales — Department Wise'],
   ['hrms', 'HRMS Expenses'], ['sti', 'STI Expenses'], ['otherPaid', 'Other Cash Paid'],
   ['allTransactions', 'All Cash Transactions'],
 ] as const;
@@ -248,15 +248,6 @@ const DailyCashReport: React.FC = () => {
 
         {show('salesDepartment') && <Section title="Sales KPI Detail — Department Wise (Cash and Credit)" rows={report?.salesDepartmentSummary ?? []} rowKey="department" loading={loading}
           columns={[text('Department', 'department'), amount('Cash Sales', 'cashSales'), amount('Credit Sales', 'creditSales'), amount('Credit Note', 'creditNoteAmount'), amount('Total Net Sales', 'totalSales'), amount('Received', 'received'), amount('Outstanding', 'outstanding'), text('Invoices', 'invoiceCount')]} />}
-
-        {show('invoiceRegister') && <Section title="Sales Invoice Register — Source: sales_head" rows={invoices} rowKey="invoiceId" loading={loading} totals={report?.salesInvoiceRegister?.totals}
-          columns={[
-            { title: 'Invoice', render: (_: unknown, r: any) => stack(<b>{r.invoiceNo}</b>, day(r.invoiceDate)) },
-            { title: 'Department / Client', render: (_: unknown, r: any) => stack(r.department, `${r.clientType} client`) },
-            amount('Gross', 'grossAmount'), amount('Discount', 'discountAmount'), amount('Tax', 'taxAmount'),
-            amount('Net Sales', 'netAmount'), amount('Received', 'receivedAmount'), amount('Outstanding', 'outstandingAmount'),
-            { title: 'Status', render: (_: unknown, r: any) => stack(<Tag color={r.paymentStatus === 'PAID' ? 'green' : 'orange'}>{r.paymentStatus}</Tag>, r.approvalStatus) },
-          ]} />}
 
         {show('hrms') && <Section title="Section 3 — HRMS Expenses Paid (Employee-wise)" rows={hrmsRows} columns={txnColumns.filter((_, i) => visibleTxnColumns.includes(['date','voucher','party','approval','mode','received','paid'][i]))} rowKey="id" loading={loading} />}
         {show('sti') && <Section title="Section 4 — STI Expenses Paid (R1 / R2 / Sales Invoice / Accounting)" rows={stiRows} columns={stiColumns} rowKey="id" loading={loading} />}

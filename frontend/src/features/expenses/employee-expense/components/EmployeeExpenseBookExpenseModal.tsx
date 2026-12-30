@@ -110,7 +110,7 @@ export function EmployeeExpenseBookExpenseModal({
 
   const journalVoucherLabel =
     kind === 'advance'
-      ? 'Advance Expense Journal Voucher'
+      ? 'Expense Advance Journal Voucher'
       : 'Expense Claim Journal Voucher';
 
   const totalDebit = lines.reduce(
@@ -168,7 +168,7 @@ export function EmployeeExpenseBookExpenseModal({
       date: rawDate ? dayjs(rawDate).format('YYYY-MM-DD') : todayYmd(),
       reference: refNo,
       narration: `${
-        kind === 'advance' ? 'Employee advance expense booking' : 'Employee expense claim booking'
+        kind === 'advance' ? 'Expense advance booking' : 'Expense claim booking'
       } - ${refNo}${purposeText ? ` / ${purposeText}` : ''}`,
     });
 
@@ -478,7 +478,7 @@ export function EmployeeExpenseBookExpenseModal({
               </Col>
               <Col span={6}>
                 <Form.Item name="reference" label="Reference">
-                  <Input placeholder="Advance / claim no" />
+                  <Input placeholder="Expense advance / expense claim no" />
                 </Form.Item>
               </Col>
             </Row>

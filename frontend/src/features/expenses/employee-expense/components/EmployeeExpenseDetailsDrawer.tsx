@@ -57,7 +57,7 @@ export function EmployeeExpenseDetailsDrawer({ open, kind, recordId, onClose }: 
 
   const advanceItems = advance
     ? [
-        { key: 'id', label: 'Advance ID', children: advance.advanceId || dash },
+        { key: 'id', label: 'Expense Advance ID', children: advance.advanceId || dash },
         { key: 'nature', label: 'Nature', children: nature(advance.expenseNature) },
         {
           key: 'paymode',
@@ -84,7 +84,7 @@ export function EmployeeExpenseDetailsDrawer({ open, kind, recordId, onClose }: 
 
   const claimItems = claim
     ? [
-        { key: 'no', label: 'Claim No', children: claim.claimNo || dash },
+        { key: 'no', label: 'Expense Claim No', children: claim.claimNo || dash },
         { key: 'nature', label: 'Nature', children: nature(claim.expenseNature) },
         {
           key: 'paymode',
@@ -92,13 +92,13 @@ export function EmployeeExpenseDetailsDrawer({ open, kind, recordId, onClose }: 
           children: paymentModeLabel(claim.paymentMode),
         },
         { key: 'status', label: 'Status', children: <Tag color={statusTagColor(claim.status)}>{claim.status || dash}</Tag> },
-        { key: 'date', label: 'Claim Date', children: formatDate(claim.claimDate) },
+        { key: 'date', label: 'Expense Claim Date', children: formatDate(claim.claimDate) },
         { key: 'employee', label: 'Employee', children: claim.employeeName ? `${claim.employeeName} (#${claim.employeeId})` : claim.employeeId != null ? `#${claim.employeeId}` : dash },
         { key: 'expense', label: 'Expense', children: claim.expenseName || dash },
         { key: 'purpose', label: 'Purpose', children: claim.purpose || dash },
         { key: 'attachments', label: 'Attachments', children: <AttachmentList items={claim.attachments ?? []} /> },
-        { key: 'total', label: 'Claim Total', children: formatCurrency(claim.totalClaimAmount) },
-        { key: 'approved', label: 'Approved Total', children: formatCurrency(claim.totalApprovedAmount) },
+        { key: 'total', label: 'Expense Claim Total', children: formatCurrency(claim.totalClaimAmount) },
+        { key: 'approved', label: 'Approved Expense Claim Total', children: formatCurrency(claim.totalApprovedAmount) },
         { key: 'fixed', label: 'Fixed (Approved)', children: formatCurrency(claim.fixedAmount) },
         { key: 'variable', label: 'Variable (Approved)', children: formatCurrency(claim.variableAmount) },
         { key: 'approvedOn', label: 'Approved On', children: formatDate(claim.approvedDate) },
@@ -142,7 +142,7 @@ export function EmployeeExpenseDetailsDrawer({ open, kind, recordId, onClose }: 
     <Drawer
       title={
         kind === 'advance'
-          ? `Advance – ${advance?.advanceId ?? ''}`
+          ? `Expense Advance – ${advance?.advanceId ?? ''}`
           : `Expense Claim – ${claim?.claimNo ?? ''}`
       }
       open={open}

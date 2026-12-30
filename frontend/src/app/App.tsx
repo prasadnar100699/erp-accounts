@@ -66,6 +66,8 @@ const SalesCreditNotes          = lazy(() => import('../features/sales-credit-no
 // ── NEW: Cashier ──
 // ── NEW: Cashier ──
 const CashDesk                 = lazy(() => import('../features/cashier/CashDesk'));
+const CashierOtherCashReceivedPage = lazy(() => import('../features/cashier/CashierOtherCashReceivedPage'));
+const AccountsOtherCashReceivedPage = lazy(() => import('../features/cashier/AccountsOtherCashReceivedPage'));
 const CashHistory              = lazy(() => import('../features/cashier/CashHistory'));
 const CashExpenses             = lazy(() => import('../features/cashier/CashExpenses'));
 const StiCash                  = lazy(() => import('../features/cashier/StiCash'));
@@ -178,6 +180,8 @@ const App: React.FC = () => {
               <Route path="posting-center"   element={<AccountingPostingCenter />} />
               <Route path="sales-credit-notes" element={<SalesCreditNotes />} />
               <Route path="fixed-assets" element={<FixedAssets />} />
+              <Route path="other-cash-received" element={<AccountsOtherCashReceivedPage />} />
+              <Route path="other-cash-received/:id" element={<AccountsOtherCashReceivedPage />} />
 
               {/* ── NEW: Payroll ── */}
               <Route path="payroll"          element={<BankPayroll />} />
@@ -228,6 +232,8 @@ const App: React.FC = () => {
             {/* ── Cashier ─────────────────────────────────────────────────── */}
             <Route path="/cashier">
               <Route path="cash-desk"      element={<CashDesk />} />
+              <Route path="other-cash-received" element={<CashierOtherCashReceivedPage />} />
+              <Route path="other-cash-received/:id" element={<CashierOtherCashReceivedPage />} />
               <Route path="client-sales-report" element={<ClientSalesReport />} />
               <Route path="cash-expenses"  element={<CashExpenses />} />
               <Route path="cash-history"   element={<CashHistory />} />
